@@ -52,6 +52,7 @@ const TextMeasurer& ToolContext::get_text_measurer() const {
 
 void ToolContext::set_text_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
+  ++m_revision;
 }
 
 const Matrix& ToolContext::get_view() const {

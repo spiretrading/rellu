@@ -94,6 +94,15 @@ namespace Rellu {
        */
       bool is_publishing() const;
 
+      /** Returns <code>true</code> iff a transaction is open. */
+      bool has_transaction() const;
+
+      /**
+       * Returns a number that changes whenever a transaction opens or a
+       * change is undone, redone or rolled back.
+       */
+      std::uint64_t get_version() const;
+
       /** Returns <code>true</code> iff there is a change to undo. */
       bool can_undo() const;
 
@@ -172,6 +181,7 @@ namespace Rellu {
       std::shared_ptr<Observers> m_observers;
       std::deque<ChangeSet> m_pending;
       std::uint64_t m_transactions;
+      std::uint64_t m_version;
       bool m_is_publishing;
       bool m_has_transaction;
 

@@ -133,50 +133,76 @@ void Scene::build_ghosts() {
     }
   }
   for(auto& id : m_ghosts) {
-    auto node = m_document->find(id);
-    if(!node || node->get_artboard()) {
+    auto ghost = m_ghost_drawings.find(id);
+    if(ghost == m_ghost_drawings.end()) {
+      ghost = m_ghost_drawings.emplace(id, make_ghost(id)).first;
+    }
+    if(!ghost->second.m_list) {
       continue;
     }
-    auto artboard = static_cast<const Node*>(nullptr);
-    auto is_revealed = false;
-    auto ancestor = m_document->find(node->m_parent);
-    for(auto depth = 0; ancestor && depth != MAXIMUM_DEPTH; ++depth) {
-      if(ancestor->get_id() == m_revealed && m_reveal_list) {
-        is_revealed = true;
+    if(m_reveal_list) {
+      auto is_revealed = false;
+      auto node = m_document->find(id);
+      auto ancestor = node ? m_document->find(node->m_parent) : nullptr;
+      for(auto depth = 0; ancestor && depth != MAXIMUM_DEPTH; ++depth) {
+        if(ancestor->get_id() == m_revealed) {
+          is_revealed = true;
+          break;
+        }
+        ancestor = m_document->find(ancestor->m_parent);
       }
-      if(ancestor->get_artboard()) {
-        artboard = ancestor;
-        break;
+      if(is_revealed) {
+        continue;
       }
-      ancestor = m_document->find(ancestor->m_parent);
     }
-    if(is_revealed || !artboard || !artboard->m_parent.is_nil()) {
-      continue;
-    }
-    auto content = m_builder.build_unclipped(id);
-    if(content.empty()) {
-      continue;
-    }
-    auto& frame = artboard->get_artboard()->m_frame;
-    auto outline = Path();
-    outline.set_fill_rule(FillRule::EVEN_ODD);
-    add_rect(outline, inflate(frame, GHOST_EXTENT));
-    add_rect(outline, frame);
-    auto layer = BeginLayerCommand();
-    layer.m_opacity = GHOST_OPACITY;
-    layer.m_mask =
-      LayerMask(std::make_shared<const Path>(std::move(outline)), Matrix());
-    auto list = DrawList();
-    list.reserve(content.size() + 2);
-    list.push_back(std::move(layer));
-    for(auto& command : content) {
-      list.push_back(std::move(command));
-    }
-    list.push_back(EndLayerCommand());
-    m_ghost_lists[artboard->get_id()].push_back(
-      std::make_shared<const DrawList>(std::move(list)));
+    m_ghost_lists[ghost->second.m_artboard].push_back(ghost->second.m_list);
   }
   m_is_ghost_dirty = false;
+}
+
+Scene::Ghost Scene::make_ghost(const NodeId& id) {
+  auto node = m_document->find(id);
+  if(!node || node->get_artboard()) {
+    return Ghost();
+  }
+  auto artboard = static_cast<const Node*>(nullptr);
+  auto ancestor = m_document->find(node->m_parent);
+  for(auto depth = 0; ancestor && depth != MAXIMUM_DEPTH; ++depth) {
+    if(ancestor->get_artboard()) {
+      artboard = ancestor;
+      break;
+    }
+    ancestor = m_document->find(ancestor->m_parent);
+  }
+  if(!artboard || !artboard->m_parent.is_nil()) {
+    return Ghost();
+  }
+  auto content = m_builder.build_unclipped(id);
+  auto& frame = artboard->get_artboard()->m_frame;
+  if(auto bounds = get_region(content).m_bounds;
+      bounds.is_empty() || (bounds.m_x >= frame.get_left() &&
+        bounds.m_y >= frame.get_top() &&
+        bounds.get_right() <= frame.get_right() &&
+        bounds.get_bottom() <= frame.get_bottom())) {
+    return Ghost();
+  }
+  auto outline = Path();
+  outline.set_fill_rule(FillRule::EVEN_ODD);
+  add_rect(outline, inflate(frame, GHOST_EXTENT));
+  add_rect(outline, frame);
+  auto layer = BeginLayerCommand();
+  layer.m_opacity = GHOST_OPACITY;
+  layer.m_mask =
+    LayerMask(std::make_shared<const Path>(std::move(outline)), Matrix());
+  auto list = DrawList();
+  list.reserve(content.size() + 2);
+  list.push_back(std::move(layer));
+  for(auto& command : content) {
+    list.push_back(std::move(command));
+  }
+  list.push_back(EndLayerCommand());
+  return Ghost(
+    artboard->get_id(), std::make_shared<const DrawList>(std::move(list)));
 }
 
 const std::shared_ptr<const Drawing>& Scene::get_drawing() const {
@@ -437,8 +463,11 @@ std::vector<DrawRegion> Scene::update(
     ++count;
   }
   m_is_changed = count != dirty.size();
-  if(count != 0 && (!m_ghosts.empty() || !m_revealed.is_nil())) {
-    m_is_ghost_dirty = true;
+  if(count != 0) {
+    m_ghost_drawings.clear();
+    if(!m_ghosts.empty() || !m_revealed.is_nil()) {
+      m_is_ghost_dirty = true;
+    }
   }
   auto is_ghosted = m_is_ghost_dirty;
   if(is_ghosted) {

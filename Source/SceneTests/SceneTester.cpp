@@ -412,12 +412,18 @@ TEST_SUITE("Scene") {
     auto shape = transaction.append(board,
       make_header(make_translation(90, 10)),
       make_shape(Rect(0, 0, 20, 20), make_color(255, 0, 0)));
+    auto inner = transaction.append(board,
+      make_header(make_translation(10, 10)),
+      make_shape(Rect(0, 0, 20, 20), make_color(0, 255, 0)));
     transaction.commit();
     auto scene = Scene(document, TOLERANCE);
     scene.update();
     auto lists = scene.get_drawing()->get_lists();
     REQUIRE(lists.size() == 2);
-    scene.set_ghosts({shape, board, loose});
+    scene.set_ghosts({inner});
+    REQUIRE(scene.update().empty());
+    REQUIRE(scene.get_drawing()->get_lists() == lists);
+    scene.set_ghosts({shape, board, loose, inner});
     REQUIRE(!scene.is_current());
     auto damage = scene.update();
     REQUIRE(is_touching(damage, Rect(100, 10, 10, 20)));
@@ -444,9 +450,13 @@ TEST_SUITE("Scene") {
     REQUIRE(std::abs(outside.green() - 114) <= 1);
     REQUIRE(std::abs(outside.blue() - 114) <= 1);
     REQUIRE(image.pixelColor(150, 20) == QColor(228, 228, 228));
+    auto drawn = ghosted[1];
     scene.set_ghosts({});
     scene.update();
     REQUIRE(scene.get_drawing()->get_lists() == lists);
+    scene.set_ghosts({shape});
+    scene.update();
+    REQUIRE(scene.get_drawing()->get_lists()[1] == drawn);
   }
 
   TEST_CASE("revealed") {

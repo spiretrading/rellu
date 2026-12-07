@@ -260,6 +260,7 @@ void EditActions::set_editor(Editor* editor) {
   m_selection_subscription.release();
   m_history_subscription.release();
   m_text_selection_subscription.release();
+  m_bounds_cache.clear();
   m_editor = editor;
   if(m_editor) {
     m_selection_subscription = m_editor->get_selection().subscribe([this] {
@@ -354,6 +355,7 @@ void EditActions::update() {
   }
   auto& history = m_editor->get_history();
   auto& nodes = m_editor->get_selection().get_nodes();
+  auto memo = BoundsMemo(*document, m_bounds_cache);
   undo.setText(make_history_text("Undo", history.get_undo_label()));
   redo.setText(make_history_text("Redo", history.get_redo_label()));
   m_actions->set_enabled("edit.undo", history.can_undo());

@@ -241,6 +241,7 @@ namespace Rellu {
       Subscription m_grid_subscription;
       PropertyEditors m_property_editors;
       TextMeasurer m_measurer;
+      BoundsCache m_bounds_cache;
       std::function<QStringList ()> m_font_families;
       std::function<QStringList (const QString&)> m_font_styles;
       std::vector<NodeId> m_nodes;

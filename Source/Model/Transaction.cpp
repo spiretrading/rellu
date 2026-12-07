@@ -468,6 +468,7 @@ Transaction::Transaction(Document& document)
   }
   document.m_has_transaction = true;
   document.m_transactions = m_mark;
+  ++document.m_version;
 }
 
 Transaction::~Transaction() {

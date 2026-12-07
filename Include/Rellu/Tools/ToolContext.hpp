@@ -147,8 +147,8 @@ namespace Rellu {
       void update_titles();
 
       /**
-       * Returns the number of changes published by the document since this
-       * ToolContext was constructed.
+       * Returns the number of changes published by the document and of
+       * functions measuring text set since this ToolContext was constructed.
        */
       std::uint64_t get_revision() const;
 

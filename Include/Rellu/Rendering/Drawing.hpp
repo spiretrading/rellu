@@ -34,6 +34,12 @@ namespace Rellu {
   QRect to_pixels(const DrawRegion& region, const Matrix& view);
 
   /**
+   * Returns the region that the commands of a draw list affect.
+   * @param list The draw list.
+   */
+  DrawRegion get_region(const DrawList& list);
+
+  /**
    * A drawing made of draw lists in z order, indexed by the regions their
    * commands affect so that the commands drawing a region are found without
    * visiting the others.

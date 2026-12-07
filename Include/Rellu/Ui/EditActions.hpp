@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QWidget>
+#include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Model/Subscription.hpp"
@@ -245,6 +246,7 @@ namespace Rellu {
     private:
       ActionRegistry* m_actions;
       const CommandRegistry* m_commands;
+      BoundsCache m_bounds_cache;
       Editor* m_editor;
       Clipboard m_clipboard;
       ErrorHandler m_error_handler;

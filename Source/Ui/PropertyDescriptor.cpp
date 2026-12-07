@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdio>
 #include <functional>
 #include <numbers>
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include "Rellu/Commands/ArtboardCommands.hpp"
@@ -776,13 +778,50 @@ namespace {
     return properties;
   }
 
+  const Style& get_leaf_style(const Node& leaf) {
+    if(auto shape = leaf.get_shape()) {
+      return shape->m_style;
+    }
+    return leaf.get_text()->m_style;
+  }
+
   std::vector<PropertyDescriptor> make_leaf_style(const Node& leaf) {
     auto sections = std::vector<PropertyDescriptor>();
-    auto& style = leaf.get_shape() ? leaf.get_shape()->m_style :
-      leaf.get_text()->m_style;
+    auto& style = get_leaf_style(leaf);
     sections.push_back(make_fill(style.m_fill));
     sections.push_back(make_stroke(style.m_stroke, leaf));
     return sections;
+  }
+
+  std::size_t hash_color(const Color& color) {
+    auto hash = std::hash<double>()(color.m_red);
+    for(auto component : {color.m_green, color.m_blue, color.m_alpha}) {
+      hash = hash * 31 + std::hash<double>()(component);
+    }
+    return hash;
+  }
+
+  std::size_t hash_leaf_style(const Node& leaf) {
+    auto& style = get_leaf_style(leaf);
+    auto hash = style.m_fill.index() * 4 + (leaf.get_text() ? 2 : 0) +
+      (is_line(leaf) ? 1 : 0);
+    if(auto solid = std::get_if<SolidFill>(&style.m_fill)) {
+      hash = hash * 31 + hash_color(solid->m_color);
+    }
+    if(auto& stroke = style.m_stroke) {
+      hash = hash * 31 + hash_color(stroke->m_color);
+      hash = hash * 31 + std::hash<double>()(stroke->m_width);
+    }
+    return hash;
+  }
+
+  bool is_same_leaf_style(const Node& left, const Node& right) {
+    auto& left_style = get_leaf_style(left);
+    auto& right_style = get_leaf_style(right);
+    return !left.get_text() == !right.get_text() &&
+      is_line(left) == is_line(right) &&
+      left_style.m_fill == right_style.m_fill &&
+      left_style.m_stroke == right_style.m_stroke;
   }
 
   void add_group_style(const Document& document, const Node& group,
@@ -795,8 +834,16 @@ namespace {
       style.push_back(make_stroke(std::nullopt, group));
     } else {
       auto described = std::vector<std::vector<PropertyDescriptor>>();
+      auto styles =
+        std::unordered_map<std::size_t, std::vector<const Node*>>();
       for(auto& leaf : leaves) {
-        described.push_back(make_leaf_style(*leaf));
+        auto& styled = styles[hash_leaf_style(*leaf)];
+        if(std::none_of(styled.begin(), styled.end(), [&] (const auto& other) {
+            return is_same_leaf_style(*leaf, *other);
+          })) {
+          described.push_back(make_leaf_style(*leaf));
+          styled.push_back(leaf);
+        }
       }
       style = combine_properties(described);
     }

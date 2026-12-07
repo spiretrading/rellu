@@ -185,6 +185,79 @@ namespace {
       update.m_median, update.m_maximum, render.m_median, render.m_maximum);
   }
 
+  Rect get_view_region(const Matrix& view) {
+    auto inverse = *invert(view);
+    auto top_left = inverse.map(Point(0, 0));
+    auto bottom_right = inverse.map(Point(SIZE.width(), SIZE.height()));
+    return Rect(top_left.m_x, top_left.m_y, bottom_right.m_x - top_left.m_x,
+      bottom_right.m_y - top_left.m_y);
+  }
+
+  void settle(Scene& scene, CanvasRenderer& renderer, Harness& harness) {
+    auto region = get_view_region(renderer.get_view());
+    auto i = 0;
+    do {
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      harness.render();
+    } while(++i != MAXIMUM_FRAMES &&
+      (!scene.is_current() || !renderer.is_complete()));
+  }
+
+  void drag_marquee(const char* name, Editor& editor, Scene& scene,
+      CanvasRenderer& renderer, Harness& harness, ToolManager& tools,
+      Point start, Point end, Qt::KeyboardModifiers modifiers) {
+    auto& selection = editor.get_selection();
+    auto ghosts = selection.subscribe([&] {
+      scene.set_ghosts(selection.get_nodes());
+    });
+    settle(scene, renderer, harness);
+    tools.press(make_event(start, Qt::LeftButton, Qt::LeftButton, modifiers));
+    auto tool_times = std::vector<double>();
+    auto scene_times = std::vector<double>();
+    auto draw_times = std::vector<double>();
+    auto render_times = std::vector<double>();
+    auto totals = std::vector<double>();
+    auto region = get_view_region(renderer.get_view());
+    auto changes = 0;
+    for(auto i = 1; i <= DRAG_FRAMES; ++i) {
+      auto previous = selection.get_nodes();
+      auto frame_start = Clock::now();
+      tools.move(make_event(start + (static_cast<double>(i) / DRAG_FRAMES) *
+        (end - start), Qt::NoButton, Qt::LeftButton, modifiers));
+      auto moved = Clock::now();
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      auto updated = Clock::now();
+      renderer.set_overlay(tools.draw());
+      auto drawn = Clock::now();
+      auto render = harness.render();
+      auto rendered = Clock::now();
+      if(selection.get_nodes() != previous) {
+        ++changes;
+      }
+      tool_times.push_back(to_milliseconds(moved - frame_start));
+      scene_times.push_back(to_milliseconds(updated - moved));
+      draw_times.push_back(to_milliseconds(drawn - updated));
+      render_times.push_back(render);
+      totals.push_back(to_milliseconds(rendered - frame_start));
+    }
+    auto size = selection.get_size();
+    tools.release(
+      make_event(end, Qt::LeftButton, Qt::NoButton, modifiers));
+    auto tool = get_statistics(tool_times);
+    auto update = get_statistics(scene_times);
+    auto draw = get_statistics(draw_times);
+    auto render = get_statistics(render_times);
+    auto total = get_statistics(totals);
+    std::printf("  marquee %s (%zu selected, %d changes): frame median "
+      "%.2f ms, max %.2f ms; tools %.2f (max %.2f), scene %.2f (max %.2f), "
+      "overlay %.2f (max %.2f), render %.2f (max %.2f)\n", name, size,
+      changes, total.m_median, total.m_maximum, tool.m_median,
+      tool.m_maximum, update.m_median, update.m_maximum, draw.m_median,
+      draw.m_maximum, render.m_median, render.m_maximum);
+    selection.clear();
+    settle(scene, renderer, harness);
+  }
+
   void run(const std::filesystem::path& path) {
     auto document = Document();
     auto start = Clock::now();
@@ -377,6 +450,50 @@ namespace {
     drag("top-level", document, scene, renderer, harness, tools,
       view.map(center + Point(3 * DRAG_FRAMES, 2 * DRAG_FRAMES)),
       Qt::NoModifier);
+    editor.get_selection().clear();
+    editor.get_context().set_hover(NodeId());
+    auto& frame = document.get(largest).get_artboard()->m_frame;
+    auto background = std::optional<Point>();
+    for(auto i = 1; i != 20 && !background; ++i) {
+      for(auto j = 1; j != 20 && !background; ++j) {
+        auto point = Point(frame.m_x + frame.m_width * j / 20,
+          frame.m_y + frame.m_height * i / 20);
+        if(tester.hit(point, 3) == largest) {
+          background = point;
+        }
+      }
+    }
+    if(background) {
+      drag_marquee("inside the largest artboard", editor, scene, renderer,
+        harness, tools, view.map(*background), view.map(*background) +
+        Point(0.4 * SIZE.width(), 0.4 * SIZE.height()), Qt::NoModifier);
+    }
+    auto fit = 0.9 * std::min(SIZE.width() / bounds.m_width,
+      SIZE.height() / bounds.m_height);
+    auto overview =
+      make_translation(SIZE.width() / 2.0, SIZE.height() / 2.0) *
+      make_scale(fit, fit) * make_translation(
+        -bounds.get_center().m_x, -bounds.get_center().m_y);
+    renderer.set_view(overview);
+    tools.set_view(overview, 1, Size(SIZE.width(), SIZE.height()));
+    settle(scene, renderer, harness);
+    hover_times.clear();
+    for(auto i = 0; i != 200; ++i) {
+      auto hover_start = Clock::now();
+      tools.move(make_event(Point(SIZE.width() * (i % 20) / 20.0,
+        SIZE.height() * (i / 20) / 10.0), Qt::NoButton, Qt::NoButton,
+        Qt::NoModifier));
+      hover_times.push_back(to_milliseconds(Clock::now() - hover_start));
+    }
+    hover = get_statistics(hover_times);
+    std::printf("  overview at %.3f: hover median %.3f ms, max %.3f ms\n",
+      fit, hover.m_median, hover.m_maximum);
+    auto corner = Point(5, 5);
+    auto across = Point(0.6 * SIZE.width(), 0.7 * SIZE.height());
+    drag_marquee("over the overview", editor, scene, renderer, harness, tools,
+      corner, across, Qt::NoModifier);
+    drag_marquee("over the overview with Shift", editor, scene, renderer,
+      harness, tools, corner, across, Qt::ShiftModifier);
   }
 }
 

@@ -2324,6 +2324,7 @@ void PropertyInspector::set_property_editors(PropertyEditors editors) {
 
 void PropertyInspector::set_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
+  m_bounds_cache.clear();
   refresh();
 }
 
@@ -2445,6 +2446,7 @@ QWidget* PropertyInspector::find_display(std::string_view path) const {
 
 void PropertyInspector::attach(Document* document) {
   m_subscription.release();
+  m_bounds_cache.clear();
   m_document = document;
   m_nodes.clear();
   m_current = NodeId();
@@ -2502,6 +2504,7 @@ void PropertyInspector::refresh() {
     std::erase_if(m_nodes, [&] (const auto& id) {
       return !m_document->find(id);
     });
+    auto memo = BoundsMemo(*m_document, m_bounds_cache);
     auto selection = m_editor ? &m_editor->get_text_selection() : nullptr;
     properties = extract_common_properties(
       *m_document, m_nodes, m_measurer, selection);

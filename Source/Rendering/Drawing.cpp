@@ -472,6 +472,17 @@ QRect Rellu::to_pixels(const DrawRegion& region, const Matrix& view) {
   return QRect(left, top, right - left, bottom - top);
 }
 
+DrawRegion Rellu::get_region(const DrawList& list) {
+  auto items = std::vector<Item>();
+  analyze(list, items);
+  auto region = DrawRegion(Rect(0, 0, 0, 0), 0);
+  for(auto& item : items) {
+    region.m_bounds = unite(region.m_bounds, item.m_bounds);
+    region.m_margin = std::max(region.m_margin, item.m_margin);
+  }
+  return region;
+}
+
 Drawing::Drawing() = default;
 
 Drawing::~Drawing() = default;

@@ -47,6 +47,7 @@ namespace {
 Document::Document()
   : m_observers(std::make_shared<Observers>()),
     m_transactions(0),
+    m_version(0),
     m_is_publishing(false),
     m_has_transaction(false) {}
 
@@ -91,6 +92,14 @@ const Prototype& Document::get_prototype() const {
 
 bool Document::is_publishing() const {
   return m_is_publishing;
+}
+
+bool Document::has_transaction() const {
+  return m_has_transaction;
+}
+
+std::uint64_t Document::get_version() const {
+  return m_version;
 }
 
 bool Document::can_undo() const {
@@ -172,6 +181,7 @@ Subscription Document::subscribe(
 }
 
 void Document::swap(Revision& revision) {
+  ++m_version;
   for(auto& entry : revision.m_nodes) {
     auto current = m_nodes.get_record(entry.first);
     if(entry.second) {

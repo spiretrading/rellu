@@ -174,6 +174,10 @@ namespace Rellu {
         bool m_is_dirty;
         std::optional<Rect> m_bounds;
       };
+      struct Ghost {
+        NodeId m_artboard;
+        std::shared_ptr<const DrawList> m_list;
+      };
       const Document* m_document;
       SceneBuilder m_builder;
       std::optional<Matrix> m_text_transform;
@@ -190,6 +194,7 @@ namespace Rellu {
         m_ghost_lists;
       NodeId m_revealed;
       std::shared_ptr<const DrawList> m_reveal_list;
+      std::unordered_map<NodeId, Ghost> m_ghost_drawings;
       bool m_is_ghost_dirty;
       bool m_is_changed;
       double m_index_rate;
@@ -199,6 +204,7 @@ namespace Rellu {
       Scene& operator =(const Scene&) = delete;
       void on_change(const ChangeSet& changes);
       void build_ghosts();
+      Ghost make_ghost(const NodeId& id);
       void mark(const NodeId& id, bool is_moved);
       void mark_dependents(const NodeId& key);
       void forget(const NodeId& id, Fragment& fragment);

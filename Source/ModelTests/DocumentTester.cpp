@@ -20,6 +20,36 @@ TEST_SUITE("Document") {
     REQUIRE(!document.redo());
   }
 
+  TEST_CASE("version") {
+    auto document = Document();
+    auto version = document.get_version();
+    REQUIRE(!document.has_transaction());
+    {
+      auto transaction = Transaction(document);
+      REQUIRE(document.has_transaction());
+      REQUIRE(document.get_version() != version);
+      version = document.get_version();
+      transaction.append(
+        NodeId(), make_header("Loose"), make_rectangle_shape(10, 20));
+      transaction.commit();
+    }
+    REQUIRE(!document.has_transaction());
+    REQUIRE(document.get_version() == version);
+    document.undo();
+    REQUIRE(document.get_version() != version);
+    version = document.get_version();
+    document.redo();
+    REQUIRE(document.get_version() != version);
+    version = document.get_version();
+    {
+      auto transaction = Transaction(document);
+      transaction.append(
+        NodeId(), make_header("Rolled Back"), make_rectangle_shape(10, 20));
+      version = document.get_version();
+    }
+    REQUIRE(document.get_version() != version);
+  }
+
   TEST_CASE("structure") {
     auto document = Document();
     auto sample = build_sample(document);

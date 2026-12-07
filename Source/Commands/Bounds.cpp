@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
@@ -17,6 +18,8 @@ namespace {
   constexpr auto STROKE_TOLERANCE = 0.001;
   constexpr auto SHADOW_EXTENT = 3.0;
   constexpr auto VIEWPORT_EXTENT = 1e9;
+
+  thread_local auto active_memo = static_cast<BoundsMemo*>(nullptr);
 
   struct Accumulator {
     std::optional<Rect> m_bounds;
@@ -177,6 +180,16 @@ namespace {
         std::max(0.0, bottom - top));
     }
     return viewport;
+  }
+
+  std::array<std::uint64_t, 6> to_bits(const Matrix& matrix) {
+    return std::array<std::uint64_t, 6>({
+      std::bit_cast<std::uint64_t>(matrix.m_a),
+      std::bit_cast<std::uint64_t>(matrix.m_b),
+      std::bit_cast<std::uint64_t>(matrix.m_c),
+      std::bit_cast<std::uint64_t>(matrix.m_d),
+      std::bit_cast<std::uint64_t>(matrix.m_tx),
+      std::bit_cast<std::uint64_t>(matrix.m_ty)});
   }
 
   void add_content(Measurement& measurement, const Node& source,
@@ -360,6 +373,26 @@ Matrix Rellu::get_parent_transform(
 std::optional<Rect> Rellu::get_bounds(const Document& document,
     const NodeId& id, const Matrix& matrix, BoundsType type,
     const TextMeasurer& measurer) {
+  auto memo = active_memo;
+  while(memo && memo->m_document != &document) {
+    memo = memo->m_previous;
+  }
+  auto cache = static_cast<BoundsCache*>(nullptr);
+  auto key = BoundsCache::Key();
+  if(memo && !document.has_transaction()) {
+    cache = memo->m_cache;
+    if(cache->m_document != &document ||
+        cache->m_version != document.get_version()) {
+      cache->m_bounds.clear();
+      cache->m_document = &document;
+      cache->m_version = document.get_version();
+    }
+    key = BoundsCache::Key(id, to_bits(matrix), type);
+    if(auto bounds = cache->m_bounds.find(key);
+        bounds != cache->m_bounds.end()) {
+      return bounds->second;
+    }
+  }
   auto node = document.find(id);
   if(!node) {
     return std::nullopt;
@@ -371,6 +404,9 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
   auto measurement = Measurement(&document, type, &measurer, Accumulator());
   add_content(
     measurement, *placement->m_source, *placement->m_children, matrix, 0);
+  if(cache) {
+    cache->m_bounds.emplace(key, measurement.m_accumulator.m_bounds);
+  }
   return measurement.m_accumulator.m_bounds;
 }
 
@@ -415,6 +451,42 @@ std::optional<Rect> Rellu::get_world_bounds(const Document& document,
     }
   }
   return accumulator.m_bounds;
+}
+
+std::size_t BoundsCache::KeyHash::operator ()(const Key& key) const {
+  auto hash = std::hash<NodeId>()(key.m_id) ^
+    static_cast<std::size_t>(key.m_type);
+  for(auto bits : key.m_matrix) {
+    hash = (hash ^ bits) * 0x100000001B3ULL;
+  }
+  return hash;
+}
+
+BoundsCache::BoundsCache()
+  : m_document(nullptr),
+    m_version(0) {}
+
+void BoundsCache::clear() {
+  m_document = nullptr;
+  m_bounds.clear();
+}
+
+BoundsMemo::BoundsMemo(const Document& document)
+    : m_document(&document),
+      m_cache(&m_own_cache),
+      m_previous(active_memo) {
+  active_memo = this;
+}
+
+BoundsMemo::BoundsMemo(const Document& document, BoundsCache& cache)
+    : m_document(&document),
+      m_cache(&cache),
+      m_previous(active_memo) {
+  active_memo = this;
+}
+
+BoundsMemo::~BoundsMemo() {
+  active_memo = m_previous;
 }
 
 Matrix Rellu::make_rect_mapping(const Rect& from, const Rect& to) {

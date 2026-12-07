@@ -689,10 +689,14 @@ void SelectionHandles::update_cache(const ToolContext& context) const {
   if(m_revision == context.get_revision() && m_cached_nodes == nodes) {
     return;
   }
+  if(m_revision != context.get_revision()) {
+    m_bounds_cache.clear();
+  }
   m_revision = context.get_revision();
   m_cached_nodes = nodes;
   auto& document = context.get_document();
   auto& measurer = context.get_text_measurer();
+  auto memo = BoundsMemo(document, m_bounds_cache);
   m_cached_box = get_selection_box(document, nodes, measurer);
   m_is_overflowing =
     nodes.size() == 1 && has_hidden_lines(document, nodes.front());

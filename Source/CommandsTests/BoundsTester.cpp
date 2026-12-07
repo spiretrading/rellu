@@ -181,6 +181,73 @@ TEST_SUITE("Bounds") {
       measurer) == Rect(0, 0, 10, 10));
   }
 
+  TEST_CASE("memo") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto count = 0;
+    auto measurer = TextMeasurer([&] (const Text&) {
+      ++count;
+      return Rect(0, 0, 10, 10);
+    });
+    {
+      auto memo = BoundsMemo(document);
+      auto bounds = get_world_bounds(
+        document, scene.m_text, BoundsType::GEOMETRY, measurer);
+      REQUIRE(count == 1);
+      REQUIRE(get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+        measurer) == bounds);
+      REQUIRE(count == 1);
+      REQUIRE(get_local_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+        measurer) == Rect(0, 0, 10, 10));
+      REQUIRE(count == 2);
+      get_world_bounds(document, scene.m_text, BoundsType::VISUAL, measurer);
+      REQUIRE(count == 3);
+      auto transaction = Transaction(document);
+      get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY, measurer);
+      REQUIRE(count == 4);
+    }
+    get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY, measurer);
+    REQUIRE(count == 5);
+    auto other = Document();
+    auto memo = BoundsMemo(other);
+    get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY, measurer);
+    REQUIRE(count == 6);
+  }
+
+  TEST_CASE("cache") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto count = 0;
+    auto measurer = TextMeasurer([&] (const Text&) {
+      ++count;
+      return Rect(0, 0, 10, 10);
+    });
+    auto cache = BoundsCache();
+    auto measure = [&] {
+      auto memo = BoundsMemo(document, cache);
+      return get_world_bounds(
+        document, scene.m_text, BoundsType::GEOMETRY, measurer);
+    };
+    auto bounds = measure();
+    REQUIRE(measure() == bounds);
+    REQUIRE(count == 1);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(scene.m_text).m_header;
+      header.m_transform = make_translation(1, 2);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    REQUIRE(measure() != bounds);
+    REQUIRE(count == 2);
+    document.undo();
+    REQUIRE(measure() == bounds);
+    REQUIRE(count == 3);
+    cache.clear();
+    measure();
+    REQUIRE(count == 4);
+  }
+
   TEST_CASE("text_estimate") {
     auto text = make_text(u"Hello\nHi");
     REQUIRE(estimate_text_bounds(text) == Rect(0, 0, 100, 40));

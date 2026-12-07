@@ -1,7 +1,11 @@
 #ifndef RELLU_COMMANDS_BOUNDS_HPP
 #define RELLU_COMMANDS_BOUNDS_HPP
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Rect.hpp"
@@ -142,6 +146,74 @@ namespace Rellu {
   std::optional<Rect> get_world_bounds(const Document& document,
     const std::vector<NodeId>& nodes, BoundsType type = BoundsType::GEOMETRY,
     const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Keeps the bounds that BoundsMemos using it measure in a document until
+   * the document changes. Text must be measured alike throughout.
+   */
+  class BoundsCache {
+    public:
+
+      /** Constructs an empty BoundsCache. */
+      BoundsCache();
+
+      /** Forgets every measurement kept. */
+      void clear();
+
+    private:
+      struct Key {
+        NodeId m_id;
+        std::array<std::uint64_t, 6> m_matrix;
+        BoundsType m_type;
+
+        bool operator ==(const Key&) const = default;
+      };
+      struct KeyHash {
+        std::size_t operator ()(const Key& key) const;
+      };
+      friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
+        const Matrix&, BoundsType, const TextMeasurer&);
+      const Document* m_document;
+      std::uint64_t m_version;
+      std::unordered_map<Key, std::optional<Rect>, KeyHash> m_bounds;
+  };
+
+  /**
+   * Remembers the bounds measured in a document while it exists, so that
+   * measuring a node again in the same space and of the same type returns
+   * the first measurement until the document changes. Nothing is remembered
+   * while a transaction is open, and text must be measured alike while it
+   * exists.
+   */
+  class BoundsMemo {
+    public:
+
+      /**
+       * Constructs a BoundsMemo forgetting its measurements once destroyed.
+       * @param document The document whose bounds are remembered.
+       */
+      explicit BoundsMemo(const Document& document);
+
+      /**
+       * Constructs a BoundsMemo keeping its measurements in a cache.
+       * @param document The document whose bounds are remembered.
+       * @param cache The cache keeping the measurements.
+       */
+      BoundsMemo(const Document& document, BoundsCache& cache);
+
+      ~BoundsMemo();
+
+    private:
+      friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
+        const Matrix&, BoundsType, const TextMeasurer&);
+      const Document* m_document;
+      BoundsCache m_own_cache;
+      BoundsCache* m_cache;
+      BoundsMemo* m_previous;
+
+      BoundsMemo(const BoundsMemo&) = delete;
+      BoundsMemo& operator =(const BoundsMemo&) = delete;
+  };
 
   /**
    * Makes the transform mapping one rect onto another, keeping the scale of
