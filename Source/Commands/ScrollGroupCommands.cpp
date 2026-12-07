@@ -514,7 +514,7 @@ namespace {
 
   void constrain(const Document& document, Transaction& transaction,
       const NodeId& id, const TextMeasurer& measurer) {
-    auto constraints = infer_constraints(document, id, measurer);
+    auto constraints = infer_scroll_group_constraints(document, id, measurer);
     if(constraints != document.get(id).m_header.m_constraints) {
       auto header = document.get(id).m_header;
       header.m_constraints = constraints;

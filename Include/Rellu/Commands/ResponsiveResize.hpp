@@ -43,6 +43,16 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns the constraints Adobe XD stores on a scroll group it creates or
+   * whose direction it changes.
+   * @param document The document holding the scroll group.
+   * @param id The scroll group's id.
+   * @param measurer The function measuring text.
+   */
+  Constraints infer_scroll_group_constraints(const Document& document,
+    const NodeId& id, const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
    * Records the constraints of a node's descendants as Adobe XD does before
    * resizing the node.
    * @param document The document holding the node.

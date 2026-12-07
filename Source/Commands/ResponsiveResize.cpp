@@ -1358,6 +1358,25 @@ Constraints Rellu::infer_constraints(const Document& document,
   return compute(document, id, *bounds, *frame);
 }
 
+Constraints Rellu::infer_scroll_group_constraints(const Document& document,
+    const NodeId& id, const TextMeasurer& measurer) {
+  auto& node = document.get(id);
+  auto context =
+    Context(&document, nullptr, &measurer, ResizeRule::RESPONSIVE);
+  auto frame = [&] {
+    if(node.m_parent.is_nil()) {
+      return get_world_bounds(
+        document, document.get_canvas(), BoundsType::GEOMETRY, measurer);
+    }
+    return get_content_frame(context, node.m_parent);
+  }();
+  auto bounds = get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
+  if(!frame || !bounds) {
+    return get_stored(document, id);
+  }
+  return compute(document, id, *bounds, *frame);
+}
+
 void Rellu::record_constraints(const Document& document,
     Transaction& transaction, const NodeId& id, const TextMeasurer& measurer) {
   auto context =

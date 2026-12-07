@@ -237,6 +237,23 @@ TEST_SUITE("ScrollGroupCommands") {
     auto& custom = document.get(board.m_rectangle).m_header.m_constraints;
     REQUIRE(custom.m_is_custom);
     REQUIRE(custom.m_left);
+    history.undo();
+    auto scroll = make_scroll(
+      history, std::vector{board.m_text}, ScrollDirection::VERTICAL);
+    auto expected = Constraints();
+    expected.m_width = true;
+    expected.m_height = true;
+    REQUIRE(document.get(scroll).m_header.m_constraints == expected);
+    auto pasteboard = Document();
+    build_board(pasteboard);
+    auto loose =
+      add_rectangle(pasteboard, NodeId(), Rect(600, 400, 100, 100));
+    auto pasteboard_history = History(pasteboard);
+    auto canvas = make_scroll(
+      pasteboard_history, std::vector{loose}, ScrollDirection::VERTICAL);
+    expected.m_right = true;
+    expected.m_bottom = true;
+    REQUIRE(pasteboard.get(canvas).m_header.m_constraints == expected);
   }
 
   TEST_CASE("viewport") {
