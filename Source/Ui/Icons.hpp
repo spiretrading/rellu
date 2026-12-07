@@ -4,6 +4,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QSize>
+#include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/Node.hpp"
 
 namespace Rellu {
@@ -103,6 +104,32 @@ namespace Rellu {
     LAYER_PASTEBOARD,
     LAYER_COMPONENT,
     LAYER_REFERENCE,
+    LAYER_IMAGE,
+    LAYER_STAR,
+    LAYER_TRIANGLE,
+    LAYER_SUBTRACT,
+    LAYER_INTERSECT,
+    LAYER_EXCLUDE,
+    LAYER_MASK,
+    LAYER_REPEAT_GRID,
+    LAYER_HORIZONTAL_SCROLL,
+    LAYER_VERTICAL_SCROLL,
+    LAYER_PANNING_SCROLL,
+    LAYER_MAIN_COMPONENT,
+    LAYER_OVERRIDDEN_COMPONENT,
+    LAYER_LINKED_COMPONENT,
+    LAYER_OPEN_MASK,
+    LAYER_OPEN_REPEAT_GRID,
+    LAYER_OPEN_HORIZONTAL_SCROLL,
+    LAYER_OPEN_VERTICAL_SCROLL,
+    LAYER_OPEN_PANNING_SCROLL,
+    LAYER_OPEN_BOOLEAN,
+    LAYER_OPEN_SUBTRACT,
+    LAYER_OPEN_INTERSECT,
+    LAYER_OPEN_EXCLUDE,
+    LAYER_OPEN_MAIN_COMPONENT,
+    LAYER_OPEN_COMPONENT,
+    LAYER_OPEN_OVERRIDDEN_COMPONENT,
     EYE,
     EYE_CLOSED,
     LOCK,
@@ -141,13 +168,19 @@ namespace Rellu {
 
   /**
    * Returns the icon listing a node in the layers panel.
+   * @param document The document holding the node.
    * @param node The node displayed.
    * @param is_reference Whether the node listed is a reference.
    */
-  const QIcon& get_layer_icon(const Node& node, bool is_reference);
+  const QIcon& get_layer_icon(
+    const Document& document, const Node& node, bool is_reference);
 
-  /** Returns the icon of an expanded group in the layers panel. */
-  const QIcon& get_open_group_icon();
+  /**
+   * Returns the icon listing an expanded container in the layers panel.
+   * @param document The document holding the node.
+   * @param node The container displayed.
+   */
+  const QIcon& get_open_layer_icon(const Document& document, const Node& node);
 
   /** Returns the icon of the Pasteboard row in the layers panel. */
   const QIcon& get_pasteboard_icon();

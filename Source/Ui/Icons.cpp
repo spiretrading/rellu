@@ -3,6 +3,7 @@
 #include <concepts>
 #include <initializer_list>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -15,6 +16,7 @@
 #include <QPixmap>
 #include <QPolygonF>
 #include <QRect>
+#include "Rellu/Commands/Components.hpp"
 #include "Colors.hpp"
 #include "Icons.hpp"
 
@@ -23,6 +25,8 @@ using namespace Rellu;
 namespace {
   constexpr auto GRID = 24.0;
   constexpr auto WEIGHT = 1.5;
+  constexpr auto TWO_TONE = 0.55;
+  constexpr auto ENLARGEMENT = 1.25;
   const auto LAYER_INK = QColor(0xBD, 0xBD, 0xBD);
   const auto LAYER_LINE_INK = QColor(0x9A, 0x9A, 0x9A);
   const auto ARTBOARD_INK = QColor(0x66, 0x66, 0x66);
@@ -70,6 +74,42 @@ namespace {
 
   void fill_rect(QPainter& painter, const QColor& color, const QRectF& rect) {
     painter.fillRect(rect, color);
+  }
+
+  QColor tint(const QColor& color, double ratio) {
+    auto tinted = color;
+    tinted.setAlphaF(static_cast<float>(color.alphaF() * ratio));
+    return tinted;
+  }
+
+  QPainterPath make_rect_path(const QRectF& rect) {
+    auto path = QPainterPath();
+    path.addRect(rect);
+    return path;
+  }
+
+  QPainterPath make_diamond(double radius) {
+    auto diamond = QPainterPath(QPointF(12, 12 - radius));
+    diamond.lineTo(12 + radius, 12);
+    diamond.lineTo(12, 12 + radius);
+    diamond.lineTo(12 - radius, 12);
+    diamond.closeSubpath();
+    return diamond;
+  }
+
+  void paint_two_tone(QPainter& painter, const QColor& color,
+      const QPainterPath& path, double shade = TWO_TONE) {
+    fill(painter, tint(color, shade), path);
+    painter.setPen(make_pen(color, WEIGHT, Qt::FlatCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(path);
+  }
+
+  void paint_scroll_arrows(QPainter& painter, const QColor& color) {
+    fill_polygon(painter, color,
+      {QPointF(8.4, 12), QPointF(10.8, 9.6), QPointF(10.8, 14.4)});
+    fill_polygon(painter, color,
+      {QPointF(15.6, 12), QPointF(13.2, 9.6), QPointF(13.2, 14.4)});
   }
 
   void stroke_rect(
@@ -197,7 +237,19 @@ namespace {
     }
   }
 
-  void paint_glyph(QPainter& painter, Glyph glyph, const QColor& color) {
+  bool is_open(Glyph glyph) {
+    return glyph >= Glyph::LAYER_OPEN_MASK &&
+      glyph <= Glyph::LAYER_OPEN_OVERRIDDEN_COMPONENT;
+  }
+
+  bool is_enlarged(Glyph glyph) {
+    return glyph == Glyph::LAYER_BOOLEAN || glyph == Glyph::LAYER_COMPONENT ||
+      (glyph >= Glyph::LAYER_IMAGE &&
+        glyph <= Glyph::LAYER_OPEN_OVERRIDDEN_COMPONENT);
+  }
+
+  void paint_shape(QPainter& painter, Glyph glyph, const QColor& color) {
+    auto shade = is_open(glyph) ? 0.0 : TWO_TONE;
     switch(glyph) {
       case Glyph::SELECT:
         fill_polygon(painter, color, {QPointF(7, 3), QPointF(7, 19.5),
@@ -679,42 +731,36 @@ namespace {
         break;
       }
       case Glyph::LAYER_BOOLEAN:
-      {
-        auto back = QPainterPath();
-        back.addRect(QRectF(5, 5, 9, 9));
-        auto front = QPainterPath();
-        front.addRect(QRectF(10, 10, 9, 9));
-        fill(painter, color.darker(130), back.subtracted(front));
-        painter.setPen(make_pen(color.darker(130), 1.2));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(QRectF(10.6, 10.6, 7.8, 7.8));
+      case Glyph::LAYER_OPEN_BOOLEAN:
+        paint_two_tone(painter, color,
+          make_rect_path(QRectF(5.4, 5.4, 9, 9)).united(
+            make_rect_path(QRectF(9.6, 9.6, 9, 9))), shade);
         break;
-      }
       case Glyph::LAYER_TEXT:
         text(painter, color.darker(120), QRectF(0, 0, 24, 24), "T", 15);
         break;
       case Glyph::LAYER_GROUP:
       {
-        auto folder = QPainterPath(QPointF(4.5, 7));
-        folder.lineTo(9.5, 7);
-        folder.lineTo(11, 8.75);
-        folder.lineTo(19.5, 8.75);
-        folder.lineTo(19.5, 18);
-        folder.lineTo(4.5, 18);
+        auto folder = QPainterPath(QPointF(4, 5));
+        folder.lineTo(9.5, 5);
+        folder.lineTo(11.25, 7);
+        folder.lineTo(20, 7);
+        folder.lineTo(20, 19.5);
+        folder.lineTo(4, 19.5);
         folder.closeSubpath();
-        fill(painter, color, folder);
+        paint_two_tone(painter, color, folder);
         break;
       }
       case Glyph::LAYER_OPEN_GROUP:
       {
-        auto folder = QPainterPath(QPointF(5, 7.5));
-        folder.lineTo(9.5, 7.5);
-        folder.lineTo(11, 9.25);
-        folder.lineTo(19, 9.25);
-        folder.lineTo(19, 17.5);
-        folder.lineTo(5, 17.5);
+        auto folder = QPainterPath(QPointF(4, 5));
+        folder.lineTo(9.5, 5);
+        folder.lineTo(11.25, 7);
+        folder.lineTo(20, 7);
+        folder.lineTo(20, 19.5);
+        folder.lineTo(4, 19.5);
         folder.closeSubpath();
-        stroke(painter, color, folder, 1.2);
+        paint_two_tone(painter, color, folder, 0);
         break;
       }
       case Glyph::LAYER_PASTEBOARD:
@@ -723,19 +769,158 @@ namespace {
         fill_rect(painter, color, QRectF(13, 8, 3.5, 3.5));
         fill_rect(painter, color, QRectF(13, 12.5, 3.5, 3.5));
         break;
-      case Glyph::LAYER_COMPONENT:
       case Glyph::LAYER_REFERENCE:
-      {
-        auto diamond = QPainterPath(QPointF(12, 4.5));
-        diamond.lineTo(19.5, 12);
-        diamond.lineTo(12, 19.5);
-        diamond.lineTo(4.5, 12);
-        diamond.closeSubpath();
-        if(glyph == Glyph::LAYER_COMPONENT) {
-          fill(painter, color, diamond);
+        stroke(painter, color, make_diamond(7.5), 1.4);
+        break;
+      case Glyph::LAYER_MAIN_COMPONENT:
+        paint_two_tone(painter, color, make_diamond(7));
+        break;
+      case Glyph::LAYER_OPEN_MAIN_COMPONENT:
+        paint_two_tone(painter, color, make_diamond(7), 1);
+        break;
+      case Glyph::LAYER_COMPONENT:
+      case Glyph::LAYER_OVERRIDDEN_COMPONENT:
+      case Glyph::LAYER_OPEN_COMPONENT:
+      case Glyph::LAYER_OPEN_OVERRIDDEN_COMPONENT:
+        paint_two_tone(painter, color, make_diamond(7), shade);
+        if(glyph == Glyph::LAYER_OVERRIDDEN_COMPONENT ||
+            glyph == Glyph::LAYER_OPEN_OVERRIDDEN_COMPONENT) {
+          stroke(painter, color, make_diamond(2.6), 1.3);
         } else {
-          stroke(painter, color, diamond, 1.4);
+          fill(painter, color, make_diamond(3.2));
         }
+        break;
+      case Glyph::LAYER_LINKED_COMPONENT:
+      {
+        painter.save();
+        painter.translate(12, 12);
+        painter.rotate(-45);
+        painter.setPen(make_pen(color, 2, Qt::FlatCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(-8, -2.6, 8.4, 5.2), 2.6, 2.6);
+        painter.drawRoundedRect(QRectF(-0.4, -2.6, 8.4, 5.2), 2.6, 2.6);
+        painter.restore();
+        break;
+      }
+      case Glyph::LAYER_IMAGE:
+      {
+        auto frame = QPainterPath();
+        frame.addRoundedRect(QRectF(5.4, 6.6, 13.2, 10.8), 1.2, 1.2);
+        auto scene = QPainterPath(QPointF(6.9, 15.9));
+        scene.lineTo(10.3, 11.6);
+        scene.lineTo(12.7, 14.1);
+        scene.lineTo(14.5, 12.7);
+        scene.lineTo(17.1, 15.9);
+        scene.closeSubpath();
+        scene.addEllipse(QPointF(14.9, 9.6), 1.3, 1.3);
+        fill(painter, color, frame.subtracted(scene));
+        break;
+      }
+      case Glyph::LAYER_STAR:
+      {
+        auto star = QPolygonF();
+        for(auto i = 0; i != 10; ++i) {
+          auto radius = i % 2 == 0 ? 8.2 : 4.1;
+          auto angle = -std::numbers::pi / 2 + i * std::numbers::pi / 5;
+          star.push_back(QPointF(12 + radius * std::cos(angle),
+            12.6 + radius * std::sin(angle)));
+        }
+        painter.setPen(make_pen(color, 1.2, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(color);
+        painter.drawPolygon(star);
+        break;
+      }
+      case Glyph::LAYER_TRIANGLE:
+        painter.setPen(make_pen(color, 1.2, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(color);
+        painter.drawPolygon(make_polygon(
+          {QPointF(12, 5.7), QPointF(18.8, 17.6), QPointF(5.2, 17.6)}));
+        break;
+      case Glyph::LAYER_SUBTRACT:
+      case Glyph::LAYER_INTERSECT:
+      case Glyph::LAYER_EXCLUDE:
+      case Glyph::LAYER_OPEN_SUBTRACT:
+      case Glyph::LAYER_OPEN_INTERSECT:
+      case Glyph::LAYER_OPEN_EXCLUDE:
+      {
+        auto back = make_rect_path(QRectF(5.4, 5.4, 9, 9));
+        auto front = make_rect_path(QRectF(9.6, 9.6, 9, 9));
+        auto overlap = back.intersected(front);
+        auto light = tint(color, TWO_TONE);
+        auto outline = [&] (const QPainterPath& path, const QColor& ink) {
+          painter.setPen(make_pen(ink, WEIGHT));
+          painter.setBrush(Qt::NoBrush);
+          painter.drawPath(path);
+        };
+        if(glyph == Glyph::LAYER_SUBTRACT ||
+            glyph == Glyph::LAYER_OPEN_SUBTRACT) {
+          fill(painter, tint(color, shade), back.subtracted(front));
+          outline(front, light);
+          outline(back.subtracted(front), color);
+        } else if(glyph == Glyph::LAYER_INTERSECT ||
+            glyph == Glyph::LAYER_OPEN_INTERSECT) {
+          outline(back, light);
+          outline(front, light);
+          fill(painter, color, overlap);
+        } else {
+          fill(painter, tint(color, shade),
+            back.united(front).subtracted(overlap));
+          outline(back, color);
+          outline(front, color);
+        }
+        break;
+      }
+      case Glyph::LAYER_MASK:
+      case Glyph::LAYER_OPEN_MASK:
+      {
+        auto square = QPainterPath();
+        square.addRoundedRect(QRectF(5.4, 5.4, 13.2, 13.2), 1.2, 1.2);
+        auto hole = QPainterPath();
+        hole.addEllipse(QPointF(12, 12), 3.6, 3.6);
+        fill(painter, tint(color, shade), square.subtracted(hole));
+        stroke(painter, color, square);
+        stroke(painter, color, hole);
+        break;
+      }
+      case Glyph::LAYER_REPEAT_GRID:
+      case Glyph::LAYER_OPEN_REPEAT_GRID:
+        for(auto y : {5.4, 12.6}) {
+          for(auto x : {5.4, 12.6}) {
+            auto cell = QPainterPath();
+            cell.addRoundedRect(QRectF(x, y, 6, 6), 0.9, 0.9);
+            paint_two_tone(painter, color, cell, shade);
+          }
+        }
+        break;
+      case Glyph::LAYER_HORIZONTAL_SCROLL:
+      case Glyph::LAYER_VERTICAL_SCROLL:
+      case Glyph::LAYER_OPEN_HORIZONTAL_SCROLL:
+      case Glyph::LAYER_OPEN_VERTICAL_SCROLL:
+        painter.save();
+        if(glyph == Glyph::LAYER_VERTICAL_SCROLL ||
+            glyph == Glyph::LAYER_OPEN_VERTICAL_SCROLL) {
+          painter.translate(12, 12);
+          painter.rotate(90);
+          painter.translate(-12, -12);
+        }
+        fill_rect(painter, tint(color, shade), QRectF(7.2, 6, 9.6, 12));
+        fill_rect(painter, color, QRectF(6, 6, 1.2, 12));
+        fill_rect(painter, color, QRectF(16.8, 6, 1.2, 12));
+        paint_scroll_arrows(painter, color);
+        painter.restore();
+        break;
+      case Glyph::LAYER_PANNING_SCROLL:
+      case Glyph::LAYER_OPEN_PANNING_SCROLL:
+      {
+        auto frame = make_rect_path(QRectF(6.6, 6.6, 10.8, 10.8));
+        paint_two_tone(painter, color, frame, shade);
+        paint_scroll_arrows(painter, color);
+        painter.save();
+        painter.translate(12, 12);
+        painter.rotate(90);
+        painter.translate(-12, -12);
+        paint_scroll_arrows(painter, color);
+        painter.restore();
         break;
       }
       case Glyph::EYE:
@@ -833,6 +1018,19 @@ namespace {
     }
   }
 
+  void paint_glyph(QPainter& painter, Glyph glyph, const QColor& color) {
+    if(!is_enlarged(glyph)) {
+      paint_shape(painter, glyph, color);
+      return;
+    }
+    painter.save();
+    painter.translate(12, 12);
+    painter.scale(ENLARGEMENT, ENLARGEMENT);
+    painter.translate(-12, -12);
+    paint_shape(painter, glyph, color);
+    painter.restore();
+  }
+
   class GlyphEngine : public QIconEngine {
     public:
       GlyphEngine(Glyph glyph, std::optional<QColor> color) noexcept
@@ -896,29 +1094,85 @@ namespace {
       }
   };
 
-  Glyph get_layer_glyph(const Node& node, bool is_reference) {
+  bool has_overrides(const Node& node, const ComponentInstance& instance) {
+    auto& overrides = instance.m_overrides;
+    if(!overrides.m_added.empty() || !overrides.m_removed.empty() ||
+        !overrides.m_reordered.empty()) {
+      return true;
+    }
+    return std::any_of(overrides.m_properties.begin(),
+      overrides.m_properties.end(), [&] (const auto& entry) {
+        return std::any_of(entry.second.begin(), entry.second.end(),
+          [&] (const auto& name) {
+            return name != "name" && name != "hasCustomName" &&
+              name != "isCustomNameInherited" &&
+              (entry.first != node.get_id() || name != "transform");
+          });
+      });
+  }
+
+  Glyph get_shape_glyph(const Shape& shape) {
+    return std::visit([&] <typename T> (const T& geometry) {
+      if constexpr(std::same_as<T, RectangleShape>) {
+        return Glyph::LAYER_RECTANGLE;
+      } else if constexpr(std::same_as<T, EllipseShape>) {
+        return Glyph::LAYER_ELLIPSE;
+      } else if constexpr(std::same_as<T, LineShape>) {
+        return Glyph::LAYER_LINE;
+      } else if constexpr(std::same_as<T, PolygonShape>) {
+        if(geometry.m_star_ratio < 100) {
+          return Glyph::LAYER_STAR;
+        } else if(geometry.m_corner_count == 3) {
+          return Glyph::LAYER_TRIANGLE;
+        }
+        return Glyph::LAYER_POLYGON;
+      } else if constexpr(std::same_as<T, PathShape>) {
+        return Glyph::LAYER_PATH;
+      } else if(geometry.m_operation == CompoundOperation::SUBTRACT) {
+        return Glyph::LAYER_SUBTRACT;
+      } else if(geometry.m_operation == CompoundOperation::INTERSECT) {
+        return Glyph::LAYER_INTERSECT;
+      } else if(geometry.m_operation == CompoundOperation::EXCLUDE) {
+        return Glyph::LAYER_EXCLUDE;
+      } else {
+        return Glyph::LAYER_BOOLEAN;
+      }
+    }, shape.m_geometry);
+  }
+
+  Glyph get_layer_glyph(
+      const Document& document, const Node& node, bool is_reference) {
     if(is_reference) {
       return Glyph::LAYER_REFERENCE;
     }
     if(auto shape = node.get_shape()) {
-      return std::visit([] <typename T> (const T&) {
-        if constexpr(std::same_as<T, RectangleShape>) {
-          return Glyph::LAYER_RECTANGLE;
-        } else if constexpr(std::same_as<T, EllipseShape>) {
-          return Glyph::LAYER_ELLIPSE;
-        } else if constexpr(std::same_as<T, LineShape>) {
-          return Glyph::LAYER_LINE;
-        } else if constexpr(std::same_as<T, PolygonShape>) {
-          return Glyph::LAYER_POLYGON;
-        } else if constexpr(std::same_as<T, PathShape>) {
-          return Glyph::LAYER_PATH;
-        } else {
-          return Glyph::LAYER_BOOLEAN;
-        }
-      }, shape->m_geometry);
+      auto glyph = get_shape_glyph(*shape);
+      if(glyph == Glyph::LAYER_RECTANGLE && node.m_header.m_aspect_lock &&
+          std::holds_alternative<ImageFill>(shape->m_style.m_fill)) {
+        return Glyph::LAYER_IMAGE;
+      }
+      return glyph;
     } else if(auto group = node.get_group()) {
-      if(group->m_component_instance) {
+      if(auto& instance = group->m_component_instance) {
+        if(is_linked(document, instance->m_component)) {
+          return Glyph::LAYER_LINKED_COMPONENT;
+        } else if(instance->m_is_main) {
+          return Glyph::LAYER_MAIN_COMPONENT;
+        } else if(has_overrides(node, *instance)) {
+          return Glyph::LAYER_OVERRIDDEN_COMPONENT;
+        }
         return Glyph::LAYER_COMPONENT;
+      } else if(group->m_mask) {
+        return Glyph::LAYER_MASK;
+      } else if(group->m_repeat_grid) {
+        return Glyph::LAYER_REPEAT_GRID;
+      } else if(auto& scroll = group->m_scroll_group) {
+        if(scroll->m_direction == ScrollDirection::PANNING) {
+          return Glyph::LAYER_PANNING_SCROLL;
+        } else if(scroll->m_direction == ScrollDirection::HORIZONTAL) {
+          return Glyph::LAYER_HORIZONTAL_SCROLL;
+        }
+        return Glyph::LAYER_VERTICAL_SCROLL;
       }
       return Glyph::LAYER_GROUP;
     } else if(node.get_text()) {
@@ -930,9 +1184,20 @@ namespace {
   }
 
   QColor get_layer_color(Glyph glyph) {
-    if(glyph == Glyph::LAYER_ARTBOARD) {
+    if(glyph == Glyph::LAYER_ARTBOARD || glyph == Glyph::LAYER_MASK ||
+        glyph == Glyph::LAYER_GROUP || glyph == Glyph::LAYER_OPEN_GROUP ||
+        glyph == Glyph::LAYER_REPEAT_GRID ||
+        glyph == Glyph::LAYER_HORIZONTAL_SCROLL ||
+        glyph == Glyph::LAYER_VERTICAL_SCROLL ||
+        glyph == Glyph::LAYER_PANNING_SCROLL ||
+        glyph == Glyph::LAYER_BOOLEAN || glyph == Glyph::LAYER_SUBTRACT ||
+        glyph == Glyph::LAYER_INTERSECT || glyph == Glyph::LAYER_EXCLUDE ||
+        glyph == Glyph::LAYER_COMPONENT ||
+        glyph == Glyph::LAYER_MAIN_COMPONENT ||
+        glyph == Glyph::LAYER_OVERRIDDEN_COMPONENT ||
+        glyph == Glyph::LAYER_LINKED_COMPONENT) {
       return ARTBOARD_INK;
-    } else if(glyph == Glyph::LAYER_RECTANGLE) {
+    } else if(glyph == Glyph::LAYER_RECTANGLE || glyph == Glyph::LAYER_IMAGE) {
       return RECTANGLE_INK;
     } else if(glyph == Glyph::LAYER_LINE ||
         glyph == Glyph::LAYER_PATH || glyph == Glyph::LAYER_TEXT ||
@@ -978,9 +1243,10 @@ QIcon Rellu::make_icon(Glyph glyph, const QColor& color) {
   return QIcon(new GlyphEngine(glyph, color));
 }
 
-const QIcon& Rellu::get_layer_icon(const Node& node, bool is_reference) {
+const QIcon& Rellu::get_layer_icon(
+    const Document& document, const Node& node, bool is_reference) {
   static auto icons = std::map<Glyph, QIcon>();
-  auto glyph = get_layer_glyph(node, is_reference);
+  auto glyph = get_layer_glyph(document, node, is_reference);
   auto i = icons.find(glyph);
   if(i == icons.end()) {
     i = icons.emplace(glyph, make_icon(glyph, get_layer_color(glyph))).first;
@@ -988,10 +1254,46 @@ const QIcon& Rellu::get_layer_icon(const Node& node, bool is_reference) {
   return i->second;
 }
 
-const QIcon& Rellu::get_open_group_icon() {
-  static auto icon = make_icon(
-    Glyph::LAYER_OPEN_GROUP, get_layer_color(Glyph::LAYER_OPEN_GROUP));
-  return icon;
+const QIcon& Rellu::get_open_layer_icon(
+    const Document& document, const Node& node) {
+  static auto icons = std::map<Glyph, QIcon>();
+  auto glyph = [&] {
+    switch(get_layer_glyph(document, node, false)) {
+      case Glyph::LAYER_MASK:
+        return Glyph::LAYER_OPEN_MASK;
+      case Glyph::LAYER_REPEAT_GRID:
+        return Glyph::LAYER_OPEN_REPEAT_GRID;
+      case Glyph::LAYER_HORIZONTAL_SCROLL:
+        return Glyph::LAYER_OPEN_HORIZONTAL_SCROLL;
+      case Glyph::LAYER_VERTICAL_SCROLL:
+        return Glyph::LAYER_OPEN_VERTICAL_SCROLL;
+      case Glyph::LAYER_PANNING_SCROLL:
+        return Glyph::LAYER_OPEN_PANNING_SCROLL;
+      case Glyph::LAYER_BOOLEAN:
+        return Glyph::LAYER_OPEN_BOOLEAN;
+      case Glyph::LAYER_SUBTRACT:
+        return Glyph::LAYER_OPEN_SUBTRACT;
+      case Glyph::LAYER_INTERSECT:
+        return Glyph::LAYER_OPEN_INTERSECT;
+      case Glyph::LAYER_EXCLUDE:
+        return Glyph::LAYER_OPEN_EXCLUDE;
+      case Glyph::LAYER_MAIN_COMPONENT:
+        return Glyph::LAYER_OPEN_MAIN_COMPONENT;
+      case Glyph::LAYER_COMPONENT:
+        return Glyph::LAYER_OPEN_COMPONENT;
+      case Glyph::LAYER_OVERRIDDEN_COMPONENT:
+        return Glyph::LAYER_OPEN_OVERRIDDEN_COMPONENT;
+      case Glyph::LAYER_LINKED_COMPONENT:
+        return Glyph::LAYER_LINKED_COMPONENT;
+      default:
+        return Glyph::LAYER_OPEN_GROUP;
+    }
+  }();
+  auto i = icons.find(glyph);
+  if(i == icons.end()) {
+    i = icons.emplace(glyph, make_icon(glyph, ARTBOARD_INK)).first;
+  }
+  return i->second;
 }
 
 const QIcon& Rellu::get_pasteboard_icon() {

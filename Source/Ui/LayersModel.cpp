@@ -218,11 +218,9 @@ QVariant LayersModel::data(const QModelIndex& index, int role) const {
   } else if(role == ID_ROLE) {
     return QString::fromStdString(to_string(node->get_id()));
   } else if(role == EXPANDED_ICON_ROLE) {
-    if(index.column() == NAME && displayed && !is_reference) {
-      if(auto group = displayed->get_group();
-          group && !group->m_component_instance) {
-        return get_open_group_icon();
-      }
+    if(index.column() == NAME && displayed && !is_reference &&
+        !displayed->m_children.empty() && !displayed->get_artboard()) {
+      return get_open_layer_icon(*m_document, *displayed);
     }
     return QVariant();
   }
@@ -233,7 +231,7 @@ QVariant LayersModel::data(const QModelIndex& index, int role) const {
       if(!displayed) {
         return get_kind_icon(NodeKind::REFERENCE, is_reference);
       }
-      return get_layer_icon(*displayed, is_reference);
+      return get_layer_icon(*m_document, *displayed, is_reference);
     } else if(role == Qt::FontRole && is_reference) {
       auto font = QFont();
       font.setItalic(true);

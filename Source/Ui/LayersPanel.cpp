@@ -10,6 +10,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QColor>
+#include <QCoreApplication>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -763,6 +764,25 @@ bool LayersPanel::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
   }
   auto is_results = watched == m_results->viewport();
+  if(watched == m_view->viewport() &&
+      (event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::MouseButtonRelease ||
+        event->type() == QEvent::MouseButtonDblClick)) {
+    auto mouse = static_cast<QMouseEvent*>(event);
+    auto position = mouse->position();
+    auto index = m_view->indexAt(position.toPoint());
+    auto rect = m_view->visualRect(index);
+    if(index.isValid() && index.column() == LayersModel::NAME &&
+        position.x() < rect.left()) {
+      auto point = QPointF(rect.left() + NAME_PADDING +
+        m_view->iconSize().width() + ICON_MARGIN, position.y());
+      auto moved = QMouseEvent(mouse->type(), point,
+        m_view->viewport()->mapToGlobal(point), mouse->button(),
+        mouse->buttons(), mouse->modifiers());
+      QCoreApplication::sendEvent(m_view->viewport(), &moved);
+      return true;
+    }
+  }
   if((watched != m_view->viewport() && !is_results) ||
       (event->type() != QEvent::MouseButtonPress &&
         event->type() != QEvent::MouseButtonDblClick)) {
@@ -779,8 +799,8 @@ bool LayersPanel::eventFilter(QObject* watched, QEvent* event) {
   if(!is_results && index.isValid() && index.column() == LayersModel::NAME) {
     auto rect = m_view->visualRect(index);
     if(m_view->itemsExpandable() && m_model->hasChildren(index) &&
-        position.x() < rect.left() + NAME_PADDING +
-          m_view->iconSize().width() + ICON_MARGIN) {
+        position.x() >= rect.left() && position.x() < rect.left() +
+          NAME_PADDING + m_view->iconSize().width() + ICON_MARGIN) {
       if(event->type() == QEvent::MouseButtonPress) {
         auto id = m_model->get_id(index);
         set_current(id);
@@ -1179,6 +1199,7 @@ void LayersPanel::on_selection() {
     auto is_pasteboard_selected = nodes.empty() && pasteboard.isValid() &&
       model->isSelected(pasteboard);
     m_editor->get_selection().select(nodes, primary);
+    m_editor->get_context().enclose(nodes);
     if(is_pasteboard_selected) {
       model->setCurrentIndex(pasteboard,
         QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);

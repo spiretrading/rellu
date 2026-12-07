@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Hierarchy.hpp"
@@ -182,6 +183,36 @@ void EditContext::exit() {
   } else {
     m_container = m_ancestors.back();
     m_ancestors.pop_back();
+  }
+  m_signal();
+}
+
+void EditContext::enclose(const std::vector<NodeId>& nodes) {
+  auto containers = std::vector<NodeId>();
+  for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+    auto ancestors = get_enterable_ancestors(*m_document, nodes[i]);
+    if(i == 0) {
+      containers = std::move(ancestors);
+    } else {
+      containers.erase(std::mismatch(containers.begin(), containers.end(),
+        ancestors.begin(), ancestors.end()).first, containers.end());
+    }
+  }
+  auto container = NodeId();
+  if(!containers.empty()) {
+    container = containers.back();
+    containers.pop_back();
+  }
+  if(container == m_container && containers == m_ancestors) {
+    return;
+  }
+  m_container = container;
+  m_ancestors = std::move(containers);
+  if(!m_container.is_nil()) {
+    if(auto artboard = find_artboard(*m_document, m_container);
+        !artboard.is_nil()) {
+      m_artboard = artboard;
+    }
   }
   m_signal();
 }

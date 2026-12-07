@@ -73,6 +73,33 @@ TEST_SUITE("EditContext") {
     REQUIRE(context.get_scroll_group().is_nil());
   }
 
+  TEST_CASE("enclose") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto nested = nest(document, scene.m_ellipse);
+    auto context = EditContext(document);
+    auto count = 0;
+    auto subscription = context.subscribe([&] { ++count; });
+    context.enclose({scene.m_ellipse});
+    REQUIRE(context.get_container() == nested);
+    REQUIRE(context.get_artboard() == scene.m_artboard);
+    REQUIRE(count == 1);
+    context.enclose({scene.m_ellipse});
+    REQUIRE(count == 1);
+    context.exit();
+    REQUIRE(context.get_container() == scene.m_group);
+    context.enclose({scene.m_ellipse, scene.m_text});
+    REQUIRE(context.get_container() == scene.m_group);
+    context.exit();
+    REQUIRE(context.get_container().is_nil());
+    context.enter(nested);
+    context.enclose({scene.m_ellipse, scene.m_rectangle});
+    REQUIRE(context.get_container().is_nil());
+    context.enter(nested);
+    context.enclose(std::vector<NodeId>());
+    REQUIRE(context.get_container().is_nil());
+  }
+
   TEST_CASE("scope") {
     auto document = Document();
     auto scene = build_scene(document);

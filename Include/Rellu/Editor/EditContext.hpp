@@ -111,6 +111,13 @@ namespace Rellu {
       void exit();
 
       /**
+       * Enters the innermost container holding every node, leaving every
+       * container when none does.
+       * @param nodes The nodes.
+       */
+      void enclose(const std::vector<NodeId>& nodes);
+
+      /**
        * Sets the active artboard.
        * @param artboard The artboard, or nil for none.
        */

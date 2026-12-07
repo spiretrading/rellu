@@ -687,6 +687,49 @@ TEST_SUITE("LayersPanel") {
     panel.hide();
   }
 
+  TEST_CASE("indentation_click") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto group = NodeId();
+    auto leaf = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(ids.m_card, make_header("Inner"), Group());
+      leaf = transaction.append(
+        group, make_header("Leaf"), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    editor.get_selection().select(leaf);
+    QCoreApplication::processEvents();
+    auto& view = panel.get_view();
+    auto row = panel.get_model().find(group);
+    REQUIRE(view.isExpanded(row));
+    auto rect = view.visualRect(row);
+    auto point = QPointF(rect.left() - 4, rect.center().y());
+    auto press = QMouseEvent(QEvent::MouseButtonPress, point,
+      view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier);
+    QCoreApplication::sendEvent(view.viewport(), &press);
+    auto release = QMouseEvent(QEvent::MouseButtonRelease, point,
+      view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
+      Qt::NoModifier);
+    QCoreApplication::sendEvent(view.viewport(), &release);
+    REQUIRE(view.isExpanded(row));
+    REQUIRE(editor.get_selection().get_nodes() == std::vector<NodeId>({group}));
+    REQUIRE(editor.get_context().get_container() == ids.m_card);
+    click(view, panel.get_model().find(leaf), false);
+    REQUIRE(editor.get_selection().get_nodes() == std::vector<NodeId>({leaf}));
+    REQUIRE(editor.get_context().get_container() == group);
+    click(view, panel.get_model().find(ids.m_card), false);
+    REQUIRE(editor.get_context().get_container().is_nil());
+    panel.hide();
+  }
+
   TEST_CASE("focused_row") {
     auto document = Document();
     auto ids = build_test_document(document);

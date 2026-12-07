@@ -6,6 +6,7 @@
 #include <vector>
 #include <doctest/doctest.h>
 #include <QFont>
+#include <QIcon>
 #include <QPersistentModelIndex>
 #include <QTreeView>
 #include "Rellu/Commands/AssetCommands.hpp"
@@ -278,6 +279,61 @@ TEST_SUITE("LayersModel") {
       QFont>().italic());
     REQUIRE(model.headerData(LayersModel::NAME, Qt::Horizontal,
       Qt::DisplayRole).toString() == "Name");
+  }
+
+  TEST_CASE("layer_icons") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto roles = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto append = [&] (Group group) {
+        roles.push_back(transaction.append(
+          ids.m_artboard, make_header("Role"), std::move(group)));
+        transaction.append(roles.back(), make_header("Child"),
+          make_rectangle_shape(10, 10));
+      };
+      append(Group());
+      auto mask = Group();
+      mask.m_mask = Mask();
+      append(mask);
+      auto grid = Group();
+      grid.m_repeat_grid = RepeatGrid();
+      append(grid);
+      for(auto direction : {ScrollDirection::HORIZONTAL,
+          ScrollDirection::VERTICAL, ScrollDirection::PANNING}) {
+        auto scroll = Group();
+        scroll.m_scroll_group = ScrollGroup();
+        scroll.m_scroll_group->m_direction = direction;
+        append(scroll);
+      }
+      for(auto [corners, ratio] : {std::pair(6, 100.0), std::pair(3, 100.0),
+          std::pair(5, 50.0)}) {
+        auto shape = Shape();
+        auto polygon = PolygonShape();
+        polygon.m_corner_count = corners;
+        polygon.m_star_ratio = ratio;
+        shape.m_geometry = polygon;
+        roles.push_back(transaction.append(
+          ids.m_artboard, make_header("Polygon"), shape));
+      }
+      transaction.commit();
+    }
+    auto model = LayersModel();
+    model.set_document(&document);
+    auto keys = std::vector<qint64>();
+    for(auto& id : roles) {
+      auto icon = model.data(model.find(id), Qt::DecorationRole).value<QIcon>();
+      REQUIRE(!icon.isNull());
+      keys.push_back(icon.cacheKey());
+    }
+    keys.push_back(model.data(model.find(ids.m_instance),
+      Qt::DecorationRole).value<QIcon>().cacheKey());
+    auto distinct = keys;
+    std::sort(distinct.begin(), distinct.end());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()),
+      distinct.end());
+    REQUIRE(distinct.size() == keys.size());
   }
 
   TEST_CASE("component_group_names") {
