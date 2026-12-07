@@ -201,6 +201,11 @@ QLineEdit#number_field, QLineEdit#text_field {
   padding: 2px 0px;
   selection-background-color: #2680EB;
 }
+QLineEdit#number_field[inspector="true"],
+QLineEdit#text_field[inspector="true"] {
+  border-bottom: 1px solid #DDDDDD;
+  padding: 2px 0px 7px 0px;
+}
 QLineEdit#number_field:focus, QLineEdit#text_field:focus {
   border-bottom: 1px solid #2680EB;
 }
@@ -237,6 +242,10 @@ QComboBox#underlined_choice {
   color: #3F3F3F;
   font-size: 13px;
   padding: 2px 0px;
+}
+QComboBox#underlined_choice[inspector="true"] {
+  border-bottom: 1px solid #E4E4E4;
+  padding: 2px 0px 7px 0px;
 }
 QComboBox#underlined_choice:focus {
   border-bottom: 1px solid #2680EB;

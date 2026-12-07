@@ -74,6 +74,21 @@ namespace {
   const auto MIXED_SWATCH_RING = QColor(0xF1, 0xED, 0xE9);
   const auto MIXED_SWATCH_FILL = QColor(0xFB, 0xF7, 0xF3);
   const auto MIXED_SWATCH_DASH = QColor(0xC2, 0xC2, 0xC2);
+  constexpr auto LABEL_BASELINE_MARGIN = 9;
+  constexpr auto TRANSFORM_ROW_SPACING = 16;
+  constexpr auto TEXT_ROW_SPACING = 16;
+  constexpr auto TEXT_FIELD_ROW_MARGIN = 4;
+  constexpr auto TEXT_BOTTOM_MARGIN = 28;
+  constexpr auto FIELD_HEIGHT = 28;
+  constexpr auto SLIDER_ROW_HEIGHT = 24;
+  constexpr auto SLIDER_FIELD_OFFSET = 6;
+  constexpr auto RADIUS_ROW_TOP = 4;
+  constexpr auto RADIUS_ROW_BOTTOM = 15;
+  constexpr auto LINK_ROW_MARGIN = 3;
+  constexpr auto GRID_FIRST_ROW_MARGIN = 17;
+  constexpr auto GRID_ROW_MARGIN = 14;
+  constexpr auto GRID_MARGINS_ROW_MARGIN = 6;
+  constexpr auto GRID_DEFAULTS_MARGIN = 22;
   const auto EM_DASH = QString(QChar(0x2014));
   const auto DEGREE = QString(QChar(0x00B0));
   const auto BLEND_SEPARATORS = QStringList(
@@ -694,10 +709,13 @@ namespace {
     if(glyph) {
       layout->addWidget(make_icon_label(*glyph));
     } else if(!label.isEmpty()) {
-      layout->addWidget(make_label(label));
+      auto text = make_label(label);
+      text->setContentsMargins(0, 0, 0, LABEL_BASELINE_MARGIN);
+      layout->addWidget(text, 0, Qt::AlignBottom);
     }
     auto line = new FieldLine();
     line->setObjectName("number_field");
+    line->setProperty("inspector", true);
     line->setAccessibleName(translate("inspector", property->m_label));
     line->setEnabled(binding.m_is_enabled);
     line->setReadOnly(!editor);
@@ -802,6 +820,7 @@ namespace {
     auto editor = binding.m_editor(*property);
     auto line = new FieldLine();
     line->setObjectName("text_field");
+    line->setProperty("inspector", true);
     line->setAccessibleName(translate("inspector", property->m_label));
     line->setPlaceholderText(placeholder);
     line->setEnabled(binding.m_is_enabled);
@@ -971,6 +990,7 @@ namespace {
     auto editor = binding.m_editor(*property);
     auto box = new FontBox();
     box->setObjectName("underlined_choice");
+    box->setProperty("inspector", true);
     box->setAccessibleName(translate("inspector", property->m_label));
     box->setEnabled(binding.m_is_enabled && editor);
     complete_font_choices(*box);
@@ -1229,6 +1249,24 @@ namespace {
     return row;
   }
 
+  QWidget* make_slider_block(
+      const QString& label, QWidget& slider, QWidget* field) {
+    auto block = new QWidget();
+    auto grid = new QGridLayout(block);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(0);
+    grid->addWidget(make_label(label), 0, 0);
+    grid->addWidget(&slider, 1, 0);
+    grid->setRowMinimumHeight(1, SLIDER_ROW_HEIGHT);
+    grid->setColumnStretch(0, 1);
+    if(field) {
+      field->layout()->setContentsMargins(0, SLIDER_FIELD_OFFSET, 0, 0);
+      grid->addWidget(field, 0, 1, 2, 1, Qt::AlignTop);
+    }
+    return block;
+  }
+
   QWidget* make_slider(const Binding& binding, const std::string& path,
       const QString& label, double minimum, double maximum) {
     auto property = binding.m_find(path);
@@ -1237,13 +1275,6 @@ namespace {
     }
     auto editor = binding.m_editor(*property);
     auto display = get_display(path, editor);
-    auto container = new QWidget();
-    auto column = new QVBoxLayout(container);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(4);
-    column->addWidget(make_label(label));
-    auto layout = static_cast<QHBoxLayout*>(nullptr);
-    auto row = make_row(layout, 16);
     auto slider = new Slider();
     slider->setObjectName("opacity_slider");
     slider->setAccessibleName(translate("inspector", property->m_label));
@@ -1252,10 +1283,8 @@ namespace {
     slider->setRange(static_cast<int>(std::lround(minimum * scale)),
       static_cast<int>(std::lround(maximum * scale)));
     slider->setEnabled(binding.m_is_enabled && editor);
-    layout->addWidget(slider, 1);
-    layout->addWidget(
+    auto container = make_slider_block(label, *slider,
       make_number(binding, path, QString(), std::nullopt, 44));
-    column->addWidget(row);
     if(editor) {
       QObject::connect(slider, &QSlider::sliderMoved, slider,
         [=, commit = binding.m_commit] (int value) {
@@ -1403,7 +1432,7 @@ namespace {
     auto layout = new QGridLayout(grid);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setHorizontalSpacing(10);
-    layout->setVerticalSpacing(14);
+    layout->setVerticalSpacing(TRANSFORM_ROW_SPACING);
     auto place = [&] (QWidget* widget, int row, int column) {
       if(widget) {
         layout->addWidget(widget, row, column);
@@ -1693,7 +1722,12 @@ namespace {
   }
 
   void build_text(const Binding& binding, SectionFrame& frame) {
+    frame.m_layout->setSpacing(TEXT_ROW_SPACING);
+    auto margins = frame.m_layout->contentsMargins();
+    margins.setBottom(TEXT_BOTTOM_MARGIN);
+    frame.m_layout->setContentsMargins(margins);
     if(auto family = make_font_field(binding, "text.family")) {
+      family->setFixedHeight(FIELD_HEIGHT);
       if(binding.m_font_families) {
         set_font_choices(*family, binding.m_font_families());
       }
@@ -1701,11 +1735,13 @@ namespace {
     }
     auto layout = static_cast<QHBoxLayout*>(nullptr);
     auto row = make_row(layout, 14);
+    layout->setContentsMargins(0, TEXT_FIELD_ROW_MARGIN, 0, 0);
     if(auto size = make_number(binding, "text.size", QString(), std::nullopt,
         48)) {
       layout->addWidget(size);
     }
     if(auto style = make_font_field(binding, "text.style")) {
+      style->setFixedHeight(FIELD_HEIGHT);
       layout->addWidget(style, 1);
       auto is_enabled = style->isEnabled();
       binding.m_register("text.family", style, false,
@@ -1722,6 +1758,7 @@ namespace {
     }
     frame.m_layout->addWidget(row);
     auto spacing = make_row(layout, 14);
+    layout->setContentsMargins(0, TEXT_FIELD_ROW_MARGIN, 0, 0);
     for(auto [path, glyph] : {
         std::pair("text.letter_spacing", Glyph::CHARACTER_SPACING),
         std::pair("text.line_height", Glyph::LINE_SPACING),
@@ -1769,6 +1806,7 @@ namespace {
     layout->addStretch(1);
     frame.m_layout->addWidget(styles);
     auto link = make_row(layout, 8);
+    layout->setContentsMargins(0, LINK_ROW_MARGIN, 0, 0);
     layout->addWidget(make_icon_label(Glyph::HYPERLINK));
     if(auto field =
         make_text_field(binding, "text.hyperlink", "Insert URL here", true)) {
@@ -1781,18 +1819,13 @@ namespace {
   void build_appearance(const Binding& binding, SectionFrame& frame) {
     auto opacity = binding.m_find("appearance.opacity");
     if(opacity) {
-      frame.m_layout->addWidget(make_label("Opacity"));
-      auto layout = static_cast<QHBoxLayout*>(nullptr);
-      auto row = make_row(layout, 16);
       auto slider = new Slider();
       slider->setObjectName("opacity_slider");
       slider->setAccessibleName(translate("inspector", "Opacity"));
       slider->setFocusPolicy(Qt::NoFocus);
       slider->setRange(0, 100);
-      layout->addWidget(slider, 1);
-      auto field = make_number(
-        binding, "appearance.opacity", QString(), std::nullopt, 44);
-      layout->addWidget(field);
+      auto row = make_slider_block("Opacity", *slider, make_number(
+        binding, "appearance.opacity", QString(), std::nullopt, 44));
       auto editor = binding.m_editor(*opacity);
       slider->setEnabled(binding.m_is_enabled && editor);
       if(editor) {
@@ -1824,6 +1857,7 @@ namespace {
   void build_geometry(const Binding& binding, SectionFrame& frame) {
     auto layout = static_cast<QHBoxLayout*>(nullptr);
     auto row = make_row(layout, 12);
+    layout->setContentsMargins(0, RADIUS_ROW_TOP, 0, RADIUS_ROW_BOTTOM);
     if(auto radii = binding.m_find("geometry.radii")) {
       layout->addWidget(make_segments(binding, "geometry.radii", {
         Segment(0, Glyph::CORNERS_SAME, "Same radius for all corners"),
@@ -1924,6 +1958,7 @@ namespace {
     }
     if(binding.m_find("grid.columns")) {
       auto columns = make_row(layout, 12);
+      layout->setContentsMargins(0, GRID_FIRST_ROW_MARGIN, 0, 0);
       layout->addWidget(make_swatch(binding, "grid.column_color"));
       layout->addWidget(make_label("Columns", "row_label"), 1);
       layout->addWidget(make_number(
@@ -1932,6 +1967,7 @@ namespace {
       for(auto [path, label] : {std::pair("grid.gutter", "Gutter Width"),
           std::pair("grid.column_width", "Column Width")}) {
         auto field_row = make_row(layout, 12);
+        layout->setContentsMargins(0, GRID_ROW_MARGIN, 0, 0);
         layout->addWidget(make_label(label), 1);
         auto field = make_number(binding, path, QString(), std::nullopt, 40);
         if(field && std::string_view(path) == "grid.column_width") {
@@ -1945,6 +1981,7 @@ namespace {
         frame.m_layout->addWidget(field_row);
       }
       auto margins = make_row(layout, 12);
+      layout->setContentsMargins(0, GRID_MARGINS_ROW_MARGIN, 0, 0);
       layout->addWidget(make_segments(binding, "grid.linked_margins", {
         Segment(1, Glyph::MARGINS_LINKED, "Linked Margins"),
         Segment(0, Glyph::MARGINS_SEPARATE, "Different Margins")}));
@@ -1960,6 +1997,7 @@ namespace {
       }
       frame.m_layout->addWidget(margins);
       auto defaults = make_row(layout, 0);
+      layout->setContentsMargins(0, GRID_DEFAULTS_MARGIN, 0, 0);
       layout->addWidget(make_command_button(
         binding, "Use Default", "grid.use_default"), 1);
       layout->addWidget(make_command_button(
