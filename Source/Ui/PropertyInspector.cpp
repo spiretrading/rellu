@@ -45,6 +45,7 @@
 #include "Rellu/Ui/XdMenus.hpp"
 #include "Colors.hpp"
 #include "FieldKeys.hpp"
+#include "FontChoices.hpp"
 #include "HyperlinkStatus.hpp"
 #include "Icons.hpp"
 
@@ -319,6 +320,42 @@ namespace {
       }
   };
 
+  class FontBox : public ChoiceBox {
+    public:
+      FontBox()
+          : m_is_mixed(false) {
+        setEditable(true);
+        setInsertPolicy(QComboBox::NoInsert);
+        setFocusPolicy(Qt::ClickFocus);
+      }
+
+      const QString& get_value() const {
+        return m_value;
+      }
+
+      void set_value(const QString& value, bool is_mixed) {
+        m_value = value;
+        m_is_mixed = is_mixed;
+        revert();
+      }
+
+      void revert() {
+        auto index = m_is_mixed ? -1 : findData(m_value);
+        if(currentIndex() != index) {
+          setCurrentIndex(index);
+        }
+        lineEdit()->setPlaceholderText(m_is_mixed ? EM_DASH : QString());
+        auto text = m_is_mixed ? QString() : m_value;
+        if(currentText() != text) {
+          setEditText(text);
+        }
+      }
+
+    private:
+      QString m_value;
+      bool m_is_mixed;
+  };
+
   struct Display {
     double m_scale;
     QString m_suffix;
@@ -389,6 +426,8 @@ namespace {
     std::function<void (const std::string&, QWidget*, bool, Updater)>
       m_register;
     std::function<void (QWidget&, const std::string&)> m_pick;
+    std::function<QStringList ()> m_font_families;
+    std::function<QStringList (const QString&)> m_font_styles;
     ActionRegistry* m_actions;
     bool m_is_enabled;
   };
@@ -873,7 +912,6 @@ namespace {
       options.push_back(to_text(property->m_value));
     }
     auto is_translated = std::holds_alternative<Choice>(property->m_value) &&
-      path != "text.family" && path != "text.style" &&
       path != "component.state";
     for(auto i = 0; i != options.size(); ++i) {
       if(is_translated) {
@@ -913,6 +951,47 @@ namespace {
         if(box->currentIndex() != index) {
           box->setCurrentIndex(index);
         }
+      });
+    return box;
+  }
+
+  FontBox* make_font_field(const Binding& binding, const std::string& path) {
+    auto property = binding.m_find(path);
+    if(!property) {
+      return nullptr;
+    }
+    auto editor = binding.m_editor(*property);
+    auto box = new FontBox();
+    box->setObjectName("underlined_choice");
+    box->setAccessibleName(translate("inspector", property->m_label));
+    box->setEnabled(binding.m_is_enabled && editor);
+    complete_font_choices(*box);
+    if(editor) {
+      auto choose = [=, commit = binding.m_commit,
+          finish = binding.m_finish] (int index) {
+        auto data = index < 0 ? QVariant() : box->itemData(index);
+        if(!data.isValid() || data.toString() == box->get_value()) {
+          box->revert();
+          return;
+        }
+        auto name = data.toString();
+        box->set_value(name, false);
+        commit(path, name);
+        finish(path);
+      };
+      QObject::connect(box, &QComboBox::activated, box, choose);
+      QObject::connect(box->lineEdit(), &QLineEdit::editingFinished, box,
+        [=] {
+          choose(find_font_choice(*box, box->currentText()));
+        });
+      bind_field_keys(*box, [=] {
+        box->revert();
+      }, binding.m_release);
+    }
+    binding.m_register(path, box, static_cast<bool>(editor),
+      [=] (const PropertyDescriptor& property) {
+        box->set_value(property.m_is_mixed ? QString() :
+          to_text(property.m_value), property.m_is_mixed);
       });
     return box;
   }
@@ -1605,7 +1684,10 @@ namespace {
   }
 
   void build_text(const Binding& binding, SectionFrame& frame) {
-    if(auto family = make_combo(binding, "text.family", "underlined_choice")) {
+    if(auto family = make_font_field(binding, "text.family")) {
+      if(binding.m_font_families) {
+        set_font_choices(*family, binding.m_font_families());
+      }
       frame.m_layout->addWidget(family);
     }
     auto layout = static_cast<QHBoxLayout*>(nullptr);
@@ -1614,8 +1696,20 @@ namespace {
         48)) {
       layout->addWidget(size);
     }
-    if(auto style = make_combo(binding, "text.style", "underlined_choice")) {
+    if(auto style = make_font_field(binding, "text.style")) {
       layout->addWidget(style, 1);
+      auto is_enabled = style->isEnabled();
+      binding.m_register("text.family", style, false,
+        [=, styles = binding.m_font_styles] (
+            const PropertyDescriptor& property) {
+          auto names = QStringList();
+          if(!property.m_is_mixed && styles) {
+            names = styles(to_text(property.m_value));
+          }
+          set_font_choices(*style, names);
+          style->revert();
+          style->setEnabled(is_enabled && names.size() > 1);
+        });
     }
     frame.m_layout->addWidget(row);
     auto spacing = make_row(layout, 14);
@@ -2148,6 +2242,18 @@ void PropertyInspector::set_measurer(TextMeasurer measurer) {
   refresh();
 }
 
+void PropertyInspector::set_font_families(
+    std::function<QStringList ()> families) {
+  m_font_families = std::move(families);
+  rebuild();
+}
+
+void PropertyInspector::set_font_styles(
+    std::function<QStringList (const QString& family)> styles) {
+  m_font_styles = std::move(styles);
+  rebuild();
+}
+
 void PropertyInspector::set_actions(ActionRegistry* actions) {
   m_actions = actions;
   rebuild();
@@ -2454,6 +2560,8 @@ void PropertyInspector::rebuild() {
       open_picker(QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size()),
         path);
     };
+    binding.m_font_families = m_font_families;
+    binding.m_font_styles = m_font_styles;
     binding.m_actions = m_actions;
     binding.m_is_enabled = !is_empty && !m_is_locked;
     auto current = static_cast<SectionFrame*>(nullptr);

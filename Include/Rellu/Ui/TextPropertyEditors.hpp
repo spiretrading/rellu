@@ -138,14 +138,15 @@ namespace Rellu {
   TextLayouter make_text_layouter(const FontLibrary& library);
 
   /**
-   * Lists the font families a library holds, sorted, as the font family
-   * field offers them.
+   * Lists the font families a library holds as Adobe XD's font family
+   * fields offer them, an empty name separating groups of languages.
    * @param library The fonts.
    */
   QStringList list_font_families(const FontLibrary& library);
 
   /**
-   * Lists the styles of a font family, as the font style field offers them.
+   * Lists the styles of a font family as Adobe XD's font style fields offer
+   * them.
    * @param library The fonts.
    * @param family The font family.
    */

@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 #include <QScrollArea>
+#include <QString>
+#include <QStringList>
 #include <QVBoxLayout>
 #include <QWidget>
 #include "Rellu/Commands/Bounds.hpp"
@@ -34,7 +36,10 @@ namespace Rellu {
    * one undoable step until the field is left; the other properties are
    * shown read-only, and every field is disabled while an inspected node is
    * locked. The text section of text being edited in place follows its caret
-   * and selection. Its swatches open Adobe XD's color picker, whose edits
+   * and selection, and its font family and style fields complete a name
+   * typed with the first one offered starting with it, ignoring case,
+   * applying only a name offered and otherwise restoring the value. Its
+   * swatches open Adobe XD's color picker, whose edits
    * merge into one undoable step until it closes. Its buttons trigger the
    * actions of an ActionRegistry. As in Adobe XD, Enter and Tab apply a
    * field's value and Escape restores it, each giving up the keyboard focus,
@@ -91,6 +96,22 @@ namespace Rellu {
        * @param measurer The function measuring text.
        */
       void set_measurer(TextMeasurer measurer);
+
+      /**
+       * Sets the function listing the font families the font family field
+       * offers, an empty name separating groups.
+       * @param families The function returning the family names.
+       */
+      void set_font_families(std::function<QStringList ()> families);
+
+      /**
+       * Sets the function listing the styles of a font family the font style
+       * field offers, the field being enabled only for a family of more than
+       * one style.
+       * @param styles The function returning the style names of a family.
+       */
+      void set_font_styles(
+        std::function<QStringList (const QString& family)> styles);
 
       /**
        * Sets the registry whose actions the inspector's buttons trigger,
@@ -220,6 +241,8 @@ namespace Rellu {
       Subscription m_grid_subscription;
       PropertyEditors m_property_editors;
       TextMeasurer m_measurer;
+      std::function<QStringList ()> m_font_families;
+      std::function<QStringList (const QString&)> m_font_styles;
       std::vector<NodeId> m_nodes;
       NodeId m_current;
       std::vector<NodeId> m_sources;

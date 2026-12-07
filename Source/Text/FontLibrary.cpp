@@ -5,9 +5,13 @@
 #include <limits>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
+#include <QCollator>
 #include <QDir>
+#include <QLocale>
 #include <QStandardPaths>
+#include <QString>
 #include "Rellu/Text/FontLibrary.hpp"
 #include "HarfBuzz.hpp"
 #include "SystemFontFallback.hpp"
@@ -32,6 +36,11 @@ namespace {
   constexpr auto CHARACTER_FALLBACKS = std::array<std::string_view, 7>({
     "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Segoe MDL2 Assets",
     "Arial", "Microsoft YaHei", "Roboto"});
+
+  constexpr auto HANGUL_SYLLABLE = hb_codepoint_t(0xAC00);
+  constexpr auto HALFWIDTH_KATAKANA = hb_codepoint_t(0xFF71);
+  constexpr auto CJK_IDEOGRAPH = hb_codepoint_t(0x4E00);
+  constexpr auto DEVANAGARI_LETTER = hb_codepoint_t(0x0905);
 
   struct Weight {
     std::string_view m_word;
@@ -111,7 +120,30 @@ namespace {
     return (normalize(names.m_family) == family &&
       normalize_style(names.m_style) == style) ||
       (normalize(names.m_typographic_family) == family &&
-      normalize_style(names.m_typographic_style) == style);
+      normalize_style(names.m_typographic_style) == style) ||
+      (normalize(names.m_listed_family) == family &&
+      normalize_style(names.m_listed_style) == style);
+  }
+
+  FontLanguage find_language(hb_font_t* font) {
+    auto has = [&] (hb_codepoint_t character) {
+      auto glyph = hb_codepoint_t(0);
+      return hb_font_get_nominal_glyph(font, character, &glyph) != 0;
+    };
+    if(has(HANGUL_SYLLABLE)) {
+      return FontLanguage::KOREAN;
+    } else if(has(HALFWIDTH_KATAKANA)) {
+      return FontLanguage::JAPANESE;
+    } else if(has(CJK_IDEOGRAPH)) {
+      return FontLanguage::CHINESE;
+    } else if(has(DEVANAGARI_LETTER)) {
+      return FontLanguage::INDIC;
+    }
+    return FontLanguage::ENGLISH;
+  }
+
+  QCollator make_collator() {
+    return QCollator(QLocale(QLocale::English, QLocale::UnitedStates));
   }
 
   std::filesystem::path to_path(const QString& path) {
@@ -139,6 +171,78 @@ std::vector<FontFace> FontLibrary::get_faces() const {
   auto lock = std::lock_guard(m_mutex);
   scan();
   return m_faces;
+}
+
+std::vector<std::vector<std::string>> FontLibrary::list_families() const {
+  auto lock = std::lock_guard(m_mutex);
+  scan();
+  auto groups = std::vector<std::vector<QString>>(
+    static_cast<std::size_t>(FontLanguage::INDIC) + 1);
+  auto listed = std::unordered_set<std::string>();
+  for(auto& face : m_faces) {
+    auto& family = face.m_names.m_listed_family;
+    if(!face.m_is_listed || family.empty() ||
+        !listed.insert(family).second) {
+      continue;
+    }
+    groups[static_cast<std::size_t>(face.m_language)].push_back(
+      QString::fromStdString(family));
+  }
+  auto collator = make_collator();
+  auto families = std::vector<std::vector<std::string>>();
+  for(auto& group : groups) {
+    if(group.empty()) {
+      continue;
+    }
+    std::stable_sort(group.begin(), group.end(),
+      [&] (const auto& left, const auto& right) {
+        return collator.compare(left, right) < 0;
+      });
+    auto& names = families.emplace_back();
+    for(auto& family : group) {
+      names.push_back(family.toStdString());
+    }
+  }
+  return families;
+}
+
+std::vector<std::string> FontLibrary::list_styles(
+    const std::string& family) const {
+  auto lock = std::lock_guard(m_mutex);
+  scan();
+  struct Entry {
+    double m_weight;
+    bool m_is_italic;
+    bool m_is_normal_width;
+    QString m_style;
+  };
+  auto entries = std::vector<Entry>();
+  auto name = normalize(family);
+  for(auto& face : m_faces) {
+    auto& names = face.m_names;
+    if(face.m_is_listed && normalize(names.m_listed_family) == name) {
+      entries.push_back(Entry(names.m_weight, names.m_is_italic,
+        names.m_is_normal_width,
+        QString::fromStdString(names.m_listed_style)));
+    }
+  }
+  auto collator = make_collator();
+  std::stable_sort(entries.begin(), entries.end(),
+    [&] (const auto& left, const auto& right) {
+      if(left.m_weight != right.m_weight) {
+        return left.m_weight < right.m_weight;
+      } else if(left.m_is_italic != right.m_is_italic) {
+        return right.m_is_italic;
+      } else if(left.m_is_normal_width != right.m_is_normal_width) {
+        return left.m_is_normal_width;
+      }
+      return collator.compare(left.m_style, right.m_style) < 0;
+    });
+  auto styles = std::vector<std::string>();
+  for(auto& entry : entries) {
+    styles.push_back(entry.m_style.toStdString());
+  }
+  return styles;
 }
 
 FontResolution FontLibrary::resolve(const Font& font) const {
@@ -230,13 +334,14 @@ void FontLibrary::scan() const {
       for(auto index = 0u; index != count; ++index) {
         auto face = hb_face_create(blob, index);
         auto font = hb_font_create(face);
-        add(FontFace(file, index, std::nullopt,
-          read_names(face, font, std::nullopt)));
+        auto language = find_language(font);
         auto instances = hb_ot_var_get_named_instance_count(face);
+        add(FontFace(file, index, std::nullopt,
+          read_names(face, font, std::nullopt), language, instances == 0));
         for(auto instance = 0u; instance != instances; ++instance) {
           hb_font_set_var_named_instance(font, instance);
           add(FontFace(file, index, instance,
-            read_names(face, font, instance)));
+            read_names(face, font, instance), language));
         }
         hb_font_destroy(font);
         hb_face_destroy(face);
@@ -260,6 +365,11 @@ void FontLibrary::add(FontFace face) const {
   auto typographic_family = normalize(names.m_typographic_family);
   if(typographic_family != family) {
     m_families[typographic_family].push_back(index);
+  }
+  auto listed_family = normalize(names.m_listed_family);
+  if(!listed_family.empty() && listed_family != family &&
+      listed_family != typographic_family) {
+    m_families[listed_family].push_back(index);
   }
   m_faces.push_back(std::move(face));
   m_typefaces.emplace_back();

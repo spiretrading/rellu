@@ -3,7 +3,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <set>
 #include <utility>
 #include <variant>
 #include <QRegularExpression>
@@ -18,6 +17,9 @@ namespace {
   constexpr auto MAXIMUM_SIZE = 1000.0;
   constexpr auto MINIMUM_LETTER_SPACING = -299.0;
   constexpr auto MAXIMUM_LETTER_SPACING = 9999.0;
+  constexpr auto MINIMUM_BOLD_WEIGHT = 600.0;
+  constexpr auto REGULAR_WEIGHT = 400.0;
+  constexpr auto BOLD_WEIGHT = 700.0;
 
   std::optional<double> get_number(const PropertyValue& value) {
     if(auto number = std::get_if<double>(&value); number &&
@@ -123,14 +125,83 @@ namespace {
     auto resolution = library.resolve(font);
     if(resolution.m_typeface && is_found(resolution.m_match)) {
       auto& names = resolution.m_typeface->get_names();
-      edit.m_family = names.m_typographic_family;
-      edit.m_style = names.m_typographic_style;
+      edit.m_family = names.m_listed_family;
+      edit.m_style = names.m_listed_style;
       edit.m_postscript_name = names.m_postscript_name;
     } else {
       edit.m_family = font.m_family;
       edit.m_style = font.m_style;
     }
     return edit;
+  }
+
+  const TypefaceNames* find_weight(const std::vector<TypefaceNames>& faces,
+      double weight, auto is_candidate) {
+    auto best = static_cast<const TypefaceNames*>(nullptr);
+    for(auto& face : faces) {
+      if(!is_candidate(face)) {
+        continue;
+      }
+      if(!best) {
+        best = &face;
+        continue;
+      }
+      auto distance = std::abs(face.m_weight - weight);
+      auto best_distance = std::abs(best->m_weight - weight);
+      if(distance < best_distance ||
+          (distance == best_distance && face.m_weight > best->m_weight)) {
+        best = &face;
+      }
+    }
+    return best;
+  }
+
+  std::string find_closest_style(const FontLibrary& library, const Font& font,
+      const std::string& family) {
+    auto faces = std::vector<TypefaceNames>();
+    auto name = QString::fromStdString(family);
+    for(auto& face : library.get_faces()) {
+      if(face.m_is_listed && QString::fromStdString(
+          face.m_names.m_listed_family).compare(name, Qt::CaseInsensitive) ==
+            0) {
+        faces.push_back(face.m_names);
+      }
+    }
+    if(faces.empty()) {
+      return font.m_style;
+    }
+    for(auto& face : faces) {
+      if(face.m_listed_style == font.m_style) {
+        return font.m_style;
+      }
+    }
+    auto is_bold = false;
+    auto is_italic = false;
+    if(auto resolution = library.resolve(font); resolution.m_typeface) {
+      auto& names = resolution.m_typeface->get_names();
+      is_bold = names.m_weight >= MINIMUM_BOLD_WEIGHT;
+      is_italic = names.m_is_italic;
+    }
+    auto regular = find_weight(faces, REGULAR_WEIGHT, [] (const auto& face) {
+      return !face.m_is_italic && face.m_is_normal_width;
+    });
+    if(regular && (regular->m_weight >= MINIMUM_BOLD_WEIGHT) == is_bold &&
+        !is_italic) {
+      return regular->m_listed_style;
+    }
+    auto has_italic = std::any_of(faces.begin(), faces.end(),
+      [] (const auto& face) {
+        return face.m_is_italic;
+      });
+    auto closest = find_weight(faces, is_bold ? BOLD_WEIGHT : REGULAR_WEIGHT,
+      [&] (const auto& face) {
+        return (!has_italic || face.m_is_italic == is_italic) &&
+          face.m_is_normal_width;
+      });
+    if(!closest) {
+      return font.m_style;
+    }
+    return closest->m_listed_style;
   }
 
   PropertySetter make_style_setter(TextSelectionSource source,
@@ -225,6 +296,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       }
       auto font = style->m_font;
       font.m_family = family->trimmed().toStdString();
+      font.m_style = find_closest_style(*library, style->m_font, font.m_family);
       return make_font_edit(*library, std::move(font));
     }, "Font Family")));
   editors.add("text.style", make_editor(make_style_setter(selection,
@@ -469,15 +541,16 @@ TextLayouter Rellu::make_text_layouter(const FontLibrary& library) {
 }
 
 QStringList Rellu::list_font_families(const FontLibrary& library) {
-  auto families = std::set<QString>();
-  for(auto& face : library.get_faces()) {
-    families.insert(QString::fromStdString(face.m_names.m_typographic_family));
+  auto families = QStringList();
+  for(auto& group : library.list_families()) {
+    if(!families.isEmpty()) {
+      families.push_back(QString());
+    }
+    for(auto& family : group) {
+      families.push_back(QString::fromStdString(family));
+    }
   }
-  auto list = QStringList(families.begin(), families.end());
-  std::sort(list.begin(), list.end(), [] (const auto& left, const auto& right) {
-    return QString::compare(left, right, Qt::CaseInsensitive) < 0;
-  });
-  return list;
+  return families;
 }
 
 HyperlinkValidity Rellu::check_hyperlink(const QString& url) {
@@ -527,14 +600,8 @@ bool Rellu::is_valid_hyperlink(const QString& url) {
 QStringList Rellu::list_font_styles(
     const FontLibrary& library, const QString& family) {
   auto styles = QStringList();
-  auto name = family.toStdString();
-  for(auto& face : library.get_faces()) {
-    if(face.m_names.m_typographic_family == name) {
-      auto style = QString::fromStdString(face.m_names.m_typographic_style);
-      if(!styles.contains(style)) {
-        styles.push_back(style);
-      }
-    }
+  for(auto& style : library.list_styles(family.toStdString())) {
+    styles.push_back(QString::fromStdString(style));
   }
   return styles;
 }

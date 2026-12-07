@@ -15,6 +15,30 @@
 
 namespace Rellu {
 
+  /**
+   * Lists the language groups Adobe XD's font menus list families in, in
+   * the order listed. A face with Hangul syllables is Korean, otherwise one
+   * with halfwidth katakana is Japanese, otherwise one with CJK ideographs
+   * is Chinese, otherwise one with Devanagari letters is Indic.
+   */
+  enum class FontLanguage : unsigned char {
+
+    /** Faces of none of the other groups. */
+    ENGLISH,
+
+    /** Japanese faces. */
+    JAPANESE,
+
+    /** Chinese faces. */
+    CHINESE,
+
+    /** Korean faces. */
+    KOREAN,
+
+    /** Indic faces. */
+    INDIC
+  };
+
   /** A face found by a FontLibrary. */
   struct FontFace {
 
@@ -29,6 +53,15 @@ namespace Rellu {
 
     /** The names identifying the face. */
     TypefaceNames m_names;
+
+    /** The language group of the face's family. */
+    FontLanguage m_language = FontLanguage::ENGLISH;
+
+    /**
+     * Whether Adobe XD lists the face, which it does unless the face is the
+     * default instance of a variable font with named instances.
+     */
+    bool m_is_listed = true;
   };
 
   /** Lists the ways a Font is matched to a face. */
@@ -81,8 +114,9 @@ namespace Rellu {
 
   /**
    * Finds and loads the faces in a list of font directories. A Font resolves
-   * by PostScript name first, then by family and style, then by the face of
-   * the same family nearest in weight and slant. As in Adobe XD on Windows, a
+   * by PostScript name first, then by family and style, whether legacy,
+   * typographic or as Adobe XD lists them, then by the face of the same
+   * family nearest in weight and slant. As in Adobe XD on Windows, a
    * family without faces is replaced by Arial if it is a Helvetica family or
    * Arial MT, and otherwise by the first available of Segoe UI, Arial and
    * Roboto, then any face. A FontLibrary is safe to use from multiple
@@ -103,6 +137,20 @@ namespace Rellu {
 
       /** Returns every face found, in order of precedence. */
       std::vector<FontFace> get_faces() const;
+
+      /**
+       * Lists the families Adobe XD's font menus offer, in groups of
+       * FontLanguage order, empty groups omitted, each sorted by name.
+       */
+      std::vector<std::vector<std::string>> list_families() const;
+
+      /**
+       * Lists the styles of a family in the order Adobe XD's font menus
+       * offer them: by weight, upright before italic, normal width before
+       * other widths, then by name.
+       * @param family The family as listed.
+       */
+      std::vector<std::string> list_styles(const std::string& family) const;
 
       /**
        * Resolves a Font to a face.

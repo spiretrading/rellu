@@ -95,6 +95,15 @@ namespace {
   const auto EXPORT_SETTINGS_KEY = QString("exports/documents");
   const auto OBSOLETE_EXPORT_GROUP = QString("export");
 
+  QStringList list_default_font_families() {
+    static auto families = list_font_families(get_default_font_library());
+    return families;
+  }
+
+  QStringList list_default_font_styles(const QString& family) {
+    return list_font_styles(get_default_font_library(), family);
+  }
+
   std::int64_t get_time() {
     return QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
   }
@@ -300,6 +309,8 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   add_layout_property_editors(editors, m_measurer);
   add_component_property_editors(editors);
   m_inspector->set_property_editors(std::move(editors));
+  m_inspector->set_font_families(list_default_font_families);
+  m_inspector->set_font_styles(list_default_font_styles);
   m_inspector->set_actions(&m_actions);
   m_layers->set_actions(&m_actions);
   m_layers->set_activation_handler([this] (const auto& id) {
@@ -942,31 +953,8 @@ void MainWindow::add_asset_actions() {
   m_assets->set_message_handler([this] (const auto& message) {
     show_message(message);
   });
-  m_assets->set_font_styles([] (const QString& family) {
-    auto styles = QStringList();
-    for(auto& face : get_default_font_library().get_faces()) {
-      if(QString::fromStdString(face.m_names.m_typographic_family) ==
-          family) {
-        auto style = QString::fromStdString(face.m_names.m_typographic_style);
-        if(!style.isEmpty() && !styles.contains(style)) {
-          styles.push_back(style);
-        }
-      }
-    }
-    return styles;
-  });
-  m_assets->set_font_families([] {
-    auto families = QStringList();
-    for(auto& face : get_default_font_library().get_faces()) {
-      auto family =
-        QString::fromStdString(face.m_names.m_typographic_family);
-      if(!family.isEmpty() && !families.contains(family)) {
-        families.push_back(family);
-      }
-    }
-    families.sort(Qt::CaseInsensitive);
-    return families;
-  });
+  m_assets->set_font_styles(list_default_font_styles);
+  m_assets->set_font_families(list_default_font_families);
   m_actions.set_handler("object.reveal_color", [this] {
     if(!m_session) {
       return;

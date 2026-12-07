@@ -1278,4 +1278,87 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(!window.m_zoom->hasFocus());
     REQUIRE(window.m_releases == 1);
   }
+
+  TEST_CASE("font_fields") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    auto inspector = make_focused_inspector(editor);
+    inspector->set_font_families([] {
+      return QStringList({"Open Sans", "Roboto", "", "Solo"});
+    });
+    inspector->set_font_styles([&] (const QString& family) {
+      if(family == "Solo") {
+        return QStringList({"Regular"});
+      }
+      return list_font_styles(library, family);
+    });
+    auto window = FocusWindow(inspector);
+    inspector->set_release_handler([&] {
+      window.release();
+    });
+    auto& history = editor.get_history();
+    editor.get_selection().select(ids.m_label);
+    QApplication::processEvents();
+    auto family =
+      qobject_cast<QComboBox*>(inspector->find_field("text.family"));
+    REQUIRE(family);
+    REQUIRE(family->count() == 4);
+    REQUIRE(family->itemText(2) == "-");
+    REQUIRE(family->currentText() == "Roboto");
+    auto style = qobject_cast<QComboBox*>(inspector->find_field("text.style"));
+    REQUIRE(style);
+    REQUIRE(style->isEnabled());
+    REQUIRE(style->count() == 18);
+    REQUIRE(style->currentText() == "Medium");
+    family->setCurrentIndex(2);
+    Q_EMIT family->activated(2);
+    REQUIRE(family->currentText() == "Roboto");
+    REQUIRE(history.get_undo_count() == 0);
+    family->setFocus();
+    family->lineEdit()->selectAll();
+    type("o");
+    REQUIRE(family->lineEdit()->text() == "Open Sans");
+    REQUIRE(family->lineEdit()->selectedText() == "pen Sans");
+    press(Qt::Key_Return);
+    REQUIRE(get_text(*inspector, "text.family") == "Open Sans");
+    REQUIRE(get_text(*inspector, "text.style") == "Regular");
+    REQUIRE(window.m_canvas->hasFocus());
+    REQUIRE(window.m_releases == 1);
+    REQUIRE(history.get_undo_count() == 1);
+    family = qobject_cast<QComboBox*>(inspector->find_field("text.family"));
+    REQUIRE(family->currentText() == "Open Sans");
+    family->setFocus();
+    family->lineEdit()->selectAll();
+    type("zz");
+    press(Qt::Key_Return);
+    REQUIRE(family->currentText() == "Open Sans");
+    REQUIRE(history.get_undo_count() == 1);
+    family->setFocus();
+    family->lineEdit()->selectAll();
+    type("rob");
+    REQUIRE(family->lineEdit()->text() == "Roboto");
+    press(Qt::Key_Escape);
+    REQUIRE(family->currentText() == "Open Sans");
+    REQUIRE(window.m_canvas->hasFocus());
+    REQUIRE(history.get_undo_count() == 1);
+    style = qobject_cast<QComboBox*>(inspector->find_field("text.style"));
+    style->setFocus();
+    style->lineEdit()->selectAll();
+    type("b");
+    press(Qt::Key_Return);
+    REQUIRE(get_text(*inspector, "text.style") == "Bold");
+    REQUIRE(document.get(ids.m_label).get_text()->m_runs.front().m_style.
+      m_font.m_postscript_name == "OpenSans-Bold");
+    REQUIRE(history.get_undo_count() == 2);
+    family = qobject_cast<QComboBox*>(inspector->find_field("text.family"));
+    family->setCurrentIndex(3);
+    Q_EMIT family->activated(3);
+    QApplication::processEvents();
+    REQUIRE(get_text(*inspector, "text.family") == "Solo");
+    style = qobject_cast<QComboBox*>(inspector->find_field("text.style"));
+    REQUIRE(!style->isEnabled());
+    REQUIRE(style->currentText() == "Bold");
+  }
 }

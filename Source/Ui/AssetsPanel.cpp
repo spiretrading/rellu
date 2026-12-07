@@ -35,6 +35,7 @@
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "Colors.hpp"
+#include "FontChoices.hpp"
 #include "Icons.hpp"
 
 using namespace Rellu;
@@ -319,7 +320,9 @@ class AssetsPanel::StyleEditor : public QFrame {
       layout->setSpacing(10);
       m_family->setObjectName("underlined_choice");
       m_family->setEditable(true);
-      m_family->addItems(families);
+      m_family->setInsertPolicy(QComboBox::NoInsert);
+      set_font_choices(*m_family, families);
+      complete_font_choices(*m_family);
       m_family->setAccessibleName(translate("assets", "Font"));
       layout->addWidget(m_family);
       auto row = new QWidget();
@@ -332,6 +335,8 @@ class AssetsPanel::StyleEditor : public QFrame {
       row_layout->addWidget(m_size);
       m_font_style->setObjectName("underlined_choice");
       m_font_style->setEditable(true);
+      m_font_style->setInsertPolicy(QComboBox::NoInsert);
+      complete_font_choices(*m_font_style);
       m_font_style->setAccessibleName(translate("assets", "Font Style"));
       row_layout->addWidget(m_font_style, 1);
       layout->addWidget(row);
@@ -498,10 +503,9 @@ class AssetsPanel::StyleEditor : public QFrame {
       auto& text = m_style.m_style;
       auto family = QString::fromStdString(text.m_font.m_family);
       m_family->setEditText(family);
-      m_font_style->clear();
-      if(m_styles) {
-        m_font_style->addItems(m_styles(family));
-      }
+      set_font_choices(
+        *m_font_style, m_styles ? m_styles(family) : QStringList());
+      m_font_style->setEnabled(m_font_style->count() > 1);
       m_font_style->setEditText(QString::fromStdString(text.m_font.m_style));
       m_size->setText(format_number(text.m_font.m_size));
       m_letter_spacing->setText(format_number(text.m_letter_spacing));
@@ -558,15 +562,23 @@ class AssetsPanel::StyleEditor : public QFrame {
     void commit() {
       auto style = m_style;
       auto& text = style.m_style;
-      auto family = m_family->currentText().trimmed().toStdString();
-      if(!family.empty() && family != text.m_font.m_family) {
-        text.m_font.m_family = family;
-        text.m_font.m_postscript_name.clear();
+      if(auto index = find_font_choice(*m_family, m_family->currentText());
+          index >= 0) {
+        auto family = m_family->itemData(index).toString().toStdString();
+        if(family != text.m_font.m_family) {
+          text.m_font.m_family = family;
+          text.m_font.m_postscript_name.clear();
+        }
       }
-      auto font_style = m_font_style->currentText().trimmed().toStdString();
-      if(!font_style.empty() && font_style != text.m_font.m_style) {
-        text.m_font.m_style = font_style;
-        text.m_font.m_postscript_name.clear();
+      if(auto index =
+          find_font_choice(*m_font_style, m_font_style->currentText());
+          index >= 0) {
+        auto font_style =
+          m_font_style->itemData(index).toString().toStdString();
+        if(font_style != text.m_font.m_style) {
+          text.m_font.m_style = font_style;
+          text.m_font.m_postscript_name.clear();
+        }
       }
       if(auto size = parse_number(m_size->text()); size && *size > 0) {
         text.m_font.m_size = *size;

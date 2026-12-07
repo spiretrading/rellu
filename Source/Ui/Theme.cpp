@@ -221,7 +221,15 @@ QComboBox#underlined_choice {
   font-size: 13px;
   padding: 2px 0px;
 }
-QComboBox#underlined_choice:disabled {
+QComboBox#underlined_choice:focus {
+  border-bottom: 1px solid #2680EB;
+}
+QComboBox#underlined_choice QLineEdit {
+  background: transparent;
+  selection-background-color: #2680EB;
+}
+QComboBox#underlined_choice:disabled,
+QComboBox#underlined_choice QLineEdit:disabled {
   color: #B8B8B8;
 }
 QComboBox QAbstractItemView {

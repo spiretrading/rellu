@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <string>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Text/FontLibrary.hpp"
 
@@ -110,6 +113,81 @@ TEST_SUITE("FontLibrary") {
     auto weighted = get_library().find_fallback(U'\u2192', make_names(700));
     REQUIRE(weighted.m_typeface->get_names().m_weight == 700);
     REQUIRE(!weighted.m_is_emboldened);
+  }
+
+  TEST_CASE("listed_names") {
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    auto resolution = library.resolve(make_font("Roboto", "Condensed Bold"));
+    REQUIRE(resolution.m_match == FontMatch::FAMILY_AND_STYLE);
+    auto& names = resolution.m_typeface->get_names();
+    REQUIRE(names.m_postscript_name == "RobotoCondensed-Bold");
+    REQUIRE(names.m_listed_family == "Roboto");
+    REQUIRE(names.m_listed_style == "Condensed Bold");
+    auto regular = library.resolve(make_font("Roboto", "Condensed"));
+    REQUIRE(regular.m_typeface->get_names().m_postscript_name ==
+      "RobotoCondensed-Regular");
+    auto open_sans = library.resolve(
+      make_font("Open Sans", "Condensed Regular", "OpenSansCondensed"));
+    REQUIRE(open_sans.m_typeface->get_names().m_listed_family ==
+      "Open Sans");
+    REQUIRE(open_sans.m_typeface->get_names().m_listed_style ==
+      "Condensed Regular");
+  }
+
+  TEST_CASE("list_families") {
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    REQUIRE(library.list_families() ==
+      std::vector<std::vector<std::string>>({{"Open Sans", "Roboto"}}));
+    REQUIRE(FontLibrary({}).list_families().empty());
+  }
+
+  TEST_CASE("list_styles") {
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    REQUIRE(library.list_styles("Roboto") == std::vector<std::string>({
+      "Thin", "Thin Italic", "Light", "Condensed Light", "Light Italic",
+      "Condensed Light Italic", "Regular", "Condensed", "Italic",
+      "Condensed Italic", "Medium", "Medium Italic", "Bold",
+      "Condensed Bold", "Bold Italic", "Condensed Bold Italic", "Black",
+      "Black Italic"}));
+    REQUIRE(library.list_styles("Open Sans") == std::vector<std::string>({
+      "Light", "Condensed Light", "Light Italic", "Condensed Light Italic",
+      "Regular", "Condensed Regular", "Italic", "Condensed Italic",
+      "SemiBold", "Condensed SemiBold", "SemiBold Italic",
+      "Condensed SemiBold Italic", "Bold", "Condensed Bold", "Bold Italic",
+      "Condensed Bold Italic", "ExtraBold", "Condensed ExtraBold",
+      "ExtraBold Italic", "Condensed ExtraBold Italic"}));
+    REQUIRE(library.list_styles("Roboto Condensed").empty());
+  }
+
+  TEST_CASE("list_variable_styles") {
+    REQUIRE(get_library().list_styles("Bahnschrift") ==
+      std::vector<std::string>({"Light", "Light Condensed",
+        "Light SemiCondensed", "SemiLight", "SemiLight Condensed",
+        "SemiLight SemiCondensed", "Regular", "Condensed", "SemiCondensed",
+        "SemiBold", "SemiBold Condensed", "SemiBold SemiCondensed", "Bold",
+        "Bold Condensed", "Bold SemiCondensed"}));
+    REQUIRE(get_library().list_styles("Segoe UI Variable Text") ==
+      std::vector<std::string>({
+        "Light", "Semilight", "Regular", "Semibold", "Bold"}));
+    REQUIRE(get_library().list_styles("Segoe UI Variable").empty());
+  }
+
+  TEST_CASE("list_language_groups") {
+    auto families = get_library().list_families();
+    REQUIRE(families.size() == 5);
+    auto contains = [&] (std::size_t group, const std::string& family) {
+      return std::find(families[group].begin(), families[group].end(),
+        family) != families[group].end();
+    };
+    REQUIRE(contains(0, "Arial"));
+    REQUIRE(contains(0, "Segoe UI Variable Display"));
+    REQUIRE(!contains(0, "Franklin Gothic Medium"));
+    REQUIRE(contains(0, "Franklin Gothic"));
+    REQUIRE(contains(1, "MS Gothic"));
+    REQUIRE(contains(1, "Microsoft YaHei"));
+    REQUIRE(contains(2, "SimSun"));
+    REQUIRE(families[3] == std::vector<std::string>({"Malgun Gothic"}));
+    REQUIRE(contains(4, "Nirmala UI"));
   }
 
   TEST_CASE("emoji_fallback") {

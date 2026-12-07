@@ -128,6 +128,18 @@ namespace Rellu {
     /** The typographic style name, or the style name if absent. */
     std::string m_typographic_style;
 
+    /**
+     * The family Adobe XD lists the face under, whose faces differ only in
+     * weight, width and slope.
+     */
+    std::string m_listed_family;
+
+    /** The style Adobe XD lists the face under within its listed family. */
+    std::string m_listed_style;
+
+    /** Whether the listed style names no width other than the normal one. */
+    bool m_is_normal_width = true;
+
     /** The PostScript name. */
     std::string m_postscript_name;
 

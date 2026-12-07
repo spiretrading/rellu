@@ -304,10 +304,62 @@ TEST_SUITE("TextPropertyEditors") {
     REQUIRE(changed.m_family == "Open Sans");
     REQUIRE(changed.m_style == "Bold");
     REQUIRE(changed.m_postscript_name == "OpenSans-Bold");
-    auto families = list_font_families(get_default_font_library());
-    REQUIRE(families.contains("Roboto"));
-    REQUIRE(list_font_styles(get_default_font_library(), "Roboto").contains(
-      "Medium"));
+  }
+
+  TEST_CASE("closest_font_style") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto editors = make_editors(editor);
+    auto get_font = [&] {
+      return get_text(document, ids.m_label).m_runs.front().m_style.m_font;
+    };
+    REQUIRE(apply(editor, editors, "text.family", ids.m_label,
+      QString("Open Sans")));
+    REQUIRE(get_font().m_family == "Open Sans");
+    REQUIRE(get_font().m_style == "Regular");
+    REQUIRE(get_font().m_postscript_name == "OpenSans-Regular");
+    REQUIRE(apply(editor, editors, "text.style", ids.m_label,
+      QString("Condensed Bold")));
+    REQUIRE(get_font().m_style == "Condensed Bold");
+    REQUIRE(get_font().m_postscript_name == "OpenSans-CondensedBold");
+    REQUIRE(apply(editor, editors, "text.family", ids.m_label,
+      QString("Roboto")));
+    REQUIRE(get_font().m_family == "Roboto");
+    REQUIRE(get_font().m_style == "Condensed Bold");
+    REQUIRE(get_font().m_postscript_name == "RobotoCondensed-Bold");
+    REQUIRE(apply(editor, editors, "text.style", ids.m_label,
+      QString("Black")));
+    REQUIRE(apply(editor, editors, "text.family", ids.m_label,
+      QString("Open Sans")));
+    REQUIRE(get_font().m_style == "Bold");
+    REQUIRE(get_font().m_postscript_name == "OpenSans-Bold");
+  }
+
+  TEST_CASE("font_lists") {
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    REQUIRE(list_font_families(library) ==
+      QStringList({"Open Sans", "Roboto"}));
+    auto styles = list_font_styles(library, "Roboto");
+    REQUIRE(styles.size() == 18);
+    REQUIRE(styles.mid(0, 4) ==
+      QStringList({"Thin", "Thin Italic", "Light", "Condensed Light"}));
+    REQUIRE(list_font_styles(library, "Unknown").isEmpty());
+    auto& system = get_default_font_library();
+    auto groups = system.list_families();
+    auto families = list_font_families(system);
+    auto expected = QStringList();
+    for(auto& group : groups) {
+      if(!expected.isEmpty()) {
+        expected.push_back(QString());
+      }
+      for(auto& family : group) {
+        expected.push_back(QString::fromStdString(family));
+      }
+    }
+    REQUIRE(families == expected);
+    REQUIRE(families.count(QString()) ==
+      static_cast<qsizetype>(groups.size()) - 1);
   }
 
   TEST_CASE("paragraph") {
