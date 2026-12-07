@@ -449,6 +449,62 @@ TEST_SUITE("Scene") {
     REQUIRE(scene.get_drawing()->get_lists() == lists);
   }
 
+  TEST_CASE("revealed") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 200, 200)));
+    auto group = Group();
+    group.m_scroll_group =
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 50), Point(0, 0));
+    auto scroll = transaction.append(
+      board, make_header(make_translation(20, 20)), group);
+    auto content = transaction.append(scroll, make_header(),
+      make_shape(Rect(0, 0, 100, 250), make_color(0, 0, 255)));
+    transaction.append(board, make_header(make_translation(20, 100)),
+      make_shape(Rect(0, 0, 50, 30), make_color(0, 255, 0)));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    scene.update();
+    auto lists = scene.get_drawing()->get_lists();
+    auto render = [&] {
+      auto renderer = CanvasRenderer();
+      renderer.set_background(QColor(228, 228, 228));
+      renderer.set_drawing(scene.get_drawing());
+      auto offscreen = OffscreenRenderer(renderer);
+      return offscreen.render(QSize(200, 300), 1);
+    };
+    auto is_near = [] (const QColor& color, int red, int green, int blue) {
+      return std::abs(color.red() - red) <= 1 &&
+        std::abs(color.green() - green) <= 1 &&
+        std::abs(color.blue() - blue) <= 1;
+    };
+    auto image = render();
+    REQUIRE(image.pixelColor(30, 30) == QColor(0, 0, 255));
+    REQUIRE(image.pixelColor(90, 150) == QColor(255, 255, 255));
+    REQUIRE(image.pixelColor(30, 110) == QColor(0, 255, 0));
+    scene.set_revealed(scroll);
+    scene.set_ghosts({content});
+    REQUIRE(scene.get_revealed() == scroll);
+    REQUIRE(!scene.is_current());
+    scene.update();
+    auto& revealed = scene.get_drawing()->get_lists();
+    REQUIRE(revealed.size() == lists.size() + 1);
+    auto& layer = std::get<BeginLayerCommand>(revealed.back()->front());
+    REQUIRE(layer.m_opacity == Scene::GHOST_OPACITY);
+    REQUIRE(layer.m_mask);
+    image = render();
+    REQUIRE(image.pixelColor(30, 30) == QColor(0, 0, 255));
+    REQUIRE(is_near(image.pixelColor(90, 150), 128, 128, 255));
+    REQUIRE(is_near(image.pixelColor(30, 110), 0, 128, 128));
+    REQUIRE(is_near(image.pixelColor(50, 230), 114, 114, 241));
+    REQUIRE(image.pixelColor(150, 150) == QColor(255, 255, 255));
+    scene.set_revealed(NodeId());
+    scene.set_ghosts({});
+    scene.update();
+    REQUIRE(scene.get_drawing()->get_lists() == lists);
+  }
+
   TEST_CASE("edit") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);

@@ -43,6 +43,19 @@ const NodeId& EditContext::get_container() const {
   return m_container;
 }
 
+NodeId EditContext::get_scroll_group() const {
+  auto node = m_document->find(m_container);
+  while(node) {
+    if(auto group = node->get_group(); group && group->m_scroll_group) {
+      return node->get_id();
+    } else if(node->m_parent.is_nil()) {
+      break;
+    }
+    node = m_document->find(node->m_parent);
+  }
+  return NodeId();
+}
+
 const NodeId& EditContext::get_artboard() const {
   return m_artboard;
 }

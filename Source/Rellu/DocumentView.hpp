@@ -172,6 +172,7 @@ namespace Rellu {
       void update_text_editing();
       void update_edited_text();
       void update_ghosts();
+      void update_revealed();
       bool forward(QMouseEvent* event, auto handler);
       bool start_rename(Point position);
       void finish_rename(bool is_committed);

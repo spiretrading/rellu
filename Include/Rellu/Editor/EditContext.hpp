@@ -40,6 +40,12 @@ namespace Rellu {
       /** Returns the container entered, or nil at the top level. */
       const NodeId& get_container() const;
 
+      /**
+       * Returns the innermost scroll group among the container entered and
+       * its ancestors, or nil if there is none.
+       */
+      NodeId get_scroll_group() const;
+
       /** Returns the active artboard, or nil if there is none. */
       const NodeId& get_artboard() const;
 

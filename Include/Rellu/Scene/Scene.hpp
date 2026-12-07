@@ -107,6 +107,18 @@ namespace Rellu {
        */
       void set_ghosts(std::vector<NodeId> ids);
 
+      /** Returns the scroll group whose hidden content is drawn. */
+      const NodeId& get_revealed() const;
+
+      /**
+       * Sets the scroll group whose content outside its viewport is also
+       * drawn, at GHOST_OPACITY over the canvas, as Adobe XD draws the
+       * scroll group whose content is edited, taking effect on the following
+       * updates. Ghosts within the scroll group are drawn by it alone.
+       * @param id The scroll group, or nil for none.
+       */
+      void set_revealed(const NodeId& id);
+
       /** Returns the drawing, which changes only when updated. */
       const std::shared_ptr<const Drawing>& get_drawing() const;
 
@@ -176,6 +188,8 @@ namespace Rellu {
       std::vector<NodeId> m_ghosts;
       std::unordered_map<NodeId, std::vector<std::shared_ptr<const DrawList>>>
         m_ghost_lists;
+      NodeId m_revealed;
+      std::shared_ptr<const DrawList> m_reveal_list;
       bool m_is_ghost_dirty;
       bool m_is_changed;
       double m_index_rate;

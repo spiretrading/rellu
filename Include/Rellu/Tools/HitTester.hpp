@@ -110,6 +110,16 @@ namespace Rellu {
       /** Discards every extent kept. */
       void clear();
 
+      /** Returns the scroll group whose hidden content can be hit. */
+      const NodeId& get_revealed() const;
+
+      /**
+       * Sets the scroll group whose content outside its viewport can be hit
+       * as well, as Adobe XD hits the content of the scroll group edited.
+       * @param id The scroll group, or nil for none.
+       */
+      void set_revealed(const NodeId& id);
+
     private:
       struct Placement {
         const Node* m_source;
@@ -126,6 +136,7 @@ namespace Rellu {
       mutable std::unordered_map<NodeId, Extent> m_extents;
       std::vector<std::pair<NodeId, std::size_t>> m_pending;
       std::size_t m_next_root;
+      NodeId m_revealed;
       Subscription m_subscription;
 
       HitTester(const HitTester&) = delete;
@@ -139,6 +150,7 @@ namespace Rellu {
       NodeId hit_children(const std::vector<NodeId>& children, Point point,
         const Matrix& world, const Matrix& inverse, double tolerance,
         bool is_locked_hit, int depth) const;
+      void forget_ancestry(const NodeId& id);
       void on_change(const ChangeSet& changes);
   };
 }

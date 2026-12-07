@@ -51,6 +51,28 @@ TEST_SUITE("EditContext") {
     REQUIRE(count == 3);
   }
 
+  TEST_CASE("get_scroll_group") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto nested = nest(document, scene.m_ellipse);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_group).get_group();
+      group.m_scroll_group =
+        ScrollGroup(ScrollDirection::VERTICAL, Size(0, 10), Point(0, 0));
+      transaction.replace_payload(scene.m_group, group);
+      transaction.commit();
+    }
+    auto context = EditContext(document);
+    REQUIRE(context.get_scroll_group().is_nil());
+    context.enter(nested);
+    REQUIRE(context.get_scroll_group() == scene.m_group);
+    context.exit();
+    REQUIRE(context.get_scroll_group() == scene.m_group);
+    context.exit();
+    REQUIRE(context.get_scroll_group().is_nil());
+  }
+
   TEST_CASE("scope") {
     auto document = Document();
     auto scene = build_scene(document);

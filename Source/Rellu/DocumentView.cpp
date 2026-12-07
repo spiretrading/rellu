@@ -635,6 +635,7 @@ void DocumentView::attach_tools() {
   m_tool_subscription.release();
   m_tools.reset();
   m_editor = editor;
+  update_revealed();
   get_renderer().set_overlay(CanvasOverlay());
   if(editor != m_own_editor.get()) {
     m_own_editor.reset();
@@ -654,6 +655,7 @@ void DocumentView::attach_tools() {
   m_tools = std::make_unique<ToolManager>(
     *editor, make_text_measurer(get_default_font_library()));
   m_tool_subscription = m_tools->subscribe([this] {
+    update_revealed();
     update();
     update_cursor();
   });
@@ -699,6 +701,17 @@ void DocumentView::update_edited_text() {
   }
   m_scene->set_edited_text(id);
   update();
+}
+
+void DocumentView::update_revealed() {
+  if(!m_scene) {
+    return;
+  }
+  auto id = NodeId();
+  if(m_editor) {
+    id = m_editor->get_context().get_scroll_group();
+  }
+  m_scene->set_revealed(id);
 }
 
 void DocumentView::update_ghosts() {

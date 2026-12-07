@@ -397,6 +397,30 @@ void HitTester::clear() {
   m_extents.clear();
 }
 
+const NodeId& HitTester::get_revealed() const {
+  return m_revealed;
+}
+
+void HitTester::set_revealed(const NodeId& id) {
+  if(id == m_revealed) {
+    return;
+  }
+  forget_ancestry(m_revealed);
+  m_revealed = id;
+  forget_ancestry(m_revealed);
+}
+
+void HitTester::forget_ancestry(const NodeId& id) {
+  auto node = m_document->find(id);
+  for(auto depth = 0; node && depth <= MAXIMUM_DEPTH; ++depth) {
+    m_extents.erase(node->get_id());
+    if(node->m_parent.is_nil()) {
+      break;
+    }
+    node = m_document->find(node->m_parent);
+  }
+}
+
 std::optional<HitTester::Placement> HitTester::place(const Node& node) const {
   if(node.get_reference()) {
     auto& nodes = m_document->get_nodes();
@@ -449,7 +473,8 @@ const HitTester::Extent& HitTester::measure(
           }
         }
       }
-      if(auto viewport = get_viewport(*group); viewport && extent.m_local) {
+      if(auto viewport = get_viewport(*group);
+          viewport && extent.m_local && id != m_revealed) {
         if(viewport->intersects(*extent.m_local)) {
           extent.m_local = intersect(*viewport, *extent.m_local);
         } else {
@@ -519,7 +544,7 @@ NodeId HitTester::hit(const NodeId& id, Point point, const Matrix& parent,
       return NodeId();
     }
     if(auto viewport = get_viewport(*group);
-        viewport && !is_inside(*viewport, local)) {
+        viewport && id != m_revealed && !is_inside(*viewport, local)) {
       return NodeId();
     }
     auto child = hit_children(*placement->m_children, point, world, *inverse,

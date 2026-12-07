@@ -216,6 +216,17 @@ namespace Rellu {
       DrawList build_unclipped(const NodeId& id);
 
       /**
+       * Converts the parts of a scroll group's content lying outside its
+       * viewport, drawn at an opacity and clipped neither to its artboard
+       * nor to the scroll groups holding it, as Adobe XD draws the scroll
+       * group edited.
+       * @param id The scroll group's id.
+       * @param opacity The opacity the parts are drawn at.
+       * @return The drawing, empty if there is no such scroll group.
+       */
+      DrawList build_scroll_content(const NodeId& id, double opacity);
+
+      /**
        * Converts a node and its descendants as they appear within their
        * ancestors into draw lists that together draw what build converts the
        * node into, but for text whose rasterizing is deferred, reusing the
@@ -375,6 +386,7 @@ namespace Rellu {
       std::deque<PendingText> m_pending;
       std::unordered_map<NodeId, Matrix> m_latest;
       NodeId m_edited_text;
+      NodeId m_unclipped;
       std::uint64_t m_generation;
       std::unordered_map<NodeId, Outline> m_outlines;
       std::unordered_map<NodeId, Background> m_backgrounds;

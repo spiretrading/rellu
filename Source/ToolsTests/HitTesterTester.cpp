@@ -222,6 +222,13 @@ TEST_SUITE("HitTester") {
     auto tester = HitTester(document);
     REQUIRE(tester.hit(Point(80, 20), 0) == child);
     REQUIRE(tester.hit(Point(20, 80), 0).is_nil());
+    tester.set_revealed(group);
+    REQUIRE(tester.get_revealed() == group);
+    REQUIRE(tester.hit(Point(20, 80), 0) == child);
+    REQUIRE(tester.get_extent(group) == Rect(0, 0, 100, 100));
+    tester.set_revealed(NodeId());
+    REQUIRE(tester.hit(Point(20, 80), 0).is_nil());
+    REQUIRE(tester.get_extent(group) == Rect(0, 0, 100, 50));
   }
 
   TEST_CASE("query") {

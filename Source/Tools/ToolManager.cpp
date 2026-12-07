@@ -76,13 +76,16 @@ ToolManager::ToolManager(Editor& editor, TextMeasurer measurer)
   m_name = "select";
   m_document_subscription =
     editor.get_document().subscribe([this] (const auto&) {
+      m_hit_tester.set_revealed(m_editor->get_context().get_scroll_group());
       m_context.update_titles();
       m_signal();
     });
   m_selection_subscription = editor.get_selection().subscribe([this] {
     m_signal();
   });
+  m_hit_tester.set_revealed(editor.get_context().get_scroll_group());
   m_context_subscription = editor.get_context().subscribe([this] {
+    m_hit_tester.set_revealed(m_editor->get_context().get_scroll_group());
     m_signal();
   });
 }

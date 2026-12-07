@@ -214,6 +214,14 @@ namespace {
     }
   }
 
+  void add_rect(Path& path, const Rect& rect) {
+    path.move_to(rect.get_top_left());
+    path.line_to(Point(rect.get_right(), rect.get_top()));
+    path.line_to(rect.get_bottom_right());
+    path.line_to(Point(rect.get_left(), rect.get_bottom()));
+    path.close();
+  }
+
   std::optional<Rect> get_viewport(const Group& group) {
     constexpr auto EXTENT = 1e9;
     auto viewport = std::optional<Rect>();
@@ -606,6 +614,50 @@ DrawList SceneBuilder::build_unclipped(const NodeId& id) {
   return list;
 }
 
+DrawList SceneBuilder::build_scroll_content(
+    const NodeId& id, double opacity) {
+  constexpr auto EXTENT = 1e6;
+  ++m_generation;
+  auto list = DrawList();
+  auto node = m_document->find(id);
+  auto group = node ? node->get_group() : nullptr;
+  if(!group || !group->m_scroll_group) {
+    return list;
+  }
+  auto placement = get_placement(node->m_parent, 0);
+  if(!placement) {
+    return list;
+  }
+  placement->m_clip = std::nullopt;
+  auto unclipped = std::exchange(m_unclipped, id);
+  auto entry = std::optional<Entry>();
+  try {
+    entry = enter(*node, *placement);
+    if(entry) {
+      auto outer = Rect(-EXTENT, -EXTENT, 2 * EXTENT, 2 * EXTENT);
+      auto outline = Path();
+      outline.set_fill_rule(FillRule::EVEN_ODD);
+      add_rect(outline, outer);
+      add_rect(outline, intersect(*get_viewport(*group), outer));
+      auto layer = BeginLayerCommand();
+      layer.m_opacity = opacity;
+      layer.m_mask = LayerMask(std::make_shared<const Path>(
+        std::move(outline)), entry->m_placement.m_transform);
+      list.push_back(std::move(layer));
+      add_entry(*node, *entry, 0, list);
+      list.push_back(EndLayerCommand());
+    }
+  } catch(...) {
+    m_unclipped = unclipped;
+    throw;
+  }
+  m_unclipped = unclipped;
+  if(list.size() == 2) {
+    list.clear();
+  }
+  return list;
+}
+
 DrawList SceneBuilder::build(
     const NodeId& id, SceneDependencies& dependencies) {
   dependencies.m_keys.clear();
@@ -771,7 +823,8 @@ std::optional<SceneBuilder::Entry> SceneBuilder::enter(
       clip = intersect(*parent.m_clip, clip);
     }
     placement.m_clip = clip;
-  } else if(auto group = source->get_group()) {
+  } else if(auto group = source->get_group();
+      group && node.get_id() != m_unclipped) {
     if(auto viewport = get_viewport(*group); viewport &&
         !placement.m_projection && is_axis_aligned(placement.m_transform)) {
       clip_to(placement.m_clip, placement.m_transform.map(*viewport));
@@ -855,7 +908,8 @@ std::optional<LayerMask> SceneBuilder::get_group_mask(
 void SceneBuilder::add_composites(const Node& source,
     const Placement& placement, const std::optional<Rect>& clip,
     std::optional<LayerMask> mask, std::size_t first, DrawList& list) {
-  if(auto group = source.get_group()) {
+  if(auto group = source.get_group();
+      group && source.get_id() != m_unclipped) {
     if(auto viewport = get_viewport(*group); viewport &&
         placement.m_projection) {
       add_composite(list, first, NodeHeader(), LayerMask(

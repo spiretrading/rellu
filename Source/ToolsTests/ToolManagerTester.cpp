@@ -2,6 +2,7 @@
 #include <stdexcept>
 #include <string>
 #include <doctest/doctest.h>
+#include "Rellu/Model/Transaction.hpp"
 #include "Rellu/Tools/ShapeTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 
@@ -58,5 +59,29 @@ TEST_SUITE("ToolManager") {
     REQUIRE(tools.get_tool_name() == "rectangle");
     REQUIRE(cancels == 1);
     REQUIRE(changes == 3);
+  }
+
+  TEST_CASE("revealed_scroll_group") {
+    auto document = Document();
+    auto scroll = NodeId();
+    auto inner = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_scroll_group =
+        ScrollGroup(ScrollDirection::VERTICAL, Size(0, 10), Point(0, 0));
+      scroll = transaction.append(NodeId(), NodeHeader(), group);
+      inner = transaction.append(scroll, NodeHeader(), Group());
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    REQUIRE(tools.get_hit_tester().get_revealed().is_nil());
+    editor.get_context().enter(inner);
+    REQUIRE(tools.get_hit_tester().get_revealed() == scroll);
+    editor.get_context().exit();
+    REQUIRE(tools.get_hit_tester().get_revealed() == scroll);
+    editor.get_context().exit();
+    REQUIRE(tools.get_hit_tester().get_revealed().is_nil());
   }
 }

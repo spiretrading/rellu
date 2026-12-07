@@ -110,23 +110,47 @@ void Scene::set_ghosts(std::vector<NodeId> ids) {
   m_is_changed = true;
 }
 
+const NodeId& Scene::get_revealed() const {
+  return m_revealed;
+}
+
+void Scene::set_revealed(const NodeId& id) {
+  if(id == m_revealed) {
+    return;
+  }
+  m_revealed = id;
+  m_is_ghost_dirty = true;
+  m_is_changed = true;
+}
+
 void Scene::build_ghosts() {
   m_ghost_lists.clear();
+  m_reveal_list = nullptr;
+  if(!m_revealed.is_nil()) {
+    auto list = m_builder.build_scroll_content(m_revealed, GHOST_OPACITY);
+    if(!list.empty()) {
+      m_reveal_list = std::make_shared<const DrawList>(std::move(list));
+    }
+  }
   for(auto& id : m_ghosts) {
     auto node = m_document->find(id);
     if(!node || node->get_artboard()) {
       continue;
     }
     auto artboard = static_cast<const Node*>(nullptr);
+    auto is_revealed = false;
     auto ancestor = m_document->find(node->m_parent);
     for(auto depth = 0; ancestor && depth != MAXIMUM_DEPTH; ++depth) {
+      if(ancestor->get_id() == m_revealed && m_reveal_list) {
+        is_revealed = true;
+      }
       if(ancestor->get_artboard()) {
         artboard = ancestor;
         break;
       }
       ancestor = m_document->find(ancestor->m_parent);
     }
-    if(!artboard || !artboard->m_parent.is_nil()) {
+    if(is_revealed || !artboard || !artboard->m_parent.is_nil()) {
       continue;
     }
     auto content = m_builder.build_unclipped(id);
@@ -413,7 +437,7 @@ std::vector<DrawRegion> Scene::update(
     ++count;
   }
   m_is_changed = count != dirty.size();
-  if(count != 0 && !m_ghosts.empty()) {
+  if(count != 0 && (!m_ghosts.empty() || !m_revealed.is_nil())) {
     m_is_ghost_dirty = true;
   }
   auto is_ghosted = m_is_ghost_dirty;
@@ -439,6 +463,9 @@ std::vector<DrawRegion> Scene::update(
       ranges.emplace_back(id, lists.size());
     }
     lists.insert(lists.end(), fragment.begin(), fragment.end());
+  }
+  if(m_reveal_list) {
+    lists.push_back(m_reveal_list);
   }
   m_canvas = canvas;
   auto indexing = std::chrono::steady_clock::now();
