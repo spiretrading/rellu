@@ -276,6 +276,19 @@ TEST_SUITE("DocumentWindows") {
       QRect(699, 326, 1657, 1153));
     REQUIRE(get_cascade_bounds(QRect(0, 0, 800, 600), 1) ==
       QRect(39, 32, 1105, 769));
+    auto area = QRect(0, 0, 3840, 2088);
+    REQUIRE(get_cascade_bounds(QRect(2200, 500, 1657, 1197), 1.5, area) ==
+      QRect(59, 548, 1657, 1153));
+    REQUIRE(get_cascade_bounds(QRect(300, 1000, 1657, 1153), 1.5, area) ==
+      QRect(359, 48, 1657, 1153));
+    REQUIRE(get_cascade_bounds(QRect(2129, 200, 1657, 1153), 1.5, area) ==
+      QRect(59, 248, 1657, 1153));
+    REQUIRE(get_cascade_bounds(QRect(2124, 300, 1657, 1153), 1.5, area) ==
+      QRect(2183, 348, 1657, 1153));
+    REQUIRE(get_cascade_bounds(QRect(2500, 1500, 1657, 1153), 1.5, area) ==
+      QRect(59, 48, 1657, 1153));
+    REQUIRE(get_cascade_bounds(QRect(2500, 1500, 1657, 1153), 1.5,
+      QRect()) == QRect(2559, 1548, 1657, 1153));
   }
 
   TEST_CASE("menu_windows") {

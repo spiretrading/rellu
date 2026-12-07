@@ -419,7 +419,8 @@ void MainWindow::place(DocumentWindow& window) {
   setWindowState(Qt::WindowNoState);
   if(auto normal = get_normal_bounds(widget); normal.isValid()) {
     auto ratio = widget.devicePixelRatioF();
-    apply_normal_bounds(get_cascade_bounds(normal, ratio), ratio);
+    apply_normal_bounds(
+      get_cascade_bounds(normal, ratio, get_work_area(normal)), ratio);
   } else {
     m_restored_bounds.reset();
     setGeometry(get_cascade_bounds(widget.normalGeometry(), 1));

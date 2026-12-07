@@ -356,6 +356,22 @@ QRect Rellu::get_cascade_bounds(const QRect& bounds, double ratio) {
       static_cast<int>(std::lround(CASCADE_HEIGHT * ratio))));
 }
 
+QRect Rellu::get_cascade_bounds(
+    const QRect& bounds, double ratio, const QRect& area) {
+  auto cascade = get_cascade_bounds(bounds, ratio);
+  if(!area.isValid()) {
+    return cascade;
+  }
+  auto step = get_cascade_position(QPoint(0, 0), ratio);
+  if(cascade.x() + cascade.width() > area.x() + area.width()) {
+    cascade.moveLeft(area.x() + step.x());
+  }
+  if(cascade.y() + cascade.height() > area.y() + area.height()) {
+    cascade.moveTop(area.y() + step.y());
+  }
+  return cascade;
+}
+
 QString Rellu::make_window_title(const QString& name) {
   return name + ' ' + QChar(0x200E) + "- Rellu";
 }

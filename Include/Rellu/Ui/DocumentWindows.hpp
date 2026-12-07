@@ -314,6 +314,21 @@ namespace Rellu {
   QRect get_cascade_bounds(const QRect& bounds, double ratio);
 
   /**
+   * Returns the bounds Adobe XD gives a document window opened while others
+   * are open, as get_cascade_bounds does, but starting again one step from
+   * an area's left or top edge where the window would extend past the
+   * area's right or bottom edge.
+   * @param bounds The bounds of the active window's frame while neither
+   *        maximized nor minimized.
+   * @param ratio The number of device pixels per logical pixel.
+   * @param area The area the window is cascaded within, or an empty QRect
+   *        for none.
+   * @return The window's frame bounds, in the bounds' units.
+   */
+  QRect get_cascade_bounds(
+    const QRect& bounds, double ratio, const QRect& area);
+
+  /**
    * Returns the title of a document's window as Adobe XD gives it, the
    * application's name following the document's.
    * @param name The name of the document.
