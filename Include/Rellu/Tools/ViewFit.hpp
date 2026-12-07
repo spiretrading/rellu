@@ -70,6 +70,53 @@ namespace Rellu {
    */
   Size get_minimum_client_size(double ratio, double border);
 
+  /** Lists what a point within the bounds of Adobe XD's window lies on. */
+  enum class FramePart : unsigned char {
+
+    /** Neither a resize border nor the window's top edge. */
+    INTERIOR,
+
+    /** The top edge, part of the client area. */
+    TOP_EDGE,
+
+    /** The left resize border. */
+    LEFT,
+
+    /** The right resize border. */
+    RIGHT,
+
+    /** The top resize border. */
+    TOP,
+
+    /** The bottom resize border. */
+    BOTTOM,
+
+    /** The top left resize corner. */
+    TOP_LEFT,
+
+    /** The top right resize corner. */
+    TOP_RIGHT,
+
+    /** The bottom left resize corner. */
+    BOTTOM_LEFT,
+
+    /** The bottom right resize corner. */
+    BOTTOM_RIGHT
+  };
+
+  /**
+   * Returns what a point lies on within the bounds of Adobe XD's window
+   * while it is neither maximized nor minimized.
+   * @param bounds The window's bounds in device pixels, its resize borders
+   *        included.
+   * @param point The point in device pixels.
+   * @param border The width in device pixels of the resize border at the
+   *        window's sides and bottom.
+   * @param ratio The number of device pixels per logical pixel.
+   */
+  FramePart get_frame_part(
+    const Rect& bounds, Point point, double border, double ratio);
+
   /** The zoom and offset of the canvas. */
   struct ViewFit {
 

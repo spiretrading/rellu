@@ -213,6 +213,36 @@ TEST_SUITE("ViewFit") {
     REQUIRE(get_minimum_client_size(1.5, 11) == Size(750, 739));
     REQUIRE(get_minimum_client_size(1, 8) == Size(500, 492));
   }
+
+  TEST_CASE("get_frame_part") {
+    auto bounds = Rect(939, 294, 1657, 1197);
+    auto part = [&] (double x, double y) {
+      return get_frame_part(bounds, Point(x, y), 11, 1.5);
+    };
+    REQUIRE(part(939, 294) == FramePart::TOP_LEFT);
+    REQUIRE(part(949, 302) == FramePart::TOP_LEFT);
+    REQUIRE(part(949, 303) == FramePart::LEFT);
+    REQUIRE(part(956, 295) == FramePart::TOP_LEFT);
+    REQUIRE(part(957, 295) == FramePart::TOP);
+    REQUIRE(part(956, 301) == FramePart::INTERIOR);
+    REQUIRE(part(950, 294) == FramePart::TOP_EDGE);
+    REQUIRE(part(1500, 294) == FramePart::TOP_EDGE);
+    REQUIRE(part(1500, 300) == FramePart::TOP);
+    REQUIRE(part(1500, 301) == FramePart::INTERIOR);
+    REQUIRE(part(2585, 302) == FramePart::TOP_RIGHT);
+    REQUIRE(part(2584, 303) == FramePart::INTERIOR);
+    REQUIRE(part(2585, 303) == FramePart::RIGHT);
+    REQUIRE(part(2579, 295) == FramePart::TOP_RIGHT);
+    REQUIRE(part(2578, 295) == FramePart::TOP);
+    REQUIRE(part(1500, 1480) == FramePart::BOTTOM);
+    REQUIRE(part(1500, 1479) == FramePart::INTERIOR);
+    REQUIRE(part(965, 1480) == FramePart::BOTTOM_LEFT);
+    REQUIRE(part(966, 1480) == FramePart::BOTTOM);
+    REQUIRE(part(2570, 1490) == FramePart::BOTTOM_RIGHT);
+    REQUIRE(part(2569, 1490) == FramePart::BOTTOM);
+    REQUIRE(part(949, 1000) == FramePart::LEFT);
+    REQUIRE(part(950, 1000) == FramePart::INTERIOR);
+  }
   TEST_CASE("fit_pane_width") {
     auto to_logical = [] (double device) {
       return device / 1.5;

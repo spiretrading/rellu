@@ -78,6 +78,27 @@ namespace {
     }
   }
 
+  LRESULT to_hit(FramePart part) {
+    if(part == FramePart::LEFT) {
+      return HTLEFT;
+    } else if(part == FramePart::RIGHT) {
+      return HTRIGHT;
+    } else if(part == FramePart::TOP) {
+      return HTTOP;
+    } else if(part == FramePart::BOTTOM) {
+      return HTBOTTOM;
+    } else if(part == FramePart::TOP_LEFT) {
+      return HTTOPLEFT;
+    } else if(part == FramePart::TOP_RIGHT) {
+      return HTTOPRIGHT;
+    } else if(part == FramePart::BOTTOM_LEFT) {
+      return HTBOTTOMLEFT;
+    } else if(part == FramePart::BOTTOM_RIGHT) {
+      return HTBOTTOMRIGHT;
+    }
+    return HTCLIENT;
+  }
+
   void apply_frame(HWND handle) {
     auto style = GetWindowLongPtrW(handle, GWL_STYLE);
     SetWindowLongPtrW(handle, GWL_STYLE, style | WS_THICKFRAME | WS_CAPTION |
@@ -209,34 +230,12 @@ bool Rellu::handle_frame_event(QWidget& window, void* message,
   auto bounds = RECT();
   GetWindowRect(native->hwnd, &bounds);
   if(!IsZoomed(native->hwnd)) {
-    auto border = get_border(native->hwnd);
-    auto is_left = x < bounds.left + border;
-    auto is_right = x >= bounds.right - border;
-    auto is_top = y < bounds.top + border;
-    auto is_bottom = y >= bounds.bottom - border;
-    if(is_top && is_left) {
-      *result = HTTOPLEFT;
-      return true;
-    } else if(is_top && is_right) {
-      *result = HTTOPRIGHT;
-      return true;
-    } else if(is_bottom && is_left) {
-      *result = HTBOTTOMLEFT;
-      return true;
-    } else if(is_bottom && is_right) {
-      *result = HTBOTTOMRIGHT;
-      return true;
-    } else if(is_left) {
-      *result = HTLEFT;
-      return true;
-    } else if(is_right) {
-      *result = HTRIGHT;
-      return true;
-    } else if(is_top) {
-      *result = HTTOP;
-      return true;
-    } else if(is_bottom) {
-      *result = HTBOTTOM;
+    auto part = get_frame_part(Rect(bounds.left, bounds.top,
+      bounds.right - bounds.left, bounds.bottom - bounds.top), Point(x, y),
+      get_border(native->hwnd), GetDpiForWindow(native->hwnd) /
+        static_cast<double>(USER_DEFAULT_SCREEN_DPI));
+    if(part != FramePart::INTERIOR) {
+      *result = to_hit(part);
       return true;
     }
   }

@@ -7,6 +7,10 @@ using namespace Rellu;
 
 namespace {
   constexpr auto SNAP_TOLERANCE = 1e-6;
+  constexpr auto TOP_RESIZE_HEIGHT = 4.0;
+  constexpr auto TOP_CORNER_HEIGHT = 6.0;
+  constexpr auto TOP_CORNER_LENGTH = 12.0;
+  constexpr auto BOTTOM_CORNER_LENGTH = 18.0;
 
   Size get_fitted_size(Size size) {
     return Size(std::max(size.m_width - 2 * FIT_PADDING_X, 1.0),
@@ -45,6 +49,40 @@ double Rellu::fit_pane_width(double stored, double available) {
 Size Rellu::get_minimum_client_size(double ratio, double border) {
   return Size(std::round(MINIMUM_CLIENT_WIDTH * ratio),
     std::round(MINIMUM_WINDOW_HEIGHT * ratio) - border);
+}
+
+FramePart Rellu::get_frame_part(
+    const Rect& bounds, Point point, double border, double ratio) {
+  auto left = point.m_x - bounds.get_left();
+  auto right = bounds.get_right() - point.m_x;
+  auto top = point.m_y - bounds.get_top();
+  auto is_left = left < border;
+  auto is_right = right <= border;
+  if(bounds.get_bottom() - point.m_y <= border) {
+    auto corner = std::round(BOTTOM_CORNER_LENGTH * ratio);
+    if(is_left || left < corner) {
+      return FramePart::BOTTOM_LEFT;
+    } else if(is_right || right < corner) {
+      return FramePart::BOTTOM_RIGHT;
+    }
+    return FramePart::BOTTOM;
+  } else if(is_left || is_right) {
+    if(top < std::round(TOP_CORNER_HEIGHT * ratio)) {
+      return is_left ? FramePart::TOP_LEFT : FramePart::TOP_RIGHT;
+    }
+    return is_left ? FramePart::LEFT : FramePart::RIGHT;
+  } else if(top < 1) {
+    return FramePart::TOP_EDGE;
+  } else if(top < 1 + std::round(TOP_RESIZE_HEIGHT * ratio)) {
+    auto corner = std::round(TOP_CORNER_LENGTH * ratio);
+    if(left < corner) {
+      return FramePart::TOP_LEFT;
+    } else if(right < corner) {
+      return FramePart::TOP_RIGHT;
+    }
+    return FramePart::TOP;
+  }
+  return FramePart::INTERIOR;
 }
 
 Point Rellu::snap_view_offset(Point offset, Point origin, double ratio) {
