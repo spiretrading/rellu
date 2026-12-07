@@ -22,6 +22,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QScrollArea>
 #include <QToolButton>
@@ -47,6 +48,8 @@ namespace {
   constexpr auto MAXIMUM_CHECKED_CHANGES = 4096;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto GROUP_INDENT = 16;
+  constexpr auto MAXIMUM_SEARCH_LENGTH = 248;
+  constexpr auto NO_RESULT_ICON_SIZE = 100;
   const auto EM_DASH = QString(QChar(0x2014));
   const auto HIGHLIGHT = QString("background: #E0F0FA;");
   const auto SELECTED_ROW = QColor(0xE0, 0xF0, 0xFA);
@@ -231,6 +234,145 @@ namespace {
     return QString("#%1%2%3").arg(to_byte(color.m_red), 2, 16, QChar('0')).
       arg(to_byte(color.m_green), 2, 16, QChar('0')).
       arg(to_byte(color.m_blue), 2, 16, QChar('0')).toUpper();
+  }
+
+  class SearchField : public QLineEdit {
+    public:
+      std::function<void ()> m_escape;
+
+    protected:
+      void keyPressEvent(QKeyEvent* event) override {
+        if(event->key() == Qt::Key_Escape && m_escape) {
+          m_escape();
+          event->accept();
+          return;
+        }
+        QLineEdit::keyPressEvent(event);
+      }
+  };
+
+  QString strip_leading_spaces(const QString& text) {
+    auto start = qsizetype(0);
+    while(start != text.size() && text[start].isSpace()) {
+      ++start;
+    }
+    return text.mid(start);
+  }
+
+  bool is_search_empty(const QString& text) {
+    return text.trimmed().isEmpty() || text == "\"\"";
+  }
+
+  QStringList get_keywords(const QString& text) {
+    auto search = text.trimmed().toLower();
+    if(search.isEmpty()) {
+      return QStringList();
+    } else if(search.size() > 2 && search.startsWith('"') &&
+        search.endsWith('"')) {
+      return QStringList({search.mid(1, search.size() - 2)});
+    } else if(search.contains(' ') || search.contains('/')) {
+      return search.split(QRegularExpression("[ /]+"));
+    }
+    return QStringList({search});
+  }
+
+  bool is_match(const QStringList& keywords, const QStringList& fields) {
+    return !keywords.isEmpty() && std::all_of(keywords.begin(),
+      keywords.end(), [&] (const auto& keyword) {
+        return std::any_of(fields.begin(), fields.end(),
+          [&] (const auto& field) {
+            return field.contains(keyword);
+          });
+      });
+  }
+
+  QString get_gradient_name(const ColorSwatch& swatch) {
+    auto& stops = swatch.m_gradient;
+    auto name = to_hex(stops.front().m_color);
+    if(stops.size() > 2) {
+      name += " ... ";
+    } else if(stops.size() == 2) {
+      name += " - ";
+    }
+    if(stops.size() > 1) {
+      name += to_hex(stops.back().m_color);
+    }
+    return name;
+  }
+
+  QStringList get_search_fields(const Resources& resources,
+      AssetSection section, const NodeId& asset) {
+    auto fields = QStringList();
+    if(section == AssetSection::COLORS) {
+      for(auto& swatch : resources.m_swatches) {
+        if(swatch.m_id != asset) {
+          continue;
+        }
+        if(!swatch.m_name.empty()) {
+          fields.push_back(QString::fromStdString(swatch.m_name));
+        } else if(!swatch.m_gradient.empty()) {
+          fields.push_back(get_gradient_name(swatch));
+        } else {
+          fields.push_back(to_hex(swatch.m_color));
+        }
+        if(swatch.m_gradient.empty()) {
+          fields.push_back(to_hex(swatch.m_color));
+        }
+        for(auto& stop : swatch.m_gradient) {
+          fields.push_back(to_hex(stop.m_color));
+        }
+      }
+    } else if(section == AssetSection::CHARACTER_STYLES) {
+      for(auto& style : resources.m_character_styles) {
+        if(style.m_id != asset) {
+          continue;
+        }
+        if(!style.m_name.empty()) {
+          fields.push_back(QString::fromStdString(style.m_name));
+        } else {
+          auto& font = style.m_style.m_font;
+          fields.push_back(QString("%1 %2 %3pt").arg(
+            QString::fromStdString(font.m_family), EM_DASH,
+            QString::number(std::round(font.m_size * 100) / 100)));
+        }
+      }
+    } else if(section == AssetSection::COMPONENTS) {
+      for(auto& component : resources.m_components) {
+        if(component.second.m_master == asset) {
+          fields.push_back(QString::fromStdString(component.second.m_name));
+        }
+      }
+    }
+    for(auto& field : fields) {
+      field = field.toLower();
+    }
+    return fields;
+  }
+
+  void find_matches(const Resources& resources, AssetSection section,
+      const std::string& group, const QStringList& groups,
+      const QStringList& keywords, std::unordered_set<NodeId>& found) {
+    for(auto& entry : list_assets(resources, group)) {
+      if(!entry.m_group.empty()) {
+        auto subgroup = std::find_if(resources.m_asset_groups.begin(),
+          resources.m_asset_groups.end(), [&] (const auto& candidate) {
+            return candidate.m_id == entry.m_group;
+          });
+        if(subgroup == resources.m_asset_groups.end()) {
+          continue;
+        }
+        auto names = groups;
+        names.push_back(QString::fromStdString(subgroup->m_name).toLower());
+        find_matches(
+          resources, section, entry.m_group, names, keywords, found);
+        continue;
+      }
+      auto fields = groups;
+      fields.append(get_search_fields(resources, section, entry.m_asset));
+      if(is_match(keywords, fields)) {
+        found.insert(entry.m_asset);
+      }
+    }
   }
 
   class ComponentRow : public QWidget {
@@ -613,7 +755,14 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_picker(new ColorPicker(this)),
       m_content(new QWidget()),
       m_content_layout(new QVBoxLayout(m_content)),
-      m_is_empty_shown(false) {
+      m_is_empty_shown(false),
+      m_title(nullptr),
+      m_back(nullptr),
+      m_share(nullptr),
+      m_sort(nullptr),
+      m_search(nullptr),
+      m_clear(nullptr),
+      m_is_no_result_shown(false) {
   setObjectName("assets_panel");
   m_picker->set_close_handler([this] {
     if(!m_edited_swatch.is_nil() && m_editor) {
@@ -657,26 +806,43 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   auto header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(10, 10, 16, 0);
   header_layout->setSpacing(2);
-  auto back = make_tool_button(Glyph::CHEVRON_LEFT, "Back");
-  back->setEnabled(false);
-  header_layout->addWidget(back);
-  auto title = new QLabel(translate("assets", "DOCUMENT ASSETS"));
-  title->setObjectName("panel_heading");
-  header_layout->addWidget(title, 1);
-  auto share = make_tool_button(Glyph::SHARE, "Share");
-  share->setEnabled(false);
-  header_layout->addWidget(share);
+  m_back = make_tool_button(Glyph::CHEVRON_LEFT, "Back");
+  m_back->setEnabled(false);
+  header_layout->addWidget(m_back);
+  m_title = new QLabel(translate("assets", "DOCUMENT ASSETS"));
+  m_title->setObjectName("panel_heading");
+  header_layout->addWidget(m_title, 1);
+  m_share = make_tool_button(Glyph::SHARE, "Share");
+  m_share->setEnabled(false);
+  header_layout->addWidget(m_share);
+  header->setFixedHeight(header->sizeHint().height());
   layout->addWidget(header);
   auto search = new QWidget();
   auto search_layout = new QHBoxLayout(search);
   search_layout->setContentsMargins(46, 6, 16, 0);
   search_layout->setSpacing(4);
-  auto field = new QLineEdit();
-  field->setObjectName("search_field");
-  field->setPlaceholderText(translate("assets", "Search document assets"));
-  field->addAction(get_icon(Glyph::SEARCH), QLineEdit::LeadingPosition);
-  field->setEnabled(false);
-  search_layout->addWidget(field, 1);
+  auto field = new SearchField();
+  m_search = field;
+  m_search->setObjectName("assets_search_field");
+  m_search->setPlaceholderText(
+    translate("assets", "Search document assets"));
+  m_search->setMaxLength(MAXIMUM_SEARCH_LENGTH);
+  m_search->addAction(get_icon(Glyph::SEARCH), QLineEdit::LeadingPosition);
+  m_clear =
+    m_search->addAction(get_icon(Glyph::CLOSE), QLineEdit::TrailingPosition);
+  m_clear->setToolTip(translate("assets", "Exit search"));
+  m_clear->setVisible(false);
+  QObject::connect(m_clear, &QAction::triggered, this, [this] {
+    set_search_text(QString());
+  });
+  QObject::connect(m_search, &QLineEdit::textEdited, this,
+    [this] (const QString& text) {
+      set_search_text(text);
+    });
+  field->m_escape = [this] {
+    set_search_text(QString());
+  };
+  search_layout->addWidget(m_search, 1);
   auto filter_menu = make_tool_button(Glyph::CHEVRON_DOWN, "Search Filter");
   filter_menu->setEnabled(false);
   search_layout->addWidget(filter_menu);
@@ -690,6 +856,9 @@ AssetsPanel::AssetsPanel(QWidget* parent)
     auto button = make_tool_button(glyph, tip);
     button->setEnabled(false);
     controls_layout->addWidget(button);
+    if(glyph == Glyph::SORT) {
+      m_sort = button;
+    }
   }
   controls_layout->addStretch(1);
   for(auto [glyph, tip] : {std::pair(Glyph::LIST_VIEW, "List View"),
@@ -980,8 +1149,114 @@ bool AssetsPanel::is_empty_shown() const {
   return m_is_empty_shown;
 }
 
+const QString& AssetsPanel::get_search_text() const {
+  return m_search_text;
+}
+
+void AssetsPanel::set_search_text(const QString& text) {
+  auto search = strip_leading_spaces(text).left(MAXIMUM_SEARCH_LENGTH);
+  m_search_text = search;
+  if(m_search->text() != search) {
+    m_search->setText(search);
+  }
+  m_selected.clear();
+  if(is_search_empty(search)) {
+    m_found = std::nullopt;
+  } else {
+    find_assets();
+  }
+  update_search_controls();
+  rebuild();
+}
+
+bool AssetsPanel::is_no_result_shown() const {
+  return m_is_no_result_shown;
+}
+
+void AssetsPanel::find_assets() {
+  m_found = std::unordered_set<NodeId>();
+  if(!m_document) {
+    return;
+  }
+  auto keywords = get_keywords(m_search_text);
+  auto& resources = m_document->get_resources();
+  for(auto [section, title] : {std::pair(AssetSection::COLORS, "Colors"),
+      std::pair(AssetSection::CHARACTER_STYLES, "Character Styles"),
+      std::pair(AssetSection::COMPONENTS, "Components")}) {
+    find_matches(resources, section, get_section_id(section),
+      QStringList({translate("assets", title).toLower()}), keywords,
+      *m_found);
+  }
+}
+
+void AssetsPanel::update_search_controls() {
+  auto is_searching = m_found.has_value();
+  m_title->setText(is_searching ? translate("assets", "SEARCH") :
+    translate("assets", "DOCUMENT ASSETS"));
+  m_back->setVisible(!is_searching);
+  m_share->setVisible(!is_searching);
+  m_sort->setVisible(!is_searching);
+  m_clear->setVisible(!m_search_text.isEmpty());
+}
+
+void AssetsPanel::add_search_result_header(int count) {
+  auto text = count == 1 ? translate("assets", "1 result from document") :
+    translate("assets", "%1 results from document").arg(count);
+  auto header = new QLabel(text.toUpper());
+  header->setObjectName("panel_heading");
+  header->setContentsMargins(12, 7, 12, 12);
+  m_content_layout->insertWidget(0, header);
+}
+
+void AssetsPanel::add_no_result() {
+  auto view = new QWidget();
+  view->setObjectName("no_search_result");
+  auto layout = new QVBoxLayout(view);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
+  auto header = new QLabel(
+    translate("assets", "%1 results from document").arg(0).toUpper());
+  header->setObjectName("panel_heading");
+  header->setContentsMargins(12, 12, 12, 12);
+  layout->addWidget(header);
+  auto info = new QWidget();
+  auto info_layout = new QVBoxLayout(info);
+  info_layout->setContentsMargins(24, 24, 24, 0);
+  info_layout->setSpacing(6);
+  auto illustration = new QLabel();
+  illustration->setAlignment(Qt::AlignCenter);
+  illustration->setPixmap(make_icon(Glyph::SEARCH, Colors::SECONDARY_TEXT).
+    pixmap(NO_RESULT_ICON_SIZE, NO_RESULT_ICON_SIZE));
+  info_layout->addWidget(illustration);
+  auto title = new QLabel(translate("assets", "No results found"));
+  title->setObjectName("empty_title");
+  title->setAlignment(Qt::AlignCenter);
+  info_layout->addWidget(title);
+  auto body = new QLabel(translate("assets",
+    "Try adjusting your search options to find what you're looking for."));
+  body->setObjectName("empty_message");
+  body->setAlignment(Qt::AlignCenter);
+  body->setWordWrap(true);
+  info_layout->addWidget(body);
+  info_layout->addSpacing(6);
+  auto link = new QLabel(
+    QString("<u>%1</u>").arg(translate("assets", "Search all libraries")));
+  link->setObjectName("empty_link");
+  link->setAlignment(Qt::AlignCenter);
+  link->setEnabled(false);
+  info_layout->addWidget(link);
+  layout->addWidget(info);
+  m_content_layout->addWidget(view);
+}
+
 void AssetsPanel::attach(Document* document) {
   m_subscription.release();
+  if(document != m_document) {
+    m_search_text.clear();
+    m_search->clear();
+    m_found = std::nullopt;
+    update_search_controls();
+  }
   m_document = document;
   m_thumbnails.clear();
   m_pending.clear();
@@ -1023,15 +1298,41 @@ void AssetsPanel::rebuild() {
       return find_section(resources, id).empty();
     });
   }
+  if(m_found && m_found->empty()) {
+    find_assets();
+  }
   add_section(AssetSection::COLORS, "Colors");
   add_section(AssetSection::CHARACTER_STYLES, "Character Styles");
   add_section(AssetSection::COMPONENTS, "Components");
   add_section(AssetSection::VIDEOS, "Videos");
   update_selection();
-  m_is_empty_shown = std::all_of(m_entries.begin(), m_entries.end(),
-    [] (const auto& entries) {
-      return entries.empty();
-    });
+  auto count = 0;
+  for(auto& entries : m_entries) {
+    count += static_cast<int>(entries.size());
+  }
+  m_is_empty_shown = !m_found && count == 0;
+  m_is_no_result_shown = m_found && count == 0;
+  if(m_is_no_result_shown) {
+    add_no_result();
+  } else if(m_found) {
+    add_search_result_header(count);
+    auto message = new QWidget();
+    auto message_layout = new QVBoxLayout(message);
+    message_layout->setContentsMargins(24, 36, 24, 36);
+    message_layout->setSpacing(4);
+    auto prompt = new QLabel(
+      translate("assets", "Can't find what you're looking for?"));
+    prompt->setObjectName("empty_message");
+    prompt->setAlignment(Qt::AlignCenter);
+    message_layout->addWidget(prompt);
+    auto link = new QLabel(
+      QString("<u>%1</u>").arg(translate("assets", "Search all libraries")));
+    link->setObjectName("empty_link");
+    link->setAlignment(Qt::AlignCenter);
+    link->setEnabled(false);
+    message_layout->addWidget(link);
+    m_content_layout->addWidget(message);
+  }
   if(m_is_empty_shown) {
     auto invitation = new QWidget();
     auto layout = new QVBoxLayout(invitation);
@@ -1064,6 +1365,7 @@ void AssetsPanel::rebuild() {
 }
 
 void AssetsPanel::add_section(AssetSection section, const QString& title) {
+  auto listed = m_entries[static_cast<int>(section)].size();
   auto header = new QWidget();
   auto header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(10, 10, 16, 4);
@@ -1097,7 +1399,6 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
     });
   }
   header_layout->addWidget(add);
-  m_content_layout->addWidget(header);
   auto rows = new QWidget();
   auto rows_layout = new QVBoxLayout(rows);
   rows_layout->setContentsMargins(0, 0, 0, 0);
@@ -1105,6 +1406,12 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   if(m_document && section != AssetSection::VIDEOS) {
     add_entries(section, get_section_id(section), *rows_layout, 0);
   }
+  if(m_found && m_entries[static_cast<int>(section)].size() == listed) {
+    delete header;
+    delete rows;
+    return;
+  }
+  m_content_layout->addWidget(header);
   m_content_layout->addWidget(rows);
   QObject::connect(toggle, &QToolButton::toggled, rows, [=] (bool is_open) {
     rows->setVisible(is_open);
@@ -1756,7 +2063,10 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
   auto& resources = m_document->get_resources();
   auto index = static_cast<int>(section);
   for(auto& entry : list_assets(resources, group)) {
-    if(!entry.m_group.empty()) {
+    if(!entry.m_group.empty() && m_found) {
+      add_entries(section, entry.m_group, layout, depth);
+      continue;
+    } else if(!entry.m_group.empty()) {
       auto found = std::find_if(resources.m_asset_groups.begin(),
         resources.m_asset_groups.end(), [&] (const auto& candidate) {
           return candidate.m_id == entry.m_group;
@@ -1769,6 +2079,9 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
       layout.addWidget(make_group_row(*found, *members, depth));
       add_entries(section, entry.m_group, *members_layout, depth + 1);
       layout.addWidget(members);
+      continue;
+    }
+    if(m_found && !m_found->contains(entry.m_asset)) {
       continue;
     }
     auto row = static_cast<QWidget*>(nullptr);

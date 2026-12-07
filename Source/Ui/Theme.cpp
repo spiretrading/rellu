@@ -108,6 +108,19 @@ QLineEdit#search_field {
   font-size: 12px;
   padding: 4px 0px 8px 0px;
 }
+QLineEdit#assets_search_field {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #CACACA;
+  color: #3F3F3F;
+  placeholder-text-color: #666666;
+  font-size: 12px;
+  padding: 4px 0px 8px 0px;
+  selection-background-color: #2680EB;
+}
+QLineEdit#assets_search_field:focus {
+  border-bottom: 1px solid #2680EB;
+}
 QToolButton#section_toggle {
   border: none;
   background: transparent;
@@ -126,6 +139,10 @@ QLabel#character_style_preview {
 QLabel#empty_message, QLabel#empty_link {
   color: #6E6E6E;
   font-size: 12px;
+}
+QLabel#empty_title {
+  color: #3F3F3F;
+  font-size: 14px;
 }
 QTreeView#layers {
   background: #F5F5F5;

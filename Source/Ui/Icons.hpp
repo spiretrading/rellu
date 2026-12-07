@@ -111,7 +111,8 @@ namespace Rellu {
     TRIGGER_HOVER,
     TRIGGER_TIME,
     TRIGGER_KEYS,
-    EXPORT_MARK
+    EXPORT_MARK,
+    CLOSE
   };
 
   /**

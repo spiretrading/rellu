@@ -8,8 +8,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <QAction>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QPixmap>
@@ -17,6 +19,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
 #include "Rellu/Commands/Command.hpp"
@@ -90,7 +93,8 @@ namespace Rellu {
    * Shift, renamed by a double-click, edited, grouped, highlighted on the
    * canvas and deleted, and components can be dragged onto the canvas,
    * renamed, grouped, moved to groups, deleted, swapped for the selected
-   * instances and their main components edited.
+   * instances and their main components edited. Its search field searches
+   * the assets as typed, its clear button and Escape clearing the search.
    */
   class AssetsPanel : public QWidget {
     public:
@@ -237,6 +241,30 @@ namespace Rellu {
        * assets that an empty document shows.
        */
       bool is_empty_shown() const;
+
+      /** Returns the text the assets are searched for, empty if none. */
+      const QString& get_search_text() const;
+
+      /**
+       * Searches the assets as Adobe XD's Search document assets field does,
+       * clearing the assets selected. An asset is found when each word of
+       * the text, the words separated by spaces and slashes, or the whole
+       * text within double quotes, is part of its name, of the name of a
+       * group holding it or of its section, or for a color of the hex code
+       * of a color of it, ignoring case. The assets found are listed under
+       * their sections outside of their groups, after their number, and
+       * stay listed as the document changes until the text changes, unless
+       * none was found.
+       * @param text The text, leading spaces ignored, or empty to list every
+       *        asset.
+       */
+      void set_search_text(const QString& text);
+
+      /**
+       * Returns <code>true</code> iff the panel shows that a search found no
+       * asset.
+       */
+      bool is_no_result_shown() const;
 
       /** Returns the color swatches listed, in order. */
       std::vector<SwatchId> get_swatches() const;
@@ -512,10 +540,23 @@ namespace Rellu {
       std::unordered_map<ComponentId, QPointer<QWidget>> m_component_rows;
       std::unordered_set<ComponentId> m_pending;
       QTimer m_thumbnail_timer;
+      QLabel* m_title;
+      QToolButton* m_back;
+      QToolButton* m_share;
+      QToolButton* m_sort;
+      QLineEdit* m_search;
+      QAction* m_clear;
+      QString m_search_text;
+      std::optional<std::unordered_set<NodeId>> m_found;
+      bool m_is_no_result_shown;
 
       void attach(Document* document);
       void rebuild();
       void add_section(AssetSection section, const QString& title);
+      void find_assets();
+      void add_search_result_header(int count);
+      void add_no_result();
+      void update_search_controls();
       QWidget* make_component_row(const Component& component);
       QWidget* make_swatch_row(const ColorSwatch& swatch);
       QWidget* make_character_style_row(const CharacterStyle& style);

@@ -826,6 +826,10 @@ namespace {
           QPointF(18.5, 10.5)}, 1.3);
         break;
       }
+      case Glyph::CLOSE:
+        line(painter, color, QPointF(7, 7), QPointF(17, 17), 1.4);
+        line(painter, color, QPointF(17, 7), QPointF(7, 17), 1.4);
+        break;
     }
   }
 

@@ -2,8 +2,13 @@
 #include <memory>
 #include <vector>
 #include <doctest/doctest.h>
+#include <QAction>
+#include <QApplication>
 #include <QColor>
 #include <QImage>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
@@ -391,6 +396,118 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(!menu->actions().front()->isEnabled());
     REQUIRE(panel.delete_character_style(style));
     REQUIRE(panel.get_character_styles().empty());
+  }
+
+  TEST_CASE("search") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(NodeId(), "Accent", make_color(0, 0, 255)))));
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(NodeId(), "", make_color(0xF5, 0xF5, 0xF5)))));
+    {
+      auto transaction = Transaction(document);
+      auto style = CharacterStyle();
+      style.m_style.m_font = Font("Roboto", "Bold", "Roboto-Bold", 12);
+      transaction.add_character_style(style);
+      transaction.commit();
+    }
+    auto accent = panel.get_swatches().back();
+    auto group = panel.group_assets({accent});
+    REQUIRE(panel.rename_group(group, "Brand"));
+    auto field = panel.findChild<QLineEdit*>("assets_search_field");
+    REQUIRE(field);
+    REQUIRE(field->isEnabled());
+    REQUIRE(field->placeholderText() == "Search document assets");
+    REQUIRE(field->maxLength() == 248);
+    auto find_label = [&] (const QString& text) {
+      for(auto label : panel.findChildren<QLabel*>()) {
+        if(label->text() == text) {
+          return true;
+        }
+      }
+      return false;
+    };
+    auto clear = static_cast<QAction*>(nullptr);
+    for(auto action : field->actions()) {
+      if(action->toolTip() == "Exit search") {
+        clear = action;
+      }
+    }
+    REQUIRE(clear);
+    REQUIRE(!clear->isVisible());
+    panel.set_selected_assets({accent});
+    panel.set_search_text("  acc");
+    REQUIRE(panel.get_search_text() == "acc");
+    REQUIRE(field->text() == "acc");
+    REQUIRE(clear->isVisible());
+    REQUIRE(panel.get_selected_assets().empty());
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Accent"}));
+    REQUIRE(panel.get_entries(AssetSection::CHARACTER_STYLES).empty());
+    REQUIRE(panel.get_entries(AssetSection::COMPONENTS).empty());
+    REQUIRE(panel.get_group_names(AssetSection::COLORS).empty());
+    REQUIRE(find_label("SEARCH"));
+    REQUIRE(find_label("1 RESULT FROM DOCUMENT"));
+    panel.set_search_text("0000ff");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Accent"}));
+    panel.set_search_text("#f5");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"#F5F5F5"}));
+    panel.set_search_text("BRAND");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Accent"}));
+    panel.set_search_text("col");
+    REQUIRE(panel.get_entries(AssetSection::COLORS).size() == 2);
+    REQUIRE(find_label("2 RESULTS FROM DOCUMENT"));
+    panel.set_search_text("butt");
+    REQUIRE(panel.get_entries(AssetSection::COMPONENTS) ==
+      std::vector<QString>({"Button"}));
+    panel.set_search_text("12 roboto");
+    REQUIRE(panel.get_entries(AssetSection::CHARACTER_STYLES).size() == 1);
+    panel.set_search_text("bold");
+    REQUIRE(panel.is_no_result_shown());
+    REQUIRE(find_label("0 RESULTS FROM DOCUMENT"));
+    REQUIRE(find_label("No results found"));
+    REQUIRE(!panel.is_empty_shown());
+    panel.set_search_text("\"ccen\"");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Accent"}));
+    panel.set_search_text("\"ac nt\"");
+    REQUIRE(panel.is_no_result_shown());
+    panel.set_search_text("acc");
+    REQUIRE(panel.rename_swatch(accent, "Primary"));
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Primary"}));
+    panel.set_search_text("acc");
+    REQUIRE(panel.is_no_result_shown());
+    field->setText("prim");
+    auto escape = QKeyEvent(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(field, &escape);
+    REQUIRE(panel.get_search_text().isEmpty());
+    REQUIRE(panel.get_entries(AssetSection::COLORS).size() == 2);
+    REQUIRE(find_label("DOCUMENT ASSETS"));
+    REQUIRE(panel.get_group_names(AssetSection::COLORS) ==
+      std::vector<QString>({"Brand"}));
+    panel.set_search_text("prim");
+    REQUIRE(clear->isVisible());
+    clear->trigger();
+    REQUIRE(panel.get_search_text().isEmpty());
+    REQUIRE(!clear->isVisible());
+    panel.set_search_text("\"\"");
+    REQUIRE(clear->isVisible());
+    REQUIRE(find_label("DOCUMENT ASSETS"));
+    REQUIRE(panel.get_entries(AssetSection::COLORS).size() == 2);
+    panel.set_search_text("prim");
+    auto other = Document();
+    panel.set_document(&other);
+    REQUIRE(panel.get_search_text().isEmpty());
+    REQUIRE(field->text().isEmpty());
+    REQUIRE(panel.is_empty_shown());
   }
 
   TEST_CASE("component_mime_data") {
