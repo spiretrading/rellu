@@ -11,6 +11,7 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDrag>
+#include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -22,10 +23,12 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QScrollArea>
 #include <QToolButton>
+#include <QWidgetAction>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
@@ -50,6 +53,26 @@ namespace {
   constexpr auto GROUP_INDENT = 16;
   constexpr auto MAXIMUM_SEARCH_LENGTH = 248;
   constexpr auto NO_RESULT_ICON_SIZE = 100;
+  constexpr auto RECENT_SEARCH_DELAY = std::chrono::milliseconds(3000);
+  constexpr auto STORED_RECENT_SEARCHES = 15;
+  constexpr auto SHOWN_RECENT_SEARCHES = 5;
+  constexpr auto RECENT_SEARCH_OFFSET = 8;
+  constexpr auto FILTER_DOT_RADIUS = 2.5;
+  constexpr auto FILTER_POPUP_WIDTH = 180;
+  constexpr auto FILTER_ROW_HEIGHT = 24;
+  constexpr auto FILTER_CHECK_RIGHT = 44.0 / 3;
+  constexpr auto FILTER_CHECK_WIDTH = 26.0 / 3;
+  constexpr auto FILTER_CHECK_HEIGHT = 20.0 / 3;
+  constexpr auto FILTER_RADIUS = 4.0;
+  const auto FILTER_CHECK = QColor(0x15, 0x92, 0xE6);
+  const auto FILTER_BORDER = QColor(0xCC, 0xCC, 0xCC);
+  const auto FILTER_DOT = QColor(0x44, 0x91, 0xDA);
+  constexpr auto RECENT_SHADOW_BLUR = 10;
+  constexpr auto RECENT_SHADOW_OFFSET = 5;
+  constexpr auto RECENT_ROW_HEIGHT = 22;
+  const auto RECENT_DIM = QColor(0xF5, 0xF5, 0xF5, 0x80);
+  const auto RECENT_SHADOW = QColor(0, 0, 0, 0x33);
+  const auto PATH_SEPARATOR = QString(" / ");
   const auto EM_DASH = QString(QChar(0x2014));
   const auto HIGHLIGHT = QString("background: #E0F0FA;");
   const auto SELECTED_ROW = QColor(0xE0, 0xF0, 0xFA);
@@ -239,8 +262,16 @@ namespace {
   class SearchField : public QLineEdit {
     public:
       std::function<void ()> m_escape;
+      std::function<void ()> m_click;
 
     protected:
+      void mousePressEvent(QMouseEvent* event) override {
+        QLineEdit::mousePressEvent(event);
+        if(event->button() == Qt::LeftButton && m_click) {
+          m_click();
+        }
+      }
+
       void keyPressEvent(QKeyEvent* event) override {
         if(event->key() == Qt::Key_Escape && m_escape) {
           m_escape();
@@ -250,6 +281,151 @@ namespace {
         QLineEdit::keyPressEvent(event);
       }
   };
+
+  class FilterButton : public QToolButton {
+    public:
+      bool m_is_active = false;
+
+    protected:
+      void paintEvent(QPaintEvent* event) override {
+        QToolButton::paintEvent(event);
+        if(!m_is_active) {
+          return;
+        }
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(FILTER_DOT);
+        auto icon = QRectF(QPointF(0, 0), QSizeF(iconSize()));
+        icon.moveCenter(QRectF(rect()).center());
+        painter.drawEllipse(QPointF(icon.right() - FILTER_DOT_RADIUS,
+          icon.top() + FILTER_DOT_RADIUS), FILTER_DOT_RADIUS,
+          FILTER_DOT_RADIUS);
+      }
+  };
+
+  class FilterPopup : public QFrame {
+    public:
+      explicit FilterPopup(QWidget* parent)
+          : QFrame(parent, Qt::Popup) {
+        setAttribute(Qt::WA_TranslucentBackground);
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(FILTER_BORDER, 1));
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+          FILTER_RADIUS, FILTER_RADIUS);
+      }
+  };
+
+  class FilterOption : public QPushButton {
+    protected:
+      void paintEvent(QPaintEvent* event) override {
+        QPushButton::paintEvent(event);
+        if(!isChecked()) {
+          return;
+        }
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto pen = QPen(FILTER_CHECK, 4.0 / 3);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        painter.setPen(pen);
+        auto right = width() - FILTER_CHECK_RIGHT;
+        auto center = height() / 2.0;
+        painter.drawPolyline(QList<QPointF>({
+          QPointF(right - FILTER_CHECK_WIDTH, center),
+          QPointF(right - FILTER_CHECK_WIDTH * 0.62,
+            center + FILTER_CHECK_HEIGHT / 2),
+          QPointF(right, center - FILTER_CHECK_HEIGHT / 2)}));
+      }
+  };
+
+  class RecentOverlay : public QWidget {
+    public:
+      std::function<void ()> m_dismiss;
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.fillRect(rect(), RECENT_DIM);
+      }
+
+      void mousePressEvent(QMouseEvent* event) override {
+        if(m_dismiss) {
+          m_dismiss();
+        }
+        event->accept();
+      }
+  };
+
+  QString format_hundredths(double value) {
+    return QString::number(std::round(value * 100) / 100);
+  }
+
+  QStringList get_style_properties(const CharacterStyle& style) {
+    auto properties = QStringList();
+    auto& font = style.m_style.m_font;
+    if(!font.m_family.empty()) {
+      auto description = QString::fromStdString(font.m_family);
+      auto font_style = QString::fromStdString(font.m_style);
+      auto normalized = font_style.toLower();
+      if(!normalized.isEmpty() && !normalized.contains("normal") &&
+          !normalized.contains("regular")) {
+        description += ' ' + font_style;
+      }
+      description += QString(" %1 ").arg(EM_DASH) +
+        translate("assets", "%1pt").arg(format_hundredths(font.m_size));
+      properties.push_back(description);
+    }
+    if(style.m_style.m_is_underlined) {
+      properties.push_back(translate("assets", "Underline"));
+    }
+    if(style.m_style.m_is_struck_through) {
+      properties.push_back(translate("assets", "Strikethrough"));
+    }
+    if(style.m_line_height && *style.m_line_height != 0) {
+      properties.push_back(translate("assets", "Line spacing: %1").arg(
+        translate("assets", "%1pt").arg(
+          format_hundredths(*style.m_line_height))));
+    }
+    if(style.m_paragraph_spacing != 0) {
+      properties.push_back(translate("assets", "Paragraph spacing: %1").arg(
+        translate("assets", "%1pt").arg(
+          format_hundredths(style.m_paragraph_spacing))));
+    }
+    properties.push_back(translate("assets", "Character spacing: %1").arg(
+      QString::number(style.m_style.m_letter_spacing)));
+    return properties;
+  }
+
+  void add_detail_line(QWidget& row, const QString& detail) {
+    auto label = row.findChild<QLabel*>("asset_label");
+    auto layout = static_cast<QHBoxLayout*>(row.layout());
+    if(!label || !layout) {
+      return;
+    }
+    auto index = layout->indexOf(label);
+    layout->removeWidget(label);
+    auto column = new QWidget();
+    auto column_layout = new QVBoxLayout(column);
+    column_layout->setContentsMargins(0, 0, 0, 0);
+    column_layout->setSpacing(2);
+    column_layout->addStretch(1);
+    column_layout->addWidget(label);
+    auto info = new QLabel(detail);
+    info->setObjectName("asset_detail");
+    info->setTextFormat(Qt::PlainText);
+    info->setMinimumWidth(0);
+    info->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    column_layout->addWidget(info);
+    column_layout->addStretch(1);
+    layout->insertWidget(index, column, 1);
+  }
 
   QString strip_leading_spaces(const QString& text) {
     auto start = qsizetype(0);
@@ -762,8 +938,16 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_sort(nullptr),
       m_search(nullptr),
       m_clear(nullptr),
-      m_is_no_result_shown(false) {
+      m_is_no_result_shown(false),
+      m_filter_button(nullptr),
+      m_filter_popup(nullptr),
+      m_recent(nullptr) {
   setObjectName("assets_panel");
+  m_recent_timer.setSingleShot(true);
+  m_recent_timer.setInterval(RECENT_SEARCH_DELAY);
+  QObject::connect(&m_recent_timer, &QTimer::timeout, this, [this] {
+    record_search();
+  });
   m_picker->set_close_handler([this] {
     if(!m_edited_swatch.is_nil() && m_editor) {
       m_editor->get_history().seal();
@@ -838,28 +1022,47 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   QObject::connect(m_search, &QLineEdit::textEdited, this,
     [this] (const QString& text) {
       set_search_text(text);
+      if(text.isEmpty() && !m_recent_searches.isEmpty()) {
+        show_recent_searches();
+      }
     });
   field->m_escape = [this] {
     set_search_text(QString());
   };
+  field->m_click = [this] {
+    if(m_search->text().isEmpty() && !m_recent_searches.isEmpty()) {
+      show_recent_searches();
+    }
+  };
   search_layout->addWidget(m_search, 1);
-  auto filter_menu = make_tool_button(Glyph::CHEVRON_DOWN, "Search Filter");
-  filter_menu->setEnabled(false);
-  search_layout->addWidget(filter_menu);
+  auto scope = make_tool_button(Glyph::CHEVRON_DOWN, "Search in");
+  scope->setEnabled(false);
+  search_layout->addWidget(scope);
   layout->addWidget(search);
   auto controls = new QWidget();
   auto controls_layout = new QHBoxLayout(controls);
   controls_layout->setContentsMargins(14, 10, 16, 6);
   controls_layout->setSpacing(10);
-  for(auto [glyph, tip] : {std::pair(Glyph::FILTER, "Filter"),
-      std::pair(Glyph::SORT, "Sort")}) {
-    auto button = make_tool_button(glyph, tip);
-    button->setEnabled(false);
-    controls_layout->addWidget(button);
-    if(glyph == Glyph::SORT) {
-      m_sort = button;
-    }
-  }
+  auto filter = new FilterButton();
+  filter->setObjectName("panel_button");
+  filter->setAutoRaise(true);
+  filter->setFocusPolicy(Qt::NoFocus);
+  filter->setIcon(get_icon(Glyph::FILTER));
+  filter->setIconSize(QSize(16, 16));
+  filter->setFixedSize(24, 24);
+  filter->setToolTip(translate("assets", "Filter"));
+  filter->setAccessibleName(filter->toolTip());
+  m_filter_popup = new FilterPopup(this);
+  m_filter_popup->setObjectName("assets_filter_popup");
+  m_filter_popup->setFixedWidth(FILTER_POPUP_WIDTH);
+  QObject::connect(filter, &QToolButton::clicked, this, [this] {
+    show_filter_popup();
+  });
+  m_filter_button = filter;
+  controls_layout->addWidget(filter);
+  m_sort = make_tool_button(Glyph::SORT, "Sort");
+  m_sort->setEnabled(false);
+  controls_layout->addWidget(m_sort);
   controls_layout->addStretch(1);
   for(auto [glyph, tip] : {std::pair(Glyph::LIST_VIEW, "List View"),
       std::pair(Glyph::GRID_VIEW, "Grid View")}) {
@@ -1159,6 +1362,14 @@ void AssetsPanel::set_search_text(const QString& text) {
   if(m_search->text() != search) {
     m_search->setText(search);
   }
+  m_recent_timer.stop();
+  if(!search.trimmed().isEmpty()) {
+    m_pending_search = search;
+    m_recent_timer.start();
+    hide_recent_searches();
+  } else if(search.isEmpty()) {
+    hide_recent_searches();
+  }
   m_selected.clear();
   if(is_search_empty(search)) {
     m_found = std::nullopt;
@@ -1197,6 +1408,389 @@ void AssetsPanel::update_search_controls() {
   m_share->setVisible(!is_searching);
   m_sort->setVisible(!is_searching);
   m_clear->setVisible(!m_search_text.isEmpty());
+}
+
+bool AssetFilter::is_active() const {
+  return !m_sections.empty() || m_is_local;
+}
+
+const AssetFilter& AssetsPanel::get_filter() const {
+  return m_filter;
+}
+
+void AssetsPanel::set_filter(AssetFilter filter) {
+  if(filter == m_filter) {
+    return;
+  }
+  m_filter = std::move(filter);
+  m_selected.clear();
+  rebuild();
+}
+
+QToolButton& AssetsPanel::get_filter_button() {
+  return *m_filter_button;
+}
+
+bool AssetsPanel::is_listed(AssetSection section) const {
+  return m_filter.m_sections.empty() ||
+    std::find(m_filter.m_sections.begin(), m_filter.m_sections.end(),
+      section) != m_filter.m_sections.end();
+}
+
+bool AssetsPanel::has_assets(AssetSection section) const {
+  if(!m_document || section == AssetSection::VIDEOS) {
+    return false;
+  }
+  auto& resources = m_document->get_resources();
+  auto id = get_section_id(section);
+  auto is_found = [&] (const NodeId& asset) {
+    return find_section(resources, asset) == id &&
+      (!m_found || m_found->contains(asset));
+  };
+  if(section == AssetSection::COLORS) {
+    return std::any_of(resources.m_swatches.begin(),
+      resources.m_swatches.end(), [&] (const auto& swatch) {
+        return is_found(swatch.m_id);
+      });
+  } else if(section == AssetSection::CHARACTER_STYLES) {
+    return std::any_of(resources.m_character_styles.begin(),
+      resources.m_character_styles.end(), [&] (const auto& style) {
+        return is_found(style.m_id);
+      });
+  }
+  return std::any_of(resources.m_components.begin(),
+    resources.m_components.end(), [&] (const auto& component) {
+      return is_found(component.second.m_master);
+    });
+}
+
+void AssetsPanel::update_filter_button() {
+  auto button = static_cast<FilterButton*>(m_filter_button);
+  button->m_is_active = m_filter.is_active();
+  auto has_options = false;
+  for(auto section : {AssetSection::COLORS, AssetSection::CHARACTER_STYLES,
+      AssetSection::COMPONENTS}) {
+    has_options |= has_assets(section);
+  }
+  if(m_found) {
+    auto count = std::size_t(0);
+    for(auto& entries : m_entries) {
+      count += entries.size();
+    }
+    button->setEnabled(m_filter.is_active() || count != 0);
+  } else {
+    button->setEnabled(has_options);
+  }
+  button->update();
+}
+
+void AssetsPanel::show_filter_popup() {
+  fill_filter_popup();
+  auto bottom = m_filter_button->mapToGlobal(
+    QPoint(0, m_filter_button->height()));
+  m_filter_popup->adjustSize();
+  m_filter_popup->move(bottom.x(), bottom.y() + 1);
+  m_filter_popup->show();
+}
+
+void AssetsPanel::fill_filter_popup() {
+  if(auto layout = m_filter_popup->layout()) {
+    while(auto item = layout->takeAt(0)) {
+      if(auto widget = item->widget()) {
+        widget->hide();
+        widget->deleteLater();
+      }
+      delete item;
+    }
+    delete layout;
+  }
+  auto layout = new QVBoxLayout(m_filter_popup);
+  layout->setContentsMargins(1, 8, 1, 8);
+  layout->setSpacing(0);
+  auto add_title = [&] (const QString& title) {
+    auto label = new QLabel(title.toUpper());
+    label->setObjectName("filter_title");
+    label->setFixedHeight(FILTER_ROW_HEIGHT);
+    layout->addWidget(label);
+  };
+  auto add_option = [&] (const QString& text, bool is_chosen,
+      std::function<void ()> toggle) {
+    auto option = new FilterOption();
+    option->setObjectName("filter_option");
+    option->setText(text);
+    option->setCheckable(true);
+    option->setChecked(is_chosen);
+    option->setFocusPolicy(Qt::NoFocus);
+    option->setFixedHeight(FILTER_ROW_HEIGHT);
+    option->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    QObject::connect(option, &QPushButton::clicked, this,
+      [this, toggle = std::move(toggle)] {
+        toggle();
+        fill_filter_popup();
+      });
+    layout->addWidget(option);
+  };
+  auto add_divider = [&] {
+    auto divider = new QWidget();
+    auto divider_layout = new QVBoxLayout(divider);
+    divider_layout->setContentsMargins(10, 4, 10, 4);
+    auto rule = new QFrame();
+    rule->setObjectName("filter_divider");
+    rule->setFixedHeight(1);
+    divider_layout->addWidget(rule);
+    layout->addWidget(divider);
+  };
+  add_title(translate("assets", "Filter by type"));
+  for(auto [section, title] : {std::pair(AssetSection::COLORS, "Colors"),
+      std::pair(AssetSection::CHARACTER_STYLES, "Character Styles"),
+      std::pair(AssetSection::COMPONENTS, "Components")}) {
+    auto is_chosen = std::find(m_filter.m_sections.begin(),
+      m_filter.m_sections.end(), section) != m_filter.m_sections.end();
+    if(is_chosen || has_assets(section)) {
+      add_option(translate("assets", title), is_chosen, [this, section] {
+        toggle_section_filter(section);
+      });
+    }
+  }
+  add_divider();
+  add_title(translate("assets", "Filter by source"));
+  add_option(translate("assets", "Local assets"), m_filter.m_is_local, [this] {
+    auto filter = m_filter;
+    filter.m_is_local = !filter.m_is_local;
+    set_filter(std::move(filter));
+  });
+  add_divider();
+  auto clear = new QPushButton(
+    get_icon(Glyph::CLOSE), translate("assets", "Clear filters"));
+  clear->setObjectName("clear_filters");
+  clear->setIconSize(QSize(16, 16));
+  clear->setFocusPolicy(Qt::NoFocus);
+  clear->setFixedHeight(FILTER_ROW_HEIGHT);
+  clear->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  clear->setEnabled(m_filter.is_active());
+  QObject::connect(clear, &QPushButton::clicked, this, [this] {
+    set_filter(AssetFilter());
+    fill_filter_popup();
+  });
+  layout->addWidget(clear);
+}
+
+void AssetsPanel::toggle_section_filter(AssetSection section) {
+  auto filter = m_filter;
+  auto entry =
+    std::find(filter.m_sections.begin(), filter.m_sections.end(), section);
+  if(entry == filter.m_sections.end()) {
+    filter.m_sections.push_back(section);
+  } else {
+    filter.m_sections.erase(entry);
+  }
+  set_filter(std::move(filter));
+}
+
+const QStringList& AssetsPanel::get_recent_searches() const {
+  return m_recent_searches;
+}
+
+void AssetsPanel::set_recent_searches(QStringList searches) {
+  if(searches.size() > STORED_RECENT_SEARCHES) {
+    searches.resize(STORED_RECENT_SEARCHES);
+  }
+  m_recent_searches = std::move(searches);
+  if(m_recent_searches.isEmpty()) {
+    hide_recent_searches();
+  } else if(is_recent_searches_shown()) {
+    show_recent_searches();
+  }
+}
+
+void AssetsPanel::set_recent_search_handler(
+    std::function<void (const QStringList& searches)> handler) {
+  m_recent_search_handler = std::move(handler);
+}
+
+void AssetsPanel::set_recent_search_delay(std::chrono::milliseconds delay) {
+  m_recent_timer.setInterval(delay);
+}
+
+bool AssetsPanel::is_recent_searches_shown() const {
+  return m_recent && m_recent->isVisible();
+}
+
+void AssetsPanel::record_search() {
+  auto search = m_pending_search;
+  if(search.trimmed().isEmpty()) {
+    return;
+  }
+  auto searches = m_recent_searches;
+  searches.removeAll(search);
+  searches.push_front(search);
+  set_recent_searches(std::move(searches));
+  if(m_recent_search_handler) {
+    m_recent_search_handler(m_recent_searches);
+  }
+}
+
+void AssetsPanel::remove_recent_search(const QString& search) {
+  auto searches = m_recent_searches;
+  searches.removeAll(search);
+  set_recent_searches(std::move(searches));
+  if(m_recent_search_handler) {
+    m_recent_search_handler(m_recent_searches);
+  }
+}
+
+void AssetsPanel::show_recent_searches() {
+  if(!m_recent) {
+    auto overlay = new RecentOverlay();
+    overlay->setParent(this);
+    overlay->setObjectName("recent_searches_overlay");
+    overlay->m_dismiss = [this] {
+      hide_recent_searches();
+    };
+    m_recent = overlay;
+  }
+  if(auto layout = m_recent->layout()) {
+    while(auto item = layout->takeAt(0)) {
+      if(auto widget = item->widget()) {
+        widget->hide();
+        widget->deleteLater();
+      }
+      delete item;
+    }
+    delete layout;
+  }
+  auto layout = new QVBoxLayout(m_recent);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
+  auto content = new QFrame();
+  content->setObjectName("recent_searches");
+  auto shadow = new QGraphicsDropShadowEffect(content);
+  shadow->setBlurRadius(RECENT_SHADOW_BLUR);
+  shadow->setOffset(0, RECENT_SHADOW_OFFSET);
+  shadow->setColor(RECENT_SHADOW);
+  content->setGraphicsEffect(shadow);
+  auto content_layout = new QVBoxLayout(content);
+  content_layout->setContentsMargins(0, 0, 0, 2);
+  content_layout->setSpacing(0);
+  auto header = new QWidget();
+  header->setObjectName("recent_searches_header");
+  header->setFixedHeight(RECENT_ROW_HEIGHT);
+  auto header_layout = new QHBoxLayout(header);
+  header_layout->setContentsMargins(12, 0, 12, 0);
+  header_layout->setSpacing(0);
+  auto title = new QLabel(translate("assets", "Recent"));
+  title->setObjectName("recent_searches_title");
+  header_layout->addWidget(title, 1);
+  auto clear = new QToolButton();
+  clear->setObjectName("recent_searches_clear");
+  clear->setText(translate("assets", "Clear all"));
+  clear->setAutoRaise(true);
+  clear->setFocusPolicy(Qt::NoFocus);
+  clear->setCursor(Qt::PointingHandCursor);
+  QObject::connect(clear, &QToolButton::clicked, this, [this] {
+    hide_recent_searches();
+    set_recent_searches(QStringList());
+    if(m_recent_search_handler) {
+      m_recent_search_handler(m_recent_searches);
+    }
+  });
+  header_layout->addWidget(clear);
+  content_layout->addWidget(header);
+  auto count = std::min(
+    static_cast<int>(m_recent_searches.size()), SHOWN_RECENT_SEARCHES);
+  for(auto i = 0; i != count; ++i) {
+    auto search = m_recent_searches[i];
+    auto row = new QWidget();
+    row->setObjectName("recent_search_row");
+    row->setAttribute(Qt::WA_Hover);
+    row->setAttribute(Qt::WA_StyledBackground);
+    row->setMinimumHeight(RECENT_ROW_HEIGHT);
+    auto row_layout = new QHBoxLayout(row);
+    row_layout->setContentsMargins(16, 0, 12, 0);
+    row_layout->setSpacing(4);
+    auto text = new QToolButton();
+    text->setObjectName("recent_search");
+    text->setText(search);
+    text->setAutoRaise(true);
+    text->setFocusPolicy(Qt::NoFocus);
+    text->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    QObject::connect(text, &QToolButton::clicked, this, [this, search] {
+      hide_recent_searches();
+      set_search_text(search);
+    });
+    row_layout->addWidget(text, 1);
+    auto remove = new QToolButton();
+    remove->setObjectName("recent_search_remove");
+    remove->setIcon(get_icon(Glyph::CLOSE));
+    remove->setIconSize(QSize(16, 16));
+    remove->setAutoRaise(true);
+    remove->setFocusPolicy(Qt::NoFocus);
+    remove->setAccessibleName(translate("assets", "Clear"));
+    QObject::connect(remove, &QToolButton::clicked, this, [this, search] {
+      remove_recent_search(search);
+    });
+    row_layout->addWidget(remove);
+    content_layout->addWidget(row);
+  }
+  layout->addWidget(content);
+  layout->addStretch(1);
+  auto top = m_search->mapTo(this, QPoint(0, m_search->height())).y() +
+    RECENT_SEARCH_OFFSET;
+  m_recent->setGeometry(0, top, width(), height() - top);
+  m_recent->show();
+  m_recent->raise();
+}
+
+void AssetsPanel::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  if(is_recent_searches_shown()) {
+    auto top = m_search->mapTo(this, QPoint(0, m_search->height())).y() +
+      RECENT_SEARCH_OFFSET;
+    m_recent->setGeometry(0, top, width(), height() - top);
+  }
+}
+
+void AssetsPanel::hide_recent_searches() {
+  if(m_recent) {
+    m_recent->hide();
+  }
+}
+
+QString AssetsPanel::get_detail(const NodeId& asset) const {
+  if(!m_document) {
+    return QString();
+  }
+  auto& resources = m_document->get_resources();
+  auto section = find_section(resources, asset);
+  auto names = QStringList();
+  auto depth = 0;
+  for(auto group = find_asset_group(resources, asset);
+      group != section && depth != MAXIMUM_DEPTH; ++depth) {
+    auto entry = std::find_if(resources.m_asset_groups.begin(),
+      resources.m_asset_groups.end(), [&] (const auto& candidate) {
+        return candidate.m_id == group;
+      });
+    if(entry == resources.m_asset_groups.end()) {
+      break;
+    }
+    names.push_front(QString::fromStdString(entry->m_name));
+    group = entry->m_parent;
+  }
+  auto path = names.join(PATH_SEPARATOR);
+  auto details = QStringList();
+  for(auto& style : resources.m_character_styles) {
+    if(style.m_id == asset) {
+      details = get_style_properties(style);
+    }
+  }
+  auto basic = details.join(", ");
+  if(basic.isEmpty()) {
+    return path;
+  } else if(path.isEmpty()) {
+    return basic;
+  }
+  return basic + ", " + path;
 }
 
 void AssetsPanel::add_search_result_header(int count) {
@@ -1239,12 +1833,25 @@ void AssetsPanel::add_no_result() {
   body->setWordWrap(true);
   info_layout->addWidget(body);
   info_layout->addSpacing(6);
-  auto link = new QLabel(
-    QString("<u>%1</u>").arg(translate("assets", "Search all libraries")));
-  link->setObjectName("empty_link");
-  link->setAlignment(Qt::AlignCenter);
-  link->setEnabled(false);
-  info_layout->addWidget(link);
+  if(m_filter.is_active()) {
+    auto clear = new QToolButton();
+    clear->setObjectName("clear_filters_link");
+    clear->setText(translate("assets", "Clear filters"));
+    clear->setAutoRaise(true);
+    clear->setFocusPolicy(Qt::NoFocus);
+    clear->setCursor(Qt::PointingHandCursor);
+    QObject::connect(clear, &QToolButton::clicked, this, [this] {
+      set_filter(AssetFilter());
+    });
+    info_layout->addWidget(clear, 0, Qt::AlignHCenter);
+  } else {
+    auto link = new QLabel(QString("<u>%1</u>").arg(
+      translate("assets", "Search all libraries")));
+    link->setObjectName("empty_link");
+    link->setAlignment(Qt::AlignCenter);
+    link->setEnabled(false);
+    info_layout->addWidget(link);
+  }
   layout->addWidget(info);
   m_content_layout->addWidget(view);
 }
@@ -1255,6 +1862,8 @@ void AssetsPanel::attach(Document* document) {
     m_search_text.clear();
     m_search->clear();
     m_found = std::nullopt;
+    m_recent_timer.stop();
+    hide_recent_searches();
     update_search_controls();
   }
   m_document = document;
@@ -1310,7 +1919,7 @@ void AssetsPanel::rebuild() {
   for(auto& entries : m_entries) {
     count += static_cast<int>(entries.size());
   }
-  m_is_empty_shown = !m_found && count == 0;
+  m_is_empty_shown = !m_found && !m_filter.is_active() && count == 0;
   m_is_no_result_shown = m_found && count == 0;
   if(m_is_no_result_shown) {
     add_no_result();
@@ -1362,9 +1971,13 @@ void AssetsPanel::rebuild() {
   if(!m_pending.empty()) {
     m_thumbnail_timer.start();
   }
+  update_filter_button();
 }
 
 void AssetsPanel::add_section(AssetSection section, const QString& title) {
+  if(!is_listed(section)) {
+    return;
+  }
   auto listed = m_entries[static_cast<int>(section)].size();
   auto header = new QWidget();
   auto header_layout = new QHBoxLayout(header);
@@ -1406,7 +2019,8 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   if(m_document && section != AssetSection::VIDEOS) {
     add_entries(section, get_section_id(section), *rows_layout, 0);
   }
-  if(m_found && m_entries[static_cast<int>(section)].size() == listed) {
+  if((m_found || m_filter.is_active()) &&
+      m_entries[static_cast<int>(section)].size() == listed) {
     delete header;
     delete rows;
     return;
@@ -2113,6 +2727,11 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
     }
     if(row) {
       row->layout()->setContentsMargins(16 + GROUP_INDENT * depth, 0, 16, 0);
+      if(m_found) {
+        if(auto detail = get_detail(entry.m_asset); !detail.isEmpty()) {
+          add_detail_line(*row, detail);
+        }
+      }
       layout.addWidget(row);
     }
   }

@@ -1,5 +1,6 @@
 #ifndef RELLU_UI_ASSETS_PANEL_HPP
 #define RELLU_UI_ASSETS_PANEL_HPP
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -9,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 #include <QAction>
+#include <QFrame>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -16,6 +18,7 @@
 #include <QMimeData>
 #include <QPixmap>
 #include <QPointer>
+#include <QResizeEvent>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -45,6 +48,21 @@ namespace Rellu {
 
     /** The document's videos. */
     VIDEOS
+  };
+
+  /** The filters of the Document Assets panel's Filter menu. */
+  struct AssetFilter {
+
+    /** The sections chosen, every section being listed when none is. */
+    std::vector<AssetSection> m_sections;
+
+    /** Whether the Local assets source is chosen. */
+    bool m_is_local = false;
+
+    /** Returns <code>true</code> iff a filter is chosen. */
+    bool is_active() const;
+
+    bool operator ==(const AssetFilter&) const = default;
   };
 
   /**
@@ -265,6 +283,45 @@ namespace Rellu {
        * asset.
        */
       bool is_no_result_shown() const;
+
+      /** Returns the filters chosen in the Filter menu. */
+      const AssetFilter& get_filter() const;
+
+      /**
+       * Chooses the filters of the Filter menu, which narrow the assets
+       * listed, searching or not, to the sections chosen.
+       * @param filter The filters.
+       */
+      void set_filter(AssetFilter filter);
+
+      /** Returns the Filter button. */
+      QToolButton& get_filter_button();
+
+      /** Returns the recent searches, the most recent first. */
+      const QStringList& get_recent_searches() const;
+
+      /**
+       * Sets the recent searches offered by the search field.
+       * @param searches The searches, the most recent first.
+       */
+      void set_recent_searches(QStringList searches);
+
+      /**
+       * Sets the function called when the recent searches change.
+       * @param handler The function.
+       */
+      void set_recent_search_handler(
+        std::function<void (const QStringList& searches)> handler);
+
+      /**
+       * Sets how long a search text stays unchanged before becoming a recent
+       * search, 3 seconds by default.
+       * @param delay The time.
+       */
+      void set_recent_search_delay(std::chrono::milliseconds delay);
+
+      /** Returns <code>true</code> iff the recent searches are shown. */
+      bool is_recent_searches_shown() const;
 
       /** Returns the color swatches listed, in order. */
       std::vector<SwatchId> get_swatches() const;
@@ -507,6 +564,9 @@ namespace Rellu {
        */
       void reveal_character_style(const CharacterStyleId& style);
 
+    protected:
+      void resizeEvent(QResizeEvent* event) override;
+
     private:
       class StyleEditor;
       Document* m_document;
@@ -549,6 +609,14 @@ namespace Rellu {
       QString m_search_text;
       std::optional<std::unordered_set<NodeId>> m_found;
       bool m_is_no_result_shown;
+      QToolButton* m_filter_button;
+      QFrame* m_filter_popup;
+      AssetFilter m_filter;
+      QStringList m_recent_searches;
+      std::function<void (const QStringList&)> m_recent_search_handler;
+      QTimer m_recent_timer;
+      QString m_pending_search;
+      QWidget* m_recent;
 
       void attach(Document* document);
       void rebuild();
@@ -557,6 +625,17 @@ namespace Rellu {
       void add_search_result_header(int count);
       void add_no_result();
       void update_search_controls();
+      bool is_listed(AssetSection section) const;
+      bool has_assets(AssetSection section) const;
+      void update_filter_button();
+      void show_filter_popup();
+      void fill_filter_popup();
+      void toggle_section_filter(AssetSection section);
+      void record_search();
+      void remove_recent_search(const QString& search);
+      void show_recent_searches();
+      void hide_recent_searches();
+      QString get_detail(const NodeId& asset) const;
       QWidget* make_component_row(const Component& component);
       QWidget* make_swatch_row(const ColorSwatch& swatch);
       QWidget* make_character_style_row(const CharacterStyle& style);

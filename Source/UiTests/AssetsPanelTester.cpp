@@ -5,10 +5,16 @@
 #include <QAction>
 #include <QApplication>
 #include <QColor>
+#include <QCoreApplication>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QFrame>
+#include <QMenu>
+#include <QPushButton>
+#include <QMouseEvent>
+#include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
@@ -508,6 +514,195 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(panel.get_search_text().isEmpty());
     REQUIRE(field->text().isEmpty());
     REQUIRE(panel.is_empty_shown());
+  }
+
+  TEST_CASE("search_details") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(NodeId(), "Accent", make_color(0, 0, 255)))));
+    {
+      auto transaction = Transaction(document);
+      auto style = CharacterStyle();
+      style.m_name = "Heading";
+      style.m_style.m_font = Font("Roboto", "Bold", "Roboto-Bold", 14);
+      style.m_style.m_letter_spacing = 20;
+      style.m_style.m_is_underlined = true;
+      style.m_line_height = 24;
+      transaction.add_character_style(style);
+      style.m_name = "Body";
+      style.m_style = TextStyle();
+      style.m_style.m_font = Font("Roboto", "Regular", "Roboto-Regular", 12);
+      style.m_line_height = std::nullopt;
+      transaction.add_character_style(style);
+      transaction.commit();
+    }
+    auto accent = panel.get_swatches().back();
+    auto outer = panel.group_assets({accent});
+    REQUIRE(panel.rename_group(outer, "Brand"));
+    auto details = [&] {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      auto texts = std::vector<QString>();
+      for(auto label : panel.findChildren<QLabel*>("asset_detail")) {
+        texts.push_back(label->text());
+      }
+      return texts;
+    };
+    REQUIRE(details().empty());
+    panel.set_search_text("accent");
+    REQUIRE(details() == std::vector<QString>({"Brand"}));
+    panel.set_search_text("heading");
+    REQUIRE(details() == std::vector<QString>({"Roboto Bold " + EM_DASH +
+      " 14pt, Underline, Line spacing: 24pt, Character spacing: 20"}));
+    panel.set_search_text("body");
+    REQUIRE(details() == std::vector<QString>(
+      {"Roboto " + EM_DASH + " 12pt, Character spacing: 0"}));
+  }
+
+  TEST_CASE("filters") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(NodeId(), "Accent", make_color(0, 0, 255)))));
+    auto& button = panel.get_filter_button();
+    REQUIRE(button.isEnabled());
+    REQUIRE(button.toolTip() == "Filter");
+    REQUIRE(!panel.get_filter().is_active());
+    button.click();
+    auto popup = panel.findChild<QFrame*>("assets_filter_popup");
+    REQUIRE(popup);
+    REQUIRE(popup->isVisible());
+    auto rows = [&] {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      auto labels = QStringList();
+      for(auto child : popup->findChildren<QWidget*>()) {
+        if(auto title = qobject_cast<QLabel*>(child)) {
+          labels.push_back(title->text());
+        } else if(auto option = qobject_cast<QPushButton*>(child)) {
+          labels.push_back(option->text() +
+            (option->isChecked() ? "*" : "") +
+            (option->isEnabled() ? "" : "-"));
+        }
+      }
+      return labels;
+    };
+    auto option = [&] (const QString& text) {
+      for(auto child : popup->findChildren<QPushButton*>()) {
+        if(child->text() == text && !child->isHidden()) {
+          return child;
+        }
+      }
+      return static_cast<QPushButton*>(nullptr);
+    };
+    REQUIRE(rows() == QStringList({"FILTER BY TYPE", "Colors", "Components",
+      "FILTER BY SOURCE", "Local assets", "Clear filters-"}));
+    option("Colors")->click();
+    REQUIRE(popup->isVisible());
+    REQUIRE(panel.get_filter().m_sections ==
+      std::vector<AssetSection>({AssetSection::COLORS}));
+    REQUIRE(rows() == QStringList({"FILTER BY TYPE", "Colors*", "Components",
+      "FILTER BY SOURCE", "Local assets", "Clear filters"}));
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"Accent"}));
+    REQUIRE(panel.get_entries(AssetSection::COMPONENTS).empty());
+    REQUIRE(!panel.is_empty_shown());
+    popup->hide();
+    panel.set_search_text("butt");
+    REQUIRE(panel.is_no_result_shown());
+    auto clear = panel.findChild<QToolButton*>("clear_filters_link");
+    REQUIRE(clear);
+    clear->click();
+    REQUIRE(!panel.get_filter().is_active());
+    REQUIRE(panel.get_entries(AssetSection::COMPONENTS) ==
+      std::vector<QString>({"Button"}));
+    panel.set_filter(AssetFilter(
+      std::vector<AssetSection>({AssetSection::COMPONENTS}), true));
+    panel.set_search_text(QString());
+    REQUIRE(panel.get_filter().m_is_local);
+    REQUIRE(panel.get_entries(AssetSection::COLORS).empty());
+    REQUIRE(panel.get_entries(AssetSection::COMPONENTS) ==
+      std::vector<QString>({"Button"}));
+    button.click();
+    option("Clear filters")->click();
+    REQUIRE(!panel.get_filter().is_active());
+    popup->hide();
+    auto empty = Document();
+    panel.set_document(&empty);
+    REQUIRE(!button.isEnabled());
+  }
+
+  TEST_CASE("recent_searches") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    auto stored = QStringList();
+    panel.set_recent_search_handler([&] (const QStringList& searches) {
+      stored = searches;
+    });
+    panel.set_recent_search_delay(std::chrono::milliseconds(0));
+    auto field = panel.findChild<QLineEdit*>("assets_search_field");
+    auto click = [&] {
+      auto point = QPointF(field->rect().center());
+      auto press = QMouseEvent(QEvent::MouseButtonPress, point,
+        field->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
+        Qt::NoModifier);
+      QApplication::sendEvent(field, &press);
+      auto release = QMouseEvent(QEvent::MouseButtonRelease, point,
+        field->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
+        Qt::NoModifier);
+      QApplication::sendEvent(field, &release);
+    };
+    click();
+    REQUIRE(!panel.is_recent_searches_shown());
+    panel.set_search_text("butt");
+    QCoreApplication::processEvents();
+    panel.set_search_text("  ");
+    QCoreApplication::processEvents();
+    panel.set_search_text("color");
+    QCoreApplication::processEvents();
+    panel.set_search_text("butt");
+    QCoreApplication::processEvents();
+    REQUIRE(panel.get_recent_searches() == QStringList({"butt", "color"}));
+    REQUIRE(stored == panel.get_recent_searches());
+    panel.set_search_text(QString());
+    click();
+    REQUIRE(panel.is_recent_searches_shown());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto searches = panel.findChildren<QToolButton*>("recent_search");
+    REQUIRE(searches.size() == 2);
+    searches.back()->click();
+    REQUIRE(!panel.is_recent_searches_shown());
+    REQUIRE(panel.get_search_text() == "color");
+    panel.set_search_text(QString());
+    click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto removes = panel.findChildren<QToolButton*>("recent_search_remove");
+    removes.front()->click();
+    REQUIRE(stored == QStringList({"color"}));
+    REQUIRE(panel.is_recent_searches_shown());
+    panel.findChild<QToolButton*>("recent_searches_clear")->click();
+    REQUIRE(stored.isEmpty());
+    REQUIRE(!panel.is_recent_searches_shown());
+    auto many = QStringList();
+    for(auto i = 0; i != 20; ++i) {
+      many.push_back(QString::number(i));
+    }
+    panel.set_recent_searches(many);
+    REQUIRE(panel.get_recent_searches().size() == 15);
+    click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    REQUIRE(panel.findChildren<QToolButton*>("recent_search").size() == 5);
+    panel.hide();
   }
 
   TEST_CASE("component_mime_data") {

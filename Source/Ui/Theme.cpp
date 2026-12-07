@@ -132,6 +132,76 @@ QLabel#asset_label {
   color: #3F3F3F;
   font-size: 12px;
 }
+QLabel#filter_title {
+  color: #666666;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  padding-left: 12px;
+}
+QPushButton#filter_option, QPushButton#clear_filters {
+  border: none;
+  background: transparent;
+  color: #666666;
+  font-size: 11px;
+  text-align: left;
+  padding-left: 12px;
+}
+QPushButton#clear_filters {
+  padding-left: 9px;
+}
+QPushButton#filter_option:hover, QPushButton#clear_filters:hover {
+  background: #F7F7F7;
+}
+QPushButton#filter_option:checked {
+  color: #1592E6;
+}
+QPushButton#clear_filters:disabled {
+  color: #D1D1D1;
+  background: transparent;
+}
+QFrame#filter_divider {
+  background: #D4D4D4;
+  border: none;
+}
+QLabel#asset_detail {
+  color: #9F9F9F;
+  font-size: 11px;
+}
+QFrame#recent_searches {
+  background: #F5F5F5;
+  border: none;
+  border-bottom: 1px solid #DBDBDB;
+}
+QLabel#recent_searches_title {
+  color: #3F3F3F;
+  font-size: 12px;
+  font-weight: bold;
+}
+QToolButton#recent_searches_clear, QToolButton#clear_filters_link {
+  border: none;
+  background: transparent;
+  color: #5F5F5F;
+  font-size: 12px;
+}
+QToolButton#recent_searches_clear:hover {
+  color: #3F3F3F;
+}
+QWidget#recent_search_row:hover {
+  background: #EBEBEB;
+}
+QToolButton#recent_search {
+  border: none;
+  background: transparent;
+  color: #3F3F3F;
+  font-size: 12px;
+  text-align: left;
+  padding: 5px 4px 5px 0px;
+}
+QToolButton#recent_search_remove {
+  border: none;
+  background: transparent;
+}
 QLabel#character_style_preview {
   color: #2C2C2C;
   font-size: 20px;

@@ -91,6 +91,7 @@ namespace {
   const auto LAST_PROPERTIES_KEY = QString("last_text_properties");
   const auto GROUP_DELETION_KEY =
     QString("assets/delete_nested_group_contents_dismissed");
+  const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
   const auto GUIDE_SETTINGS_KEY = QString("guides/documents");
   const auto GRID_SETTINGS_KEY = QString("grids/documents");
   const auto EXPORT_SETTINGS_KEY = QString("exports/documents");
@@ -565,6 +566,8 @@ void MainWindow::changeEvent(QEvent* event) {
     check_language(load_language());
     m_assets->set_group_deletion_confirmed(
       !QSettings().value(GROUP_DELETION_KEY, false).toBool());
+    m_assets->set_recent_searches(
+      QSettings().value(RECENT_SEARCHES_KEY).toStringList());
   }
   if(event->type() == QEvent::WindowStateChange) {
     update_launch();
@@ -1227,6 +1230,11 @@ void MainWindow::add_component_actions() {
   });
   m_assets->set_group_deletion_confirmed(
     !QSettings().value(GROUP_DELETION_KEY, false).toBool());
+  m_assets->set_recent_searches(
+    QSettings().value(RECENT_SEARCHES_KEY).toStringList());
+  m_assets->set_recent_search_handler([] (const QStringList& searches) {
+    QSettings().setValue(RECENT_SEARCHES_KEY, searches);
+  });
   m_assets->set_confirmation_handler([this] (const QString& title,
       const QString& message, const QString& ok, const QString& cancel,
       const QString& dismissal) {
