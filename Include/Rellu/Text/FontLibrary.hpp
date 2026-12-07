@@ -132,8 +132,26 @@ namespace Rellu {
        */
       explicit FontLibrary(std::vector<std::filesystem::path> directories);
 
+      /**
+       * Constructs a FontLibrary searching font files as well as
+       * directories.
+       * @param directories The directories searched recursively for font
+       *        files, in order of precedence.
+       * @param files The font files searched after the <i>directories</i>,
+       *        in order of precedence, a file already found in a directory
+       *        being searched once.
+       */
+      FontLibrary(std::vector<std::filesystem::path> directories,
+        std::vector<std::filesystem::path> files);
+
       /** Returns the directories searched, in order of precedence. */
       const std::vector<std::filesystem::path>& get_directories() const;
+
+      /**
+       * Returns the font files searched after the directories, in order of
+       * precedence.
+       */
+      const std::vector<std::filesystem::path>& get_files() const;
 
       /** Returns every face found, in order of precedence. */
       std::vector<FontFace> get_faces() const;
@@ -160,10 +178,12 @@ namespace Rellu {
       FontResolution resolve(const Font& font) const;
 
       /**
-       * Finds a face to display a character missing from a face, the one
-       * the system's font fallback chooses where there is one, as Adobe XD
-       * does on Windows, and otherwise the face nearest in weight and slant
-       * of the first family in a fallback chain mapping the character.
+       * Finds a face to display a character missing from a face, as Adobe
+       * XD does on Windows: another copy of the face, listed under the same
+       * family and style, mapping the character, otherwise the face the
+       * system's font fallback chooses where there is one, and otherwise the
+       * face nearest in weight and slant of the first family in a fallback
+       * chain mapping the character.
        * @param character The Unicode code point.
        * @param names The names of the face missing the <i>character</i>.
        * @return The face displaying the <i>character</i>.
@@ -173,6 +193,7 @@ namespace Rellu {
 
     private:
       std::vector<std::filesystem::path> m_directories;
+      std::vector<std::filesystem::path> m_files;
       mutable std::mutex m_mutex;
       mutable bool m_is_scanned;
       mutable std::vector<FontFace> m_faces;
@@ -193,6 +214,7 @@ namespace Rellu {
       FontLibrary(const FontLibrary&) = delete;
       FontLibrary& operator =(const FontLibrary&) = delete;
       void scan() const;
+      void scan(const std::filesystem::path& file) const;
       void add(FontFace face) const;
       std::shared_ptr<const Typeface> load(std::size_t index) const;
       std::shared_ptr<const Typeface> load(
@@ -218,9 +240,19 @@ namespace Rellu {
     std::vector<std::filesystem::path> directories);
 
   /**
+   * Sets the font files the default FontLibrary searches after its
+   * directories, such as the fonts Windows app packages share with the
+   * system, which must be done before the first call to
+   * get_default_font_library.
+   * @param files The font files, in order of precedence.
+   */
+  void set_default_font_files(std::vector<std::filesystem::path> files);
+
+  /**
    * Returns the FontLibrary shared by default, created when first called. It
    * searches the directories given to set_default_font_directories, if any,
-   * followed by the system's font directories.
+   * followed by the system's font directories, then the files given to
+   * set_default_font_files.
    */
   const FontLibrary& get_default_font_library();
 

@@ -156,15 +156,30 @@ namespace {
       std::optional<std::vector<std::filesystem::path>>();
     return directories;
   }
+
+  std::vector<std::filesystem::path>& get_default_files() {
+    static auto files = std::vector<std::filesystem::path>();
+    return files;
+  }
 }
 
 FontLibrary::FontLibrary(std::vector<std::filesystem::path> directories)
+  : FontLibrary(
+      std::move(directories), std::vector<std::filesystem::path>()) {}
+
+FontLibrary::FontLibrary(std::vector<std::filesystem::path> directories,
+  std::vector<std::filesystem::path> files)
   : m_directories(std::move(directories)),
+    m_files(std::move(files)),
     m_is_scanned(false) {}
 
 const std::vector<std::filesystem::path>&
     FontLibrary::get_directories() const {
   return m_directories;
+}
+
+const std::vector<std::filesystem::path>& FontLibrary::get_files() const {
+  return m_files;
 }
 
 std::vector<FontFace> FontLibrary::get_faces() const {
@@ -261,6 +276,21 @@ FontFallback FontLibrary::find_fallback(
     char32_t character, const TypefaceNames& names) const {
   auto lock = std::lock_guard(m_mutex);
   scan();
+  auto family = normalize(names.m_listed_family);
+  if(auto faces = m_families.find(family); faces != m_families.end()) {
+    auto style = normalize_style(names.m_listed_style);
+    for(auto index : faces->second) {
+      auto& face = m_faces[index];
+      if(face.m_is_listed &&
+          normalize(face.m_names.m_listed_family) == family &&
+          normalize_style(face.m_names.m_listed_style) == style) {
+        if(auto typeface = load(index);
+            typeface && typeface->has_glyph(character)) {
+          return FontFallback(std::move(typeface), false);
+        }
+      }
+    }
+  }
   auto weight = names.m_weight;
   auto is_italic = names.m_is_italic;
   auto system_key =
@@ -312,6 +342,7 @@ void FontLibrary::scan() const {
     return;
   }
   m_is_scanned = true;
+  auto scanned = std::unordered_set<std::filesystem::path::string_type>();
   for(auto& directory : m_directories) {
     auto files = std::vector<std::filesystem::path>();
     auto error = std::error_code();
@@ -325,30 +356,41 @@ void FontLibrary::scan() const {
     }
     std::sort(files.begin(), files.end());
     for(auto& file : files) {
-      auto owner = std::shared_ptr<const void>();
-      auto blob = map_font_file(file, owner);
-      if(!blob) {
-        continue;
+      if(scanned.insert(to_lower(file.lexically_normal().native())).second) {
+        scan(file);
       }
-      auto count = hb_face_count(blob);
-      for(auto index = 0u; index != count; ++index) {
-        auto face = hb_face_create(blob, index);
-        auto font = hb_font_create(face);
-        auto language = find_language(font);
-        auto instances = hb_ot_var_get_named_instance_count(face);
-        add(FontFace(file, index, std::nullopt,
-          read_names(face, font, std::nullopt), language, instances == 0));
-        for(auto instance = 0u; instance != instances; ++instance) {
-          hb_font_set_var_named_instance(font, instance);
-          add(FontFace(file, index, instance,
-            read_names(face, font, instance), language));
-        }
-        hb_font_destroy(font);
-        hb_face_destroy(face);
-      }
-      hb_blob_destroy(blob);
     }
   }
+  for(auto& file : m_files) {
+    if(scanned.insert(to_lower(file.lexically_normal().native())).second) {
+      scan(file);
+    }
+  }
+}
+
+void FontLibrary::scan(const std::filesystem::path& file) const {
+  auto owner = std::shared_ptr<const void>();
+  auto blob = map_font_file(file, owner);
+  if(!blob) {
+    return;
+  }
+  auto count = hb_face_count(blob);
+  for(auto index = 0u; index != count; ++index) {
+    auto face = hb_face_create(blob, index);
+    auto font = hb_font_create(face);
+    auto language = find_language(font);
+    auto instances = hb_ot_var_get_named_instance_count(face);
+    add(FontFace(file, index, std::nullopt,
+      read_names(face, font, std::nullopt), language, instances == 0));
+    for(auto instance = 0u; instance != instances; ++instance) {
+      hb_font_set_var_named_instance(font, instance);
+      add(FontFace(file, index, instance,
+        read_names(face, font, instance), language));
+    }
+    hb_font_destroy(font);
+    hb_face_destroy(face);
+  }
+  hb_blob_destroy(blob);
 }
 
 void FontLibrary::add(FontFace face) const {
@@ -408,9 +450,13 @@ std::optional<std::size_t> FontLibrary::find_face(const std::string& family,
     return std::nullopt;
   }
   auto normalized_style = normalize_style(style);
-  for(auto index : faces->second) {
-    if(is_match(m_faces[index].m_names, family, normalized_style)) {
-      return index;
+  for(auto is_listed : {true, false}) {
+    for(auto index : faces->second) {
+      auto& face = m_faces[index];
+      if(face.m_is_listed == is_listed &&
+          is_match(face.m_names, family, normalized_style)) {
+        return index;
+      }
     }
   }
   if(!is_nearest) {
@@ -531,6 +577,10 @@ void Rellu::set_default_font_directories(
   get_default_directories() = std::move(directories);
 }
 
+void Rellu::set_default_font_files(std::vector<std::filesystem::path> files) {
+  get_default_files() = std::move(files);
+}
+
 const FontLibrary& Rellu::get_default_font_library() {
   static auto library = [] {
     auto directories = std::vector<std::filesystem::path>();
@@ -543,7 +593,7 @@ const FontLibrary& Rellu::get_default_font_library() {
         directories.push_back(std::move(directory));
       }
     }
-    return FontLibrary(std::move(directories));
+    return FontLibrary(std::move(directories), get_default_files());
   }();
   return library;
 }

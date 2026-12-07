@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 #include <doctest/doctest.h>
+#include <QFile>
+#include <QTemporaryDir>
 #include "Rellu/Text/FontLibrary.hpp"
 
 using namespace Rellu;
@@ -159,6 +161,31 @@ TEST_SUITE("FontLibrary") {
     REQUIRE(library.list_styles("Roboto Condensed").empty());
   }
 
+  TEST_CASE("font_files") {
+    auto directory = QTemporaryDir();
+    REQUIRE(directory.isValid());
+    auto fonts = std::filesystem::path(RELLU_FONTS_DIRECTORY);
+    auto bold = fonts / "Roboto-Bold.ttf";
+    auto copy = std::filesystem::path(directory.filePath("Copy.ttf").
+      toStdU16String());
+    REQUIRE(QFile::copy(QString::fromStdU16String(bold.u16string()),
+      QString::fromStdU16String(copy.u16string())));
+    auto files = FontLibrary({}, {bold});
+    REQUIRE(files.get_files() == std::vector({bold}));
+    REQUIRE(files.list_families() ==
+      std::vector<std::vector<std::string>>({{"Roboto"}}));
+    REQUIRE(files.list_styles("Roboto") == std::vector<std::string>({"Bold"}));
+    auto merged = FontLibrary({fonts}, {bold, copy});
+    auto styles = merged.list_styles("Roboto");
+    REQUIRE(std::count(styles.begin(), styles.end(), "Bold") == 2);
+    REQUIRE(merged.list_families() == FontLibrary({fonts}).list_families());
+    auto resolution = merged.resolve(make_font("Roboto", "Bold"));
+    REQUIRE(resolution.m_typeface->get_path().parent_path() == fonts);
+    auto reversed = FontLibrary({}, {copy, bold});
+    REQUIRE(reversed.resolve(make_font("Roboto", "Bold", "Roboto-Bold")).
+      m_typeface->get_path() == copy);
+  }
+
   TEST_CASE("list_variable_styles") {
     REQUIRE(get_library().list_styles("Bahnschrift") ==
       std::vector<std::string>({"Light", "Light Condensed",
@@ -170,6 +197,10 @@ TEST_SUITE("FontLibrary") {
       std::vector<std::string>({
         "Light", "Semilight", "Regular", "Semibold", "Bold"}));
     REQUIRE(get_library().list_styles("Segoe UI Variable").empty());
+    auto resolution = get_library().resolve(
+      make_font("Cascadia Code", "Regular"));
+    REQUIRE(resolution.m_match == FontMatch::FAMILY_AND_STYLE);
+    REQUIRE(resolution.m_typeface->get_names().m_listed_style == "Regular");
   }
 
   TEST_CASE("list_language_groups") {

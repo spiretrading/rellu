@@ -11,6 +11,7 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QtPlugin>
+#include "Rellu/Text/FontLibrary.hpp"
 #include "Rellu/Ui/Clipboard.hpp"
 #include "Rellu/Ui/DocumentSession.hpp"
 #include "Rellu/Ui/DocumentWindows.hpp"
@@ -26,6 +27,7 @@
 #include "HomeFrame.hpp"
 #include "MainWindow.hpp"
 #include "NativeFrame.hpp"
+#include "PackageFonts.hpp"
 
 Q_IMPORT_PLUGIN(QGifPlugin)
 Q_IMPORT_PLUGIN(QJpegPlugin)
@@ -74,6 +76,7 @@ int main(int argc, char** argv) {
   if(instance.forward(get_launched_paths(QApplication::arguments()))) {
     return 0;
   }
+  set_default_font_files(list_package_fonts());
   set_language(load_language());
   apply_theme(application);
   application.installEventFilter(new PixelHitFilter(&application));
