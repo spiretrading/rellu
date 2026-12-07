@@ -448,16 +448,6 @@ namespace {
           {QPointF(14.5, 2.5), QPointF(17.5, 6.5), QPointF(12.5, 7.5)});
         break;
       }
-      case Glyph::LOCK_ASPECT:
-      {
-        fill_rect(painter, color, QRectF(8, 11.5, 8, 6.5));
-        auto shackle = QPainterPath(QPointF(9.5, 11.5));
-        shackle.lineTo(9.5, 9);
-        shackle.arcTo(QRectF(9.5, 6.5, 5, 5), 180, -180);
-        shackle.lineTo(14.5, 11.5);
-        stroke(painter, color, shackle, 1.4);
-        break;
-      }
       case Glyph::FLIP_HORIZONTAL:
       case Glyph::FLIP_VERTICAL:
       {

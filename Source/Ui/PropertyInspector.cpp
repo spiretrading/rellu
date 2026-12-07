@@ -23,7 +23,10 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QRadialGradient>
+#include <QRectF>
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QSlider>
@@ -57,6 +60,15 @@ namespace {
   constexpr auto STROKE_SEGMENT_WIDTH = 35;
   constexpr auto SWATCH_WIDTH = 30;
   constexpr auto SWATCH_HEIGHT = 18;
+  constexpr auto LOCK_WIDTH = 24;
+  constexpr auto LOCK_HEIGHT = 46;
+  constexpr auto LOCK_RISE = 23;
+  constexpr auto LOCK_OVERLAP = 4;
+  constexpr auto LOCK_GAP = 2;
+  const auto LOCK_HIT_AREA = QRectF(0, 37.0 / 3, LOCK_WIDTH, 32);
+  const auto BRACKET_COLOR = QColor(0xDD, 0xDD, 0xDD);
+  const auto LOCKED_COLOR = QColor(0x66, 0x66, 0x66);
+  const auto UNLOCKED_COLOR = QColor(0xB3, 0xB3, 0xB3);
   const auto MIXED_SWATCH_BORDER = QColor(0xB3, 0xB3, 0xB3);
   const auto MIXED_SWATCH_RING = QColor(0xF1, 0xED, 0xE9);
   const auto MIXED_SWATCH_FILL = QColor(0xFB, 0xF7, 0xF3);
@@ -444,15 +456,85 @@ namespace {
     });
   }
 
-  QToolButton* make_toggle(const Binding& binding, const std::string& path,
-      Glyph glyph, const QString& tip) {
+  class AspectLock : public QToolButton {
+    public:
+      explicit AspectLock(QWidget& anchor)
+          : m_line(anchor.findChild<QLineEdit*>()) {
+        setObjectName("aspect_lock");
+        setCheckable(true);
+        setFocusPolicy(Qt::NoFocus);
+        setFixedSize(LOCK_WIDTH, LOCK_HEIGHT);
+        setToolTip(translate("inspector", "Lock Aspect"));
+        setAccessibleName(toolTip());
+        anchor.installEventFilter(this);
+        if(m_line) {
+          m_line->installEventFilter(this);
+        }
+      }
+
+    protected:
+      bool eventFilter(QObject* watched, QEvent* event) override {
+        if(event->type() == QEvent::Move || event->type() == QEvent::Resize) {
+          place();
+        }
+        return QToolButton::eventFilter(watched, event);
+      }
+
+      bool hitButton(const QPoint& position) const override {
+        return LOCK_HIT_AREA.contains(position);
+      }
+
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        auto bracket = QPainterPath();
+        bracket.setFillRule(Qt::WindingFill);
+        bracket.addRect(QRectF(6, 1, 6.5, 1));
+        bracket.addRect(QRectF(11.5, 1, 1, 32.0 / 3));
+        bracket.addRect(QRectF(11.5, 97.0 / 3, 1, 32.0 / 3));
+        bracket.addRect(QRectF(6, 42, 6.5, 1));
+        painter.fillPath(bracket, BRACKET_COLOR);
+        auto is_locked = isChecked();
+        auto color =
+          is_locked && isEnabled() ? LOCKED_COLOR : UNLOCKED_COLOR;
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(8.125, 21.5, 6.75, 5.25), 0.5, 0.5);
+        auto center = is_locked ? 20.3 : 19.68;
+        auto shackle = QPainterPath(QPointF(9.83, 21.75));
+        shackle.lineTo(9.83, center);
+        shackle.arcTo(
+          QRectF(9.83, center - 5.0 / 3, 10.0 / 3, 10.0 / 3), 180, -180);
+        if(is_locked) {
+          shackle.lineTo(13.17, 21.75);
+        }
+        auto pen = QPen(color, 1);
+        pen.setCapStyle(Qt::FlatCap);
+        painter.strokePath(shackle, pen);
+      }
+
+    private:
+      QLineEdit* m_line;
+
+      void place() {
+        if(!m_line || !parentWidget() ||
+            !parentWidget()->isAncestorOf(m_line)) {
+          return;
+        }
+        auto corner = m_line->mapTo(
+          parentWidget(), QPoint(m_line->width(), m_line->height() - 1));
+        move(corner.x() - LOCK_OVERLAP, corner.y() - LOCK_RISE);
+      }
+  };
+
+  QToolButton* make_aspect_lock(const Binding& binding, QWidget& anchor) {
+    auto path = std::string("transform.lock_aspect");
     auto property = binding.m_find(path);
     if(!property) {
       return nullptr;
     }
     auto editor = binding.m_editor(*property);
-    auto button = make_icon_button(glyph, tip);
-    button->setCheckable(true);
+    auto button = new AspectLock(anchor);
     button->setEnabled(binding.m_is_enabled && editor);
     if(editor) {
       QObject::connect(button, &QToolButton::clicked, button,
@@ -1240,13 +1322,15 @@ namespace {
         layout->addWidget(widget, row, column);
       }
     };
-    place(make_number(binding, "transform.width", "W"), 0, 0);
+    auto width = make_number(binding, "transform.width", "W");
+    place(width, 0, 0);
     place(make_number(binding, "transform.height", "H"), 1, 0);
-    if(auto lock = make_toggle(binding, "transform.lock_aspect",
-        Glyph::LOCK_ASPECT, "Lock Aspect")) {
-      lock->setFixedSize(16, 36);
-      lock->setIconSize(QSize(12, 12));
-      layout->addWidget(lock, 0, 1, 2, 1, Qt::AlignCenter);
+    auto lock = width ? make_aspect_lock(binding, *width) : nullptr;
+    if(lock) {
+      auto gap = new QWidget();
+      gap->setFixedWidth(LOCK_GAP);
+      layout->addWidget(gap, 0, 1);
+      lock->setParent(grid);
     }
     place(make_number(binding, "transform.x", "X"), 0, 2);
     place(make_number(binding, "transform.y", "Y"), 1, 2);
@@ -1261,6 +1345,9 @@ namespace {
     layout->setColumnStretch(0, 3);
     layout->setColumnStretch(2, 3);
     layout->setColumnStretch(3, 3);
+    if(lock) {
+      lock->raise();
+    }
     frame.m_layout->addWidget(grid);
     if(binding.m_find("transform.scroll")) {
       auto row_layout = static_cast<QHBoxLayout*>(nullptr);

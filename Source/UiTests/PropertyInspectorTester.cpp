@@ -3,10 +3,15 @@
 #include <doctest/doctest.h>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QImage>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QRect>
+#include <QRegion>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
@@ -769,6 +774,88 @@ TEST_SUITE("PropertyInspector") {
     mark->click();
     REQUIRE(document.get(ids.m_background).m_header.m_is_marked_for_export);
     REQUIRE(editor.get_history().get_undo_label() == "Mark for Export");
+  }
+
+  TEST_CASE("aspect_lock") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    inspector.resize(PropertyInspector::WIDTH, 900);
+    inspector.show();
+    editor.get_selection().select(ids.m_background);
+    QCoreApplication::processEvents();
+    auto lock =
+      qobject_cast<QToolButton*>(inspector.find_field("transform.lock_aspect"));
+    REQUIRE(lock);
+    auto& width = get_line(inspector, "transform.width");
+    auto corner = width.mapTo(lock->parentWidget(),
+      QPoint(width.width(), width.height() - 1));
+    REQUIRE(lock->geometry() ==
+      QRect(corner.x() - 4, corner.y() - 23, 24, 46));
+    REQUIRE(get_line(inspector, "transform.x").parentWidget()->x() ==
+      corner.x() + 22);
+    auto click = [&] (QPointF point) {
+      auto press = QMouseEvent(QEvent::MouseButtonPress, point,
+        lock->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
+        Qt::NoModifier);
+      QCoreApplication::sendEvent(lock, &press);
+      auto release = QMouseEvent(QEvent::MouseButtonRelease, point,
+        lock->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
+        Qt::NoModifier);
+      QCoreApplication::sendEvent(lock, &release);
+      QCoreApplication::processEvents();
+    };
+    click(QPointF(12, 5));
+    REQUIRE(!lock->isChecked());
+    click(QPointF(12, 45));
+    REQUIRE(!lock->isChecked());
+    click(QPointF(1, 13));
+    REQUIRE(lock->isChecked());
+    REQUIRE(document.get(ids.m_background).m_header.m_aspect_lock ==
+      Size(100, 50));
+    click(QPointF(23, 43));
+    REQUIRE(!lock->isChecked());
+    REQUIRE(!document.get(ids.m_background).m_header.m_aspect_lock);
+    auto render = [&] {
+      auto image = QImage(lock->size(), QImage::Format_ARGB32);
+      image.fill(QColor(0xF5, 0xF5, 0xF5));
+      lock->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+      return image;
+    };
+    auto find_ink = [] (const QImage& image) {
+      auto ink = QRect();
+      for(auto y = 0; y != image.height(); ++y) {
+        for(auto x = 0; x != image.width(); ++x) {
+          if(image.pixelColor(x, y).value() < 0xDC) {
+            ink |= QRect(x, y, 1, 1);
+          }
+        }
+      }
+      return ink;
+    };
+    auto unlocked = render();
+    REQUIRE(unlocked.pixelColor(11, 24) == QColor(0xB3, 0xB3, 0xB3));
+    REQUIRE(unlocked.pixelColor(8, 1) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(unlocked.pixelColor(8, 42) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(unlocked.pixelColor(13, 20) == QColor(0xF5, 0xF5, 0xF5));
+    REQUIRE(find_ink(unlocked) == QRect(8, 17, 7, 10));
+    lock->click();
+    auto locked = render();
+    REQUIRE(locked.pixelColor(11, 24) == QColor(0x66, 0x66, 0x66));
+    REQUIRE(locked.pixelColor(8, 1) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(locked.pixelColor(13, 20) != QColor(0xF5, 0xF5, 0xF5));
+    REQUIRE(find_ink(locked) == QRect(8, 18, 7, 9));
+    editor.get_selection().clear();
+    QCoreApplication::processEvents();
+    auto disabled = qobject_cast<QToolButton*>(
+      inspector.find_display("transform.lock_aspect"));
+    REQUIRE(disabled);
+    REQUIRE(!disabled->isEnabled());
+    lock = disabled;
+    REQUIRE(render().pixelColor(11, 24) == QColor(0xB3, 0xB3, 0xB3));
+    inspector.hide();
   }
 
   TEST_CASE("constraints") {
