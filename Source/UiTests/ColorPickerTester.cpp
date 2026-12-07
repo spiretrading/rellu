@@ -1,10 +1,18 @@
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include <doctest/doctest.h>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPixmap>
+#include <QRect>
+#include <QSize>
+#include <QSizeF>
 #include <QToolButton>
 #include "Rellu/Ui/ColorPicker.hpp"
 
@@ -26,6 +34,39 @@ namespace {
     auto& field = get_field(picker, name);
     field.setText(text);
     Q_EMIT field.editingFinished();
+  }
+
+  QToolButton& get_button(ColorPicker& picker, const QString& name) {
+    auto found = static_cast<QToolButton*>(nullptr);
+    for(auto button : picker.findChildren<QToolButton*>()) {
+      if(button->accessibleName() == name) {
+        found = button;
+      }
+    }
+    REQUIRE(found);
+    return *found;
+  }
+
+  QImage render(QWidget& widget, double ratio) {
+    auto size = QSizeF(widget.size()) * ratio;
+    auto pixmap = QPixmap(static_cast<int>(std::lround(size.width())),
+      static_cast<int>(std::lround(size.height())));
+    pixmap.setDevicePixelRatio(ratio);
+    pixmap.fill(Qt::black);
+    widget.render(&pixmap);
+    return pixmap.toImage();
+  }
+
+  QRect find_ink(const QImage& image, const QColor& color) {
+    auto ink = QRect();
+    for(auto y = 0; y != image.height(); ++y) {
+      for(auto x = 0; x != image.width(); ++x) {
+        if(image.pixelColor(x, y) == color) {
+          ink |= QRect(x, y, 1, 1);
+        }
+      }
+    }
+    return ink;
   }
 }
 
@@ -173,6 +214,76 @@ TEST_SUITE("ColorPicker") {
     REQUIRE(added == Fill(SolidFill(make_color(1, 2, 3))));
     brand->click();
     REQUIRE(fill == Fill(SolidFill(make_color(9, 9, 9), swatch.m_id)));
+  }
+
+  TEST_CASE("add_swatch_button") {
+    auto picker = ColorPicker();
+    picker.set_add_handler([] (const auto&) {});
+    auto blue = QColor(0, 102, 255);
+    picker.set_swatches({
+      ColorSwatch(generate_node_id(), "Brand", make_color(0, 102, 255)),
+      ColorSwatch(generate_node_id(), "Paper", make_color(245, 245, 245)),
+      ColorSwatch(generate_node_id(), "Mist", make_color(240, 240, 240))});
+    picker.show();
+    QCoreApplication::processEvents();
+    auto& add = get_button(picker, "Add to Assets");
+    auto& brand = get_button(picker, "Brand");
+    auto& paper = get_button(picker, "Paper");
+    auto& mist = get_button(picker, "Mist");
+    REQUIRE(add.size() == QSize(32, 32));
+    REQUIRE(brand.size() == QSize(32, 32));
+    REQUIRE(brand.x() - add.x() == 34);
+    REQUIRE(brand.y() == add.y());
+    auto white = QColor(0xFF, 0xFF, 0xFF);
+    auto border = QColor(0xEA, 0xEA, 0xEA);
+    auto plus = QColor(0x66, 0x66, 0x66);
+    for(auto ratio : {1.0, 1.25, 1.5, 2.0}) {
+      auto image = render(add, ratio);
+      auto edge = static_cast<int>(std::max(1L, std::lround(ratio)));
+      auto weight = std::max(1L, std::lround(4 * ratio / 3));
+      auto ink = find_ink(image, plus);
+      REQUIRE(ink.width() == ink.height());
+      REQUIRE(std::abs(ink.left() - (image.width() - 1 - ink.right())) <= 1);
+      auto count = 0;
+      auto is_crisp = true;
+      for(auto y = 0; y != image.height(); ++y) {
+        for(auto x = 0; x != image.width(); ++x) {
+          auto color = image.pixelColor(x, y);
+          if(x < edge || y < edge || x >= image.width() - edge ||
+              y >= image.height() - edge) {
+            is_crisp &= color == border;
+          } else if(color == plus) {
+            ++count;
+          } else {
+            is_crisp &= color == white;
+          }
+        }
+      }
+      REQUIRE(is_crisp);
+      REQUIRE(count == 2 * ink.width() * weight - weight * weight);
+      auto bounds = QRect(QPoint(0, 0), image.size());
+      REQUIRE(find_ink(render(brand, ratio), blue) == bounds);
+      REQUIRE(find_ink(render(mist, ratio), QColor(240, 240, 240)) == bounds);
+      auto light = render(paper, ratio);
+      REQUIRE(find_ink(light, border).size() == bounds.size());
+      REQUIRE(find_ink(light, QColor(245, 245, 245)) ==
+        bounds.adjusted(edge, edge, -edge, -edge));
+    }
+    REQUIRE(find_ink(render(add, 1.5), plus) == QRect(17, 20, 14, 14));
+    add.setAttribute(Qt::WA_UnderMouse);
+    auto hovered = render(add, 1.5);
+    REQUIRE(hovered.pixelColor(1, 24) == QColor(0xD3, 0xD3, 0xD3));
+    REQUIRE(hovered.pixelColor(2, 24) == white);
+    REQUIRE(find_ink(hovered, plus) == QRect(17, 20, 14, 14));
+    add.setDown(true);
+    auto pressed = render(add, 1.5);
+    REQUIRE(pressed.pixelColor(1, 24) == QColor(0xD3, 0xD3, 0xD3));
+    REQUIRE(pressed.pixelColor(2, 24) == QColor(0xE6, 0xE6, 0xE6));
+    REQUIRE(pressed.pixelColor(3, 24) == white);
+    REQUIRE(find_ink(pressed, QColor(0x3F, 0x3F, 0x3F)) ==
+      QRect(17, 20, 14, 14));
+    add.setDown(false);
+    picker.hide();
   }
 
   TEST_CASE("key_handler") {

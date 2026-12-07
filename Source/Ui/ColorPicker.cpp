@@ -29,10 +29,21 @@ namespace {
   constexpr auto SQUARE_SIZE = 176;
   constexpr auto SLIDER_WIDTH = 16;
   constexpr auto BAR_HEIGHT = 40;
-  constexpr auto SWATCH_SIZE = 22;
+  constexpr auto SWATCH_SIZE = 32;
+  constexpr auto SWATCH_SPACING = 2;
+  constexpr auto PLUS_SIZE = 9.5;
+  constexpr auto PLUS_WEIGHT = 4.0 / 3;
+  constexpr auto PLUS_X = 16.0;
+  constexpr auto PLUS_Y = 17.7;
+  constexpr auto LIGHT_SWATCH = 0.95;
   constexpr auto REMOVE_DISTANCE = 30;
   constexpr auto CHECKER = 4;
   const auto WHITE = QColor(0xFF, 0xFF, 0xFF);
+  const auto ADD_BORDER = QColor(0xEA, 0xEA, 0xEA);
+  const auto ADD_HOVER_BORDER = QColor(0xD3, 0xD3, 0xD3);
+  const auto ADD_PRESSED_RING = QColor(0xE6, 0xE6, 0xE6);
+  const auto PLUS_COLOR = QColor(0x66, 0x66, 0x66);
+  const auto PLUS_PRESSED_COLOR = QColor(0x3F, 0x3F, 0x3F);
   const auto MODELS = QStringList({"Hex", "RGB", "HSB"});
   const auto TYPES = QStringList({"Solid Color", "Linear Gradient",
     "Radial Gradient", "Angular Gradient"});
@@ -161,6 +172,106 @@ namespace {
           QPointF(center.x(), center.y() + 2),
           QPointF(center.x() + 4, center.y() - 2)}));
       }
+  };
+
+  QRectF snap(const QPainter& painter, const QRectF& rect) {
+    auto device = painter.deviceTransform().mapRect(rect);
+    auto left = std::round(device.left());
+    auto top = std::round(device.top());
+    return QRectF(left, top, std::round(device.right()) - left,
+      std::round(device.bottom()) - top);
+  }
+
+  QRectF to_logical(const QPainter& painter, const QRectF& rect) {
+    return painter.deviceTransform().inverted().mapRect(rect);
+  }
+
+  double get_border_weight(const QPainter& painter) {
+    return std::max(1.0, std::round(painter.deviceTransform().m11()));
+  }
+
+  void paint_frame(QPainter& painter, const QRectF& box, double weight,
+      const QColor& color) {
+    auto fill = [&] (const QRectF& area) {
+      painter.fillRect(to_logical(painter, area), color);
+    };
+    fill(QRectF(box.left(), box.top(), box.width(), weight));
+    fill(QRectF(box.left(), box.bottom() - weight, box.width(), weight));
+    fill(QRectF(
+      box.left(), box.top() + weight, weight, box.height() - 2 * weight));
+    fill(QRectF(box.right() - weight, box.top() + weight, weight,
+      box.height() - 2 * weight));
+  }
+
+  bool is_light(const Color& color) {
+    auto high = std::max({color.m_red, color.m_green, color.m_blue});
+    auto low = std::min({color.m_red, color.m_green, color.m_blue});
+    return (high + low) / 2 >= LIGHT_SWATCH;
+  }
+
+  class AddButton : public QToolButton {
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        auto ratio = painter.deviceTransform().m11();
+        auto box = snap(painter, QRectF(rect()));
+        auto fill = [&] (const QRectF& area, const QColor& color) {
+          painter.fillRect(to_logical(painter, area), color);
+        };
+        fill(box, WHITE);
+        auto border = get_border_weight(painter);
+        paint_frame(painter, box, border,
+          isEnabled() && (underMouse() || isDown()) ? ADD_HOVER_BORDER :
+            ADD_BORDER);
+        if(isDown()) {
+          paint_frame(painter, box.adjusted(border, border, -border, -border),
+            std::max(1.0, std::round(ratio / 2)), ADD_PRESSED_RING);
+        }
+        auto weight = std::max(1.0, std::round(PLUS_WEIGHT * ratio));
+        auto side = std::round((PLUS_SIZE * ratio - weight) / 2);
+        auto x = std::round(box.left() + PLUS_X * ratio - weight / 2);
+        auto y = std::round(box.top() + PLUS_Y * ratio - weight / 2);
+        auto color = [&] {
+          if(!isEnabled()) {
+            return Colors::DISABLED_TEXT;
+          } else if(isDown()) {
+            return PLUS_PRESSED_COLOR;
+          }
+          return PLUS_COLOR;
+        }();
+        fill(QRectF(x - side, y, weight + 2 * side, weight), color);
+        fill(QRectF(x, y - side, weight, weight + 2 * side), color);
+      }
+  };
+
+  class SwatchButton : public QToolButton {
+    public:
+      explicit SwatchButton(ColorSwatch swatch)
+        : m_swatch(std::move(swatch)) {}
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        auto box = snap(painter, QRectF(rect()));
+        auto bounds = to_logical(painter, box);
+        paint_checker(painter, bounds);
+        if(m_swatch.m_gradient.empty()) {
+          painter.fillRect(bounds, to_qcolor(m_swatch.m_color));
+          if(is_light(m_swatch.m_color)) {
+            paint_frame(painter, box, get_border_weight(painter), ADD_BORDER);
+          }
+          return;
+        }
+        auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
+        for(auto& stop : m_swatch.m_gradient) {
+          gradient.setColorAt(
+            std::clamp(stop.m_offset, 0.0, 1.0), to_qcolor(stop.m_color));
+        }
+        painter.fillRect(bounds, gradient);
+      }
+
+    private:
+      ColorSwatch m_swatch;
   };
 
   class ScreenOverlay : public QWidget {    public:
@@ -926,14 +1037,13 @@ void ColorPicker::rebuild_swatches() {
   }
   auto layout = new QGridLayout(m_swatch_row);
   layout->setContentsMargins(0, 0, 0, 0);
-  layout->setSpacing(6);
-  auto columns = (WIDTH - 2 * MARGIN) / (SWATCH_SIZE + 6);
-  auto add = new QToolButton();
-  add->setObjectName("text_button");
+  layout->setSpacing(SWATCH_SPACING);
+  auto columns = (WIDTH - 2 * MARGIN + SWATCH_SPACING) /
+    (SWATCH_SIZE + SWATCH_SPACING);
+  auto add = new AddButton();
+  add->setObjectName("add_swatch");
   add->setFocusPolicy(Qt::NoFocus);
-  add->setIcon(get_icon(Glyph::PLUS));
-  add->setIconSize(QSize(18, 18));
-  add->setFixedSize(SWATCH_SIZE + 4, SWATCH_SIZE + 4);
+  add->setFixedSize(SWATCH_SIZE, SWATCH_SIZE);
   add->setToolTip(
     translate("color_picker", "Add color to Document Assets"));
   add->setAccessibleName(translate("color_picker", "Add to Assets"));
@@ -947,34 +1057,10 @@ void ColorPicker::rebuild_swatches() {
   m_add = add;
   auto index = 1;
   for(auto& swatch : m_swatches) {
-    auto button = new QToolButton();
+    auto button = new SwatchButton(swatch);
     button->setObjectName("swatch");
     button->setFocusPolicy(Qt::NoFocus);
-    button->setFixedSize(SWATCH_SIZE + 4, SWATCH_SIZE + 4);
-    button->setIconSize(QSize(SWATCH_SIZE, SWATCH_SIZE));
-    auto ratio = devicePixelRatioF();
-    auto pixmap = QPixmap(static_cast<int>(SWATCH_SIZE * ratio),
-      static_cast<int>(SWATCH_SIZE * ratio));
-    pixmap.setDevicePixelRatio(ratio);
-    pixmap.fill(Qt::transparent);
-    {
-      auto painter = QPainter(&pixmap);
-      auto bounds = QRectF(0.5, 0.5, SWATCH_SIZE - 1, SWATCH_SIZE - 1);
-      paint_checker(painter, bounds);
-      if(swatch.m_gradient.empty()) {
-        painter.fillRect(bounds, to_qcolor(swatch.m_color));
-      } else {
-        auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
-        for(auto& stop : swatch.m_gradient) {
-          gradient.setColorAt(
-            std::clamp(stop.m_offset, 0.0, 1.0), to_qcolor(stop.m_color));
-        }
-        painter.fillRect(bounds, gradient);
-      }
-      painter.setPen(QPen(Colors::BORDER, 1));
-      painter.drawRect(bounds);
-    }
-    button->setIcon(QIcon(pixmap));
+    button->setFixedSize(SWATCH_SIZE, SWATCH_SIZE);
     auto label = swatch.m_name.empty() ? to_hex(swatch.m_color) :
       QString::fromStdString(swatch.m_name);
     button->setToolTip(label);
