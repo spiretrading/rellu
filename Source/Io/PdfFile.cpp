@@ -52,8 +52,7 @@ std::string Rellu::to_pdf_number(double input) {
     result.push_back('-');
     value = -value;
   }
-  auto binary_exponent = 0;
-  std::frexp(value, &binary_exponent);
+  auto binary_exponent = std::ilogb(value) + 1;
   constexpr auto LOG2 = 0.3010299956639812;
   auto decimal_exponent =
     static_cast<int>(std::floor(LOG2 * binary_exponent));
