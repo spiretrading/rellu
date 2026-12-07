@@ -142,13 +142,12 @@ QTreeView#layers::item {
 QTreeView#layers::item:first {
   padding-left: 6px;
 }
-QTreeView#layers::item:selected, QTreeView#layers::branch:selected {
+QTreeView#layers::item:selected {
   background: #E0F0FA;
   color: #3F3F3F;
 }
-QTreeView#layers::item:hover:!selected,
-QTreeView#layers::branch:hover:!selected {
-  background: #EDF5FD;
+QTreeView#layers::item:hover:!selected {
+  background: #EAF7FF;
 }
 QLabel#layers_heading {
   color: #8E8E8E;

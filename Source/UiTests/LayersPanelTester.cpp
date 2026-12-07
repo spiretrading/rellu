@@ -10,6 +10,7 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -17,6 +18,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPalette>
+#include <QRect>
 #include <QToolButton>
 #include <QTreeView>
 #include <QWidget>
@@ -53,6 +55,26 @@ namespace {
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier);
     QCoreApplication::sendEvent(view.viewport(), &release);
+  }
+
+  void hover(QTreeView& view, const QModelIndex& index) {
+    auto point = QPointF(view.visualRect(index).center());
+    auto event = QHoverEvent(QEvent::HoverMove, point,
+      view.viewport()->mapToGlobal(point), QPointF(-1, -1));
+    QCoreApplication::sendEvent(view.viewport(), &event);
+  }
+
+  bool is_blank(QTreeView& view, const QRect& area) {
+    auto image = view.viewport()->grab().toImage();
+    auto color = image.pixel(area.topLeft());
+    for(auto y = area.top(); y <= area.bottom(); ++y) {
+      for(auto x = area.left(); x <= area.right(); ++x) {
+        if(image.pixel(x, y) != color) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 }
 
@@ -625,6 +647,66 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(view.selectionModel()->isSelected(model.find(ids.m_card)));
     auto field = panel.findChild<QLineEdit*>("search_field");
     REQUIRE(field->placeholderText() == "All Items");
+    panel.hide();
+  }
+
+  TEST_CASE("nested_group_indentation") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto group = NodeId();
+    auto leaf = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(ids.m_card, make_header("Inner"), Group());
+      leaf = transaction.append(
+        group, make_header("Leaf"), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    editor.get_selection().select(leaf);
+    QCoreApplication::processEvents();
+    auto& view = panel.get_view();
+    auto row = panel.get_model().find(group);
+    REQUIRE(view.isExpanded(row));
+    auto rect = view.visualRect(row);
+    REQUIRE(rect.left() == view.indentation());
+    auto indentation = QRect(0, rect.top(), rect.left(), rect.height());
+    REQUIRE(is_blank(view, indentation));
+    hover(view, row);
+    REQUIRE(is_blank(view, indentation));
+    editor.get_selection().select(group);
+    REQUIRE(is_blank(view, indentation));
+    view.collapse(row);
+    REQUIRE(is_blank(view, indentation));
+    hover(view, panel.get_model().find(ids.m_card));
+    REQUIRE(is_blank(view, indentation));
+    panel.hide();
+  }
+
+  TEST_CASE("focused_row") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    panel.activateWindow();
+    QCoreApplication::processEvents();
+    auto& view = panel.get_view();
+    editor.get_selection().select(ids.m_ellipse);
+    view.setFocus();
+    REQUIRE(view.hasFocus());
+    auto rect = view.visualRect(panel.get_model().find(ids.m_ellipse));
+    auto image = view.viewport()->grab().toImage();
+    auto color = image.pixel(rect.right() - 2, rect.center().y());
+    REQUIRE(image.pixel(rect.left(), rect.center().y()) == color);
+    REQUIRE(image.pixel(rect.right() - 2, rect.top()) == color);
+    REQUIRE(image.pixel(rect.right() - 2, rect.bottom()) == color);
     panel.hide();
   }
 

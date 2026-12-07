@@ -1,13 +1,18 @@
 #include <doctest/doctest.h>
 #include <QApplication>
 #include <QColor>
+#include <QCoreApplication>
 #include <QFont>
+#include <QHoverEvent>
 #include <QLineEdit>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QTreeView>
+#include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Model/Transaction.hpp"
 #include "Rellu/Ui/AppBar.hpp"
+#include "Rellu/Ui/LayersPanel.hpp"
 #include "Rellu/Ui/Theme.hpp"
 #include "Rellu/Ui/Toolbar.hpp"
 #include "TestDocument.hpp"
@@ -75,6 +80,32 @@ TEST_SUITE("Theme") {
     auto hovered = toolbar.grab().toImage();
     auto corner = button->geometry().topLeft() + QPoint(3, 3);
     REQUIRE(hovered.pixelColor(corner) == QColor(0xF5, 0xF5, 0xF5));
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto layers = LayersPanel();
+    layers.set_editor(&editor);
+    layers.resize(300, 600);
+    layers.show();
+    editor.get_selection().select(ids.m_label);
+    QCoreApplication::processEvents();
+    auto& view = layers.get_view();
+    auto& model = layers.get_model();
+    auto background = view.visualRect(model.find(ids.m_background));
+    auto label = view.visualRect(model.find(ids.m_label));
+    REQUIRE(background.left() == view.indentation());
+    auto point = QPointF(background.center());
+    auto hover = QHoverEvent(QEvent::HoverMove, point,
+      view.viewport()->mapToGlobal(point), QPointF(-1, -1));
+    QCoreApplication::sendEvent(view.viewport(), &hover);
+    auto rows = view.viewport()->grab().toImage();
+    for(auto x : {1, background.right() - 2}) {
+      REQUIRE(rows.pixelColor(x, background.center().y()) ==
+        QColor(0xEA, 0xF7, 0xFF));
+      REQUIRE(rows.pixelColor(x, label.center().y()) ==
+        QColor(0xE0, 0xF0, 0xFA));
+    }
+    layers.hide();
     application.setStyleSheet(style_sheet);
     QApplication::setStyle(QStyleFactory::create(style));
     QApplication::setPalette(palette);

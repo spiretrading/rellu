@@ -220,6 +220,7 @@ namespace {
       void initStyleOption(QStyleOptionViewItem* option,
           const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
+        option->state &= ~QStyle::State_HasFocus;
         auto is_hovered =
           static_cast<bool>(option->state & QStyle::State_MouseOver);
         if(index.column() == LayersModel::NAME && m_view->isExpanded(index)) {
@@ -286,6 +287,9 @@ namespace {
         }
         QTreeView::drawRow(painter, option, index);
       }
+
+      void drawBranches(
+          QPainter*, const QRect&, const QModelIndex&) const override {}
 
       bool viewportEvent(QEvent* event) override {
         if(event->type() != QEvent::ToolTip) {
@@ -504,7 +508,6 @@ LayersPanel::LayersPanel(QWidget* parent)
     view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     view->setSelectionBehavior(QAbstractItemView::SelectRows);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    view->setAllColumnsShowFocus(true);
     view->setIndentation(INDENTATION);
     view->setIconSize(QSize(16, 16));
     view->setFrameShape(QFrame::NoFrame);
