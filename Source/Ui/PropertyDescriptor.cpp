@@ -824,6 +824,15 @@ namespace {
     });
   }
 
+  void clear_scroll(PropertyDescriptor& section) {
+    for(auto& property : section.m_children) {
+      if(property.m_path == "transform.scroll") {
+        property.m_value = Choice(0, SCROLL_DIRECTIONS);
+        property.m_is_mixed = false;
+      }
+    }
+  }
+
   void limit_size(
       std::vector<PropertyDescriptor>& sections, const StackLimits& limits) {
     auto transform = std::find_if(sections.begin(), sections.end(),
@@ -935,6 +944,7 @@ std::vector<PropertyDescriptor> Rellu::extract_common_properties(
   for(auto& section : sections) {
     if(section.m_path == "transform") {
       set_position(section, get_frame(document, nodes, measurer));
+      clear_scroll(section);
     } else if(section.m_path == "geometry") {
       set_corner_mode(section);
     } else if(section.m_path == "component") {

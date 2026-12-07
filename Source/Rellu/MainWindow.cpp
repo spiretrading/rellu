@@ -45,6 +45,7 @@
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
@@ -268,6 +269,7 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   add_path_commands(
     m_commands, make_text_outliner(get_default_font_library()));
   add_repeat_grid_commands(m_commands, m_measurer);
+  add_scroll_group_commands(m_commands, m_measurer);
   add_component_commands(m_commands, m_measurer);
   add_header_commands(m_commands, m_measurer);
   add_asset_commands(m_commands);

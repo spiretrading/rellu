@@ -395,8 +395,8 @@ bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
     return false;
   }
   auto group = node->get_group();
-  return group && !group->m_mask && !group->m_scroll_group &&
-    !group->m_component_instance && !is_tree_root(document, id);
+  return group && !group->m_mask && !group->m_component_instance &&
+    !is_tree_root(document, id);
 }
 
 UngroupCommand::UngroupCommand(std::vector<NodeId> nodes) noexcept

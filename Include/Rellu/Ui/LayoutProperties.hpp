@@ -19,7 +19,8 @@ namespace Rellu {
    * has the same, edited in a step labelled All Spacings Value) while it is
    * on, and for a repeat grid
    * layout.repeat_grid with layout.repeat_grid.column_spacing and
-   * layout.repeat_grid.row_spacing (double) instead.
+   * layout.repeat_grid.row_spacing (double) instead, adding nothing for a
+   * scroll group.
    * @param node The node displayed.
    * @param section The layout section to add to.
    */

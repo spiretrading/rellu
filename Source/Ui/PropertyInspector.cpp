@@ -478,10 +478,12 @@ namespace {
     return button;
   }
 
-  void bind_action(
-      const Binding& binding, QToolButton& button, const char* name) {
+  void bind_action(const Binding& binding, QToolButton& button,
+      const char* name, const char* unchecked_name = nullptr) {
     auto action =
       binding.m_actions ? binding.m_actions->find(name) : nullptr;
+    auto unchecked_action = unchecked_name && binding.m_actions ?
+      binding.m_actions->find(unchecked_name) : nullptr;
     if(!action || !binding.m_is_enabled) {
       button.setEnabled(false);
       return;
@@ -490,9 +492,14 @@ namespace {
     QObject::connect(action, &QAction::changed, &button, [&button, action] {
       button.setEnabled(action->isEnabled());
     });
-    QObject::connect(&button, &QToolButton::clicked, action, [action] {
-      action->trigger();
-    });
+    QObject::connect(&button, &QToolButton::clicked, action,
+      [&button, action, unchecked_action] {
+        if(unchecked_action && button.isCheckable() && !button.isChecked()) {
+          unchecked_action->trigger();
+        } else {
+          action->trigger();
+        }
+      });
   }
 
   class AspectLock : public QToolButton {
@@ -591,9 +598,10 @@ namespace {
   }
 
   QToolButton* make_action_button(const Binding& binding, Glyph glyph,
-      const QString& tip, const char* action) {
+      const QString& tip, const char* action,
+      const char* unchecked_action = nullptr) {
     auto button = make_icon_button(glyph, tip);
-    bind_action(binding, *button, action);
+    bind_action(binding, *button, action, unchecked_action);
     auto command =
       binding.m_actions ? binding.m_actions->find(action) : nullptr;
     if(command && !command->shortcut().isEmpty()) {
@@ -1445,7 +1453,8 @@ namespace {
             "object.scroll_group.vertical"),
           std::tuple(Glyph::SCROLL_PANNING, "Horizontal & Vertical Scroll",
             "object.scroll_group.panning")}) {
-        auto button = make_action_button(binding, glyph, tip, action);
+        auto button =
+          make_action_button(binding, glyph, tip, action, "object.ungroup");
         button->setCheckable(true);
         row_layout->addWidget(button);
         buttons->push_back(button);

@@ -19,12 +19,15 @@
 #include <QWheelEvent>
 #include <QWidget>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Ui/ComponentActions.hpp"
 #include "Rellu/Ui/ComponentPropertyEditors.hpp"
+#include "Rellu/Ui/EditActions.hpp"
 #include "Rellu/Ui/GridActions.hpp"
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
@@ -640,6 +643,59 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(triggered == 1);
     actions.set_enabled("object.align.left", false);
     REQUIRE(!left->isEnabled());
+  }
+
+  TEST_CASE("scroll_buttons") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto window = QWidget();
+    auto actions = ActionRegistry(window);
+    add_xd_menus(actions);
+    auto commands = CommandRegistry();
+    add_standard_commands(commands);
+    add_scroll_group_commands(commands);
+    auto edit_actions = EditActions(actions, commands);
+    edit_actions.set_editor(&editor);
+    auto inspector = PropertyInspector();
+    inspector.set_actions(&actions);
+    make_editable(inspector, editor);
+    auto find_button = [&] (const QString& name) {
+      auto section = inspector.find_section("transform");
+      REQUIRE(section);
+      auto found = static_cast<QToolButton*>(nullptr);
+      for(auto button : section->findChildren<QToolButton*>()) {
+        if(button->accessibleName() == name) {
+          found = button;
+        }
+      }
+      REQUIRE(found);
+      return found;
+    };
+    editor.get_selection().select(ids.m_card);
+    auto vertical = find_button("Vertical Scroll");
+    REQUIRE(vertical->isEnabled());
+    REQUIRE(!vertical->isChecked());
+    REQUIRE(vertical->toolTip().toStdString() ==
+      "Vertical Scroll (Shift + Alt + V)");
+    vertical->click();
+    REQUIRE(editor.get_history().get_undo_label() == "Vertical Scroll");
+    REQUIRE(editor.get_selection().get_nodes().size() == 1);
+    auto scroll = editor.get_selection().get_nodes().front();
+    REQUIRE(is_scroll_group(document, scroll));
+    REQUIRE(document.get(scroll).m_children == std::vector{ids.m_card});
+    REQUIRE(find_button("Vertical Scroll")->isChecked());
+    find_button("Horizontal Scroll")->click();
+    REQUIRE(editor.get_history().get_undo_label() == "Horizontal Scroll");
+    REQUIRE(document.get(scroll).get_group()->m_scroll_group->m_direction ==
+      ScrollDirection::HORIZONTAL);
+    REQUIRE(find_button("Horizontal Scroll")->isChecked());
+    REQUIRE(!find_button("Vertical Scroll")->isChecked());
+    find_button("Horizontal Scroll")->click();
+    REQUIRE(editor.get_history().get_undo_label() == "Ungroup");
+    REQUIRE(!document.find(scroll));
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{ids.m_card});
+    REQUIRE(!find_button("Horizontal Scroll")->isChecked());
   }
 
   TEST_CASE("component_section") {

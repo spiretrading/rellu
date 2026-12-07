@@ -226,7 +226,7 @@ namespace {
 void Rellu::add_layout_properties(
     const Node& node, PropertyDescriptor& section) {
   auto group = node.get_group();
-  if(!group) {
+  if(!group || group->m_scroll_group) {
     return;
   }
   if(auto& grid = group->m_repeat_grid) {

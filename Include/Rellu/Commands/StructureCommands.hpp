@@ -118,9 +118,8 @@ namespace Rellu {
   };
 
   /**
-   * Tests whether a node is a group that ungrouping dissolves without
-   * changing how its children appear, which excludes masks, scroll groups
-   * and component instances.
+   * Tests whether a node is a group that ungrouping dissolves, which
+   * excludes masks and component instances.
    * @param document The document holding the node.
    * @param id The node's id.
    */

@@ -205,8 +205,11 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(!is_read_only(properties, "transform.height"));
     REQUIRE(is_read_only(properties, "transform.lock_aspect"));
     REQUIRE(get_text(properties, "transform.scroll") == "Vertical");
+    REQUIRE(!find_property(properties, "layout.padding"));
+    REQUIRE(!find_property(properties, "layout.stack"));
     properties = extract_common_properties(
       document, std::vector{ids.m_card, ids.m_ellipse});
+    REQUIRE(get_text(properties, "transform.scroll") == "None");
     REQUIRE(is_read_only(properties, "transform.lock_aspect"));
     properties = extract_properties(document, ids.m_ellipse);
     REQUIRE(!is_read_only(properties, "transform.lock_aspect"));
