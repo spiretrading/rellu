@@ -10,6 +10,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -34,6 +35,7 @@ namespace {
     std::array<std::size_t, 4>({2, 3, 1, 0});
   constexpr auto RADIUS_DOT_RADIUS = 1.5;
   constexpr auto MINIMUM_SIZE = 1.0;
+  constexpr auto MINIMUM_VIEWPORT = 2.0;
   constexpr auto MAXIMUM_OUTLINES = std::size_t(1000);
   constexpr auto GRIP_INSET = 5.4;
   constexpr auto GRIP_GAP = 3.0;
@@ -408,6 +410,7 @@ SelectionHandles::SelectionHandles()
     m_fixed(0, 0),
     m_dragged(0, 0),
     m_is_coordinate_snapped(false),
+    m_is_scroll_drag(false),
     m_is_overflowing(false) {}
 
 std::optional<SelectionBox> SelectionHandles::get_box(
@@ -459,7 +462,9 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
     m_nodes = get_movable_nodes(context);
     m_box = *get_box(context);
     m_handle = grab->m_handle;
-    if(get_layout(context, m_box).m_style == HandleStyle::SCROLL_GROUP) {
+    m_is_scroll_drag =
+      get_layout(context, m_box).m_style == HandleStyle::SCROLL_GROUP;
+    if(m_is_scroll_drag) {
       m_scroll_handle = m_handle;
     }
     if(grab->m_action == HandleAction::RESIZE) {
@@ -488,6 +493,15 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
     editor.get_history().seal();
     context.get_snap_service().begin(
       get_container(document, m_nodes), m_nodes);
+    if(m_is_scroll_drag) {
+      auto content = document.get(m_nodes.front()).m_children;
+      for(auto& child : document.get(m_nodes.front()).m_children) {
+        auto& grandchildren = document.get(child).m_children;
+        content.insert(
+          content.end(), grandchildren.begin(), grandchildren.end());
+      }
+      context.get_snap_service().include(content);
+    }
     return true;
   }
   if(auto corner = find_radius_handle(context, position)) {
@@ -580,7 +594,7 @@ void SelectionHandles::draw(const ToolContext& context,
       box = SelectionBox(m_box.m_rect,
         make_rotation(m_angle, m_box.get_center()) * m_box.m_transform);
     }
-    if(m_scroll_handle) {
+    if(m_is_scroll_drag) {
       draw_box(context, box, overlay, true);
     } else if(m_nodes.size() == 1 && is_text_frame(
         context.get_document(), m_nodes.front())) {
@@ -923,6 +937,8 @@ void SelectionHandles::update_resize(
   }
   if(m_nodes.size() == 1 && is_point_text(document, m_nodes.front())) {
     is_proportional = true;
+  } else if(m_is_scroll_drag) {
+    is_proportional = false;
   }
   auto rule = ResizeRule::RESPONSIVE;
   if(is_shift_held && !std::all_of(m_nodes.begin(), m_nodes.end(),
@@ -933,7 +949,8 @@ void SelectionHandles::update_resize(
     rule = ResizeRule::SUPPRESSED;
   }
   auto rect = resize(m_box.m_rect, m_handle, local, is_proportional,
-    is_alt(event.m_modifiers), is_flippable, MINIMUM_SIZE);
+    is_alt(event.m_modifiers), is_flippable && !m_is_scroll_drag,
+    m_is_scroll_drag ? MINIMUM_VIEWPORT : MINIMUM_SIZE);
   if(rect == m_resized && rule == m_rule) {
     return;
   }
@@ -945,6 +962,13 @@ void SelectionHandles::update_resize(
   m_resized = rect;
   m_rule = rule;
   if(rect == m_box.m_rect) {
+    return;
+  }
+  if(m_is_scroll_drag) {
+    if(editor.execute(
+        std::make_unique<SetScrollViewportCommand>(m_nodes.front(), rect))) {
+      m_is_applied = true;
+    }
     return;
   }
   auto& measurer = context.get_text_measurer();
@@ -1132,6 +1156,7 @@ void SelectionHandles::finish(ToolContext& context) {
     editor.get_history().seal();
   }
   m_gesture = Gesture::NONE;
+  m_is_scroll_drag = false;
   m_radius_handles = std::nullopt;
   m_line = NodeId();
   m_nodes.clear();

@@ -314,8 +314,10 @@ namespace {
       add(section, "height", "H", frame->m_height).m_is_read_only =
         is_height_fixed;
     }
+    auto group = displayed.get_group();
     add(section, "lock_aspect", "Lock Aspect",
-      static_cast<bool>(node.m_header.m_aspect_lock));
+      static_cast<bool>(node.m_header.m_aspect_lock)).m_is_read_only =
+      group && group->m_scroll_group;
     auto stack = get_stack_direction(document, node.get_id());
     add(section, "x", "X", origin.m_x).m_is_read_only =
       stack == Orientation::HORIZONTAL;
@@ -327,10 +329,8 @@ namespace {
     }
     add(section, "rotation", "Rotation", rotation == 0 ? 0.0 : rotation);
     auto scroll = 0;
-    if(auto group = displayed.get_group()) {
-      if(auto& scroll_group = group->m_scroll_group) {
-        scroll = static_cast<int>(scroll_group->m_direction) + 1;
-      }
+    if(group && group->m_scroll_group) {
+      scroll = static_cast<int>(group->m_scroll_group->m_direction) + 1;
     }
     add(section, "scroll", "Scroll", Choice(scroll, SCROLL_DIRECTIONS));
     if(!find_artboard(document, node.get_id()).is_nil()) {

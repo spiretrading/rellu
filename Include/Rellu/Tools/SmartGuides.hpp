@@ -147,6 +147,7 @@ namespace Rellu {
 
       void begin(const NodeId& container,
         const std::vector<NodeId>& nodes) override;
+      void include(const std::vector<NodeId>& nodes) override;
       Point snap_move(const Rect& bounds, Point delta,
         Qt::KeyboardModifiers modifiers) override;
       Point snap_point(Point point, SnapAxes axes,
@@ -185,6 +186,7 @@ namespace Rellu {
       bool m_is_grid_snapped;
       NodeId m_container;
       std::vector<NodeId> m_nodes;
+      std::vector<NodeId> m_included;
       std::vector<Target> m_targets;
       std::vector<std::size_t> m_objects;
       std::vector<Entry> m_x_entries;

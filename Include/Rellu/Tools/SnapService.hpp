@@ -58,6 +58,13 @@ namespace Rellu {
         const NodeId& container, const std::vector<NodeId>& nodes);
 
       /**
+       * Adds nodes that the gesture begun most recently snaps to, though
+       * they lie within a node it drags.
+       * @param nodes The nodes.
+       */
+      virtual void include(const std::vector<NodeId>& nodes);
+
+      /**
        * Adjusts the displacement of a selection being moved.
        * @param bounds The selection's bounds in document space before the
        *        move.
@@ -128,6 +135,8 @@ namespace Rellu {
 
   inline void SnapService::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {}
+
+  inline void SnapService::include(const std::vector<NodeId>& nodes) {}
 
   inline Point SnapService::snap_move(
       const Rect& bounds, Point delta, Qt::KeyboardModifiers modifiers) {

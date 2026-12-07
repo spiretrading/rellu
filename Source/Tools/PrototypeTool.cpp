@@ -22,6 +22,7 @@
 #include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
+#include "Rellu/Tools/SelectionHandles.hpp"
 #include "Rellu/Tools/ToolContext.hpp"
 
 using namespace Rellu;
@@ -253,11 +254,28 @@ namespace {
   }
 
   void add_outline(CanvasOverlay& overlay, const std::array<Point, 4>& corners,
-      double width, Color color) {
+      double width, Color color, const std::array<bool, 4>& dashes = {}) {
     for(auto i = std::size_t(0); i != corners.size(); ++i) {
-      add_line(overlay, corners[i], corners[(i + 1) % corners.size()], width,
-        color);
+      auto& end = corners[(i + 1) % corners.size()];
+      if(dashes[i]) {
+        add_dashed_line(overlay, corners[i], end, color);
+      } else {
+        add_line(overlay, corners[i], end, width, color);
+      }
     }
+  }
+
+  std::array<bool, 4> get_scroll_dashes(
+      const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    if(!group || !group->m_scroll_group || is_locked_node(document, id)) {
+      return {};
+    }
+    auto direction = group->m_scroll_group->m_direction;
+    auto is_vertical = direction != ScrollDirection::HORIZONTAL;
+    auto is_horizontal = direction != ScrollDirection::VERTICAL;
+    return {is_vertical, is_horizontal, is_vertical, is_horizontal};
   }
 
   std::array<Point, 4> to_view(
@@ -1666,13 +1684,18 @@ void PrototypeTool::draw(
         OUTLINE_WIDTH, WIRE_COLOR);
     }
   }
-  for(auto& id : selection.get_nodes()) {
+  auto& nodes = selection.get_nodes();
+  for(auto& id : nodes) {
     if(is_artboard(document, id)) {
       continue;
     }
     if(auto box = get_selection_box(document, std::vector{id}, measurer)) {
+      auto dashes = std::array<bool, 4>();
+      if(nodes.size() == 1) {
+        dashes = get_scroll_dashes(document, id);
+      }
       add_outline(overlay, to_view(context, box->get_corners()),
-        OUTLINE_WIDTH, WIRE_COLOR);
+        OUTLINE_WIDTH, WIRE_COLOR, dashes);
     }
   }
   auto marked = get_marked_artboards(context);

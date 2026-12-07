@@ -421,7 +421,13 @@ void SmartGuides::begin(
   m_is_grid_snapped = false;
   m_container = container;
   m_nodes = nodes;
+  m_included.clear();
   clear_guides();
+}
+
+void SmartGuides::include(const std::vector<NodeId>& nodes) {
+  m_included.insert(m_included.end(), nodes.begin(), nodes.end());
+  m_is_collected = false;
 }
 
 Point SmartGuides::snap_move(
@@ -541,6 +547,7 @@ void SmartGuides::end() {
   m_is_collected = false;
   m_is_grid_snapped = false;
   m_nodes.clear();
+  m_included.clear();
   m_targets.clear();
   m_objects.clear();
   m_x_entries.clear();
@@ -657,6 +664,16 @@ void SmartGuides::collect() {
     if(auto bounds = get_world_bounds(
         document, child, BoundsType::GEOMETRY, measurer)) {
       add_target(*bounds, true, true);
+    }
+  }
+  for(auto& id : m_included) {
+    auto node = document.find(id);
+    if(!node || !node->m_header.m_is_visible) {
+      continue;
+    }
+    if(auto bounds =
+        get_world_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
+      add_target(*bounds, true, false);
     }
   }
   if(container) {

@@ -240,6 +240,7 @@ namespace Rellu {
       Point m_dragged;
       bool m_is_coordinate_snapped;
       std::optional<Handle> m_scroll_handle;
+      bool m_is_scroll_drag;
       ToolCursor m_cursor;
       mutable std::optional<std::uint64_t> m_revision;
       mutable std::vector<NodeId> m_cached_nodes;

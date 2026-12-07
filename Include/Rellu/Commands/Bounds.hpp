@@ -39,6 +39,16 @@ namespace Rellu {
   Rect estimate_text_bounds(const Text& text);
 
   /**
+   * Returns the frame of a scroll group in its local space, as Adobe XD
+   * measures it.
+   * @param scroll The scroll group role.
+   * @param content The bounds of the group's content in its local space.
+   * @return The viewport along the axes the group scrolls in and the
+   *         <i>content</i> along the others.
+   */
+  Rect get_scroll_frame(const ScrollGroup& scroll, const Rect& content);
+
+  /**
    * Returns the transform rendered from a node's local space to its
    * parent's: a reference's resolved transform, an artboard's translation to
    * its frame, otherwise the header's transform. Throws std::out_of_range if
@@ -64,7 +74,9 @@ namespace Rellu {
   Matrix get_parent_transform(const Document& document, const NodeId& id);
 
   /**
-   * Measures a node's content, including its visible descendants.
+   * Measures a node's content, including its visible descendants, a scroll
+   * group's geometry and visual bounds spanning its viewport along the axes
+   * it scrolls in.
    * @param document The document holding the node.
    * @param id The node's id.
    * @param matrix The transform from the node's local space to the space
@@ -76,6 +88,20 @@ namespace Rellu {
    */
   std::optional<Rect> get_bounds(const Document& document, const NodeId& id,
     const Matrix& matrix, BoundsType type = BoundsType::GEOMETRY,
+    const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Measures the content of a container, its visible children, in its local
+   * space.
+   * @param document The document holding the container.
+   * @param id The container's id.
+   * @param type The extents measured.
+   * @param measurer The function measuring text.
+   * @return The bounds, or <code>std::nullopt</code> if the children draw
+   *         nothing.
+   */
+  std::optional<Rect> get_content_bounds(const Document& document,
+    const NodeId& id, BoundsType type = BoundsType::GEOMETRY,
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**

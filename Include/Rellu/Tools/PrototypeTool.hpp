@@ -63,8 +63,10 @@ namespace Rellu {
    * of the interactions being edited thick and blue, those of selected
    * nodes light blue and the others grey, with a knob counting the
    * interactions of a wire holding several, and the selection is tinted
-   * while no interaction is edited. Hovering a wire shows a knob under the
-   * pointer and a tooltip of its triggers; clicking it selects its node and
+   * while no interaction is edited, a scroll group selected alone outlined
+   * with dashes along the edges its content scrolls past. Hovering a wire
+   * shows a knob under the pointer and a tooltip of its triggers; clicking
+   * it selects its node and
    * edits the first of its interactions by trigger, and Shift adds or
    * removes the wire from those edited. The artboards of the selection and
    * those starting a flow show a home marker beside their top left corner,

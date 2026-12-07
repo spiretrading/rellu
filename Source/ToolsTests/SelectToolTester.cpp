@@ -5,6 +5,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
+#include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
 
@@ -1646,6 +1647,90 @@ TEST_SUITE("SelectTool") {
     };
     REQUIRE(count_lines(true) == 2 * 25 + 2 * 2);
     REQUIRE(count_lines(false) == 2);
+  }
+
+  TEST_CASE("scroll_group_viewport") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_scroll_group =
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 50), Point(0, 10));
+    auto scroll = transaction.append(
+      NodeId(), make_header("Scroll", make_translation(100, 100)), group);
+    auto content = add_rectangle(transaction, scroll, Rect(0, 0, 100, 200));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& history = editor.get_history();
+    auto get_scroll = [&] {
+      return *document.get(scroll).get_group()->m_scroll_group;
+    };
+    editor.get_selection().select(scroll);
+    REQUIRE(get_bounds(document, scroll) == Rect(100, 110, 100, 50));
+    hover(tools, Point(150, 159.5));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::RESIZE);
+    drag(tools, Point(150, 159.5), Point(150, 189.5));
+    REQUIRE(get_scroll() ==
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 80), Point(0, 10)));
+    REQUIRE(history.get_undo_count() == 1);
+    REQUIRE(history.get_undo_label() == "Resize Scroll Group");
+    REQUIRE(get_bounds(document, content) == Rect(100, 100, 100, 200));
+    REQUIRE(editor.undo());
+    drag(tools, Point(150, 110.5), Point(150, 90.5));
+    REQUIRE(get_scroll() ==
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 70), Point(0, -10)));
+    REQUIRE(get_bounds(document, content) == Rect(100, 100, 100, 200));
+    REQUIRE(editor.undo());
+    drag(tools, Point(150, 159.5), Point(150, 169.5), Qt::AltModifier);
+    REQUIRE(get_scroll() ==
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 70), Point(0, 0)));
+    REQUIRE(editor.undo());
+    drag(tools, Point(150, 159.5), Point(150, 50), Qt::ShiftModifier);
+    REQUIRE(get_scroll() ==
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 2), Point(0, 10)));
+    REQUIRE(history.get_undo_count() == 1);
+    REQUIRE(editor.undo());
+    {
+      auto addition = Transaction(document);
+      add_rectangle(addition, scroll, Rect(0, 92, 100, 20));
+      addition.commit();
+    }
+    auto guides = SmartGuides(tools.get_context());
+    tools.get_context().set_snap_service(guides);
+    drag(tools, Point(150, 159.5), Point(150, 189.5));
+    REQUIRE(get_scroll() ==
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 82), Point(0, 10)));
+  }
+
+  TEST_CASE("scroll_group_context") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_scroll_group =
+      ScrollGroup(ScrollDirection::VERTICAL, Size(0, 40), Point(0, 10));
+    auto scroll = transaction.append(
+      NodeId(), make_header("Scroll", make_translation(100, 100)), group);
+    add_rectangle(transaction, scroll, Rect(0, 0, 100, 80));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(scroll));
+    auto sides = std::vector<Size>();
+    auto dashes = 0;
+    for(auto& shape : tools.draw().m_shapes) {
+      if(shape.m_size.m_height == 4) {
+        sides.push_back(shape.m_size);
+      } else if(shape.m_size == Size(2, 1)) {
+        ++dashes;
+      }
+    }
+    REQUIRE(sides ==
+      std::vector{Size(108, 4), Size(80, 4), Size(108, 4), Size(80, 4)});
+    REQUIRE(dashes == 2 * 25);
   }
 
   TEST_CASE("line_endpoints") {

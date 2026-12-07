@@ -129,6 +129,48 @@ TEST_SUITE("Bounds") {
       Rect(-1, -1, 52, 2));
   }
 
+  TEST_CASE("scroll_group") {
+    auto document = Document();
+    auto outer = NodeId();
+    auto scroll = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outer = transaction.append(NodeId(),
+        make_header("Outer", make_translation(100, 100)), Group());
+      auto group = Group();
+      group.m_scroll_group =
+        ScrollGroup(ScrollDirection::VERTICAL, Size(0, 50), Point(0, 10));
+      scroll = transaction.append(outer, make_header("Scroll"), group);
+      auto content = make_rectangle_shape(40, 200);
+      content.m_style.m_stroke = Stroke(make_color(0, 0, 0), 4);
+      transaction.append(scroll,
+        make_header("Content", make_translation(5, 0)), content);
+      transaction.commit();
+    }
+    REQUIRE(get_local_bounds(document, scroll) == Rect(5, 10, 40, 50));
+    REQUIRE(get_world_bounds(document, scroll) == Rect(105, 110, 40, 50));
+    REQUIRE(get_world_bounds(document, outer) == Rect(105, 110, 40, 50));
+    REQUIRE(get_world_bounds(document, scroll, BoundsType::VISUAL) ==
+      Rect(103, 110, 44, 50));
+    REQUIRE(get_world_bounds(document, scroll, BoundsType::DRAW) ==
+      Rect(103, 110, 44, 50));
+    auto set_scroll = [&] (const ScrollGroup& role) {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scroll).get_group();
+      group.m_scroll_group = role;
+      transaction.replace_payload(scroll, group);
+      transaction.commit();
+    };
+    set_scroll(
+      ScrollGroup(ScrollDirection::HORIZONTAL, Size(30, 0), Point(0, 0)));
+    REQUIRE(get_local_bounds(document, scroll) == Rect(0, 0, 30, 200));
+    set_scroll(
+      ScrollGroup(ScrollDirection::PANNING, Size(20, 30), Point(2, 3)));
+    REQUIRE(get_local_bounds(document, scroll) == Rect(2, 3, 20, 30));
+    REQUIRE(get_scroll_frame(*document.get(scroll).get_group()->
+      m_scroll_group, Rect(0, 0, 100, 100)) == Rect(2, 3, 20, 30));
+  }
+
   TEST_CASE("text_measurer") {
     auto document = Document();
     auto scene = build_scene(document);

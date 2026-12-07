@@ -61,8 +61,9 @@ namespace Rellu {
    * translucent blue, green for a repeat grid or grey when locked, unless
    * it is a component or scroll group or shows nothing; the innermost
    * repeat grid, component and scroll group among it and its containers
-   * are outlined alike, in green, green and blue, a scroll group also
-   * dashing the edges along which it scrolls.
+   * are outlined alike, in green, green and blue, a scroll group around
+   * its content, with the edges of its viewport along which it scrolls
+   * dashed.
    * A repeat grid or stack selected
    * alone is also edited through LayoutHandles, and a double click enters
    * both a repeat grid and the cell clicked. Stack items dragged make room
@@ -150,6 +151,7 @@ namespace Rellu {
       ArtboardGuides m_guides;
       mutable CachedBox m_hover_box;
       mutable std::array<CachedBox, 4> m_context_boxes;
+      mutable CachedBox m_content_box;
 
       const std::optional<SelectionBox>& get_box(const ToolContext& context,
         const NodeId& id, CachedBox& cache) const;

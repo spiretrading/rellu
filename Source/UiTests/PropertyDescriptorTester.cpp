@@ -185,6 +185,33 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_text(properties, "export.marked") == "No");
   }
 
+  TEST_CASE("scroll_group") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_scroll_group =
+        ScrollGroup(ScrollDirection::VERTICAL, Size(0, 30), Point(0, 5));
+      transaction.replace_payload(ids.m_card, group);
+      transaction.commit();
+    }
+    auto properties = extract_properties(document, ids.m_card);
+    REQUIRE(get_text(properties, "transform.x") == "10");
+    REQUIRE(get_text(properties, "transform.y") == "25");
+    REQUIRE(get_text(properties, "transform.width") == "200");
+    REQUIRE(get_text(properties, "transform.height") == "30");
+    REQUIRE(is_read_only(properties, "transform.width"));
+    REQUIRE(!is_read_only(properties, "transform.height"));
+    REQUIRE(is_read_only(properties, "transform.lock_aspect"));
+    REQUIRE(get_text(properties, "transform.scroll") == "Vertical");
+    properties = extract_common_properties(
+      document, std::vector{ids.m_card, ids.m_ellipse});
+    REQUIRE(is_read_only(properties, "transform.lock_aspect"));
+    properties = extract_properties(document, ids.m_ellipse);
+    REQUIRE(!is_read_only(properties, "transform.lock_aspect"));
+  }
+
   TEST_CASE("component_instance") {
     auto document = Document();
     auto ids = build_test_document(document);

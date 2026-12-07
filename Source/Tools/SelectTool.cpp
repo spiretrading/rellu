@@ -1332,7 +1332,22 @@ void SelectTool::draw_context(
   if(scroll.is_nil()) {
     return;
   }
-  auto& box = outline(scroll, 3);
+  if(m_content_box.m_id != scroll ||
+      m_content_box.m_revision != context.get_revision()) {
+    m_content_box.m_id = scroll;
+    m_content_box.m_revision = context.get_revision();
+    m_content_box.m_box = std::nullopt;
+    if(auto content = get_content_bounds(document, scroll,
+        BoundsType::GEOMETRY, context.get_text_measurer())) {
+      m_content_box.m_box =
+        SelectionBox(*content, get_world_transform(document, scroll));
+    }
+  }
+  if(auto& content = m_content_box.m_box) {
+    add_context_outline(
+      overlay, to_view(view, content->get_corners()), get_color(scroll));
+  }
+  auto& box = get_box(context, scroll, m_context_boxes[3]);
   if(!box) {
     return;
   }

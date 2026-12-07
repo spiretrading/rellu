@@ -97,6 +97,38 @@ TEST_SUITE("PrototypeTool") {
       Point(800, 200));
   }
 
+  TEST_CASE("scroll_group_outline") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto scroll = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_scroll_group =
+        ScrollGroup(ScrollDirection::VERTICAL, Size(0, 40), Point(0, 10));
+      scroll = transaction.append(setup.m_boards.m_first,
+        make_header("Scroll", make_translation(200, 50)), group);
+      transaction.append(scroll, make_header("Content"),
+        make_rectangle_shape(100, 80));
+      transaction.commit();
+    }
+    auto count_dashes = [&] {
+      auto dashes = 0;
+      for(auto& shape : setup.m_tools->draw().m_shapes) {
+        if(shape.m_size == Size(2, 1)) {
+          ++dashes;
+        }
+      }
+      return dashes;
+    };
+    auto& selection = setup.m_editor->get_selection();
+    selection.select(scroll);
+    REQUIRE(count_dashes() == 2 * 25);
+    selection.select(
+      std::vector{scroll, setup.m_boards.m_button}, setup.m_boards.m_button);
+    REQUIRE(count_dashes() == 0);
+  }
+
   TEST_CASE("wire") {
     auto setup = Setup();
     auto& tools = *setup.m_tools;

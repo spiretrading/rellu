@@ -230,6 +230,17 @@ namespace {
             get_bounds(path, matrix * shape.m_transform));
         }
       }
+    } else if(auto group = source.get_group(); group &&
+        group->m_scroll_group && measurement.m_type != BoundsType::DRAW) {
+      auto inner = Measurement(measurement.m_document, measurement.m_type,
+        measurement.m_measurer, Accumulator());
+      for(auto& child : children) {
+        add_child(inner, child, Matrix(), depth);
+      }
+      if(auto& content = inner.m_accumulator.m_bounds) {
+        measurement.m_accumulator.add(
+          matrix.map(get_scroll_frame(*group->m_scroll_group, *content)));
+      }
     } else if(auto viewport = get_viewport(source);
         viewport && measurement.m_type == BoundsType::DRAW) {
       auto inner = Measurement(measurement.m_document, measurement.m_type,
@@ -306,6 +317,19 @@ Rect Rellu::estimate_text_bounds(const Text& text) {
   return Rect(left, top, width, height);
 }
 
+Rect Rellu::get_scroll_frame(const ScrollGroup& scroll, const Rect& content) {
+  auto frame = content;
+  if(scroll.m_direction != ScrollDirection::VERTICAL) {
+    frame.m_x = scroll.m_offset.m_x;
+    frame.m_width = scroll.m_viewport.m_width;
+  }
+  if(scroll.m_direction != ScrollDirection::HORIZONTAL) {
+    frame.m_y = scroll.m_offset.m_y;
+    frame.m_height = scroll.m_viewport.m_height;
+  }
+  return frame;
+}
+
 Matrix Rellu::get_transform(const Document& document, const NodeId& id) {
   auto& node = document.get(id);
   if(auto placement = place(document, node)) {
@@ -347,6 +371,23 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
   auto measurement = Measurement(&document, type, &measurer, Accumulator());
   add_content(
     measurement, *placement->m_source, *placement->m_children, matrix, 0);
+  return measurement.m_accumulator.m_bounds;
+}
+
+std::optional<Rect> Rellu::get_content_bounds(const Document& document,
+    const NodeId& id, BoundsType type, const TextMeasurer& measurer) {
+  auto node = document.find(id);
+  if(!node) {
+    return std::nullopt;
+  }
+  auto placement = place(document, *node);
+  if(!placement) {
+    return std::nullopt;
+  }
+  auto measurement = Measurement(&document, type, &measurer, Accumulator());
+  for(auto& child : *placement->m_children) {
+    add_child(measurement, child, Matrix(), 0);
+  }
   return measurement.m_accumulator.m_bounds;
 }
 
