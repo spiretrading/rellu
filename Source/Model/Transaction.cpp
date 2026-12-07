@@ -400,6 +400,10 @@ namespace {
       changes.m_is_color_profile_changed =
         *revision.m_color_profile != resources.m_color_profile;
     }
+    if(revision.m_picker_swatches) {
+      changes.m_is_picker_swatch_changed =
+        *revision.m_picker_swatches != resources.m_picker_swatches;
+    }
     auto& prototype = document.get_prototype();
     if(revision.m_interactions) {
       append_differences(*revision.m_interactions, prototype.m_interactions,
@@ -445,6 +449,7 @@ namespace {
     merge(revision.m_asset_groups, amendment.m_asset_groups);
     merge(revision.m_grid_defaults, amendment.m_grid_defaults);
     merge(revision.m_color_profile, amendment.m_color_profile);
+    merge(revision.m_picker_swatches, amendment.m_picker_swatches);
     merge(revision.m_interactions, amendment.m_interactions);
     if(!revision.m_flows) {
       revision.m_home_artboard = std::move(amendment.m_home_artboard);
@@ -992,6 +997,14 @@ void Transaction::set_color_profile(ColorProfile profile) {
     m_revision.m_color_profile = m_document->m_resources.m_color_profile;
   }
   m_document->m_resources.m_color_profile = profile;
+}
+
+void Transaction::set_picker_swatches(std::vector<Color> swatches) {
+  check_open();
+  if(!m_revision.m_picker_swatches) {
+    m_revision.m_picker_swatches = m_document->m_resources.m_picker_swatches;
+  }
+  m_document->m_resources.m_picker_swatches = std::move(swatches);
 }
 
 void Transaction::touch_swatches() {

@@ -47,11 +47,11 @@ namespace Rellu {
       using ChangeHandler = std::function<void (const Fill& fill)>;
 
       /**
-       * The type of function called when the user adds the fill to the
-       * document's assets.
-       * @param fill The fill.
+       * The type of function called when the user adds the color edited to
+       * the color swatches.
+       * @param color The color.
        */
-      using AddHandler = std::function<void (const Fill& fill)>;
+      using AddHandler = std::function<void (const Color& color)>;
 
       /** The type of function called when the picker closes. */
       using CloseHandler = std::function<void ()>;
@@ -190,10 +190,10 @@ namespace Rellu {
       void set_model_handler(ModelHandler handler);
 
       /**
-       * Sets the document's swatches listed after the add button.
-       * @param swatches The swatches.
+       * Sets the color swatches listed after the add button.
+       * @param swatches The colors in the order listed.
        */
-      void set_swatches(std::vector<ColorSwatch> swatches);
+      void set_swatches(std::vector<Color> swatches);
 
       /**
        * Sets the function called as the user changes the fill.
@@ -202,8 +202,9 @@ namespace Rellu {
       void set_change_handler(ChangeHandler handler);
 
       /**
-       * Sets the function called when the user adds the fill to the assets,
-       * the add button being enabled only while there is one.
+       * Sets the function called when the user adds the color edited to the
+       * color swatches, the add button being enabled only while there is
+       * one.
        * @param handler The function.
        */
       void set_add_handler(AddHandler handler);
@@ -243,7 +244,7 @@ namespace Rellu {
       bool m_is_updating;
       bool m_is_canvas_dragging;
       ColorModel m_model;
-      std::vector<ColorSwatch> m_swatches;
+      std::vector<Color> m_swatches;
       ChangeHandler m_change_handler;
       AddHandler m_add_handler;
       CloseHandler m_close_handler;

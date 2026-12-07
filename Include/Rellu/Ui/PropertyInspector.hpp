@@ -284,7 +284,7 @@ namespace Rellu {
       void apply(const std::string& path, const PropertyValue& value);
       void seal(const std::string& path);
       void open_picker(const QRect& anchor, const std::string& path);
-      void add_swatch(const Fill& fill);
+      void add_swatch(const Color& color);
       bool find_lock() const;
       bool is_affected(const ChangeSet& changes) const;
       void on_change(const ChangeSet& changes);

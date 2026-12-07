@@ -294,6 +294,23 @@ namespace Rellu {
       ColorSwatch m_swatch;
   };
 
+  /** Replaces the colors listed by the color picker, labelled Color Swatch. */
+  class SetPickerSwatchesCommand : public Command {
+    public:
+
+      /**
+       * Constructs a SetPickerSwatchesCommand.
+       * @param swatches The colors in stored order.
+       */
+      explicit SetPickerSwatchesCommand(std::vector<Color> swatches) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+
+    private:
+      std::vector<Color> m_swatches;
+  };
+
   /**
    * Replaces a color swatch, recoloring the solid fills linked to it,
    * labelled Edit Color.

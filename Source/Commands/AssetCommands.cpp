@@ -479,6 +479,21 @@ void AddSwatchCommand::apply(
   order_new_assets(document, transaction, COLOR_SECTION);
 }
 
+SetPickerSwatchesCommand::SetPickerSwatchesCommand(
+  std::vector<Color> swatches) noexcept
+  : m_swatches(std::move(swatches)) {}
+
+std::string SetPickerSwatchesCommand::get_label() const {
+  return "Color Swatch";
+}
+
+void SetPickerSwatchesCommand::apply(
+    const Document& document, Transaction& transaction) {
+  if(document.get_resources().m_picker_swatches != m_swatches) {
+    transaction.set_picker_swatches(m_swatches);
+  }
+}
+
 ReplaceSwatchCommand::ReplaceSwatchCommand(ColorSwatch swatch) noexcept
   : m_swatch(std::move(swatch)) {}
 

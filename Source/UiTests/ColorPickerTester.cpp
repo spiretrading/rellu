@@ -188,48 +188,45 @@ TEST_SUITE("ColorPicker") {
   TEST_CASE("swatches") {
     auto picker = ColorPicker();
     auto fill = Fill();
-    auto added = Fill();
+    auto added = Color();
     picker.set_change_handler([&] (const auto& changed) {
       fill = changed;
     });
     picker.set_add_handler([&] (const auto& value) {
       added = value;
     });
-    auto swatch = ColorSwatch(generate_node_id(), "Brand", make_color(9, 9, 9));
-    picker.set_swatches({swatch});
-    picker.set_fill(SolidFill(make_color(1, 2, 3)));
+    picker.set_swatches({make_color(9, 9, 9)});
+    picker.set_fill(SolidFill(make_color(1, 2, 3, 0.5)));
     auto add = static_cast<QToolButton*>(nullptr);
-    auto brand = static_cast<QToolButton*>(nullptr);
+    auto swatch = static_cast<QToolButton*>(nullptr);
     for(auto button : picker.findChildren<QToolButton*>()) {
       if(button->accessibleName() == "Add to Assets") {
         add = button;
-      } else if(button->accessibleName() == "Brand") {
-        brand = button;
+      } else if(button->accessibleName() == "#090909") {
+        swatch = button;
       }
     }
     REQUIRE(add);
-    REQUIRE(brand);
+    REQUIRE(swatch);
     REQUIRE(add->isEnabled());
     add->click();
-    REQUIRE(added == Fill(SolidFill(make_color(1, 2, 3))));
-    brand->click();
-    REQUIRE(fill == Fill(SolidFill(make_color(9, 9, 9), swatch.m_id)));
+    REQUIRE(added == make_color(1, 2, 3, 0.5));
+    swatch->click();
+    REQUIRE(fill == Fill(SolidFill(make_color(9, 9, 9))));
   }
 
   TEST_CASE("add_swatch_button") {
     auto picker = ColorPicker();
     picker.set_add_handler([] (const auto&) {});
     auto blue = QColor(0, 102, 255);
-    picker.set_swatches({
-      ColorSwatch(generate_node_id(), "Brand", make_color(0, 102, 255)),
-      ColorSwatch(generate_node_id(), "Paper", make_color(245, 245, 245)),
-      ColorSwatch(generate_node_id(), "Mist", make_color(240, 240, 240))});
+    picker.set_swatches({make_color(0, 102, 255), make_color(245, 245, 245),
+      make_color(240, 240, 240)});
     picker.show();
     QCoreApplication::processEvents();
     auto& add = get_button(picker, "Add to Assets");
-    auto& brand = get_button(picker, "Brand");
-    auto& paper = get_button(picker, "Paper");
-    auto& mist = get_button(picker, "Mist");
+    auto& brand = get_button(picker, "#0066FF");
+    auto& paper = get_button(picker, "#F5F5F5");
+    auto& mist = get_button(picker, "#F0F0F0");
     REQUIRE(add.size() == QSize(32, 32));
     REQUIRE(brand.size() == QSize(32, 32));
     REQUIRE(brand.x() - add.x() == 34);

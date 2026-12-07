@@ -64,20 +64,19 @@ TEST_SUITE("ResourceImporter") {
     auto document = Document();
     auto report = import_package(package, document);
     REQUIRE(report.m_unconsumed.empty());
+    REQUIRE(document.get_resources().m_picker_swatches == std::vector{
+      make_color(255, 187, 0), make_color(0, 102, 255, 0.5)});
     auto& swatches = document.get_resources().m_swatches;
-    REQUIRE(swatches.size() == 4);
-    REQUIRE(swatches[0].m_color == make_color(255, 187, 0));
-    REQUIRE(swatches[1].m_color == make_color(0, 102, 255, 0.5));
-    REQUIRE(swatches[0].m_id != swatches[1].m_id);
-    REQUIRE(swatches[2] == ColorSwatch(
+    REQUIRE(swatches.size() == 2);
+    REQUIRE(swatches[0] == ColorSwatch(
       *parse_node_id("95cac2c3-b0fc-4791-96a9-b066dd1742a5"), "Gray",
       make_color(245, 245, 245), std::vector<GradientStop>(),
       std::vector{AssetPlacement("groupColors", "b")}));
-    REQUIRE(swatches[3].m_name == "Fade");
-    REQUIRE(swatches[3].m_color == Color(1, 0, 0, 1));
-    REQUIRE(swatches[3].m_gradient == std::vector<GradientStop>({
+    REQUIRE(swatches[1].m_name == "Fade");
+    REQUIRE(swatches[1].m_color == Color(1, 0, 0, 1));
+    REQUIRE(swatches[1].m_gradient == std::vector<GradientStop>({
       GradientStop(0, Color(1, 0, 0, 1)), GradientStop(1, Color(0, 0, 1, 1))}));
-    REQUIRE(swatches[3].m_placements ==
+    REQUIRE(swatches[1].m_placements ==
       std::vector{AssetPlacement("g1", "n")});
     REQUIRE(document.get_resources().m_asset_groups == std::vector{
       AssetGroup("g1", "Brand", "an", "groupColors",

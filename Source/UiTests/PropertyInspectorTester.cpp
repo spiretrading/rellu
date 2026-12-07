@@ -1035,6 +1035,52 @@ TEST_SUITE("PropertyInspector") {
       Fill(SolidFill(make_color(255, 0, 0))));
   }
 
+  TEST_CASE("picker_swatches") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.set_picker_swatches({make_color(245, 245, 245)});
+      transaction.add_swatch(ColorSwatch(generate_node_id(), "Brand",
+        make_color(1, 2, 3), std::vector<GradientStop>(),
+        std::vector<AssetPlacement>()));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(inspector.open_color_picker("fill.paint"));
+    auto& picker = inspector.get_color_picker();
+    auto find = [&] (const QString& name) {
+      for(auto button : picker.findChildren<QToolButton*>()) {
+        if(button->accessibleName() == name && !button->isHidden()) {
+          return button;
+        }
+      }
+      return static_cast<QToolButton*>(nullptr);
+    };
+    REQUIRE(find("#F5F5F5"));
+    REQUIRE(!find("#010203"));
+    auto add = find("Add to Assets");
+    REQUIRE(add);
+    REQUIRE(add->toolTip().isEmpty());
+    add->click();
+    auto& swatches = document.get_resources().m_picker_swatches;
+    REQUIRE(swatches == std::vector{make_color(255, 0, 0),
+      make_color(245, 245, 245)});
+    REQUIRE(editor.get_history().get_undo_label() == "Color Swatch");
+    REQUIRE(document.get_resources().m_swatches.size() == 1);
+    QCoreApplication::processEvents();
+    add = find("Add to Assets");
+    REQUIRE(add);
+    add->click();
+    REQUIRE(swatches.size() == 2);
+    REQUIRE(editor.undo());
+    REQUIRE(swatches == std::vector{make_color(245, 245, 245)});
+    picker.hide();
+  }
+
   TEST_CASE("grid_edits") {
     auto document = Document();
     auto ids = build_test_document(document);

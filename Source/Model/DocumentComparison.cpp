@@ -325,6 +325,10 @@ std::vector<std::string> Rellu::find_differences(
   if(left_resources.m_color_profile != right_resources.m_color_profile) {
     collector.add("color profiles differ");
   }
+  if(left_resources.m_picker_swatches !=
+      right_resources.m_picker_swatches) {
+    collector.add("picker swatches differ");
+  }
   auto& left_prototype = left.get_prototype();
   auto& right_prototype = right.get_prototype();
   compare_lists(left_prototype.m_interactions, right_prototype.m_interactions,

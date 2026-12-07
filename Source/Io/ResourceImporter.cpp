@@ -79,22 +79,14 @@ namespace {
     }
   }
 
-  void import_color_swatches(XdArray& swatches, XdImport& import,
-      XdResourceIds& ids) {
+  void import_picker_swatches(XdArray& swatches, XdImport& import) {
+    auto colors = std::vector<Color>();
     for(auto i = std::size_t(0); i != swatches.get_size(); ++i) {
-      auto json = swatches.get_object(i);
-      if(!json) {
-        continue;
+      if(auto json = swatches.get_object(i)) {
+        colors.push_back(read_color(*json).value_or(Color(0, 0, 0, 1)));
       }
-      auto color = read_color(*json);
-      if(!color) {
-        continue;
-      }
-      auto swatch = ColorSwatch();
-      swatch.m_id = derive_node_id(u"colorSwatches", QString::number(i));
-      swatch.m_color = *color;
-      add_swatch(import, ids, std::move(swatch));
     }
+    import.get_transaction().set_picker_swatches(std::move(colors));
   }
 
   CharacterStyle read_character_style(XdObject& content) {
@@ -366,7 +358,7 @@ void Rellu::add_resource_importer(XdImporter& importer) {
       return;
     }
     if(auto swatches = ux->get_array("colorSwatches"_L1)) {
-      import_color_swatches(*swatches, import, ids);
+      import_picker_swatches(*swatches, import);
     }
     if(auto library = ux->get_object("documentLibrary"_L1)) {
       import_library(*library, import, ids);

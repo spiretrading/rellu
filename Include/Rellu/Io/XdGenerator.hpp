@@ -100,7 +100,6 @@ namespace Rellu {
         m_interactions;
       std::unordered_map<InteractionId, InteractionId> m_inherited;
       std::unordered_map<NodeId, const Flow*> m_flows;
-      std::unordered_map<SwatchId, std::size_t> m_legacy_swatches;
 
       XdGenerator(const XdGenerator&) = delete;
       XdGenerator& operator =(const XdGenerator&) = delete;
@@ -127,14 +126,6 @@ namespace Rellu {
    * @param path The path.
    */
   std::string to_svg_path(const Path& path);
-
-  /**
-   * Returns the swatches written to the legacy colorSwatches list rather
-   * than the document library, by position in that list.
-   * @param swatches The document's swatches.
-   */
-  std::unordered_map<SwatchId, std::size_t> find_legacy_swatches(
-    const std::vector<ColorSwatch>& swatches);
 }
 
 #endif

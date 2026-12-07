@@ -955,6 +955,36 @@ TEST_SUITE("XdWriter") {
     }
   }
 
+  TEST_CASE("picker_swatches") {
+    auto document = Document();
+    auto colors = std::vector{
+      make_color(245, 245, 245), make_color(0, 191, 45, 0.5)};
+    {
+      auto transaction = Transaction(document);
+      transaction.set_picker_swatches(colors);
+      transaction.add_swatch(ColorSwatch(generate_node_id(), "",
+        make_color(255, 187, 0), std::vector<GradientStop>(),
+        std::vector<AssetPlacement>()));
+      transaction.commit();
+    }
+    auto bytes = write_xd(document);
+    auto package = XdPackage(bytes);
+    auto ux = get_ux(package.read_json(
+      "resources/graphics/graphicContent.agc").value(
+        "resources"_L1).toObject());
+    auto swatches = ux.value("colorSwatches"_L1).toArray();
+    REQUIRE(swatches.size() == 2);
+    REQUIRE(swatches[0].toObject().value("value"_L1).toObject().value(
+      "g"_L1).toInt() == 245);
+    REQUIRE(swatches[1].toObject().value("alpha"_L1).toDouble() == 0.5);
+    REQUIRE(ux.value("documentLibrary"_L1).toObject().value(
+      "elements"_L1).toArray().size() == 1);
+    auto imported = Document();
+    import_package(bytes, imported);
+    REQUIRE(imported.get_resources().m_picker_swatches == colors);
+    REQUIRE(imported.get_resources().m_swatches.size() == 1);
+  }
+
   TEST_CASE("script_layout") {
     auto document = Document();
     {

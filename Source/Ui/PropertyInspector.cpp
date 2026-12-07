@@ -100,27 +100,6 @@ namespace {
       static_cast<float>(color.m_alpha));
   }
 
-  void list_swatches(const Resources& resources, const std::string& group,
-      std::vector<ColorSwatch>& swatches) {
-    for(auto& entry : list_assets(resources, group)) {
-      if(!entry.m_group.empty()) {
-        list_swatches(resources, entry.m_group, swatches);
-        continue;
-      }
-      for(auto& swatch : resources.m_swatches) {
-        if(swatch.m_id == entry.m_asset) {
-          swatches.push_back(swatch);
-        }
-      }
-    }
-  }
-
-  std::vector<ColorSwatch> get_listed_swatches(const Resources& resources) {
-    auto swatches = std::vector<ColorSwatch>();
-    list_swatches(resources, COLOR_SECTION, swatches);
-    return swatches;
-  }
-
   NodeId get_source(const Document& document, const NodeId& id) {
     if(auto resolution = resolve_reference(document.get_nodes(), id)) {
       return resolution->m_source;
@@ -2214,8 +2193,8 @@ PropertyInspector::PropertyInspector(QWidget* parent)
       apply(m_picked_path, solid->m_color);
     }
   });
-  m_picker->set_add_handler([this] (const Fill& fill) {
-    add_swatch(fill);
+  m_picker->set_add_handler([this] (const Color& color) {
+    add_swatch(color);
   });
   m_scroll->setObjectName("inspector_scroll");
   m_scroll->setFrameShape(QFrame::NoFrame);
@@ -2886,7 +2865,7 @@ void PropertyInspector::open_picker(
   m_picker->set_gradient_enabled(is_fill);
   m_picker->set_fill(fill);
   m_picker->set_swatches(
-    get_listed_swatches(m_editor->get_document().get_resources()));
+    m_editor->get_document().get_resources().m_picker_swatches);
   m_picked_path = path;
   auto window = this->window();
   auto left = mapToGlobal(QPoint(0, 0)).x();
@@ -2897,34 +2876,22 @@ void PropertyInspector::open_picker(
   m_picker->popup(QRect(left, anchor.top(), 1, anchor.height()));
 }
 
-void PropertyInspector::add_swatch(const Fill& fill) {
+void PropertyInspector::add_swatch(const Color& color) {
   if(!m_editor) {
     return;
   }
-  auto swatch = ColorSwatch();
-  if(auto solid = std::get_if<SolidFill>(&fill)) {
-    swatch.m_color = solid->m_color;
-  } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
-    swatch.m_gradient = gradient->m_stops;
-    if(!gradient->m_stops.empty()) {
-      swatch.m_color = gradient->m_stops.front().m_color;
-    }
-  } else {
+  auto swatches = m_editor->get_document().get_resources().m_picker_swatches;
+  if(std::find(swatches.begin(), swatches.end(), color) != swatches.end()) {
     return;
   }
-  auto& swatches = m_editor->get_document().get_resources().m_swatches;
-  if(std::any_of(swatches.begin(), swatches.end(), [&] (const auto& entry) {
-      return entry.m_color == swatch.m_color &&
-        entry.m_gradient == swatch.m_gradient;
-    })) {
-    return;
-  }
+  swatches.insert(swatches.begin(), color);
   seal(m_edited_path);
   try {
-    m_editor->execute(std::make_unique<AddSwatchCommand>(std::move(swatch)));
+    m_editor->execute(
+      std::make_unique<SetPickerSwatchesCommand>(std::move(swatches)));
   } catch(const std::exception&) {}
   m_picker->set_swatches(
-    get_listed_swatches(m_editor->get_document().get_resources()));
+    m_editor->get_document().get_resources().m_picker_swatches);
 }
 
 bool PropertyInspector::find_lock() const {
@@ -2969,6 +2936,9 @@ bool PropertyInspector::is_affected(const ChangeSet& changes) const {
 }
 
 void PropertyInspector::on_change(const ChangeSet& changes) {
+  if(changes.m_is_picker_swatch_changed && m_picker->isVisible()) {
+    m_picker->set_swatches(m_document->get_resources().m_picker_swatches);
+  }
   if(m_nodes.empty()) {
     return;
   }

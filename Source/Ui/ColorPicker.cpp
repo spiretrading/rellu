@@ -246,8 +246,8 @@ namespace {
 
   class SwatchButton : public QToolButton {
     public:
-      explicit SwatchButton(ColorSwatch swatch)
-        : m_swatch(std::move(swatch)) {}
+      explicit SwatchButton(Color color)
+        : m_color(color) {}
 
     protected:
       void paintEvent(QPaintEvent*) override {
@@ -255,23 +255,14 @@ namespace {
         auto box = snap(painter, QRectF(rect()));
         auto bounds = to_logical(painter, box);
         paint_checker(painter, bounds);
-        if(m_swatch.m_gradient.empty()) {
-          painter.fillRect(bounds, to_qcolor(m_swatch.m_color));
-          if(is_light(m_swatch.m_color)) {
-            paint_frame(painter, box, get_border_weight(painter), ADD_BORDER);
-          }
-          return;
+        painter.fillRect(bounds, to_qcolor(m_color));
+        if(is_light(m_color)) {
+          paint_frame(painter, box, get_border_weight(painter), ADD_BORDER);
         }
-        auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
-        for(auto& stop : m_swatch.m_gradient) {
-          gradient.setColorAt(
-            std::clamp(stop.m_offset, 0.0, 1.0), to_qcolor(stop.m_color));
-        }
-        painter.fillRect(bounds, gradient);
       }
 
     private:
-      ColorSwatch m_swatch;
+      Color m_color;
   };
 
   class ScreenOverlay : public QWidget {    public:
@@ -827,7 +818,7 @@ void ColorPicker::set_model_handler(ModelHandler handler) {
   m_model_handler = std::move(handler);
 }
 
-void ColorPicker::set_swatches(std::vector<ColorSwatch> swatches) {
+void ColorPicker::set_swatches(std::vector<Color> swatches) {
   m_swatches = std::move(swatches);
   rebuild_swatches();
 }
@@ -1030,7 +1021,10 @@ void ColorPicker::update_type() {
 void ColorPicker::rebuild_swatches() {
   if(auto layout = m_swatch_row->layout()) {
     while(auto item = layout->takeAt(0)) {
-      delete item->widget();
+      if(auto widget = item->widget()) {
+        widget->hide();
+        widget->deleteLater();
+      }
       delete item;
     }
     delete layout;
@@ -1044,51 +1038,26 @@ void ColorPicker::rebuild_swatches() {
   add->setObjectName("add_swatch");
   add->setFocusPolicy(Qt::NoFocus);
   add->setFixedSize(SWATCH_SIZE, SWATCH_SIZE);
-  add->setToolTip(
-    translate("color_picker", "Add color to Document Assets"));
   add->setAccessibleName(translate("color_picker", "Add to Assets"));
   add->setEnabled(static_cast<bool>(m_add_handler));
   QObject::connect(add, &QToolButton::clicked, this, [this] {
     if(m_add_handler) {
-      m_add_handler(m_fill);
+      m_add_handler(get_color());
     }
   });
   layout->addWidget(add, 0, 0);
   m_add = add;
   auto index = 1;
-  for(auto& swatch : m_swatches) {
-    auto button = new SwatchButton(swatch);
+  for(auto& color : m_swatches) {
+    auto button = new SwatchButton(color);
     button->setObjectName("swatch");
     button->setFocusPolicy(Qt::NoFocus);
     button->setFixedSize(SWATCH_SIZE, SWATCH_SIZE);
-    auto label = swatch.m_name.empty() ? to_hex(swatch.m_color) :
-      QString::fromStdString(swatch.m_name);
+    auto label = to_hex(color);
     button->setToolTip(label);
     button->setAccessibleName(label);
-    QObject::connect(button, &QToolButton::clicked, this, [this, swatch] {
-      if(!swatch.m_gradient.empty() && m_is_gradient_enabled) {
-        auto gradient = GradientFill();
-        if(auto current = std::get_if<GradientFill>(&m_fill)) {
-          gradient = *current;
-        } else {
-          gradient.m_geometry = LinearGradient(Point(0.5, 0), Point(0.5, 1));
-        }
-        gradient.m_stops = swatch.m_gradient;
-        m_fill = std::move(gradient);
-        m_stop = 0;
-        update_type();
-        load_color();
-        report();
-        return;
-      }
-      auto color = swatch.m_gradient.empty() ? swatch.m_color :
-        swatch.m_gradient.front().m_color;
+    QObject::connect(button, &QToolButton::clicked, this, [this, color] {
       apply_color(color);
-      if(auto solid = std::get_if<SolidFill>(&m_fill); solid &&
-          swatch.m_gradient.empty()) {
-        solid->m_swatch = swatch.m_id;
-        report();
-      }
     });
     layout->addWidget(button, index / columns, index % columns);
     ++index;

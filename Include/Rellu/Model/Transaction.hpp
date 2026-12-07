@@ -196,6 +196,12 @@ namespace Rellu {
       void set_color_profile(ColorProfile profile);
 
       /**
+       * Replaces the colors listed by the color picker.
+       * @param swatches The colors in stored order.
+       */
+      void set_picker_swatches(std::vector<Color> swatches);
+
+      /**
        * Appends an interaction owned by an existing node.
        * @param interaction The interaction, whose id is generated if nil.
        * @return The interaction's id.

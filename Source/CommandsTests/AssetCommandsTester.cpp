@@ -45,6 +45,18 @@ TEST_SUITE("AssetCommands") {
         AssetEntry(std::string(), id)});
   }
 
+  TEST_CASE("set_picker_swatches") {
+    auto document = Document();
+    build_scene(document);
+    auto history = History(document);
+    auto colors = std::vector{make_color(1, 2, 3), make_color(4, 5, 6, 0.5)};
+    require_undoable(
+      history, std::make_unique<SetPickerSwatchesCommand>(colors));
+    REQUIRE(history.get_undo_label() == "Color Swatch");
+    REQUIRE(document.get_resources().m_picker_swatches == colors);
+    REQUIRE(document.get_resources().m_swatches.empty());
+  }
+
   TEST_CASE("orders") {
     REQUIRE(make_order_between("", "") == "n");
     REQUIRE(make_order_between("", "n") == "h");

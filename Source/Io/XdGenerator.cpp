@@ -1026,8 +1026,6 @@ XdGenerator::XdGenerator(const Document& document, XdTextLayout layout)
   for(auto& flow : document.get_prototype().m_flows) {
     m_flows.emplace(flow.m_artboard, &flow);
   }
-  m_legacy_swatches =
-    find_legacy_swatches(document.get_resources().m_swatches);
   find_inherited();
 }
 
@@ -1237,16 +1235,15 @@ XdValue XdGenerator::make_resources(
   auto& ux = content.set("meta", XdValue::make_object()).set(
     "ux", XdValue::make_object());
   auto& swatches = ux.set("colorSwatches", XdValue::make_array());
+  for(auto& color : resources.m_picker_swatches) {
+    swatches.append(make_json_color(color));
+  }
   auto library = XdValue::make_object();
   library.set("version", 5);
   library.set("isStickerSheet", false);
   library.set("hashedMetadata", XdValue::make_object());
   auto& elements = library.set("elements", XdValue::make_array());
   for(auto& swatch : resources.m_swatches) {
-    if(m_legacy_swatches.contains(swatch.m_id)) {
-      swatches.append(make_json_color(swatch.m_color));
-      continue;
-    }
     auto id = to_id(swatch.m_id);
     if(swatch.m_gradient.empty()) {
       elements.append(make_element(id, swatch.m_name,
@@ -1866,18 +1863,4 @@ std::string Rellu::to_svg_path(const Path& path) {
     }
   }
   return out;
-}
-
-std::unordered_map<SwatchId, std::size_t> Rellu::find_legacy_swatches(
-    const std::vector<ColorSwatch>& swatches) {
-  auto legacy = std::unordered_map<SwatchId, std::size_t>();
-  auto index = std::size_t(0);
-  for(auto& swatch : swatches) {
-    if(swatch.m_id ==
-        derive_node_id(u"colorSwatches", QString::number(index))) {
-      legacy.emplace(swatch.m_id, index);
-      ++index;
-    }
-  }
-  return legacy;
 }

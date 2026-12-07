@@ -125,6 +125,9 @@ namespace Rellu {
     /** The color swatches in library order. */
     std::vector<ColorSwatch> m_swatches;
 
+    /** The colors listed by the color picker, in stored order. */
+    std::vector<Color> m_picker_swatches;
+
     /** The character styles in library order. */
     std::vector<CharacterStyle> m_character_styles;
 
