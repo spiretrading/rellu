@@ -74,6 +74,7 @@ namespace {
   const auto MIXED_SWATCH_RING = QColor(0xF1, 0xED, 0xE9);
   const auto MIXED_SWATCH_FILL = QColor(0xFB, 0xF7, 0xF3);
   const auto MIXED_SWATCH_DASH = QColor(0xC2, 0xC2, 0xC2);
+  constexpr auto ALERT_RADIUS = 19.0 / 3;
   constexpr auto LABEL_BASELINE_MARGIN = 9;
   constexpr auto TRANSFORM_ROW_SPACING = 16;
   constexpr auto TEXT_ROW_SPACING = 16;
@@ -89,6 +90,7 @@ namespace {
   constexpr auto GRID_ROW_MARGIN = 14;
   constexpr auto GRID_MARGINS_ROW_MARGIN = 6;
   constexpr auto GRID_DEFAULTS_MARGIN = 22;
+  const auto ALERT_COLOR = QColor(0xE6, 0x86, 0x19);
   const auto EM_DASH = QString(QChar(0x2014));
   const auto DEGREE = QString(QChar(0x00B0));
   const auto BLEND_SEPARATORS = QStringList(
@@ -348,6 +350,30 @@ namespace {
     private:
       QString m_value;
       bool m_is_mixed;
+  };
+
+  class FontAlert : public QWidget {
+    public:
+      FontAlert() {
+        setObjectName("missing_font");
+        setFixedSize(ICON_BUTTON_SIZE, ICON_SIZE);
+        setToolTip(translate("inspector", "Missing Font"));
+        setAccessibleName(toolTip());
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ALERT_COLOR);
+        auto center = QRectF(rect()).center();
+        painter.drawEllipse(center, ALERT_RADIUS, ALERT_RADIUS);
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(center.x() - 0.8, center.y() - 4,
+          1.6, 4.8), 0.8, 0.8);
+        painter.drawEllipse(QPointF(center.x(), center.y() + 2.9), 0.95, 0.95);
+      }
   };
 
   struct Display {
@@ -973,6 +999,7 @@ namespace {
     box->setAccessibleName(translate("inspector", property->m_label));
     box->setEnabled(binding.m_is_enabled && editor);
     complete_font_choices(*box);
+    present_font_choices(*box);
     if(editor) {
       auto choose = [=, commit = binding.m_commit,
           finish = binding.m_finish] (int index) {
@@ -1700,7 +1727,39 @@ namespace {
     }
   }
 
+  void add_missing_font_alert(const Binding& binding, SectionFrame& frame) {
+    if(!frame.m_header || !binding.m_font_styles) {
+      return;
+    }
+    auto alert = new FontAlert();
+    alert->hide();
+    frame.m_header->addWidget(alert);
+    struct Font {
+      std::optional<QString> m_family;
+      std::optional<QString> m_style;
+    };
+    auto font = std::make_shared<Font>();
+    auto styles = binding.m_font_styles;
+    auto update = [=] {
+      alert->setVisible(font->m_family && font->m_style &&
+        !styles(*font->m_family).contains(*font->m_style));
+    };
+    binding.m_register("text.family", alert, false,
+      [=] (const PropertyDescriptor& property) {
+        font->m_family = property.m_is_mixed ? std::nullopt :
+          std::optional(to_text(property.m_value));
+        update();
+      });
+    binding.m_register("text.style", alert, false,
+      [=] (const PropertyDescriptor& property) {
+        font->m_style = property.m_is_mixed ? std::nullopt :
+          std::optional(to_text(property.m_value));
+        update();
+      });
+  }
+
   void build_text(const Binding& binding, SectionFrame& frame) {
+    add_missing_font_alert(binding, frame);
     frame.m_layout->setSpacing(TEXT_ROW_SPACING);
     auto margins = frame.m_layout->contentsMargins();
     margins.setBottom(TEXT_BOTTOM_MARGIN);

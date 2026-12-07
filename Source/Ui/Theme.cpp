@@ -258,6 +258,36 @@ QComboBox#underlined_choice:disabled,
 QComboBox#underlined_choice QLineEdit:disabled {
   color: #B8B8B8;
 }
+QComboBox#underlined_choice[inspector="true"] QAbstractItemView {
+  background: #FFFFFF;
+  border: 1px solid #DDDDDD;
+  outline: 0;
+}
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar:vertical {
+  background: transparent;
+  width: 8px;
+  margin: 0px;
+}
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar::handle:vertical {
+  background: #8E8E8E;
+  border-radius: 2px;
+  min-height: 20px;
+  margin: 0px 2px 0px 2px;
+}
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar::add-line,
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar::sub-line {
+  height: 0px;
+}
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar::add-page,
+QComboBox#underlined_choice[inspector="true"]
+    QAbstractItemView QScrollBar::sub-page {
+  background: transparent;
+}
 QComboBox QAbstractItemView {
   background: #FFFFFF;
   border: 1px solid #D0D0D0;

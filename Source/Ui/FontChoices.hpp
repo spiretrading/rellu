@@ -32,6 +32,14 @@ namespace Rellu {
    * @param box The combo box.
    */
   void complete_font_choices(QComboBox& box);
+
+  /**
+   * Makes a combo box filled by set_font_choices list its items as Adobe
+   * XD's font fields do: in the user interface font, twelve rows at a time,
+   * the current item marked and opened over the field.
+   * @param box The combo box.
+   */
+  void present_font_choices(QComboBox& box);
 }
 
 #endif

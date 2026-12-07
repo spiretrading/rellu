@@ -1,6 +1,8 @@
+#include <memory>
 #include <string>
 #include <vector>
 #include <doctest/doctest.h>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
@@ -1408,6 +1410,8 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(family);
     REQUIRE(family->count() == 4);
     REQUIRE(family->itemText(2) == "-");
+    REQUIRE(family->maxVisibleItems() == 12);
+    REQUIRE(family->view()->sizeHintForRow(0) == 41);
     REQUIRE(family->currentText() == "Roboto");
     auto style = qobject_cast<QComboBox*>(inspector->find_field("text.style"));
     REQUIRE(style);
@@ -1462,5 +1466,38 @@ TEST_SUITE("PropertyInspector") {
     style = qobject_cast<QComboBox*>(inspector->find_field("text.style"));
     REQUIRE(!style->isEnabled());
     REQUIRE(style->currentText() == "Bold");
+  }
+
+  TEST_CASE("missing_font") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto library = FontLibrary({RELLU_FONTS_DIRECTORY});
+    auto inspector = std::unique_ptr<PropertyInspector>(
+      make_focused_inspector(editor));
+    auto is_installed = true;
+    inspector->set_font_families([] {
+      return QStringList({"Roboto"});
+    });
+    inspector->set_font_styles([&] (const QString& family) {
+      if(!is_installed) {
+        return QStringList();
+      }
+      return list_font_styles(library, family);
+    });
+    editor.get_selection().select(ids.m_label);
+    QApplication::processEvents();
+    auto alert = inspector->findChild<QWidget*>("missing_font");
+    REQUIRE(alert);
+    REQUIRE(alert->isHidden());
+    REQUIRE(alert->toolTip() == "Missing Font");
+    is_installed = false;
+    editor.get_selection().clear();
+    editor.get_selection().select(ids.m_label);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    alert = inspector->findChild<QWidget*>("missing_font");
+    REQUIRE(alert);
+    REQUIRE(!alert->isHidden());
   }
 }
