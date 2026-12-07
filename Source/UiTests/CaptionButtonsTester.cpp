@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QEnterEvent>
 #include <QImage>
+#include <QPalette>
 #include <QPoint>
 #include <QWidget>
 #include "Rellu/Ui/CaptionButtons.hpp"
@@ -75,10 +76,32 @@ TEST_SUITE("CaptionButtons") {
     REQUIRE(hovered.pixelColor(glyph) == QColor(0x00, 0x00, 0x00));
     REQUIRE(hovered.pixelColor(corner) != QColor(0xD6, 0xD6, 0xD6));
     REQUIRE(close.grab().toImage().pixelColor(corner) !=
-      QColor(0xC5, 0x29, 0x1D));
+      QColor(0xC4, 0x2B, 0x1C));
     enter(close);
     REQUIRE(close.grab().toImage().pixelColor(corner) ==
-      QColor(0xC5, 0x29, 0x1D));
+      QColor(0xC4, 0x2B, 0x1C));
+  }
+
+  TEST_CASE("pressed_colors") {
+    auto window = QWidget();
+    window.resize(400, 300);
+    auto palette = window.palette();
+    palette.setColor(QPalette::Window, QColor(0xE4, 0xE4, 0xE4));
+    window.setPalette(palette);
+    window.setAutoFillBackground(true);
+    auto buttons = make_caption_buttons(window, window);
+    auto& minimize = *buttons[0];
+    auto& close = *buttons[2];
+    close.move(CaptionButton::WIDTH, 0);
+    window.show();
+    minimize.setDown(true);
+    close.setDown(true);
+    auto image = window.grab().toImage();
+    auto center = QPoint(CaptionButton::WIDTH / 2, CaptionButton::HEIGHT / 2);
+    REQUIRE(image.pixelColor(2, 2) == QColor(0xCC, 0xCC, 0xCC));
+    REQUIRE(image.pixelColor(center) == QColor(0x00, 0x00, 0x00));
+    REQUIRE(image.pixelColor(CaptionButton::WIDTH + 2, 2) ==
+      QColor(0xC6, 0x3A, 0x2F));
   }
 
   TEST_CASE("close") {

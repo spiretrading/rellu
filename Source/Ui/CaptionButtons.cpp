@@ -14,9 +14,10 @@ using namespace Rellu;
 namespace {
   const auto INK = QColor(0x2D, 0x2D, 0x2D);
   const auto HOVER_INK = QColor(0x00, 0x00, 0x00);
-  const auto PRESSED = QColor(0xC6, 0xC6, 0xC6);
-  const auto CLOSE_HOVER = QColor(0xC5, 0x29, 0x1D);
-  const auto CLOSE_PRESSED = QColor(0xF1, 0x70, 0x7A);
+  const auto PRESSED = QColor(0xCC, 0xCC, 0xCC);
+  const auto CLOSE_HOVER = QColor(0xC4, 0x2B, 0x1C);
+  const auto CLOSE_PRESSED = QColor(0xC2, 0x25, 0x19, 0xE3);
+  const auto CLOSE_PRESSED_INK = QColor(0xFF, 0xFF, 0xFF, 0xAB);
 }
 
 CaptionButton::CaptionButton(CaptionKind kind, const QString& tip)
@@ -66,8 +67,13 @@ void CaptionButton::paintEvent(QPaintEvent*) {
   auto painter = QPainter(this);
   auto ink = INK;
   if(m_kind == CaptionKind::CLOSE && (m_is_hovered || isDown())) {
-    painter.fillRect(rect(), isDown() ? CLOSE_PRESSED : CLOSE_HOVER);
-    ink = Qt::white;
+    if(isDown()) {
+      painter.fillRect(rect(), CLOSE_PRESSED);
+      ink = CLOSE_PRESSED_INK;
+    } else {
+      painter.fillRect(rect(), CLOSE_HOVER);
+      ink = Qt::white;
+    }
   } else if(isDown()) {
     painter.fillRect(rect(), PRESSED);
     ink = HOVER_INK;
