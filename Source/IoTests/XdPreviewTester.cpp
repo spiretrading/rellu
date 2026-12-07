@@ -100,4 +100,71 @@ TEST_SUITE("XdPreview") {
     REQUIRE(pasteboard.m_preview.pixelColor(10, 10) == QColor(0, 255, 0));
     REQUIRE(pasteboard.m_preview.pixelColor(50, 10) == QColor(255, 255, 255));
   }
+
+  TEST_CASE("xd_preview_cache") {
+    auto document = Document();
+    auto cache = XdPreviewCache(document);
+    auto image = QImage(4, 4, QImage::Format_ARGB32);
+    image.fill(QColor(255, 0, 0));
+    auto previews = XdPreviews(image, image);
+    REQUIRE(!cache.find());
+    auto loose = NodeId();
+    {
+      auto transaction = Transaction(document);
+      loose = add_rectangle(transaction, NodeId(), Rect(400, 0, 10, 10),
+        make_color(0, 255, 0));
+      transaction.commit();
+    }
+    cache.set(previews);
+    REQUIRE(!cache.find());
+    auto board = NodeId();
+    auto other = NodeId();
+    auto shape = NodeId();
+    auto inner = NodeId();
+    {
+      auto transaction = Transaction(document);
+      board = add_artboard(transaction, Rect(0, 0, 100, 100),
+        make_color(255, 255, 255));
+      other = add_artboard(transaction, Rect(200, 0, 100, 100),
+        make_color(255, 255, 255));
+      shape = add_rectangle(transaction, other, Rect(10, 10, 20, 20),
+        make_color(0, 0, 255));
+      inner = add_rectangle(transaction, board, Rect(10, 10, 20, 20),
+        make_color(0, 0, 255));
+      transaction.commit();
+    }
+    REQUIRE(!cache.find());
+    cache.set(previews);
+    REQUIRE(cache.find()->m_preview == image);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(shape).m_header;
+      header.m_name = "Moved";
+      transaction.replace_header(header);
+      transaction.remove(loose);
+      transaction.commit();
+    }
+    REQUIRE(cache.find());
+    {
+      auto transaction = Transaction(document);
+      transaction.move(shape, board, 0);
+      transaction.commit();
+    }
+    REQUIRE(!cache.find());
+    cache.set(previews);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(inner);
+      transaction.commit();
+    }
+    REQUIRE(!cache.find());
+    cache.set(previews);
+    {
+      auto transaction = Transaction(document);
+      add_artboard(transaction, Rect(0, -200, 100, 100),
+        make_color(255, 255, 255));
+      transaction.commit();
+    }
+    REQUIRE(!cache.find());
+  }
 }

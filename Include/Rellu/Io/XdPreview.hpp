@@ -1,12 +1,14 @@
 #ifndef RELLU_IO_XD_PREVIEW_HPP
 #define RELLU_IO_XD_PREVIEW_HPP
 #include <optional>
+#include <unordered_set>
 #include <QImage>
 #include <QSize>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/NodeId.hpp"
+#include "Rellu/Model/Subscription.hpp"
 
 namespace Rellu {
 
@@ -73,6 +75,46 @@ namespace Rellu {
    */
   XdPreviews render_xd_previews(const Document& document,
     const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Keeps the images last saved of a document for as long as Adobe XD keeps
+   * them when saving over the file again: while the artboard they depict
+   * remains the one depicted and nothing drawn in it changes.
+   */
+  class XdPreviewCache {
+    public:
+
+      /**
+       * Constructs an XdPreviewCache holding no images.
+       * @param document The document depicted, which must outlive this
+       *        XdPreviewCache.
+       */
+      explicit XdPreviewCache(Document& document);
+
+      /**
+       * Returns the images last saved if a save over the file they were
+       * saved to keeps them, or none if they must be rendered again.
+       */
+      std::optional<XdPreviews> find() const;
+
+      /**
+       * Records the images a save wrote of the document as it is.
+       * @param previews The images.
+       */
+      void set(XdPreviews previews);
+
+    private:
+      Document* m_document;
+      std::optional<XdPreviews> m_previews;
+      NodeId m_artboard;
+      std::unordered_set<NodeId> m_changes;
+      bool m_is_resource_changed;
+      Subscription m_subscription;
+
+      XdPreviewCache(const XdPreviewCache&) = delete;
+      XdPreviewCache& operator =(const XdPreviewCache&) = delete;
+      bool is_changed() const;
+  };
 }
 
 #endif

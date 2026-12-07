@@ -52,7 +52,8 @@ DocumentSession::DocumentSession(
     m_composite(read_manifest(document, "id")),
     m_metadata(read_metadata(document)),
     m_layout(std::move(layout)),
-    m_editor(document) {
+    m_editor(document),
+    m_previews(document) {
   if(m_id.empty()) {
     m_id = to_string(generate_node_id());
   }
@@ -123,10 +124,14 @@ void DocumentSession::save(const QString& path, const QDateTime& time) {
     if(options.m_composite.empty()) {
       options.m_composite = to_string(generate_node_id());
     }
+    options.m_previews = m_previews.find();
   }
-  options.m_previews = render_xd_previews(
-    *m_document, make_painted_text_measurer(get_default_font_library()));
+  if(!options.m_previews) {
+    options.m_previews = render_xd_previews(
+      *m_document, make_painted_text_measurer(get_default_font_library()));
+  }
   write_xd(*m_document, std::filesystem::path(path.toStdU16String()), options);
+  m_previews.set(std::move(*options.m_previews));
   m_metadata = save_xd_metadata(options.m_metadata, options.m_name,
     options.m_composite, options.m_instance, time);
   m_path = path;

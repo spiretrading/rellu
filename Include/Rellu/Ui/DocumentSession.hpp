@@ -9,6 +9,7 @@
 #include "Rellu/Commands/ArtboardPresets.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
+#include "Rellu/Io/XdPreview.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Ui/XdAlert.hpp"
 
@@ -88,6 +89,7 @@ namespace Rellu {
       std::string m_metadata;
       XdTextLayout m_layout;
       Editor m_editor;
+      XdPreviewCache m_previews;
 
       DocumentSession(const DocumentSession&) = delete;
       DocumentSession& operator =(const DocumentSession&) = delete;
