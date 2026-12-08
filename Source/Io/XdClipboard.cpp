@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -180,11 +181,57 @@ namespace {
       }
       ux.remove("symbolOnClipboard");
       ux.remove("definitionModTime");
+      ux.remove("isDestination");
       if(object.contains("meta")) {
         set_ux(object, ux);
       }
     };
     return transform_objects(value, restore);
+  }
+
+  QJsonValue localize_clip_paths(
+      const QJsonValue& value, const QJsonObject& clip_paths) {
+    auto localize = [&] (QJsonObject& object) {
+      auto style = object.value("style").toObject();
+      auto clip = style.value("clipPath").toObject();
+      if(!clip.contains("ref")) {
+        return;
+      }
+      style.remove("clipPath");
+      if(style.isEmpty()) {
+        object.remove("style");
+      } else {
+        object.insert("style", style);
+      }
+      auto ux = get_ux(object);
+      if(ux.contains("repeatGrid") || ux.contains("clipPathResources")) {
+        return;
+      }
+      if(auto resource = clip_paths.value(clip.value("ref").toString());
+          resource.isObject()) {
+        ux.insert("clipPathResources", resource);
+        set_ux(object, ux);
+      }
+    };
+    return transform_objects(value, localize);
+  }
+
+  QJsonValue localize_gradients(
+      const QJsonValue& value, const QJsonObject& gradients) {
+    auto localize = [&] (QJsonObject& object) {
+      auto gradient = object.value("gradient").toObject();
+      auto resource =
+        gradients.value(gradient.value("ref").toString()).toObject();
+      if(resource.isEmpty()) {
+        return;
+      }
+      gradient.remove("ref");
+      auto ux = get_ux(gradient);
+      ux.insert("gradientResources", resource);
+      set_ux(gradient, ux);
+      object.insert("gradient", gradient);
+    };
+    return transform_objects(value, localize);
   }
 
   QJsonValue mark_instances(
@@ -204,11 +251,24 @@ namespace {
     return transform_objects(value, mark);
   }
 
+  QByteArray find_image(
+      const QString& uid, const std::vector<QByteArray>& images) {
+    for(auto& image : images) {
+      if(QString::fromLatin1(QCryptographicHash::hash(
+          image, QCryptographicHash::Md5).toHex()).compare(
+            uid, Qt::CaseInsensitive) == 0) {
+        return image;
+      }
+    }
+    return QByteArray();
+  }
+
   void collect_images(const QJsonValue& value,
+      const std::vector<QByteArray>& images,
       std::vector<std::pair<QString, QByteArray>>& entries) {
     if(value.isArray()) {
       for(auto element : value.toArray()) {
-        collect_images(element, entries);
+        collect_images(element, images, entries);
       }
       return;
     } else if(!value.isObject()) {
@@ -219,13 +279,21 @@ namespace {
         pattern.contains("href")) {
       auto uid = pattern.value("meta").toObject().value("ux").toObject().
         value("uid").toString();
-      auto file = QFile(pattern.value("href").toString());
-      if(!uid.isEmpty() && file.open(QIODevice::ReadOnly)) {
-        entries.emplace_back("resources/" + uid, file.readAll());
+      auto name = "resources/" + uid;
+      if(!uid.isEmpty() && std::ranges::none_of(entries,
+          [&] (const auto& entry) { return entry.first == name; })) {
+        auto bytes = find_image(uid, images);
+        if(auto file = QFile(pattern.value("href").toString());
+            bytes.isNull() && file.open(QIODevice::ReadOnly)) {
+          bytes = file.readAll();
+        }
+        if(!bytes.isNull()) {
+          entries.emplace_back(name, std::move(bytes));
+        }
       }
     }
     for(auto entry : object) {
-      collect_images(entry, entries);
+      collect_images(entry, images, entries);
     }
   }
 
@@ -474,8 +542,8 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
     encoded.size() * static_cast<qsizetype>(sizeof(char16_t)));
 }
 
-XdClipboardContent Rellu::read_xd_clipboard(
-    const QByteArray& data, Document& document) {
+XdClipboardContent Rellu::read_xd_clipboard(const QByteArray& data,
+    Document& document, const std::vector<QByteArray>& images) {
   auto error = QJsonParseError();
   auto parsed = QJsonDocument::fromJson(decode(data).toUtf8(), &error);
   if(error.error != QJsonParseError::NoError || !parsed.isObject() ||
@@ -485,6 +553,28 @@ XdClipboardContent Rellu::read_xd_clipboard(
   auto root = parsed.object();
   root.insert("children", restore_ids(root.value("children")));
   root.insert("resources", restore_ids(root.value("resources")));
+  auto clip_paths =
+    root.value("resources").toObject().value("clipPaths").toObject();
+  if(!clip_paths.isEmpty()) {
+    root.insert(
+      "children", localize_clip_paths(root.value("children"), clip_paths));
+    auto resources = root.value("resources").toObject();
+    resources.remove("clipPaths");
+    resources.insert("meta",
+      localize_clip_paths(resources.value("meta"), clip_paths));
+    root.insert("resources", resources);
+  }
+  auto gradients =
+    root.value("resources").toObject().value("gradients").toObject();
+  if(!gradients.isEmpty()) {
+    root.insert(
+      "children", localize_gradients(root.value("children"), gradients));
+    auto resources = root.value("resources").toObject();
+    resources.remove("gradients");
+    resources.insert("meta",
+      localize_gradients(resources.value("meta"), gradients));
+    root.insert("resources", resources);
+  }
   auto root_ux = root.value("meta").toObject().value("ux").toObject();
   auto offsets = root_ux.value("artboardOffset").toArray();
   auto content = XdClipboardContent();
@@ -536,8 +626,8 @@ XdClipboardContent Rellu::read_xd_clipboard(
     to_bytes(make_content(pasteboard)));
   entries.insert(
     entries.end(), artboard_entries.begin(), artboard_entries.end());
-  collect_images(children, entries);
-  collect_images(root.value("resources"), entries);
+  collect_images(children, images, entries);
+  collect_images(root.value("resources"), images, entries);
   import_xd(XdPackage(make_archive(entries)), document);
   auto source = root.value("viewSource").toObject();
   if(source.contains("width") && source.contains("height")) {

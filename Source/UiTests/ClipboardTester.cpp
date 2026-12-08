@@ -21,6 +21,7 @@
 #include <QTemporaryDir>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
@@ -373,6 +374,50 @@ TEST_SUITE("Clipboard") {
     REQUIRE(interactions.size() == 2);
     REQUIRE(interactions.back().m_owner ==
       editor.get_selection().get_primary());
+  }
+
+  TEST_CASE("inherited_interactions") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto source = InteractionId();
+    {
+      auto transaction = Transaction(document);
+      source = transaction.add_interaction(Interaction(NodeId(), ids.m_master,
+        TapTrigger(), PreviousArtboard()));
+      transaction.add_interaction(Interaction(
+        derive_inherited_id(source, ids.m_instance), ids.m_instance,
+        TapTrigger(), PreviousArtboard()));
+      transaction.commit();
+    }
+    auto get_owned = [] (const Document& document, const NodeId& owner) {
+      auto owned = std::vector<Interaction>();
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        if(interaction.m_owner == owner) {
+          owned.push_back(interaction);
+        }
+      }
+      return owned;
+    };
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto copy = editor.get_selection().get_primary();
+    auto owned = get_owned(document, copy);
+    REQUIRE(owned.size() == 1);
+    REQUIRE(owned.front().m_id == derive_inherited_id(source, copy));
+    auto other = Document();
+    auto other_editor = Editor(other);
+    REQUIRE(other_editor.execute(clipboard.make_paste_command()));
+    auto pasted = other_editor.get_selection().get_primary();
+    auto master = get_owned(other, ids.m_master);
+    REQUIRE(master.size() == 1);
+    REQUIRE(std::holds_alternative<PreviousArtboard>(
+      master.front().m_action));
+    owned = get_owned(other, pasted);
+    REQUIRE(owned.size() == 1);
+    REQUIRE(owned.front().m_id ==
+      derive_inherited_id(master.front().m_id, pasted));
   }
 
   TEST_CASE("main_component") {
@@ -748,6 +793,43 @@ TEST_SUITE("Clipboard") {
     REQUIRE(fill.m_image == image.m_id);
     REQUIRE(other.get_resources().m_images.at(image.m_id).m_data ==
       image.m_data);
+  }
+
+  TEST_CASE("xd_embedded_images") {
+    auto image = QByteArray("embedded image");
+    auto uid = QString::fromLatin1(
+      QCryptographicHash::hash(image, QCryptographicHash::Md5).toHex());
+    auto json = QString(R"({"version":"1.5.0","children":[{"type":"shape",)"
+      R"("name":"Logo","meta":{"ux":{"sourceGuid":)"
+      R"("5c6f2d43-7d8e-4e5b-9a3f-0c1d2e3f4a5b"}},"transform":{"a":1,"b":0,)"
+      R"("c":0,"d":1,"tx":0,"ty":0},"style":{"fill":{"type":"pattern",)"
+      R"("pattern":{"width":536,"height":200,"meta":{"ux":{"scaleBehavior":)"
+      R"("fill","uid":"%1"}},"href":"/Users/missing/logo.png"}}},"shape":{)"
+      R"("type":"rect","x":0,"y":0,"width":134,"height":50}}],"resources":{)"
+      R"("gradients":{},"clipPaths":{},"patterns":{}},"artboards":{},)"
+      R"("meta":{"ux":{"groupItems":false,"docId":)"
+      R"("14f646c2-d2fb-48a4-b1c8-905eba2cc124"}}})").arg(uid);
+    json.append(QChar(0));
+    auto data = QMimeData();
+    data.setData("application/x-qt-windows-mime;value=\"com.adobe.xd\"",
+      QByteArray(reinterpret_cast<const char*>(json.utf16()),
+        json.size() * static_cast<qsizetype>(sizeof(char16_t))));
+    data.setData(
+      "application/x-qt-windows-mime;value=\"Scalable Vector Graphics\"",
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\""
+      "http://www.w3.org/1999/xlink\"><image width=\"134\" height=\"50\" "
+      "xlink:href=\"data:image/png;base64," + image.toBase64() +
+      "\"/></svg>");
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.load(data));
+    auto document = Document();
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto& images = document.get_resources().m_images;
+    REQUIRE(images.size() == 1);
+    auto& bytes = *images.begin()->second.m_data;
+    REQUIRE(QByteArray(reinterpret_cast<const char*>(bytes.data()),
+      static_cast<qsizetype>(bytes.size())) == image);
   }
 
   TEST_CASE("image_files") {

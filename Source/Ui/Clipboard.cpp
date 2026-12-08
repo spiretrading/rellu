@@ -29,6 +29,7 @@
 #include <QUuid>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
@@ -245,6 +246,20 @@ namespace {
     return QString();
   }
 
+  std::vector<QByteArray> find_embedded_images(const QMimeData& data) {
+    auto images = std::vector<QByteArray>();
+    if(!data.hasFormat(SVG_TYPE)) {
+      return images;
+    }
+    static const auto pattern = QRegularExpression(
+      "data:image/[A-Za-z0-9.+-]+;base64,([A-Za-z0-9+/=\\s]+)");
+    auto text = decode_text(data.data(SVG_TYPE));
+    for(const auto& match : pattern.globalMatch(text)) {
+      images.push_back(QByteArray::fromBase64(match.captured(1).toLatin1()));
+    }
+    return images;
+  }
+
   QByteArray make_drop_effect() {
     return QByteArray("\x01\x00\x00\x00", 4);
   }
@@ -331,6 +346,17 @@ namespace {
     auto id = QUuid::fromString(QString::fromLatin1(mark));
     return std::filesystem::path(
       id.toString(QUuid::WithoutBraces).toStdU16String());
+  }
+
+  bool is_inherited(const std::vector<Interaction>& interactions,
+      const Interaction& interaction) {
+    return std::ranges::any_of(interactions, [&] (const auto& source) {
+      return source.m_owner != interaction.m_owner &&
+        source.m_trigger == interaction.m_trigger &&
+        source.m_action == interaction.m_action &&
+        derive_inherited_id(source.m_id, interaction.m_owner) ==
+          interaction.m_id;
+    });
   }
 
   bool can_copy(const Document& document, const NodeId& id) {
@@ -725,6 +751,7 @@ struct Clipboard::Content {
   std::vector<std::vector<Entry>> m_masters;
   std::vector<ImageResource> m_images;
   std::vector<Interaction> m_interactions;
+  std::vector<Interaction> m_master_interactions;
   std::unordered_set<NodeId> m_instanced;
   bool m_is_sequenced = false;
   std::unordered_set<NodeId> m_anchored;
@@ -842,6 +869,13 @@ struct Clipboard::Content {
         }
       }
     }
+    auto& interactions = document.get_prototype().m_interactions;
+    for(auto& interaction : interactions) {
+      if(visited.contains(interaction.m_owner) &&
+          !is_inherited(interactions, interaction)) {
+        m_master_interactions.push_back(interaction);
+      }
+    }
     auto images = std::unordered_set<ImageId>();
     auto add_images = [&] (const std::vector<Entry>& entries) {
       for(auto& entry : entries) {
@@ -898,8 +932,10 @@ struct Clipboard::Content {
           collect(document, state, visited, states, components));
       }
     }
-    for(auto& interaction : document.get_prototype().m_interactions) {
-      if(visited.contains(interaction.m_owner)) {
+    auto& interactions = document.get_prototype().m_interactions;
+    for(auto& interaction : interactions) {
+      if(visited.contains(interaction.m_owner) &&
+          !is_inherited(interactions, interaction)) {
         content->m_interactions.push_back(interaction);
       }
     }
@@ -1505,6 +1541,7 @@ class Clipboard::PasteCommand : public Command {
       if(missing.empty()) {
         return;
       }
+      auto inserted = std::unordered_set<NodeId>();
       for(auto& tree : m_content->m_masters) {
         auto root = tree.front().m_header.m_id;
         remap(root, mapping);
@@ -1514,6 +1551,7 @@ class Clipboard::PasteCommand : public Command {
         for(auto& entry : tree) {
           auto header = entry.m_header;
           remap(header.m_id, mapping);
+          inserted.insert(header.m_id);
           auto payload = entry.m_payload;
           remap(payload, mapping);
           if(&entry == &tree.front()) {
@@ -1542,6 +1580,21 @@ class Clipboard::PasteCommand : public Command {
           }
         }
         transaction.add_component(std::move(component));
+      }
+      for(auto interaction : m_content->m_master_interactions) {
+        remap(interaction.m_owner, mapping);
+        if(!inserted.contains(interaction.m_owner)) {
+          continue;
+        }
+        interaction.m_id = NodeId();
+        if(auto destination = get_destination(interaction.m_action)) {
+          remap(*destination, mapping);
+          if(!destination->is_nil() && !document.find(*destination) &&
+              !inserted.contains(*destination)) {
+            continue;
+          }
+        }
+        transaction.add_interaction(std::move(interaction));
       }
     }
 
@@ -2193,7 +2246,8 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
     }
     auto scratch = Document();
     try {
-      auto read = read_xd_clipboard(xd, scratch);
+      auto read =
+        read_xd_clipboard(xd, scratch, find_embedded_images(data));
       auto& canvas = scratch.get_canvas();
       if(!canvas.empty()) {
         auto content = Content::make(scratch, canvas, measurer);

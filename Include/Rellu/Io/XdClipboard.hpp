@@ -89,10 +89,13 @@ namespace Rellu {
    * std::invalid_argument if the data is not in the format.
    * @param data The clipboard data.
    * @param document The empty document receiving the nodes.
+   * @param images The contents of image files the data may use, each used
+   *        in place of the file the data refers to by the MD5 hash Adobe XD
+   *        names it by.
    * @return What the data records of where the nodes were copied from.
    */
-  XdClipboardContent read_xd_clipboard(
-    const QByteArray& data, Document& document);
+  XdClipboardContent read_xd_clipboard(const QByteArray& data,
+    Document& document, const std::vector<QByteArray>& images = {});
 }
 
 #endif
