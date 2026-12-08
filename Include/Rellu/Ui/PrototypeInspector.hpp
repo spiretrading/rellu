@@ -136,6 +136,9 @@ namespace Rellu {
       /** Shows the current state of the selection and document at once. */
       void refresh();
 
+    protected:
+      void showEvent(QShowEvent* event) override;
+
     private:
       Editor* m_editor;
       FixedPositionFactory m_fixed_position_factory;
@@ -148,6 +151,7 @@ namespace Rellu {
       std::vector<InteractionId> m_selected;
       std::vector<Interaction> m_pending;
       bool m_is_pending;
+      bool m_is_stale;
       std::optional<Interaction> m_preview;
       QScrollArea* m_scroll;
       QWidget* m_content;
@@ -156,6 +160,7 @@ namespace Rellu {
 
       void schedule();
       void rebuild();
+      std::vector<const Interaction*> select_interactions();
       void apply(Interaction interaction, const std::string& label);
       void stage(Interaction interaction,
         std::vector<std::unique_ptr<Command>>& commands,

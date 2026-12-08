@@ -85,6 +85,22 @@ namespace {
 }
 
 TEST_SUITE("PrototypeInspector") {
+  TEST_CASE("hidden") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    inspector.hide();
+    editor.get_selection().select(scene.m_button);
+    QApplication::processEvents();
+    REQUIRE(inspector.get_node() == scene.m_button);
+    REQUIRE(editor.get_context().get_interaction_owner() == scene.m_button);
+    REQUIRE(!inspector.find_field("add")->isEnabled());
+    inspector.show();
+    REQUIRE(inspector.find_field("add")->isEnabled());
+  }
+
   TEST_CASE("placeholders") {
     auto document = Document();
     auto scene = build_prototype_scene(document);

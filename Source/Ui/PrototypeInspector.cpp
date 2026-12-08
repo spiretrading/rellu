@@ -724,6 +724,7 @@ PrototypeInspector::PrototypeInspector(QWidget* parent)
     : QWidget(parent),
       m_editor(nullptr),
       m_is_pending(false),
+      m_is_stale(false),
       m_scroll(new QScrollArea()),
       m_content(nullptr),
       m_layout(nullptr) {
@@ -829,31 +830,25 @@ void PrototypeInspector::schedule() {
       return;
     } else if(m_preview) {
       m_is_pending = false;
+    } else if(isHidden() &&
+        testAttribute(Qt::WA_WState_ExplicitShowHide)) {
+      m_is_pending = false;
+      m_is_stale = true;
+      select_interactions();
     } else {
       rebuild();
     }
   });
 }
 
-void PrototypeInspector::rebuild() {
-  m_is_pending = false;
-  if(auto focus = QApplication::focusWidget();
-      focus && m_content && m_content->isAncestorOf(focus)) {
-    focus->clearFocus();
-    release();
+void PrototypeInspector::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if(m_is_stale) {
+    rebuild();
   }
-  discard_preview();
-  m_is_pending = false;
-  auto scroll = m_scroll->verticalScrollBar()->value();
-  m_fields.clear();
-  if(auto old = m_scroll->takeWidget()) {
-    old->deleteLater();
-  }
-  m_content = new QWidget();
-  m_content->setObjectName("inspector_content");
-  m_layout = new QVBoxLayout(m_content);
-  m_layout->setContentsMargins(0, 0, 0, 0);
-  m_layout->setSpacing(0);
+}
+
+std::vector<const Interaction*> PrototypeInspector::select_interactions() {
   auto document = m_editor ? &m_editor->get_document() : nullptr;
   m_node = NodeId();
   if(m_editor && m_editor->get_selection().get_size() == 1) {
@@ -906,6 +901,35 @@ void PrototypeInspector::rebuild() {
   m_current = selected.empty() ? InteractionId() : selected.front()->m_id;
   if(m_editor) {
     m_editor->get_context().set_interactions(m_node, m_selected);
+  }
+  return selected;
+}
+
+void PrototypeInspector::rebuild() {
+  m_is_pending = false;
+  m_is_stale = false;
+  if(auto focus = QApplication::focusWidget();
+      focus && m_content && m_content->isAncestorOf(focus)) {
+    focus->clearFocus();
+    release();
+  }
+  discard_preview();
+  m_is_pending = false;
+  auto scroll = m_scroll->verticalScrollBar()->value();
+  m_fields.clear();
+  if(auto old = m_scroll->takeWidget()) {
+    old->deleteLater();
+  }
+  m_content = new QWidget();
+  m_content->setObjectName("inspector_content");
+  m_layout = new QVBoxLayout(m_content);
+  m_layout->setContentsMargins(0, 0, 0, 0);
+  m_layout->setSpacing(0);
+  auto document = m_editor ? &m_editor->get_document() : nullptr;
+  auto selected = select_interactions();
+  auto interactions = std::vector<const Interaction*>();
+  if(document && !m_node.is_nil()) {
+    interactions = get_interactions(*document, m_node);
   }
   auto current =
     selected.size() == 1 ? selected.front() : static_cast<const Interaction*>(
