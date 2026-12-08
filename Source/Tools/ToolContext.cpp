@@ -14,6 +14,7 @@ ToolContext::ToolContext(
       m_default_snap_service(std::make_unique<SmartGuides>(*this)),
       m_snap_service(m_default_snap_service.get()),
       m_measurer(estimate_text_bounds),
+      m_rich_text_face_finder(find_named_face),
       m_scale(1),
       m_size(0, 0),
       m_revision(0) {
@@ -53,6 +54,22 @@ const TextMeasurer& ToolContext::get_text_measurer() const {
 void ToolContext::set_text_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
   ++m_revision;
+}
+
+const RichTextLocale& ToolContext::get_rich_text_locale() const {
+  return m_rich_text_locale;
+}
+
+void ToolContext::set_rich_text_locale(RichTextLocale locale) {
+  m_rich_text_locale = locale;
+}
+
+const RichTextFaceFinder& ToolContext::get_rich_text_face_finder() const {
+  return m_rich_text_face_finder;
+}
+
+void ToolContext::set_rich_text_face_finder(RichTextFaceFinder finder) {
+  m_rich_text_face_finder = std::move(finder);
 }
 
 const Matrix& ToolContext::get_view() const {

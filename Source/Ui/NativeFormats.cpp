@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include "Rellu/Ui/TextMeasurement.hpp"
 #include "NativeFormats.hpp"
 #ifdef Q_OS_WIN
 #include <cstring>
@@ -120,4 +121,16 @@ bool Rellu::register_native_formats() {
 #else
   return false;
 #endif
+}
+
+RichTextLocale Rellu::get_rich_text_locale() {
+  auto locale = RichTextLocale();
+#ifdef Q_OS_WIN
+  if(QGuiApplication::platformName() == "windows") {
+    locale.m_code_page = static_cast<int>(GetACP());
+    locale.m_default_language = static_cast<int>(GetSystemDefaultLangID());
+    locale.m_language = static_cast<int>(GetUserDefaultLCID());
+  }
+#endif
+  return locale;
 }

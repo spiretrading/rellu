@@ -2,6 +2,7 @@
 #define RELLU_UI_TEXT_MEASUREMENT_HPP
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
+#include "Rellu/Commands/RichText.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
 #include "Rellu/Text/FontLibrary.hpp"
 
@@ -37,6 +38,22 @@ namespace Rellu {
    *        outlive the layout.
    */
   XdTextLayout make_xd_text_layout(const FontLibrary& library);
+
+  /**
+   * Makes the function finding the weight and slant rich text copied from
+   * text gives a font: those of the face of its family and style, or
+   * regular and upright when the family lacks that style.
+   * @param library The fonts to find faces in, which must outlive the
+   *        function.
+   */
+  RichTextFaceFinder make_rich_text_face_finder(const FontLibrary& library);
+
+  /**
+   * Returns the locale Windows records in rich text: the ANSI code page,
+   * the system's default language and the user's locale, or the defaults of
+   * RichTextLocale off the Windows platform.
+   */
+  RichTextLocale get_rich_text_locale();
 }
 
 #endif

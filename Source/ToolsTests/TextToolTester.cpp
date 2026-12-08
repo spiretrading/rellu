@@ -5,6 +5,7 @@
 #include <string>
 #include <doctest/doctest.h>
 #include <QClipboard>
+#include <QMimeData>
 #include <QGuiApplication>
 #include "Rellu/Text/TextEditing.hpp"
 #include "Rellu/Tools/TextTool.hpp"
@@ -541,6 +542,14 @@ TEST_SUITE("TextTool") {
     tool.edit(tools.get_context(), board.m_text, 6, 11);
     REQUIRE(press_key(tools, Qt::Key_C, Qt::ControlModifier));
     REQUIRE(QGuiApplication::clipboard()->text() == "world");
+    auto data = QGuiApplication::clipboard()->mimeData();
+    for(auto format : {"Rich Text Format", "Rich Text Format Without Objects",
+        "RTF As Text"}) {
+      auto rich = data->data(QStringLiteral(
+        "application/x-qt-windows-mime;value=\"%1\"").arg(format));
+      REQUIRE(rich.startsWith("{\\rtf1\\fbidis\\ansi"));
+      REQUIRE(rich.endsWith(QByteArray(" world}\r\n", 10)));
+    }
     press_key(tools, Qt::Key_Home);
     REQUIRE(press_key(tools, Qt::Key_V, Qt::ControlModifier));
     REQUIRE(get_content(document, board.m_text) == u"worldHello world");

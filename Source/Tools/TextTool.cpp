@@ -1,14 +1,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <utility>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
 #include <QString>
 #include <QTransform>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/RichText.hpp"
 #include "Rellu/Text/TextEditing.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
 #include "Rellu/Tools/TextTool.hpp"
@@ -20,6 +23,10 @@ namespace {
   constexpr auto CARET_COLOR = make_color(0, 0, 0);
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto MINIMUM_FRAME = 1.0;
+  constexpr auto RICH_TEXT_FORMATS = std::array<QLatin1StringView, 3>({
+    QLatin1StringView("Rich Text Format"),
+    QLatin1StringView("Rich Text Format Without Objects"),
+    QLatin1StringView("RTF As Text")});
 
   bool is_shift(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ShiftModifier);
@@ -901,8 +908,17 @@ void TextTool::copy(const ToolContext& context) const {
   if(auto clipboard = QGuiApplication::clipboard()) {
     auto selected = std::u16string_view(*text->m_content).substr(
       range.m_start, range.m_end - range.m_start);
-    clipboard->setText(QString::fromUtf16(selected.data(),
+    auto data = std::make_unique<QMimeData>();
+    auto rich = QByteArray::fromStdString(write_rich_text(*text,
+      range.m_start, range.m_end, context.get_rich_text_locale(),
+      context.get_rich_text_face_finder()));
+    for(auto format : RICH_TEXT_FORMATS) {
+      data->setData(QStringLiteral(
+        "application/x-qt-windows-mime;value=\"%1\"").arg(format), rich);
+    }
+    data->setText(QString::fromUtf16(selected.data(),
       static_cast<qsizetype>(selected.size())));
+    clipboard->setMimeData(data.release());
   }
 }
 

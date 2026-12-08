@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/RichText.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
@@ -79,6 +80,28 @@ namespace Rellu {
        * @param measurer The function measuring text.
        */
       void set_text_measurer(TextMeasurer measurer);
+
+      /** Returns the locale written in rich text copied from text. */
+      const RichTextLocale& get_rich_text_locale() const;
+
+      /**
+       * Sets the locale written in rich text copied from text.
+       * @param locale The locale.
+       */
+      void set_rich_text_locale(RichTextLocale locale);
+
+      /**
+       * Returns the function finding the weight and slant of fonts written
+       * in rich text copied from text.
+       */
+      const RichTextFaceFinder& get_rich_text_face_finder() const;
+
+      /**
+       * Sets the function finding the weight and slant of fonts written in
+       * rich text copied from text.
+       * @param finder The function.
+       */
+      void set_rich_text_face_finder(RichTextFaceFinder finder);
 
       /** Returns the transform from document space to logical units. */
       const Matrix& get_view() const;
@@ -189,6 +212,8 @@ namespace Rellu {
       std::unique_ptr<SnapService> m_default_snap_service;
       SnapService* m_snap_service;
       TextMeasurer m_measurer;
+      RichTextLocale m_rich_text_locale;
+      RichTextFaceFinder m_rich_text_face_finder;
       Matrix m_view;
       Matrix m_inverse;
       double m_scale;

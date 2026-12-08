@@ -1757,6 +1757,9 @@ void MainWindow::install(
   });
   if(auto tools = m_view->get_tools()) {
     tools->get_context().set_text_measurer(m_measurer);
+    tools->get_context().set_rich_text_locale(get_rich_text_locale());
+    tools->get_context().set_rich_text_face_finder(
+      make_rich_text_face_finder(get_default_font_library()));
     m_guide_actions->set_settings(m_guide_actions->get_settings());
     m_grid_actions->set_settings(m_grid_actions->get_settings());
     m_tool_subscription = tools->subscribe_tool([this] {

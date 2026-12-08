@@ -1,3 +1,4 @@
+#include <cmath>
 #include <optional>
 #include "Rellu/Text/TextLayout.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
@@ -47,5 +48,21 @@ TextOutliner Rellu::make_text_outliner(const FontLibrary& library) {
 XdTextLayout Rellu::make_xd_text_layout(const FontLibrary& library) {
   return [library = &library] (const Text& text) {
     return std::optional(store_layout(text, *library));
+  };
+}
+
+RichTextFaceFinder Rellu::make_rich_text_face_finder(
+    const FontLibrary& library) {
+  return [&library] (const Font& font) {
+    auto face = RichTextFace();
+    auto resolution = library.resolve(font);
+    if(resolution.m_typeface &&
+        (resolution.m_match == FontMatch::POSTSCRIPT_NAME ||
+          resolution.m_match == FontMatch::FAMILY_AND_STYLE)) {
+      auto& names = resolution.m_typeface->get_names();
+      face.m_weight = static_cast<int>(std::round(names.m_weight));
+      face.m_is_italic = names.m_is_italic;
+    }
+    return face;
   };
 }
