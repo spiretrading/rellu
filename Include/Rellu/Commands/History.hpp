@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Command.hpp"
 #include "Rellu/Commands/Compounds.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -263,6 +264,7 @@ namespace Rellu {
       bool m_is_recording;
       CompoundFilter m_filter;
       LayoutOptions m_layout;
+      BoundsCache m_bounds_cache;
       std::size_t m_hold;
       std::optional<Point> m_pointer;
       SettleProvider m_settle_provider;

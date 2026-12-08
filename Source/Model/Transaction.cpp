@@ -510,6 +510,7 @@ NodeId Transaction::insert_root(NodeHeader header, Payload payload) {
   auto slot = nodes.add(std::make_shared<Node>(std::move(header),
     std::move(payload), NodeId(), std::vector<NodeId>()), true);
   touch_insertion(id, slot);
+  m_document->modify(id);
   return id;
 }
 
@@ -572,6 +573,13 @@ void Transaction::move(
     nodes.edit_slot(slot).m_parent = parent;
   }
   m_moved.push_back(id);
+  m_document->modify(id);
+  if(!previous_parent.is_nil()) {
+    m_document->modify(previous_parent);
+  }
+  if(!parent.is_nil() && parent != previous_parent) {
+    m_document->modify(parent);
+  }
 }
 
 void Transaction::replace_header(NodeHeader header) {
@@ -583,6 +591,7 @@ void Transaction::replace_header(NodeHeader header) {
   }
   touch(slot);
   fit_header_rotation(header);
+  m_document->modify(header.m_id);
   nodes.edit_slot(slot).m_header = std::move(header);
 }
 
@@ -614,6 +623,7 @@ void Transaction::replace_payload(const NodeId& id, Payload payload) {
     }
   }
   touch(slot);
+  m_document->modify(id);
   nodes.edit_slot(slot).m_payload = std::move(payload);
 }
 
@@ -919,6 +929,10 @@ NodeId Transaction::add(const NodeId& parent, std::size_t index,
   touch_insertion(id, slot);
   auto& children = edit_children(parent, parent_slot);
   children.insert(children.begin() + index, id);
+  m_document->modify(id);
+  if(!parent.is_nil()) {
+    m_document->modify(parent);
+  }
   return id;
 }
 
@@ -1105,6 +1119,9 @@ void Transaction::remove_subtree(const NodeId& id) {
     auto& children = edit_children(parent);
     children.erase(std::find(children.begin(), children.end(), id));
   }
+  if(!parent.is_nil()) {
+    m_document->modify(parent);
+  }
   auto subtree = std::vector<NodeId>();
   auto pending = std::vector<NodeId>();
   pending.push_back(id);
@@ -1128,6 +1145,7 @@ void Transaction::remove_subtree(const NodeId& id) {
     touch(slot);
     nodes.remove_slot(slot);
     m_removed.push_back(node);
+    m_document->modify(node);
   }
   for(auto& tree : trees) {
     auto root = nodes.find(tree);

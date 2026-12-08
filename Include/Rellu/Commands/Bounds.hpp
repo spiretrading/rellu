@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Rect.hpp"
@@ -148,8 +149,9 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
-   * Keeps the bounds that BoundsMemos using it measure in a document until
-   * the document changes. Text must be measured alike throughout.
+   * Keeps the bounds that BoundsMemos using it measure in a document, each
+   * until a node it covers is modified. Text must be measured alike
+   * throughout.
    */
   class BoundsCache {
     public:
@@ -161,29 +163,47 @@ namespace Rellu {
       void clear();
 
     private:
-      struct Key {
-        NodeId m_id;
-        std::array<std::uint64_t, 6> m_matrix;
+      using MatrixBits = std::array<std::uint64_t, 6>;
+      struct Result {
+        MatrixBits m_matrix;
         BoundsType m_type;
-
-        bool operator ==(const Key&) const = default;
+        bool m_has_reference;
+        std::optional<Rect> m_bounds;
       };
-      struct KeyHash {
-        std::size_t operator ()(const Key& key) const;
+      struct Contribution {
+        MatrixBits m_matrix;
+        BoundsType m_type;
+        int m_height;
+        bool m_has_reference;
+        std::vector<Rect> m_rects;
       };
+      struct Entries {
+        std::vector<Result> m_results;
+        std::vector<Contribution> m_contributions;
+      };
+      friend struct BoundsMeasurement;
       friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
         const Matrix&, BoundsType, const TextMeasurer&);
       const Document* m_document;
-      std::uint64_t m_version;
-      std::unordered_map<Key, std::optional<Rect>, KeyHash> m_bounds;
+      std::uint64_t m_position;
+      std::unordered_map<NodeId, Entries> m_entries;
+      std::unordered_set<NodeId> m_dirty;
+      std::unordered_set<NodeId> m_referencing;
+      std::unordered_set<NodeId> m_watched;
+      std::size_t m_size;
+
+      void synchronize(const Document& document);
+      void store(const NodeId& id, Result result);
+      void store(const NodeId& id, Contribution contribution);
+      void erase(const NodeId& id);
+      void erase_references();
   };
 
   /**
    * Remembers the bounds measured in a document while it exists, so that
    * measuring a node again in the same space and of the same type returns
-   * the first measurement until the document changes. Nothing is remembered
-   * while a transaction is open, and text must be measured alike while it
-   * exists.
+   * the first measurement until a node it covers is modified. Text must be
+   * measured alike while it exists.
    */
   class BoundsMemo {
     public:
@@ -201,6 +221,16 @@ namespace Rellu {
        */
       BoundsMemo(const Document& document, BoundsCache& cache);
 
+      /**
+       * Constructs a BoundsMemo keeping in a cache only the measurements
+       * that measure text with a given function.
+       * @param document The document whose bounds are remembered.
+       * @param cache The cache keeping the measurements.
+       * @param measurer The function measuring text.
+       */
+      BoundsMemo(const Document& document, BoundsCache& cache,
+        const TextMeasurer& measurer);
+
       ~BoundsMemo();
 
     private:
@@ -209,6 +239,7 @@ namespace Rellu {
       const Document* m_document;
       BoundsCache m_own_cache;
       BoundsCache* m_cache;
+      const TextMeasurer* m_measurer;
       BoundsMemo* m_previous;
 
       BoundsMemo(const BoundsMemo&) = delete;

@@ -204,6 +204,12 @@ TEST_SUITE("Bounds") {
       REQUIRE(count == 3);
       auto transaction = Transaction(document);
       get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY, measurer);
+      REQUIRE(count == 3);
+      auto header = document.get(scene.m_text).m_header;
+      header.m_transform = make_translation(1, 2);
+      transaction.replace_header(header);
+      REQUIRE(get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+        measurer) != bounds);
       REQUIRE(count == 4);
     }
     get_world_bounds(document, scene.m_text, BoundsType::GEOMETRY, measurer);
@@ -246,6 +252,112 @@ TEST_SUITE("Bounds") {
     cache.clear();
     measure();
     REQUIRE(count == 4);
+  }
+
+  TEST_CASE("cache_modifications") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto count = 0;
+    auto measurer = TextMeasurer([&] (const Text&) {
+      ++count;
+      return Rect(0, 0, 10, 10);
+    });
+    auto cache = BoundsCache();
+    auto measure = [&] (const NodeId& id) {
+      auto memo = BoundsMemo(document, cache);
+      return get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
+    };
+    auto translate = [&] (const NodeId& id, Point delta) {
+      auto transaction = Transaction(document);
+      auto header = document.get(id).m_header;
+      header.m_transform =
+        make_translation(delta.m_x, delta.m_y) * header.m_transform;
+      transaction.replace_header(header);
+      transaction.commit();
+    };
+    auto bounds = measure(scene.m_group);
+    REQUIRE(count == 1);
+    translate(scene.m_rectangle, Point(5, 0));
+    REQUIRE(measure(scene.m_group) == bounds);
+    REQUIRE(count == 1);
+    translate(scene.m_ellipse, Point(-300, 0));
+    bounds = measure(scene.m_group);
+    REQUIRE(count == 2);
+    REQUIRE(bounds == get_world_bounds(
+      document, scene.m_group, BoundsType::GEOMETRY, measurer));
+    REQUIRE(count == 3);
+    translate(scene.m_ellipse, Point(0.1, 0.3));
+    auto moved = measure(scene.m_group);
+    REQUIRE(count == 3);
+    REQUIRE(moved != bounds);
+    REQUIRE(moved == get_world_bounds(
+      document, scene.m_group, BoundsType::GEOMETRY, measurer));
+  }
+
+  TEST_CASE("cache_structure") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto cache = BoundsCache();
+    auto measure = [&] (const NodeId& id) {
+      auto memo = BoundsMemo(document, cache);
+      return get_world_bounds(document, id);
+    };
+    auto group = measure(scene.m_group);
+    auto transaction = Transaction(document);
+    transaction.move(scene.m_ellipse, scene.m_artboard, 0);
+    auto moved = measure(scene.m_group);
+    REQUIRE(moved != group);
+    REQUIRE(moved == get_world_bounds(document, scene.m_group));
+    auto header = document.get(scene.m_text).m_header;
+    header.m_transform = make_translation(20, 30);
+    transaction.replace_header(header);
+    REQUIRE(measure(scene.m_group) == get_world_bounds(document, scene.m_group));
+    header.m_transform = make_translation(40, 50);
+    transaction.replace_header(header);
+    REQUIRE(measure(scene.m_group) == get_world_bounds(document, scene.m_group));
+    transaction.remove(scene.m_text);
+    REQUIRE(!measure(scene.m_group));
+  }
+
+  TEST_CASE("cache_references") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto cache = BoundsCache();
+    auto measure = [&] (const NodeId& id) {
+      auto memo = BoundsMemo(document, cache);
+      return get_world_bounds(document, id);
+    };
+    auto bounds = measure(scene.m_instance);
+    {
+      auto transaction = Transaction(document);
+      transaction.replace_payload(
+        scene.m_background, make_rectangle_shape(120, 30));
+      transaction.commit();
+    }
+    auto resized = measure(scene.m_instance);
+    REQUIRE(resized != bounds);
+    REQUIRE(resized == get_world_bounds(document, scene.m_instance));
+    document.undo();
+    REQUIRE(measure(scene.m_instance) == bounds);
+  }
+
+  TEST_CASE("cache_measurer") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto measurer = TextMeasurer([] (const Text&) {
+      return Rect(0, 0, 10, 10);
+    });
+    auto other = TextMeasurer([] (const Text&) {
+      return Rect(0, 0, 20, 20);
+    });
+    auto cache = BoundsCache();
+    auto memo = BoundsMemo(document, cache, measurer);
+    REQUIRE(get_local_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+      measurer) == Rect(0, 0, 10, 10));
+    REQUIRE(get_local_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+      other) == Rect(0, 0, 20, 20));
+    REQUIRE(get_local_bounds(document, scene.m_text, BoundsType::GEOMETRY,
+      measurer) == Rect(0, 0, 10, 10));
   }
 
   TEST_CASE("text_estimate") {

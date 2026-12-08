@@ -152,6 +152,46 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_a, Rect(0, 55, 100, 20));
   }
 
+  TEST_CASE("nested_stack_resize") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto outer = NodeId();
+    auto end = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      outer = transaction.append(
+        NodeId(), make_header("Outer", make_translation(100, 100)), group);
+      end = transaction.append(outer,
+        make_header("End", make_translation(0, 120)),
+        make_rectangle_shape(100, 20));
+      transaction.move(scene.m_stack, outer, 1);
+      auto header = document.get(scene.m_stack).m_header;
+      header.m_transform = Matrix();
+      transaction.replace_header(header);
+      auto payload = *document.get(outer).get_group();
+      payload.m_stack->m_spacing.emplace(scene.m_stack, 10);
+      transaction.replace_payload(outer, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(
+      make_bounds_command(document, scene.m_b, Rect(0, 0, 100, 60)));
+    require_frame(document, scene.m_a, Rect(0, 120, 100, 20));
+    require_frame(document, end, Rect(0, 150, 100, 20));
+    history.execute(
+      make_bounds_command(document, scene.m_c, Rect(0, 0, 100, 5)));
+    require_frame(document, scene.m_a, Rect(0, 85, 100, 20));
+    require_frame(document, end, Rect(0, 115, 100, 20));
+    history.undo();
+    require_frame(document, end, Rect(0, 150, 100, 20));
+    history.execute(
+      make_bounds_command(document, scene.m_a, Rect(0, 0, 100, 50)));
+    require_frame(document, end, Rect(0, 180, 100, 20));
+  }
+
   TEST_CASE("stack_removal") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

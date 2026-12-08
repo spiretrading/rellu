@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 #include "Rellu/Model/ChangeSet.hpp"
@@ -103,6 +104,23 @@ namespace Rellu {
        */
       std::uint64_t get_version() const;
 
+      /**
+       * Returns the number of node modifications made, each insertion,
+       * removal, edit or move of a node, each change to a node's children and
+       * each node an undo, redo or rollback restores counting as one.
+       */
+      std::uint64_t get_modification_count() const;
+
+      /**
+       * Returns the ids of the nodes modified since a modification count, in
+       * the order modified.
+       * @param count The modification count.
+       * @return The ids, or <code>std::nullopt</code> if they are no longer
+       *         kept.
+       */
+      std::optional<std::span<const NodeId>> get_modified_since(
+        std::uint64_t count) const;
+
       /** Returns <code>true</code> iff there is a change to undo. */
       bool can_undo() const;
 
@@ -182,11 +200,14 @@ namespace Rellu {
       std::deque<ChangeSet> m_pending;
       std::uint64_t m_transactions;
       std::uint64_t m_version;
+      std::vector<NodeId> m_modifications;
+      std::uint64_t m_modification_base;
       bool m_is_publishing;
       bool m_has_transaction;
 
       Document(const Document&) = delete;
       Document& operator =(const Document&) = delete;
+      void modify(const NodeId& id);
       void swap(Revision& revision);
       void publish(const ChangeSet& changes);
   };

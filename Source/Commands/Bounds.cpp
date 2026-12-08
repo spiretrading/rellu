@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -18,13 +19,21 @@ namespace {
   constexpr auto STROKE_TOLERANCE = 0.001;
   constexpr auto SHADOW_EXTENT = 3.0;
   constexpr auto VIEWPORT_EXTENT = 1e9;
+  constexpr auto CACHE_CAPACITY = std::size_t(1) << 21;
+  constexpr auto DIRTY_CAPACITY = std::size_t(1) << 14;
+  constexpr auto ENTRY_LIMIT = std::size_t(4);
+  constexpr auto CHAIN_LIMIT = 1024;
 
   thread_local auto active_memo = static_cast<BoundsMemo*>(nullptr);
 
   struct Accumulator {
     std::optional<Rect> m_bounds;
+    std::vector<Rect>* m_record = nullptr;
 
     void add(const Rect& rect) {
+      if(m_record) {
+        m_record->push_back(rect);
+      }
       if(!m_bounds) {
         m_bounds = rect;
         return;
@@ -42,14 +51,36 @@ namespace {
     const std::vector<NodeId>* m_children;
     Matrix m_transform;
   };
+}
 
-  struct Measurement {
+namespace Rellu {
+  struct BoundsMeasurement {
     const Document* m_document;
     BoundsType m_type;
     const TextMeasurer* m_measurer;
+    BoundsCache* m_cache;
     Accumulator m_accumulator;
-  };
+    int m_depth;
+    bool m_has_reference;
 
+    BoundsMeasurement(const Document& document, BoundsType type,
+      const TextMeasurer& measurer, BoundsCache* cache);
+    void note_reference(const NodeId& id);
+    void add_child(
+      const NodeId& id, const Matrix& parent, int depth, bool is_traced);
+    void add_content(const Node& source, const std::vector<NodeId>& children,
+      const Matrix& matrix, int depth, bool is_traced);
+    std::optional<Rect> measure_inner(const std::vector<NodeId>& children,
+      const Matrix& matrix, int depth, bool is_traced);
+    bool replay(const NodeId& id, const BoundsCache::MatrixBits& matrix,
+      int depth);
+    void record(const NodeId& id, const BoundsCache::MatrixBits& matrix,
+      const Node& source, const std::vector<NodeId>& children,
+      const Matrix& transform, int depth);
+  };
+}
+
+namespace {
   double get_scale(const Matrix& matrix) {
     auto sum = (matrix.m_a * matrix.m_a + matrix.m_b * matrix.m_b +
       matrix.m_c * matrix.m_c + matrix.m_d * matrix.m_d) / 2;
@@ -113,7 +144,7 @@ namespace {
     return get_bounds(outline, matrix);
   }
 
-  void add_styled(Measurement& measurement, const Rect& bounds,
+  void add_styled(BoundsMeasurement& measurement, const Rect& bounds,
       const Style& style, bool is_open, const Matrix& matrix,
       const Path* path = nullptr) {
     auto painted = bounds;
@@ -191,94 +222,177 @@ namespace {
       std::bit_cast<std::uint64_t>(matrix.m_tx),
       std::bit_cast<std::uint64_t>(matrix.m_ty)});
   }
+}
 
-  void add_content(Measurement& measurement, const Node& source,
-    const std::vector<NodeId>& children, const Matrix& matrix, int depth);
+BoundsMeasurement::BoundsMeasurement(const Document& document,
+  BoundsType type, const TextMeasurer& measurer, BoundsCache* cache)
+  : m_document(&document),
+    m_type(type),
+    m_measurer(&measurer),
+    m_cache(cache),
+    m_depth(0),
+    m_has_reference(false) {}
 
-  void add_child(Measurement& measurement, const NodeId& id,
-      const Matrix& parent, int depth) {
-    if(depth > MAXIMUM_DEPTH) {
-      return;
-    }
-    auto node = measurement.m_document->find(id);
-    if(!node) {
-      return;
-    }
-    auto placement = place(*measurement.m_document, *node);
-    if(!placement || !placement->m_source->m_header.m_is_visible) {
-      return;
-    }
-    add_content(measurement, *placement->m_source, *placement->m_children,
-      parent * placement->m_transform, depth + 1);
+void BoundsMeasurement::note_reference(const NodeId& id) {
+  m_has_reference = true;
+  if(!m_cache) {
+    return;
   }
+  auto current = id;
+  for(auto i = 0; i != CHAIN_LIMIT; ++i) {
+    if(!m_cache->m_watched.insert(current).second) {
+      return;
+    }
+    auto node = m_document->find(current);
+    auto reference = node ? node->get_reference() : nullptr;
+    if(!reference) {
+      return;
+    }
+    current = reference->m_source;
+  }
+}
 
-  void add_content(Measurement& measurement, const Node& source,
-      const std::vector<NodeId>& children, const Matrix& matrix, int depth) {
-    if(auto artboard = source.get_artboard()) {
-      measurement.m_accumulator.add(matrix.map(
-        Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
-    } else if(auto shape = source.get_shape()) {
-      auto path = Path();
-      if(auto polygon = std::get_if<PolygonShape>(&shape->m_geometry);
-          polygon && measurement.m_type == BoundsType::DRAW) {
-        auto corners = *polygon;
-        corners.m_corner_radius = 0;
-        path = to_path(ShapeGeometry(corners));
-      } else {
-        path = to_path(shape->m_geometry);
-      }
-      if(!path.is_empty()) {
-        add_styled(measurement, get_bounds(path, matrix), shape->m_style,
-          is_open(shape->m_geometry), matrix, &path);
-      }
-    } else if(auto text = source.get_text()) {
-      add_styled(measurement, matrix.map((*measurement.m_measurer)(*text)),
-        text->m_style, false, matrix);
-    } else if(auto group = source.get_group();
-        group && group->m_mask && !group->m_mask->m_shapes.empty()) {
-      for(auto& shape : group->m_mask->m_shapes) {
-        auto path = to_path(shape.m_geometry);
-        if(!path.is_empty()) {
-          measurement.m_accumulator.add(
-            get_bounds(path, matrix * shape.m_transform));
-        }
-      }
-    } else if(auto group = source.get_group(); group &&
-        group->m_scroll_group && measurement.m_type != BoundsType::DRAW) {
-      auto inner = Measurement(measurement.m_document, measurement.m_type,
-        measurement.m_measurer, Accumulator());
-      for(auto& child : children) {
-        add_child(inner, child, Matrix(), depth);
-      }
-      if(auto& content = inner.m_accumulator.m_bounds) {
-        measurement.m_accumulator.add(
-          matrix.map(get_scroll_frame(*group->m_scroll_group, *content)));
-      }
-    } else if(auto viewport = get_viewport(source);
-        viewport && measurement.m_type == BoundsType::DRAW) {
-      auto inner = Measurement(measurement.m_document, measurement.m_type,
-        measurement.m_measurer, Accumulator());
-      for(auto& child : children) {
-        add_child(inner, child, matrix, depth);
-      }
-      if(inner.m_accumulator.m_bounds) {
-        auto clip = matrix.map(*viewport);
-        auto& bounds = *inner.m_accumulator.m_bounds;
-        auto left = std::max(bounds.get_left(), clip.get_left());
-        auto top = std::max(bounds.get_top(), clip.get_top());
-        auto right = std::min(bounds.get_right(), clip.get_right());
-        auto bottom = std::min(bounds.get_bottom(), clip.get_bottom());
-        if(right >= left && bottom >= top) {
-          measurement.m_accumulator.add(
-            Rect(left, top, right - left, bottom - top));
-        }
-      }
+void BoundsMeasurement::add_child(
+    const NodeId& id, const Matrix& parent, int depth, bool is_traced) {
+  m_depth = std::max(m_depth, depth);
+  if(depth > MAXIMUM_DEPTH) {
+    return;
+  }
+  auto node = m_document->find(id);
+  if(!node) {
+    return;
+  }
+  if(node->get_reference()) {
+    note_reference(id);
+  }
+  auto placement = place(*m_document, *node);
+  if(!placement || !placement->m_source->m_header.m_is_visible) {
+    return;
+  }
+  auto matrix = parent * placement->m_transform;
+  if(!is_traced || m_accumulator.m_record) {
+    add_content(*placement->m_source, *placement->m_children, matrix,
+      depth + 1, false);
+    return;
+  }
+  if(m_cache->m_dirty.contains(id)) {
+    add_content(*placement->m_source, *placement->m_children, matrix,
+      depth + 1, true);
+    return;
+  }
+  auto bits = to_bits(matrix);
+  if(replay(id, bits, depth)) {
+    return;
+  }
+  record(id, bits, *placement->m_source, *placement->m_children, matrix,
+    depth);
+}
+
+void BoundsMeasurement::add_content(const Node& source,
+    const std::vector<NodeId>& children, const Matrix& matrix, int depth,
+    bool is_traced) {
+  if(auto artboard = source.get_artboard()) {
+    m_accumulator.add(matrix.map(
+      Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
+  } else if(auto shape = source.get_shape()) {
+    auto path = Path();
+    if(auto polygon = std::get_if<PolygonShape>(&shape->m_geometry);
+        polygon && m_type == BoundsType::DRAW) {
+      auto corners = *polygon;
+      corners.m_corner_radius = 0;
+      path = to_path(ShapeGeometry(corners));
     } else {
-      for(auto& child : children) {
-        add_child(measurement, child, matrix, depth);
+      path = to_path(shape->m_geometry);
+    }
+    if(!path.is_empty()) {
+      add_styled(*this, get_bounds(path, matrix), shape->m_style,
+        is_open(shape->m_geometry), matrix, &path);
+    }
+  } else if(auto text = source.get_text()) {
+    add_styled(
+      *this, matrix.map((*m_measurer)(*text)), text->m_style, false, matrix);
+  } else if(auto group = source.get_group();
+      group && group->m_mask && !group->m_mask->m_shapes.empty()) {
+    for(auto& shape : group->m_mask->m_shapes) {
+      auto path = to_path(shape.m_geometry);
+      if(!path.is_empty()) {
+        m_accumulator.add(get_bounds(path, matrix * shape.m_transform));
       }
     }
+  } else if(auto group = source.get_group(); group &&
+      group->m_scroll_group && m_type != BoundsType::DRAW) {
+    if(auto content = measure_inner(children, Matrix(), depth, is_traced)) {
+      m_accumulator.add(
+        matrix.map(get_scroll_frame(*group->m_scroll_group, *content)));
+    }
+  } else if(auto viewport = get_viewport(source);
+      viewport && m_type == BoundsType::DRAW) {
+    if(auto bounds = measure_inner(children, matrix, depth, is_traced)) {
+      auto clip = matrix.map(*viewport);
+      auto left = std::max(bounds->get_left(), clip.get_left());
+      auto top = std::max(bounds->get_top(), clip.get_top());
+      auto right = std::min(bounds->get_right(), clip.get_right());
+      auto bottom = std::min(bounds->get_bottom(), clip.get_bottom());
+      if(right >= left && bottom >= top) {
+        m_accumulator.add(Rect(left, top, right - left, bottom - top));
+      }
+    }
+  } else {
+    for(auto& child : children) {
+      add_child(child, matrix, depth, is_traced);
+    }
   }
+}
+
+std::optional<Rect> BoundsMeasurement::measure_inner(
+    const std::vector<NodeId>& children, const Matrix& matrix, int depth,
+    bool is_traced) {
+  auto inner = BoundsMeasurement(*m_document, m_type, *m_measurer, m_cache);
+  inner.m_depth = m_depth;
+  for(auto& child : children) {
+    inner.add_child(child, matrix, depth, is_traced);
+  }
+  m_depth = std::max(m_depth, inner.m_depth);
+  m_has_reference = m_has_reference || inner.m_has_reference;
+  return inner.m_accumulator.m_bounds;
+}
+
+bool BoundsMeasurement::replay(
+    const NodeId& id, const BoundsCache::MatrixBits& matrix, int depth) {
+  auto entries = m_cache->m_entries.find(id);
+  if(entries == m_cache->m_entries.end()) {
+    return false;
+  }
+  for(auto& contribution : entries->second.m_contributions) {
+    if(contribution.m_type == m_type && contribution.m_matrix == matrix &&
+        depth + contribution.m_height <= MAXIMUM_DEPTH) {
+      for(auto& rect : contribution.m_rects) {
+        m_accumulator.add(rect);
+      }
+      m_depth = std::max(m_depth, depth + contribution.m_height);
+      m_has_reference = m_has_reference || contribution.m_has_reference;
+      return true;
+    }
+  }
+  return false;
+}
+
+void BoundsMeasurement::record(const NodeId& id,
+    const BoundsCache::MatrixBits& matrix, const Node& source,
+    const std::vector<NodeId>& children, const Matrix& transform,
+    int depth) {
+  auto rects = std::vector<Rect>();
+  auto previous_depth = std::exchange(m_depth, depth);
+  auto had_reference = std::exchange(m_has_reference, false);
+  m_accumulator.m_record = &rects;
+  add_content(source, children, transform, depth + 1, false);
+  m_accumulator.m_record = nullptr;
+  if(m_depth <= MAXIMUM_DEPTH) {
+    m_cache->store(id, BoundsCache::Contribution(matrix, m_type,
+      m_depth - depth, m_has_reference, std::move(rects)));
+  }
+  m_depth = std::max(m_depth, previous_depth);
+  m_has_reference = m_has_reference || had_reference;
 }
 
 Rect Rellu::estimate_text_bounds(const Text& text) {
@@ -374,38 +488,41 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
     const NodeId& id, const Matrix& matrix, BoundsType type,
     const TextMeasurer& measurer) {
   auto memo = active_memo;
-  while(memo && memo->m_document != &document) {
+  while(memo && (memo->m_document != &document ||
+      (memo->m_measurer && memo->m_measurer != &measurer))) {
     memo = memo->m_previous;
   }
-  auto cache = static_cast<BoundsCache*>(nullptr);
-  auto key = BoundsCache::Key();
-  if(memo && !document.has_transaction()) {
-    cache = memo->m_cache;
-    if(cache->m_document != &document ||
-        cache->m_version != document.get_version()) {
-      cache->m_bounds.clear();
-      cache->m_document = &document;
-      cache->m_version = document.get_version();
-    }
-    key = BoundsCache::Key(id, to_bits(matrix), type);
-    if(auto bounds = cache->m_bounds.find(key);
-        bounds != cache->m_bounds.end()) {
-      return bounds->second;
+  auto cache = memo ? memo->m_cache : nullptr;
+  auto bits = BoundsCache::MatrixBits();
+  if(cache) {
+    cache->synchronize(document);
+    bits = to_bits(matrix);
+    if(auto entries = cache->m_entries.find(id);
+        entries != cache->m_entries.end()) {
+      for(auto& result : entries->second.m_results) {
+        if(result.m_type == type && result.m_matrix == bits) {
+          return result.m_bounds;
+        }
+      }
     }
   }
   auto node = document.find(id);
   if(!node) {
     return std::nullopt;
   }
+  auto measurement = BoundsMeasurement(document, type, measurer, cache);
+  if(node->get_reference()) {
+    measurement.note_reference(id);
+  }
   auto placement = place(document, *node);
   if(!placement) {
     return std::nullopt;
   }
-  auto measurement = Measurement(&document, type, &measurer, Accumulator());
-  add_content(
-    measurement, *placement->m_source, *placement->m_children, matrix, 0);
+  measurement.add_content(*placement->m_source, *placement->m_children,
+    matrix, 0, cache && cache->m_dirty.contains(id));
   if(cache) {
-    cache->m_bounds.emplace(key, measurement.m_accumulator.m_bounds);
+    cache->store(id, BoundsCache::Result(bits, type,
+      measurement.m_has_reference, measurement.m_accumulator.m_bounds));
   }
   return measurement.m_accumulator.m_bounds;
 }
@@ -420,9 +537,9 @@ std::optional<Rect> Rellu::get_content_bounds(const Document& document,
   if(!placement) {
     return std::nullopt;
   }
-  auto measurement = Measurement(&document, type, &measurer, Accumulator());
+  auto measurement = BoundsMeasurement(document, type, measurer, nullptr);
   for(auto& child : *placement->m_children) {
-    add_child(measurement, child, Matrix(), 0);
+    measurement.add_child(child, Matrix(), 0, false);
   }
   return measurement.m_accumulator.m_bounds;
 }
@@ -453,27 +570,119 @@ std::optional<Rect> Rellu::get_world_bounds(const Document& document,
   return accumulator.m_bounds;
 }
 
-std::size_t BoundsCache::KeyHash::operator ()(const Key& key) const {
-  auto hash = std::hash<NodeId>()(key.m_id) ^
-    static_cast<std::size_t>(key.m_type);
-  for(auto bits : key.m_matrix) {
-    hash = (hash ^ bits) * 0x100000001B3ULL;
-  }
-  return hash;
-}
-
 BoundsCache::BoundsCache()
   : m_document(nullptr),
-    m_version(0) {}
+    m_position(0),
+    m_size(0) {}
 
 void BoundsCache::clear() {
   m_document = nullptr;
-  m_bounds.clear();
+  m_position = 0;
+  m_entries.clear();
+  m_dirty.clear();
+  m_referencing.clear();
+  m_watched.clear();
+  m_size = 0;
+}
+
+void BoundsCache::synchronize(const Document& document) {
+  auto count = document.get_modification_count();
+  if(m_document == &document && m_position == count) {
+    return;
+  }
+  auto modified = m_document == &document ?
+    document.get_modified_since(m_position) : std::nullopt;
+  if(!modified) {
+    clear();
+    m_document = &document;
+    m_position = count;
+    return;
+  }
+  m_position = count;
+  if(m_dirty.size() > DIRTY_CAPACITY) {
+    m_dirty.clear();
+  }
+  auto visited = std::unordered_set<NodeId>();
+  for(auto& id : *modified) {
+    auto current = id;
+    for(auto depth = 0; depth <= MAXIMUM_DEPTH; ++depth) {
+      if(!visited.insert(current).second) {
+        break;
+      }
+      erase(current);
+      m_dirty.insert(current);
+      if(m_watched.contains(current)) {
+        erase_references();
+      }
+      auto node = document.find(current);
+      if(!node || node->m_parent.is_nil()) {
+        break;
+      }
+      current = node->m_parent;
+    }
+  }
+}
+
+void BoundsCache::store(const NodeId& id, Result result) {
+  if(++m_size > CACHE_CAPACITY) {
+    m_entries.clear();
+    m_referencing.clear();
+    m_size = 1;
+  }
+  if(result.m_has_reference) {
+    m_referencing.insert(id);
+  }
+  auto& results = m_entries[id].m_results;
+  if(results.size() == ENTRY_LIMIT) {
+    results.erase(results.begin());
+    --m_size;
+  }
+  results.push_back(std::move(result));
+}
+
+void BoundsCache::store(const NodeId& id, Contribution contribution) {
+  auto size = contribution.m_rects.size() + 1;
+  m_size += size;
+  if(m_size > CACHE_CAPACITY) {
+    m_entries.clear();
+    m_referencing.clear();
+    m_size = size;
+  }
+  if(contribution.m_has_reference) {
+    m_referencing.insert(id);
+  }
+  auto& contributions = m_entries[id].m_contributions;
+  if(contributions.size() == ENTRY_LIMIT) {
+    m_size -= contributions.front().m_rects.size() + 1;
+    contributions.erase(contributions.begin());
+  }
+  contributions.push_back(std::move(contribution));
+}
+
+void BoundsCache::erase(const NodeId& id) {
+  auto entries = m_entries.find(id);
+  if(entries == m_entries.end()) {
+    return;
+  }
+  m_size -= entries->second.m_results.size();
+  for(auto& contribution : entries->second.m_contributions) {
+    m_size -= contribution.m_rects.size() + 1;
+  }
+  m_entries.erase(entries);
+}
+
+void BoundsCache::erase_references() {
+  for(auto& id : m_referencing) {
+    erase(id);
+  }
+  m_referencing.clear();
+  m_watched.clear();
 }
 
 BoundsMemo::BoundsMemo(const Document& document)
     : m_document(&document),
       m_cache(&m_own_cache),
+      m_measurer(nullptr),
       m_previous(active_memo) {
   active_memo = this;
 }
@@ -481,6 +690,16 @@ BoundsMemo::BoundsMemo(const Document& document)
 BoundsMemo::BoundsMemo(const Document& document, BoundsCache& cache)
     : m_document(&document),
       m_cache(&cache),
+      m_measurer(nullptr),
+      m_previous(active_memo) {
+  active_memo = this;
+}
+
+BoundsMemo::BoundsMemo(const Document& document, BoundsCache& cache,
+    const TextMeasurer& measurer)
+    : m_document(&document),
+      m_cache(&cache),
+      m_measurer(&measurer),
       m_previous(active_memo) {
   active_memo = this;
 }

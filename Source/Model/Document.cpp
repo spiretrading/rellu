@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <stdexcept>
 #include "Rellu/Model/Document.hpp"
 
@@ -13,6 +14,8 @@ struct Document::Observers {
 };
 
 namespace {
+  constexpr auto MODIFICATION_CAPACITY = std::size_t(1) << 16;
+
   template<typename K, typename V>
   void swap_entries(std::map<K, V>& map,
       std::vector<std::pair<K, std::optional<V>>>& entries) {
@@ -48,6 +51,7 @@ Document::Document()
   : m_observers(std::make_shared<Observers>()),
     m_transactions(0),
     m_version(0),
+    m_modification_base(0),
     m_is_publishing(false),
     m_has_transaction(false) {}
 
@@ -100,6 +104,19 @@ bool Document::has_transaction() const {
 
 std::uint64_t Document::get_version() const {
   return m_version;
+}
+
+std::uint64_t Document::get_modification_count() const {
+  return m_modification_base + m_modifications.size();
+}
+
+std::optional<std::span<const NodeId>> Document::get_modified_since(
+    std::uint64_t count) const {
+  if(count < m_modification_base || count > get_modification_count()) {
+    return std::nullopt;
+  }
+  return std::span<const NodeId>(m_modifications).subspan(
+    static_cast<std::size_t>(count - m_modification_base));
 }
 
 bool Document::can_undo() const {
@@ -180,9 +197,20 @@ Subscription Document::subscribe(
   });
 }
 
+void Document::modify(const NodeId& id) {
+  if(m_modifications.size() == MODIFICATION_CAPACITY) {
+    auto half = MODIFICATION_CAPACITY / 2;
+    m_modifications.erase(m_modifications.begin(),
+      m_modifications.begin() + static_cast<std::ptrdiff_t>(half));
+    m_modification_base += half;
+  }
+  m_modifications.push_back(id);
+}
+
 void Document::swap(Revision& revision) {
   ++m_version;
   for(auto& entry : revision.m_nodes) {
+    modify(entry.first);
     auto current = m_nodes.get_record(entry.first);
     if(entry.second) {
       m_nodes.set(std::move(entry.second));

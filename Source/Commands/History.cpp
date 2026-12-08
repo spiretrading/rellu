@@ -64,6 +64,7 @@ void History::set_compound_filter(CompoundFilter filter) {
 
 void History::set_text_measurer(TextMeasurer measurer) {
   m_layout.m_measurer = std::move(measurer);
+  m_bounds_cache.clear();
 }
 
 void History::set_pointer(std::optional<Point> pointer) {
@@ -107,6 +108,7 @@ void History::release_settling() {
   {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
+    auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
     settle(std::move(nodes));
     m_changes = ChangeSet();
   }
@@ -138,6 +140,7 @@ void History::release_layout() {
   {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
+    auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
     if(refresh_layouts(*m_document, changes, m_layout)) {
       refresh_compounds(
         *m_document, std::exchange(m_changes, ChangeSet()), m_filter);
@@ -424,6 +427,7 @@ void History::synchronize() {
 bool History::refresh() {
   auto changes = std::exchange(m_changes, ChangeSet());
   auto guard = Guard(m_is_applying);
+  auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   refresh_components(*m_document, changes);
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter)) {

@@ -50,6 +50,72 @@ TEST_SUITE("Document") {
     REQUIRE(document.get_version() != version);
   }
 
+  TEST_CASE("modifications") {
+    auto document = Document();
+    auto count = document.get_modification_count();
+    auto modified = [&] {
+      auto ids = *document.get_modified_since(count);
+      count = document.get_modification_count();
+      return std::vector<NodeId>(ids.begin(), ids.end());
+    };
+    auto group = NodeId();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(NodeId(), make_header("Group"), Group());
+      rectangle = transaction.append(
+        group, make_header("Rectangle"), make_rectangle_shape(10, 20));
+      transaction.commit();
+    }
+    REQUIRE(modified() == std::vector<NodeId>({group, rectangle, group}));
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(rectangle).m_header;
+      header.m_transform = make_translation(5, 5);
+      transaction.replace_header(header);
+      transaction.replace_header(header);
+      transaction.move(rectangle, NodeId(), 0);
+      transaction.commit();
+    }
+    REQUIRE(modified() ==
+      std::vector<NodeId>({rectangle, rectangle, rectangle, group}));
+    document.undo();
+    REQUIRE(modified() == std::vector<NodeId>({rectangle, group}));
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(group);
+      transaction.commit();
+    }
+    REQUIRE(modified() == std::vector<NodeId>({group, rectangle}));
+    REQUIRE(document.get_modified_since(count)->empty());
+    REQUIRE(!document.get_modified_since(count + 1));
+  }
+
+  TEST_CASE("forgotten_modifications") {
+    auto document = Document();
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(document);
+      id = transaction.append(
+        NodeId(), make_header("Loose"), make_rectangle_shape(10, 20));
+      transaction.commit();
+    }
+    auto count = document.get_modification_count();
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(id).m_header;
+      for(auto i = 0; i != 1 << 17; ++i) {
+        header.m_transform = make_translation(i, 0);
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+    }
+    REQUIRE(document.get_modification_count() == count + (1 << 17));
+    REQUIRE(!document.get_modified_since(count));
+    REQUIRE(document.get_modified_since(
+      document.get_modification_count() - 1)->size() == 1);
+  }
+
   TEST_CASE("structure") {
     auto document = Document();
     auto sample = build_sample(document);
