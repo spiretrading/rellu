@@ -3,14 +3,18 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <QBuffer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
+#include <QUrl>
 #include <private/qzipwriter_p.h>
 #include "Rellu/Io/XdClipboard.hpp"
 #include "Rellu/Io/XdImporters.hpp"
@@ -116,6 +120,52 @@ namespace {
       }
     };
     return transform_objects(value, strip);
+  }
+
+  QSet<QString> find_destinations(const Document& document) {
+    auto destinations = QSet<QString>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      auto destination = std::visit([] (const auto& action) {
+        using Action = std::decay_t<decltype(action)>;
+        if constexpr(std::is_same_v<Action, ArtboardTransition> ||
+            std::is_same_v<Action, Overlay> ||
+            std::is_same_v<Action, ScrollTransition>) {
+          return action.m_destination;
+        } else {
+          return NodeId();
+        }
+      }, interaction.m_action);
+      if(!destination.is_nil()) {
+        destinations.insert(QString::fromStdString(to_string(destination)));
+      }
+    }
+    return destinations;
+  }
+
+  QJsonValue mark_destinations(
+      const QJsonValue& value, const QSet<QString>& destinations) {
+    auto mark = [&] (QJsonObject& object) {
+      if(object.contains("type") &&
+          destinations.contains(object.value("id").toString())) {
+        auto ux = get_ux(object);
+        ux.insert("isDestination", true);
+        set_ux(object, ux);
+      }
+    };
+    return transform_objects(value, mark);
+  }
+
+  QJsonValue remove_asset_data(const QJsonValue& value) {
+    auto remove = [] (QJsonObject& object) {
+      if(!object.contains("type")) {
+        return;
+      }
+      if(auto ux = get_ux(object); ux.contains("assetGroupData")) {
+        ux.remove("assetGroupData");
+        set_ux(object, ux);
+      }
+    };
+    return transform_objects(value, remove);
   }
 
   QJsonValue restore_ids(const QJsonValue& value) {
@@ -304,6 +354,7 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
   auto text = write_xd_nodes(document, ids, options);
   auto nodes = QJsonDocument::fromJson(QByteArray(text.data(),
     static_cast<qsizetype>(text.size()))).array();
+  auto destinations = find_destinations(document);
   auto children = QJsonArray();
   auto artboards = QJsonObject();
   auto offsets = QJsonArray();
@@ -312,9 +363,16 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
     auto& item = items[i];
     auto& node = document.get(item.m_id);
     auto json = nodes.at(static_cast<qsizetype>(i)).toObject();
+    if(!destinations.isEmpty()) {
+      json = mark_destinations(json, destinations).toObject();
+    }
     if(auto artboard = node.get_artboard()) {
-      auto reference =
-        json.value("artboard").toObject().value("ref").toString();
+      auto reference = QString("artboard%1").arg(artboards.size() + 1);
+      auto body = json.value("artboard").toObject();
+      body.insert("ref", reference);
+      body.remove("meta");
+      json.insert("artboard", body);
+      json.remove("id");
       auto frame = QJsonObject();
       frame.insert("width", artboard->m_frame.m_width);
       frame.insert("height", artboard->m_frame.m_height);
@@ -329,6 +387,9 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
       if(!node.m_header.m_transform_3d) {
         json.insert("transform", make_matrix(item.m_transform));
       }
+      auto ux = get_ux(json);
+      ux.remove("localTransform");
+      set_ux(json, ux);
       if(item.m_offset) {
         auto offset = QJsonObject();
         offset.insert("x", item.m_offset->m_x);
@@ -339,7 +400,7 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
       }
       artboard_ids.append(QJsonValue::Null);
     }
-    children.append(strip_ids(json));
+    children.append(remove_asset_data(strip_ids(json)));
   }
   auto resources = QJsonObject();
   resources.insert("gradients", QJsonObject());
@@ -362,21 +423,25 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
         times.insert(ux.value("symbolId").toString(), time);
       }
     }
+    auto path = QString();
     if(!source.m_path.empty()) {
-      auto path = QString::fromStdString(source.m_path);
-      for(auto i = qsizetype(0); i != symbols.size(); ++i) {
-        auto object = symbols.at(i).toObject();
-        auto ux = get_ux(object);
-        if(!ux.contains("linkedElementRef")) {
-          ux.insert("linkedElementRef", path);
-          set_ux(object, ux);
-          symbols.replace(i, object);
-        }
+      path = "data:text/plain;path=" + QString::fromLatin1(
+        QUrl::toPercentEncoding(QString::fromStdString(source.m_path),
+          "!*'()")) + ";relativePath=,";
+    }
+    for(auto i = qsizetype(0); i != symbols.size(); ++i) {
+      auto object = symbols.at(i).toObject();
+      auto ux = get_ux(object);
+      if(!path.isEmpty() && !ux.contains("linkedElementRef")) {
+        ux.insert("linkedElementRef", path);
+        set_ux(object, ux);
+        symbols.replace(i, object);
       }
     }
     children = mark_instances(children, times).toArray();
     auto ux = QJsonObject();
-    ux.insert("symbols", mark_instances(symbols, times));
+    ux.insert(
+      "symbols", remove_asset_data(mark_instances(symbols, times)));
     auto meta = QJsonObject();
     meta.insert("ux", ux);
     resources.insert("meta", meta);

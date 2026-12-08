@@ -202,7 +202,7 @@ TEST_SUITE("XdClipboard") {
       to_string(master));
     REQUIRE(get_ux(symbols.at(0)).value("symbolOnClipboard").toBool());
     REQUIRE(get_ux(symbols.at(0)).value("linkedElementRef").toString() ==
-      "C:\\Designs\\Source.xd");
+      "data:text/plain;path=C%3A%5CDesigns%5CSource.xd;relativePath=,");
     auto pattern = symbols.at(0).toObject().value("group").toObject().value(
       "children").toArray().at(0).toObject().value("style").toObject().
       value("fill").toObject().value("pattern").toObject();
@@ -238,6 +238,8 @@ TEST_SUITE("XdClipboard") {
       make_translation(110, 70), Point(10, 20))}, Rect(110, 70, 30, 40));
     REQUIRE(data.endsWith(QByteArray(2, '\0')));
     REQUIRE(!get_ux(decode(data)).contains("docId"));
+    REQUIRE(!get_ux(decode(data).value("children").toArray().at(0)).contains(
+      "localTransform"));
     auto copy = Document();
     auto content = read_xd_clipboard(data, copy);
     REQUIRE(content.m_offsets.front() == Point(10, 20));
@@ -247,5 +249,46 @@ TEST_SUITE("XdClipboard") {
     REQUIRE(node.m_header.m_transform == make_translation(110, 70));
     REQUIRE(node.get_shape()->m_geometry == shape.m_geometry);
     REQUIRE(node.get_shape()->m_style.m_fill == shape.m_style.m_fill);
+  }
+
+  TEST_CASE("write_artboard") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(100, 50, 300, 200);
+    auto header = NodeHeader();
+    header.m_name = "Board";
+    header.m_has_custom_name = true;
+    auto board = transaction.append(NodeId(), header, artboard);
+    auto shape = Shape();
+    shape.m_geometry = RectangleShape(Rect(0, 0, 30, 40));
+    auto box = transaction.append(board, NodeHeader(), shape);
+    transaction.add_interaction(Interaction(NodeId(), box, TapTrigger(),
+      ArtboardTransition(board)));
+    transaction.commit();
+    auto json = decode(write_xd_clipboard(document,
+      {XdClipboardItem(board, Matrix(), std::nullopt)},
+      Rect(100, 50, 300, 200)));
+    auto node = json.value("children").toArray().at(0).toObject();
+    REQUIRE(!node.contains("id"));
+    REQUIRE(!get_ux(node).contains("sourceGuid"));
+    REQUIRE(get_ux(node).value("isDestination").toBool());
+    auto body = node.value("artboard").toObject();
+    REQUIRE(body.value("ref").toString() == "artboard1");
+    REQUIRE(!body.contains("meta"));
+    auto frame =
+      json.value("artboards").toObject().value("artboard1").toObject();
+    REQUIRE(frame.value("name").toString() == "Board");
+    REQUIRE(frame.value("x").toDouble() == 100);
+    auto child = body.value("children").toArray().at(0).toObject();
+    REQUIRE(get_ux(child).contains("localTransform"));
+    REQUIRE(!get_ux(child).contains("isDestination"));
+    auto copy = Document();
+    read_xd_clipboard(write_xd_clipboard(document,
+      {XdClipboardItem(board, Matrix(), std::nullopt)},
+      Rect(100, 50, 300, 200)), copy);
+    auto& pasted = copy.get(copy.get_canvas().front());
+    REQUIRE(pasted.get_artboard()->m_frame == Rect(100, 50, 300, 200));
+    REQUIRE(pasted.m_children.size() == 1);
   }
 }

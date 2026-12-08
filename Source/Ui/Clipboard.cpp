@@ -24,6 +24,8 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QRegularExpression>
+#include <QUrl>
 #include <QUuid>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
@@ -664,6 +666,25 @@ namespace {
       }
     }
     return NodeId();
+  }
+
+  std::string to_document_path(const std::string& reference) {
+    auto text = QString::fromStdString(reference);
+    if(text.startsWith("data:")) {
+      static const auto pattern = QRegularExpression(";path=([^;,]*)");
+      if(auto match = pattern.match(text); match.hasMatch()) {
+        return QUrl::fromPercentEncoding(
+          match.captured(1).toUtf8()).toStdString();
+      }
+      return std::string();
+    } else if(text.startsWith("file://")) {
+      text.remove(0, 7);
+      if(auto fragment = text.indexOf('#'); fragment >= 0) {
+        text.truncate(fragment);
+      }
+      return text.toStdString();
+    }
+    return reference;
   }
 
   bool is_document_link(const ComponentLink& link) {
@@ -2340,7 +2361,7 @@ std::vector<std::string> Clipboard::get_linked_documents(
       if(!is_document_link(*component.m_link)) {
         continue;
       }
-      reference = component.m_link->m_reference;
+      reference = to_document_path(component.m_link->m_reference);
     }
     if(!reference.empty() && reference != target.m_path &&
         std::find(documents.begin(), documents.end(), reference) ==
