@@ -25,8 +25,9 @@ namespace Rellu {
    * drawing changed. Tiles are rendered for a frame of pixels anchored at
    * the scale drawn at, and each pixel of a tile is the same as rendering
    * that whole frame at once draws it. While tiles are missing, the tiles of
-   * the most recent complete frame at another scale or position stand in for
-   * them.
+   * the most recent complete frames at other scales or positions stand in
+   * for them, and tiles rendered at a new scale are shown only once every
+   * tile of the view is rendered.
    */
   class TileCache {
     public:
@@ -72,10 +73,23 @@ namespace Rellu {
        * Sets the processor time a frame spends rendering tiles, beyond which
        * the remaining tiles are left to later frames. Every frame renders at
        * least one group of tiles, and a frame with no earlier tiles to stand
-       * in for the missing ones spends four times as long.
+       * in for the missing ones, or whose tiles at a new scale are not yet
+       * shown, spends four times as long.
        * @param budget The time per frame.
        */
       void set_budget(std::chrono::nanoseconds budget);
+
+      /** Returns <code>true</code> iff the view is changing scale. */
+      bool is_transient() const;
+
+      /**
+       * Sets whether the view is changing scale from frame to frame, during
+       * which frames render no tiles at scales other than the one drawn at,
+       * drawing the tiles already rendered scaled to the view instead, and
+       * need no further frame.
+       * @param is_transient <code>true</code> iff the view is changing scale.
+       */
+      void set_transient(bool is_transient);
 
       /**
        * Returns <code>true</code> iff the most recent frame drew every tile
@@ -149,11 +163,12 @@ namespace Rellu {
       int m_tile_size;
       std::size_t m_batch_size;
       std::chrono::nanoseconds m_budget;
+      bool m_is_transient;
       bool m_is_view_complete;
       bool m_is_complete;
       std::uint64_t m_frame;
       std::optional<Epoch> m_epoch;
-      std::optional<Epoch> m_placeholder;
+      std::vector<Epoch> m_placeholders;
       std::optional<QColor> m_background;
       QRhi* m_rhi;
       QRhiRenderPassDescriptor* m_descriptor;
@@ -181,6 +196,7 @@ namespace Rellu {
       TileCache& operator =(const TileCache&) = delete;
       void discard(Epoch& epoch);
       void recycle(int& slot);
+      void retire();
       void start(double scale, QPoint translation, QSize size);
       QRect get_pixels(const QRect& tiles) const;
       Rect get_region(const QRect& pixels) const;

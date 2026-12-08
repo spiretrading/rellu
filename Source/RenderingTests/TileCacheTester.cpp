@@ -276,6 +276,28 @@ TEST_SUITE("TileCache") {
     REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
   }
 
+  TEST_CASE("transient_zoom") {
+    auto drawing = make_drawing();
+    auto tiled = Harness(drawing, 16, make_scale(1, 1));
+    tiled.render();
+    auto view = make_translation(-30, -20) * make_scale(2, 2);
+    auto whole = Harness(drawing, 4096, view).render();
+    tiled.m_renderer.set_view(view);
+    auto& tiles = tiled.m_renderer.get_tiles();
+    tiles.set_transient(true);
+    auto scaled = tiled.m_offscreen.render(SIZE, 1);
+    REQUIRE(tiled.m_renderer.is_complete());
+    REQUIRE(!tiles.is_view_complete());
+    REQUIRE(scaled != whole);
+    REQUIRE(tiled.m_offscreen.render(SIZE, 1) == scaled);
+    tiles.set_transient(false);
+    tiles.set_budget(std::chrono::nanoseconds(0));
+    tiles.set_batch_size(1);
+    REQUIRE(tiled.m_offscreen.render(SIZE, 1) == scaled);
+    REQUIRE(!tiled.m_renderer.is_complete());
+    REQUIRE(tiled.render() == whole);
+  }
+
   TEST_CASE("background_blur") {
     auto stripes = std::vector<std::shared_ptr<const Path>>();
     for(auto i = 0; i != 10; ++i) {

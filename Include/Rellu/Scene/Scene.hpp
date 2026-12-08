@@ -74,16 +74,16 @@ namespace Rellu {
       void set_text_transform(const std::optional<Matrix>& transform);
 
       /**
-       * Returns the region in document coordinates that top-level nodes are
-       * drawn near to draw their text for the text transform, if any.
+       * Returns the region in document coordinates that text is drawn near
+       * to be drawn for the text transform, if any.
        */
       const std::optional<Rect>& get_text_region() const;
 
       /**
-       * Sets the region in document coordinates that top-level nodes are
-       * drawn near to draw their text for the text transform, those drawn
-       * far outside of it drawing their text as outlines, taking effect on
-       * the following updates.
+       * Sets the region in document coordinates that text is drawn near to
+       * be drawn for the text transform, text outside of it and top-level
+       * nodes drawn far outside of it drawing their text as outlines, taking
+       * effect on the following updates.
        * @param region The region, or none to draw all text for the text
        *        transform.
        */
@@ -154,6 +154,17 @@ namespace Rellu {
        * @return The regions whose drawing changed.
        */
       std::vector<DrawRegion> update(
+        const Rect& region, std::chrono::nanoseconds budget);
+
+      /**
+       * Brings the drawing up to date as update does with a region and a
+       * budget, but rasterizing the text it converts for the text transform
+       * rather than drawing it as outlines.
+       * @param region The region in document coordinates converted first.
+       * @param budget The time to spend converting.
+       * @return The regions whose drawing changed.
+       */
+      std::vector<DrawRegion> update_rasterized(
         const Rect& region, std::chrono::nanoseconds budget);
 
       /**

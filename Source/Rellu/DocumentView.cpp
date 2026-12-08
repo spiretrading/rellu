@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QStyleHints>
 #include <QWheelEvent>
 #include "Rellu/Commands/CompositeCommand.hpp"
@@ -24,14 +25,16 @@
 #include "Rellu/Tools/CanvasCursors.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/ViewFit.hpp"
+#include "Rellu/Tools/ZoomAnimation.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "DocumentView.hpp"
 
 using namespace Rellu;
 
 namespace {
-  constexpr auto WHEEL_ZOOM = 1.0015;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
+  constexpr auto RESCALE_BUDGET = std::chrono::milliseconds(400);
+  constexpr auto DEFAULT_REFRESH_RATE = 60.0;
   constexpr auto PREPARATION_BUDGET = std::chrono::milliseconds(8);
   constexpr auto TEXT_SETTLE_TIME = std::chrono::milliseconds(150);
   constexpr auto TITLE_PADDING = 1;
@@ -98,6 +101,10 @@ DocumentView::DocumentView(QWidget* parent)
       m_editor(nullptr),
       m_zoom(1),
       m_offset(0, 0),
+      m_is_zooming(false),
+      m_is_rescaled(false),
+      m_is_text_reached(false),
+      m_is_rendering(false),
       m_level(1),
       m_text_scale(0),
       m_is_text_settled(false),
@@ -130,6 +137,11 @@ DocumentView::DocumentView(QWidget* parent)
       update();
     }
   });
+  m_zoom_timer.setSingleShot(true);
+  m_zoom_timer.setTimerType(Qt::PreciseTimer);
+  QObject::connect(&m_zoom_timer, &QTimer::timeout, this, [this] {
+    update();
+  });
   m_preparation.setInterval(0);
   QObject::connect(&m_preparation, &QTimer::timeout, this, [this] {
     if(!m_tools || m_tools->get_hit_tester().prepare(PREPARATION_BUDGET)) {
@@ -140,6 +152,7 @@ DocumentView::DocumentView(QWidget* parent)
 
 DocumentView::~DocumentView() {
   finish_rename(false);
+  m_zoom_timer.stop();
   m_preparation.stop();
   m_text_timer.stop();
   m_caret_timer.stop();
@@ -167,6 +180,9 @@ void DocumentView::set_document(std::unique_ptr<Document> document) {
   m_subscription.release();
   m_scene.reset();
   m_document = std::move(document);
+  stop_zoom();
+  m_is_rescaled = false;
+  m_is_text_reached = false;
   if(m_document) {
     m_level = 1;
     m_text_scale = 0;
@@ -226,6 +242,7 @@ void DocumentView::zoom_to(const Rect& region) {
 }
 
 void DocumentView::center_on(Point point) {
+  stop_zoom();
   m_is_fitting = false;
   auto center = get_view_region().get_center();
   m_offset = Point(center.m_x - m_zoom * point.m_x,
@@ -273,19 +290,44 @@ bool DocumentView::event(QEvent* event) {
 }
 
 void DocumentView::render(QRhiCommandBuffer* buffer) {
+  m_is_rendering = true;
   if(!m_is_fit_held) {
     m_is_fitting = false;
+  }
+  if(m_zoom_animation.is_active()) {
+    auto frame = 1 + std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - m_zoom_start).count() *
+      get_refresh_rate();
+    zoom_about(m_zoom_animation.step(frame), m_zoom_anchor);
+    if(m_zoom_animation.is_active()) {
+      m_zoom_timer.start(std::max(1, static_cast<int>(
+        std::lround(1000 / get_refresh_rate()))));
+    } else {
+      update();
+    }
+  } else if(m_is_zooming) {
+    m_is_zooming = false;
+    update_view();
   }
   update_text();
   if(m_scene) {
     auto region = Rect(-m_offset.m_x / m_zoom, -m_offset.m_y / m_zoom,
       width() / m_zoom, height() / m_zoom);
-    if(!m_scene->is_current()) {
+    if(m_is_rescaled || m_is_text_reached) {
+      if(!m_is_zooming) {
+        get_renderer().invalidate(
+          m_scene->update_rasterized(region, RESCALE_BUDGET));
+        auto is_current = m_scene->is_current();
+        m_is_rescaled = m_is_rescaled && !is_current;
+        m_is_text_reached = m_is_text_reached && !is_current;
+      }
+    } else if(!m_scene->is_current()) {
       get_renderer().invalidate(m_scene->update(region, SCENE_BUDGET));
     } else if(m_is_text_settled && !m_scene->is_rasterized()) {
       get_renderer().invalidate(m_scene->rasterize(region, SCENE_BUDGET));
     }
-    if(!m_scene->is_current() ||
+    get_renderer().get_tiles().set_transient(m_is_zooming || m_is_rescaled);
+    if(m_is_rescaled || m_is_text_reached || !m_scene->is_current() ||
         (m_is_text_settled && !m_scene->is_rasterized())) {
       update();
     }
@@ -315,9 +357,11 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     get_renderer().set_overlay(std::move(overlay));
   }
   Canvas::render(buffer);
+  m_is_rendering = false;
 }
 
 void DocumentView::frame(const Rect& region) {
+  stop_zoom();
   auto view = get_view_region();
   auto size = view.get_size();
   if(size.m_width > 0 && size.m_height > 0) {
@@ -420,7 +464,7 @@ void DocumentView::wheelEvent(QWheelEvent* event) {
     if(delta == 0) {
       delta = event->pixelDelta().y();
     }
-    zoom(std::pow(WHEEL_ZOOM, delta), event->position());
+    animate_zoom(ZoomAnimation::get_wheel_factor(delta), event->position());
   } else {
     auto delta = QPointF(event->pixelDelta());
     if(delta.isNull()) {
@@ -465,6 +509,8 @@ void DocumentView::keyPressEvent(QKeyEvent* event) {
 }
 
 void DocumentView::keyReleaseEvent(QKeyEvent* event) {
+  if(!event->isAutoRepeat()) {
+    }
   if(event->key() == Qt::Key_Space && m_is_space_pressed) {
     if(!event->isAutoRepeat()) {
       m_is_space_pressed = false;
@@ -550,14 +596,46 @@ void DocumentView::resizeEvent(QResizeEvent* event) {
 }
 
 void DocumentView::zoom(double factor, QPointF center) {
+  stop_zoom();
+  zoom_about(std::clamp(m_zoom * factor, MINIMUM_ZOOM, MAXIMUM_ZOOM), center);
+}
+
+void DocumentView::zoom_about(double zoom, QPointF center) {
   m_is_fitting = false;
-  auto zoom = std::clamp(m_zoom * factor, MINIMUM_ZOOM, MAXIMUM_ZOOM);
   auto anchor = Point((center.x() - m_offset.m_x) / m_zoom,
     (center.y() - m_offset.m_y) / m_zoom);
   m_zoom = zoom;
   m_offset = Point(center.x() - m_zoom * anchor.m_x,
     center.y() - m_zoom * anchor.m_y);
   update_view();
+}
+
+void DocumentView::animate_zoom(double factor, QPointF center) {
+  if(!m_zoom_animation.zoom(m_zoom, factor)) {
+    return;
+  }
+  m_zoom_start = std::chrono::steady_clock::now();
+  m_is_fitting = false;
+  m_zoom_anchor = center;
+  m_is_zooming = true;
+  get_renderer().get_tiles().set_transient(true);
+  update();
+}
+
+double DocumentView::get_refresh_rate() const {
+  auto rate = screen() ? screen()->refreshRate() : 0;
+  if(!(rate > 0)) {
+    return DEFAULT_REFRESH_RATE;
+  }
+  return rate;
+}
+
+void DocumentView::stop_zoom() {
+  m_zoom_animation.stop();
+  if(m_is_zooming) {
+    m_is_zooming = false;
+    update_view();
+  }
 }
 
 void DocumentView::pan(QPointF delta) {
@@ -568,7 +646,7 @@ void DocumentView::pan(QPointF delta) {
 
 void DocumentView::update_view() {
   auto level = get_level(m_zoom * devicePixelRatio());
-  if(level != m_level) {
+  if(!m_is_zooming && level != m_level) {
     m_level = level;
     if(m_scene) {
       m_scene->set_tolerance(StripRasterizer::TOLERANCE / m_level);
@@ -584,24 +662,34 @@ void DocumentView::update_view() {
   }
   update_text();
   place_title_editor();
-  update();
+  if(!m_is_rendering) {
+    update();
+  }
 }
 
 void DocumentView::update_text() {
-  if(!m_scene) {
+  if(!m_scene || m_is_zooming) {
     return;
   }
   auto scale = m_zoom * devicePixelRatio();
   if(scale != m_text_scale) {
+    if(m_text_scale == 0) {
+      m_is_text_settled = false;
+      m_text_timer.start();
+    } else {
+      m_scene->set_text_transform(make_scale(scale, scale));
+      m_is_rescaled = true;
+    }
     m_text_scale = scale;
-    m_is_text_settled = false;
-    m_scene->set_text_transform(std::nullopt);
-    m_text_timer.start();
   }
   auto region = Rect(-m_offset.m_x / m_zoom, -m_offset.m_y / m_zoom,
     width() / m_zoom, height() / m_zoom);
+  auto is_current = m_scene->is_current();
   m_scene->set_text_region(
     inflate(region, region.m_width, region.m_height));
+  if(is_current && m_is_text_settled && !m_scene->is_current()) {
+    m_is_text_reached = true;
+  }
 }
 
 void DocumentView::update_cursor() {

@@ -18,6 +18,7 @@ namespace {
   constexpr auto MAXIMUM_BLANK_RENDERERS = std::size_t(6);
   constexpr auto BLANK_BUDGET_FACTOR = 4;
   constexpr auto PAGE_SLOTS = 8;
+  constexpr auto MAXIMUM_PLACEHOLDERS = std::size_t(3);
   constexpr auto MINIMUM_MARGIN = 512;
   constexpr auto DEFAULT_BUDGET = std::chrono::milliseconds(10);
 
@@ -86,6 +87,7 @@ TileCache::TileCache()
   : m_tile_size(DEFAULT_TILE_SIZE),
     m_batch_size(DEFAULT_BATCH_SIZE),
     m_budget(DEFAULT_BUDGET),
+    m_is_transient(false),
     m_is_view_complete(false),
     m_is_complete(false),
     m_frame(0),
@@ -129,6 +131,14 @@ void TileCache::set_budget(std::chrono::nanoseconds budget) {
   m_budget = budget;
 }
 
+bool TileCache::is_transient() const {
+  return m_is_transient;
+}
+
+void TileCache::set_transient(bool is_transient) {
+  m_is_transient = is_transient;
+}
+
 bool TileCache::is_view_complete() const {
   return m_is_view_complete;
 }
@@ -142,10 +152,10 @@ void TileCache::clear() {
     discard(*m_epoch);
     m_epoch.reset();
   }
-  if(m_placeholder) {
-    discard(*m_placeholder);
-    m_placeholder.reset();
+  for(auto& placeholder : m_placeholders) {
+    discard(placeholder);
   }
+  m_placeholders.clear();
   m_is_view_complete = false;
   m_is_complete = false;
 }
@@ -189,6 +199,11 @@ void TileCache::invalidate(
         }
       }
     }
+  }
+  auto kept = m_is_view_complete ? std::size_t(0) : std::size_t(1);
+  while(m_placeholders.size() > kept) {
+    discard(m_placeholders.front());
+    m_placeholders.erase(m_placeholders.begin());
   }
   m_is_view_complete = false;
   m_is_complete = false;
@@ -249,7 +264,7 @@ void TileCache::initialize(
 
 void TileCache::release() {
   m_epoch.reset();
-  m_placeholder.reset();
+  m_placeholders.clear();
   m_is_view_complete = false;
   m_is_complete = false;
   m_bindings.clear();
@@ -293,178 +308,190 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
   if(!m_epoch || m_epoch->m_scale != scale ||
       !QRect(QPoint(0, 0), m_epoch->m_size).contains(
         get_viewport(*m_epoch))) {
-    start(scale, translation, size);
+    if(m_is_transient && (m_epoch || !m_placeholders.empty())) {
+      retire();
+      m_is_view_complete = false;
+      m_is_complete = true;
+    } else {
+      start(scale, translation, size);
+    }
   }
-  auto& epoch = *m_epoch;
-  auto viewport = get_viewport(epoch);
-  auto grid = QRect(0, 0,
-    (epoch.m_size.width() + m_tile_size - 1) / m_tile_size,
-    (epoch.m_size.height() + m_tile_size - 1) / m_tile_size);
-  auto visible = to_tiles(viewport, m_tile_size) & grid;
-  auto ring = visible.adjusted(-1, -1, 1, 1) & grid;
-  auto center = QPointF(visible.center());
-  auto needs = std::vector<Need>();
-  for(auto row = ring.top(); row <= ring.bottom(); ++row) {
-    auto previous = -1;
-    for(auto column = ring.left(); column <= ring.right(); ++column) {
-      auto priority = 2 * !visible.contains(QPoint(column, row));
-      auto tile = epoch.m_tiles.find(to_key(column, row));
-      if(tile != epoch.m_tiles.end()) {
-        if(!tile->second.m_is_stale) {
-          previous = -1;
+  auto visible = QRect();
+  auto is_shown = false;
+  if(m_epoch) {
+    auto& epoch = *m_epoch;
+    auto is_hidden = !m_placeholders.empty() &&
+      m_placeholders.back().m_scale != epoch.m_scale;
+    auto viewport = get_viewport(epoch);
+    auto grid = QRect(0, 0,
+      (epoch.m_size.width() + m_tile_size - 1) / m_tile_size,
+      (epoch.m_size.height() + m_tile_size - 1) / m_tile_size);
+    visible = to_tiles(viewport, m_tile_size) & grid;
+    auto ring = visible.adjusted(-1, -1, 1, 1) & grid;
+    auto center = QPointF(visible.center());
+    auto needs = std::vector<Need>();
+    for(auto row = ring.top(); row <= ring.bottom(); ++row) {
+      auto previous = -1;
+      for(auto column = ring.left(); column <= ring.right(); ++column) {
+        auto priority = 2 * !visible.contains(QPoint(column, row));
+        auto tile = epoch.m_tiles.find(to_key(column, row));
+        if(tile != epoch.m_tiles.end()) {
+          if(!tile->second.m_is_stale) {
+            previous = -1;
+            continue;
+          }
+          ++priority;
+        }
+        if(previous >= 0 && needs[previous].m_priority == priority) {
+          needs[previous].m_tiles.setRight(column);
           continue;
         }
-        ++priority;
+        previous = static_cast<int>(needs.size());
+        needs.push_back(Need(QRect(column, row, 1, 1), priority, 0));
       }
-      if(previous >= 0 && needs[previous].m_priority == priority) {
-        needs[previous].m_tiles.setRight(column);
+    }
+    auto merged = std::vector<Need>();
+    for(auto& need : needs) {
+      auto match = std::find_if(merged.begin(), merged.end(),
+        [&] (const auto& candidate) {
+          return candidate.m_priority == need.m_priority &&
+            candidate.m_tiles.left() == need.m_tiles.left() &&
+            candidate.m_tiles.right() == need.m_tiles.right() &&
+            candidate.m_tiles.bottom() + 1 == need.m_tiles.top();
+        });
+      if(match != merged.end()) {
+        match->m_tiles.setBottom(need.m_tiles.bottom());
+      } else {
+        merged.push_back(need);
+      }
+    }
+    for(auto& need : merged) {
+      auto offset = QPointF(need.m_tiles.center()) - center;
+      need.m_distance = offset.x() * offset.x() + offset.y() * offset.y();
+    }
+    std::sort(merged.begin(), merged.end(), [] (const auto& left,
+        const auto& right) {
+      if(left.m_priority != right.m_priority) {
+        return left.m_priority < right.m_priority;
+      }
+      return left.m_distance < right.m_distance;
+    });
+    auto start_time = std::chrono::steady_clock::now();
+    auto index = std::size_t(0);
+    auto used = std::size_t(0);
+    auto commands = DrawSequence();
+    auto is_prefetching = merged.empty() || merged.front().m_priority >= 2;
+    auto budget = m_budget;
+    auto renderers = MAXIMUM_RENDERERS;
+    if((m_placeholders.empty() || is_hidden) && !is_prefetching) {
+      budget *= BLANK_BUDGET_FACTOR;
+      renderers = MAXIMUM_BLANK_RENDERERS;
+    }
+    if(!(epoch.m_density > 0)) {
+      epoch.m_density =
+        estimate_density(drawing, get_view(), epoch.m_size, m_tile_size);
+    }
+    auto split = [&] (std::size_t count) {
+      auto need = merged[index];
+      auto& tiles = need.m_tiles;
+      auto is_vertical = tiles.height() > 1;
+      auto length = is_vertical ? tiles.height() : tiles.width();
+      auto parts = static_cast<int>(
+        std::min<std::size_t>(static_cast<std::size_t>(length), count));
+      auto pieces = std::vector<Need>();
+      for(auto i = 0; i != parts; ++i) {
+        auto first = length * i / parts;
+        auto last = length * (i + 1) / parts - 1;
+        auto piece = need;
+        if(is_vertical) {
+          piece.m_tiles.setTop(tiles.top() + first);
+          piece.m_tiles.setBottom(tiles.top() + last);
+        } else {
+          piece.m_tiles.setLeft(tiles.left() + first);
+          piece.m_tiles.setRight(tiles.left() + last);
+        }
+        pieces.push_back(piece);
+      }
+      merged[index] = pieces.front();
+      merged.insert(
+        merged.begin() + index + 1, pieces.begin() + 1, pieces.end());
+    };
+    while(index != merged.size() && used != renderers &&
+        (is_prefetching || merged[index].m_priority < 2) &&
+        (used == 0 ||
+          std::chrono::steady_clock::now() - start_time < budget)) {
+      auto tiles = trim(drawing, merged[index].m_tiles);
+      if(tiles.isEmpty()) {
+        ++index;
         continue;
       }
-      previous = static_cast<int>(needs.size());
-      needs.push_back(Need(QRect(column, row, 1, 1), priority, 0));
-    }
-  }
-  auto merged = std::vector<Need>();
-  for(auto& need : needs) {
-    auto match = std::find_if(merged.begin(), merged.end(),
-      [&] (const auto& candidate) {
-        return candidate.m_priority == need.m_priority &&
-          candidate.m_tiles.left() == need.m_tiles.left() &&
-          candidate.m_tiles.right() == need.m_tiles.right() &&
-          candidate.m_tiles.bottom() + 1 == need.m_tiles.top();
-      });
-    if(match != merged.end()) {
-      match->m_tiles.setBottom(need.m_tiles.bottom());
-    } else {
-      merged.push_back(need);
-    }
-  }
-  for(auto& need : merged) {
-    auto offset = QPointF(need.m_tiles.center()) - center;
-    need.m_distance = offset.x() * offset.x() + offset.y() * offset.y();
-  }
-  std::sort(merged.begin(), merged.end(), [] (const auto& left,
-      const auto& right) {
-    if(left.m_priority != right.m_priority) {
-      return left.m_priority < right.m_priority;
-    }
-    return left.m_distance < right.m_distance;
-  });
-  auto start_time = std::chrono::steady_clock::now();
-  auto index = std::size_t(0);
-  auto used = std::size_t(0);
-  auto commands = DrawSequence();
-  auto is_prefetching = merged.empty() || merged.front().m_priority >= 2;
-  auto budget = m_budget;
-  auto renderers = MAXIMUM_RENDERERS;
-  if(!m_placeholder && !is_prefetching) {
-    budget *= BLANK_BUDGET_FACTOR;
-    renderers = MAXIMUM_BLANK_RENDERERS;
-  }
-  if(!(epoch.m_density > 0)) {
-    epoch.m_density =
-      estimate_density(drawing, get_view(), epoch.m_size, m_tile_size);
-  }
-  auto split = [&] (std::size_t count) {
-    auto need = merged[index];
-    auto& tiles = need.m_tiles;
-    auto is_vertical = tiles.height() > 1;
-    auto length = is_vertical ? tiles.height() : tiles.width();
-    auto parts = static_cast<int>(
-      std::min<std::size_t>(static_cast<std::size_t>(length), count));
-    auto pieces = std::vector<Need>();
-    for(auto i = 0; i != parts; ++i) {
-      auto first = length * i / parts;
-      auto last = length * (i + 1) / parts - 1;
-      auto piece = need;
-      if(is_vertical) {
-        piece.m_tiles.setTop(tiles.top() + first);
-        piece.m_tiles.setBottom(tiles.top() + last);
-      } else {
-        piece.m_tiles.setLeft(tiles.left() + first);
-        piece.m_tiles.setRight(tiles.left() + last);
+      merged[index].m_tiles = tiles;
+      auto area = static_cast<double>(tiles.width()) * tiles.height();
+      auto estimate = epoch.m_density * area;
+      if(area > 1 && estimate > static_cast<double>(m_batch_size)) {
+        split(static_cast<std::size_t>(
+          std::ceil(estimate / static_cast<double>(m_batch_size))));
+        continue;
       }
-      pieces.push_back(piece);
-    }
-    merged[index] = pieces.front();
-    merged.insert(
-      merged.begin() + index + 1, pieces.begin() + 1, pieces.end());
-  };
-  while(index != merged.size() && used != renderers &&
-      (is_prefetching || merged[index].m_priority < 2) &&
-      (used == 0 ||
-        std::chrono::steady_clock::now() - start_time < budget)) {
-    auto tiles = trim(drawing, merged[index].m_tiles);
-    if(tiles.isEmpty()) {
-      ++index;
-      continue;
-    }
-    merged[index].m_tiles = tiles;
-    auto area = static_cast<double>(tiles.width()) * tiles.height();
-    auto estimate = epoch.m_density * area;
-    if(area > 1 && estimate > static_cast<double>(m_batch_size)) {
-      split(static_cast<std::size_t>(
-        std::ceil(estimate / static_cast<double>(m_batch_size))));
-      continue;
-    }
-    auto pixels = get_pixels(tiles);
-    if(merged[index].m_priority % 2 == 1) {
-      auto damage = QRect();
-      for(auto row = tiles.top(); row <= tiles.bottom(); ++row) {
-        for(auto column = tiles.left(); column <= tiles.right(); ++column) {
-          auto& tile = epoch.m_tiles[to_key(column, row)];
-          if(tile.m_slot < 0) {
-            damage |= get_pixels(QRect(column, row, 1, 1));
-          } else {
-            damage |= tile.m_damage;
+      auto pixels = get_pixels(tiles);
+      if(merged[index].m_priority % 2 == 1) {
+        auto damage = QRect();
+        for(auto row = tiles.top(); row <= tiles.bottom(); ++row) {
+          for(auto column = tiles.left(); column <= tiles.right();
+              ++column) {
+            auto& tile = epoch.m_tiles[to_key(column, row)];
+            if(tile.m_slot < 0) {
+              damage |= get_pixels(QRect(column, row, 1, 1));
+            } else {
+              damage |= tile.m_damage;
+            }
           }
         }
+        pixels &= damage;
       }
-      pixels &= damage;
-    }
-    auto extent = query(drawing, pixels, commands);
-    if(pixels == get_pixels(tiles)) {
-      epoch.m_density = static_cast<double>(commands.size()) / area;
-    }
-    if(commands.size() > m_batch_size && area > 1) {
-      split((commands.size() + m_batch_size - 1) / m_batch_size);
-      continue;
-    }
-    if(m_renderers.size() == used) {
-      m_renderers.push_back(std::make_unique<PathRenderer>());
-      m_renderers.back()->initialize(*m_rhi, *m_descriptor, m_sample_count);
-      m_renderers.back()->share_images(*m_renderers.front());
-    }
-    render_tiles(buffer, tiles, pixels, commands, extent, *m_renderers[used],
-      background);
-    ++used;
-    ++index;
-  }
-  m_is_view_complete = std::all_of(merged.begin() + index, merged.end(),
-    [] (const auto& need) {
-      return need.m_priority >= 2;
-    });
-  m_is_complete = index == merged.size();
-  if(m_is_view_complete && m_placeholder) {
-    discard(*m_placeholder);
-    m_placeholder.reset();
-  }
-  auto capacity = static_cast<std::size_t>(2 * ring.width() * ring.height());
-  if(epoch.m_tiles.size() > capacity) {
-    auto evictions = std::vector<std::pair<std::uint64_t, std::uint64_t>>();
-    for(auto& entry : epoch.m_tiles) {
-      if(!ring.contains(to_tile(entry.first))) {
-        evictions.emplace_back(entry.second.m_frame, entry.first);
+      auto extent = query(drawing, pixels, commands);
+      if(pixels == get_pixels(tiles)) {
+        epoch.m_density = static_cast<double>(commands.size()) / area;
       }
-    }
-    std::sort(evictions.begin(), evictions.end());
-    for(auto& eviction : evictions) {
-      if(epoch.m_tiles.size() <= capacity) {
-        break;
+      if(commands.size() > m_batch_size && area > 1) {
+        split((commands.size() + m_batch_size - 1) / m_batch_size);
+        continue;
       }
-      auto tile = epoch.m_tiles.find(eviction.second);
-      recycle(tile->second.m_slot);
-      epoch.m_tiles.erase(tile);
+      if(m_renderers.size() == used) {
+        m_renderers.push_back(std::make_unique<PathRenderer>());
+        m_renderers.back()->initialize(
+          *m_rhi, *m_descriptor, m_sample_count);
+        m_renderers.back()->share_images(*m_renderers.front());
+      }
+      render_tiles(buffer, tiles, pixels, commands, extent,
+        *m_renderers[used], background);
+      ++used;
+      ++index;
+    }
+    m_is_view_complete = std::all_of(merged.begin() + index, merged.end(),
+      [] (const auto& need) {
+        return need.m_priority >= 2;
+      });
+    m_is_complete = index == merged.size();
+    is_shown = m_is_view_complete || !is_hidden;
+    auto capacity =
+      static_cast<std::size_t>(2 * ring.width() * ring.height());
+    if(epoch.m_tiles.size() > capacity) {
+      auto evictions = std::vector<std::pair<std::uint64_t, std::uint64_t>>();
+      for(auto& entry : epoch.m_tiles) {
+        if(!ring.contains(to_tile(entry.first))) {
+          evictions.emplace_back(entry.second.m_frame, entry.first);
+        }
+      }
+      std::sort(evictions.begin(), evictions.end());
+      for(auto& eviction : evictions) {
+        if(epoch.m_tiles.size() <= capacity) {
+          break;
+        }
+        auto tile = epoch.m_tiles.find(eviction.second);
+        recycle(tile->second.m_slot);
+        epoch.m_tiles.erase(tile);
+      }
     }
   }
   auto projection = m_rhi->clipSpaceCorrMatrix();
@@ -497,40 +524,47 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
     quads.push_back(quad);
   };
   auto screen = QRectF(QPointF(0, 0), QSizeF(size));
-  if(m_placeholder) {
-    auto& placeholder = *m_placeholder;
-    auto factor = scale / placeholder.m_scale;
-    for(auto& entry : placeholder.m_tiles) {
-      auto tile = to_tile(entry.first);
-      auto rect = QRectF(
-        factor * (tile.x() * m_tile_size + placeholder.m_anchor.x()) +
-          translation.x(),
-        factor * (tile.y() * m_tile_size + placeholder.m_anchor.y()) +
-          translation.y(), factor * m_tile_size, factor * m_tile_size);
-      if(entry.second.m_slot >= 0 && rect.intersects(screen)) {
-        add(&get_page(entry.second.m_slot), true, rect, QRectF(
-          get_origin(entry.second.m_slot), QSizeF(m_tile_size, m_tile_size)));
+  auto is_placeholding = !m_is_view_complete && !m_placeholders.empty();
+  if(is_placeholding) {
+    for(auto& placeholder : m_placeholders) {
+      auto factor = scale / placeholder.m_scale;
+      for(auto& entry : placeholder.m_tiles) {
+        auto tile = to_tile(entry.first);
+        auto rect = QRectF(
+          factor * (tile.x() * m_tile_size + placeholder.m_anchor.x()) +
+            translation.x(),
+          factor * (tile.y() * m_tile_size + placeholder.m_anchor.y()) +
+            translation.y(), factor * m_tile_size, factor * m_tile_size);
+        if(entry.second.m_slot >= 0 && rect.intersects(screen)) {
+          add(&get_page(entry.second.m_slot), true, rect, QRectF(
+            get_origin(entry.second.m_slot),
+            QSizeF(m_tile_size, m_tile_size)));
+        }
       }
     }
   }
   auto is_filling = false;
-  for(auto row = visible.top(); row <= visible.bottom(); ++row) {
-    for(auto column = visible.left(); column <= visible.right(); ++column) {
-      auto tile = epoch.m_tiles.find(to_key(column, row));
-      if(tile == epoch.m_tiles.end()) {
-        continue;
-      }
-      tile->second.m_frame = m_frame;
-      auto rect = QRectF(
-        column * m_tile_size + epoch.m_anchor.x() + translation.x(),
-        row * m_tile_size + epoch.m_anchor.y() + translation.y(),
-        m_tile_size, m_tile_size);
-      if(tile->second.m_slot >= 0) {
-        add(&get_page(tile->second.m_slot), false, rect, QRectF(
-          get_origin(tile->second.m_slot), QSizeF(m_tile_size, m_tile_size)));
-      } else if(m_placeholder) {
-        add(m_fill.get(), false, rect, QRectF(0, 0, 1, 1));
-        is_filling = true;
+  if(m_epoch && is_shown) {
+    auto& epoch = *m_epoch;
+    for(auto row = visible.top(); row <= visible.bottom(); ++row) {
+      for(auto column = visible.left(); column <= visible.right(); ++column) {
+        auto tile = epoch.m_tiles.find(to_key(column, row));
+        if(tile == epoch.m_tiles.end()) {
+          continue;
+        }
+        tile->second.m_frame = m_frame;
+        auto rect = QRectF(
+          column * m_tile_size + epoch.m_anchor.x() + translation.x(),
+          row * m_tile_size + epoch.m_anchor.y() + translation.y(),
+          m_tile_size, m_tile_size);
+        if(tile->second.m_slot >= 0) {
+          add(&get_page(tile->second.m_slot), false, rect, QRectF(
+            get_origin(tile->second.m_slot),
+            QSizeF(m_tile_size, m_tile_size)));
+        } else if(is_placeholding) {
+          add(m_fill.get(), false, rect, QRectF(0, 0, 1, 1));
+          is_filling = true;
+        }
       }
     }
   }
@@ -585,18 +619,24 @@ void TileCache::recycle(int& slot) {
   }
 }
 
-void TileCache::start(double scale, QPoint translation, QSize size) {
-  if(m_epoch) {
-    if(m_is_view_complete || !m_placeholder) {
-      if(m_placeholder) {
-        discard(*m_placeholder);
-      }
-      m_placeholder = std::move(m_epoch);
-    } else {
-      discard(*m_epoch);
-    }
-    m_epoch.reset();
+void TileCache::retire() {
+  if(!m_epoch) {
+    return;
   }
+  if(m_is_view_complete || m_placeholders.empty()) {
+    m_placeholders.push_back(std::move(*m_epoch));
+    if(m_placeholders.size() > MAXIMUM_PLACEHOLDERS) {
+      discard(m_placeholders.front());
+      m_placeholders.erase(m_placeholders.begin());
+    }
+  } else {
+    discard(*m_epoch);
+  }
+  m_epoch.reset();
+}
+
+void TileCache::start(double scale, QPoint translation, QSize size) {
+  retire();
   auto limit = m_rhi->resourceLimit(QRhi::TextureSizeMax);
   auto margin = std::max(
     MINIMUM_MARGIN, std::max(size.width(), size.height()) / 2);

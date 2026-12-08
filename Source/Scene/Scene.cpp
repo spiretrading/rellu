@@ -112,6 +112,10 @@ void Scene::set_text_region(const std::optional<Rect>& region) {
     return;
   }
   m_text_region = region;
+  for(auto& id : m_builder.set_text_region(region)) {
+    mark(id, false);
+    m_is_changed = true;
+  }
   mark_text();
 }
 
@@ -277,6 +281,18 @@ std::vector<DrawRegion> Scene::update() {
 std::vector<DrawRegion> Scene::update(
     const Rect& region, std::chrono::nanoseconds budget) {
   return update(&region, budget);
+}
+
+std::vector<DrawRegion> Scene::update_rasterized(
+    const Rect& region, std::chrono::nanoseconds budget) {
+  if(m_is_changed && m_text_transform) {
+    m_builder.set_text_transform(m_text_transform);
+    m_builder.prepare_text();
+  }
+  m_builder.set_text_deferred(false);
+  auto regions = update(&region, budget);
+  m_builder.set_text_deferred(true);
+  return regions;
 }
 
 std::vector<DrawRegion> Scene::rasterize(

@@ -1,5 +1,6 @@
 #ifndef RELLU_DOCUMENT_VIEW_HPP
 #define RELLU_DOCUMENT_VIEW_HPP
+#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "Rellu/Scene/Scene.hpp"
 #include "Rellu/Tools/TextTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
+#include "Rellu/Tools/ZoomAnimation.hpp"
 
 namespace Rellu {
 
@@ -145,6 +147,13 @@ namespace Rellu {
       Subscription m_selection_subscription;
       double m_zoom;
       Point m_offset;
+      ZoomAnimation m_zoom_animation;
+      QPointF m_zoom_anchor;
+      std::chrono::steady_clock::time_point m_zoom_start;
+      bool m_is_zooming;
+      bool m_is_rescaled;
+      bool m_is_text_reached;
+      bool m_is_rendering;
       double m_level;
       double m_text_scale;
       bool m_is_text_settled;
@@ -156,6 +165,7 @@ namespace Rellu {
       QPointF m_position;
       std::optional<QPoint> m_window_position;
       std::map<std::tuple<CursorKind, int, double>, QCursor> m_cursors;
+      QTimer m_zoom_timer;
       QTimer m_preparation;
       QTimer m_caret_timer;
       QTimer m_text_timer;
@@ -164,6 +174,10 @@ namespace Rellu {
 
       void frame(const Rect& region);
       void zoom(double factor, QPointF center);
+      void zoom_about(double zoom, QPointF center);
+      void animate_zoom(double factor, QPointF center);
+      double get_refresh_rate() const;
+      void stop_zoom();
       void pan(QPointF delta);
       void update_view();
       void update_text();

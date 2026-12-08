@@ -26,6 +26,7 @@
 #include "Rellu/Text/TextLayout.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
+#include "Rellu/Tools/ZoomAnimation.hpp"
 
 Q_IMPORT_PLUGIN(QGifPlugin)
 Q_IMPORT_PLUGIN(QJpegPlugin)
@@ -42,9 +43,11 @@ namespace {
   constexpr auto NUDGE_COUNT = 30;
   constexpr auto REDRAW_COUNT = 10;
   constexpr auto RESIZE_FRAMES = 12;
+  constexpr auto ZOOM_STEPS = 6;
   constexpr auto ITEM_SIZE = std::size_t(100);
   constexpr auto MAXIMUM_FRAMES = 2000;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
+  constexpr auto RESCALE_BUDGET = std::chrono::milliseconds(400);
   const auto SIZE = QSize(1920, 1080);
 
   using Clock = std::chrono::steady_clock;
@@ -465,6 +468,53 @@ namespace {
     settle(scene, renderer, harness);
   }
 
+  void zoom_steps(const char* name, Scene& scene, CanvasRenderer& renderer,
+      Harness& harness, double factor) {
+    rasterize(scene, renderer, harness);
+    auto& tiles = renderer.get_tiles();
+    auto frames = std::vector<double>();
+    auto sharps = std::vector<double>();
+    for(auto i = 0; i != ZOOM_STEPS; ++i) {
+      auto origin = renderer.get_view();
+      auto animation = ZoomAnimation();
+      animation.zoom(origin.m_a, factor);
+      auto center = Point(SIZE.width() / 2.0, SIZE.height() / 2.0);
+      tiles.set_transient(true);
+      auto view = origin;
+      for(auto frame = 1; animation.is_active(); ++frame) {
+        auto zoom = animation.step(frame) / origin.m_a;
+        view = make_translation(center.m_x, center.m_y) *
+          make_scale(zoom, zoom) *
+          make_translation(-center.m_x, -center.m_y) * origin;
+        auto frame_start = Clock::now();
+        renderer.set_view(view);
+        harness.render();
+        frames.push_back(to_milliseconds(Clock::now() - frame_start));
+      }
+      auto start = Clock::now();
+      auto region = get_view_region(view);
+      scene.set_text_transform(make_scale(view.m_a, view.m_a));
+      scene.set_text_region(inflate(region, region.m_width, region.m_height));
+      auto count = 0;
+      do {
+        renderer.invalidate(scene.update_rasterized(region, RESCALE_BUDGET));
+        tiles.set_transient(!scene.is_current());
+        harness.render();
+      } while(++count != MAXIMUM_FRAMES && (!scene.is_current() ||
+        !tiles.is_view_complete()));
+      sharps.push_back(to_milliseconds(Clock::now() - start));
+      rasterize(scene, renderer, harness);
+    }
+    auto frame = get_statistics(frames);
+    std::printf("  zoom %s by %.2f: animation frame median %.2f ms, max "
+      "%.2f ms; sharp after the animation in", name, factor, frame.m_median,
+      frame.m_maximum);
+    for(auto sharp : sharps) {
+      std::printf(" %.0f", sharp);
+    }
+    std::printf(" ms\n");
+  }
+
   void drag_marquee(const char* name, Editor& editor, Scene& scene,
       CanvasRenderer& renderer, Harness& harness, ToolManager& tools,
       Point start, Point end, Qt::KeyboardModifiers modifiers) {
@@ -847,6 +897,12 @@ namespace {
         harness, tools, overview.map(
           get_world_bounds(document, *inner)->get_center()), Qt::NoModifier);
     }
+    editor.get_selection().clear();
+    scene.set_ghosts({});
+    renderer.set_overlay(CanvasOverlay());
+    renderer.set_view(overview);
+    zoom_steps("in from the overview", scene, renderer, harness, 1.3);
+    zoom_steps("out to the overview", scene, renderer, harness, 1 / 1.3);
   }
 }
 

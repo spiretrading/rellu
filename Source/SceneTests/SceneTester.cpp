@@ -858,6 +858,59 @@ TEST_SUITE("Scene") {
     REQUIRE(lists[1]->size() == 1);
   }
 
+  TEST_CASE("text_region_inside_group") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header(Matrix()), Group());
+    transaction.append(
+      group, make_header(make_translation(5, 30)), make_text(u"Text"));
+    transaction.append(
+      group, make_header(make_translation(500, 30)), make_text(u"Text"));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    auto device = make_scale(2, 2);
+    scene.set_text_transform(device);
+    scene.set_text_region(Rect(0, 0, 100, 100));
+    scene.update();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.set_text_transform(device);
+    auto rasterized = builder.build();
+    auto outlined = flatten(scene);
+    REQUIRE(outlined.size() < rasterized.size());
+    scene.set_text_region(Rect(0, 0, 50, 100));
+    REQUIRE(scene.is_current());
+    scene.set_text_region(Rect(0, 0, 1000, 100));
+    REQUIRE(!scene.is_current());
+    scene.update();
+    REQUIRE(is_equal(flatten(scene), rasterized));
+  }
+
+  TEST_CASE("update_rasterized") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header(Matrix()), Group());
+    transaction.append(
+      group, make_header(make_translation(5, 30)), make_text(u"Text"));
+    transaction.append(
+      group, make_header(make_translation(60, 30)), make_text(u"More"));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    auto region = Rect(0, 0, 200, 200);
+    scene.set_text_transform(make_scale(2, 2));
+    scene.update();
+    auto device = make_scale(3, 3);
+    scene.set_text_transform(device);
+    REQUIRE(!scene.is_current());
+    scene.update_rasterized(region, std::chrono::hours(1));
+    REQUIRE(scene.is_current());
+    REQUIRE(scene.is_rasterized());
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.set_text_transform(device);
+    REQUIRE(is_equal(flatten(scene), builder.build()));
+  }
+
   TEST_CASE("canvas") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);

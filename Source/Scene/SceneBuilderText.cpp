@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <execution>
 #include <limits>
 #include <utility>
 #include <variant>
@@ -14,6 +15,15 @@ using namespace Rellu;
 namespace {
   constexpr auto MAXIMUM_RASTERS = std::size_t(4);
   constexpr auto LEVELS = 16;
+
+  Rect get_text_bounds(
+      const std::vector<Rect>& bounds, const Matrix& transform) {
+    auto united = bounds.front();
+    for(auto& rect : bounds) {
+      united = unite(united, rect);
+    }
+    return transform.map(united);
+  }
 
   bool is_similar(const Matrix& left, const Matrix& right) {
     return left.m_a == right.m_a && left.m_b == right.m_b &&
@@ -220,6 +230,28 @@ void SceneBuilder::set_text_transform(const std::optional<Matrix>& transform) {
   m_text_transform = transform;
 }
 
+const std::optional<Rect>& SceneBuilder::get_text_region() const {
+  return m_text_region;
+}
+
+std::vector<NodeId> SceneBuilder::set_text_region(
+    const std::optional<Rect>& region) {
+  m_text_region = region;
+  auto reached = std::vector<NodeId>();
+  for(auto entry = m_outlined.begin(); entry != m_outlined.end();) {
+    if(!region || entry->second.intersects(*region)) {
+      reached.push_back(entry->first);
+      entry = m_outlined.erase(entry);
+    } else {
+      ++entry;
+    }
+  }
+  for(auto& id : reached) {
+    invalidate(id);
+  }
+  return reached;
+}
+
 const NodeId& SceneBuilder::get_edited_text() const {
   return m_edited_text;
 }
@@ -250,14 +282,37 @@ void SceneBuilder::add_text(
     inverse = invert(*device_transform);
     transform = *device_transform * to_single(local);
   }
-  if(m_dependencies && !placement.m_projection) {
+  auto is_rasterized = inverse && !placement.m_projection &&
+    TextRasterizer::is_supported(transform);
+  auto is_outlined = false;
+  if(is_rasterized && m_text_region && !m_device_transform &&
+      !outline.m_bounds.empty()) {
+    auto bounds = get_text_bounds(outline.m_bounds, local);
+    if(!bounds.intersects(*m_text_region)) {
+      if(auto outlined = m_outlined.find(node.get_id());
+          outlined != m_outlined.end() && placement.m_is_referenced) {
+        outlined->second = unite(outlined->second, bounds);
+      } else {
+        m_outlined.insert_or_assign(node.get_id(), bounds);
+      }
+      is_rasterized = false;
+      is_outlined = true;
+    } else if(!placement.m_is_referenced) {
+      m_outlined.erase(node.get_id());
+    }
+  }
+  if(m_dependencies && !placement.m_projection && !is_outlined) {
     m_dependencies->m_is_device_dependent = true;
     m_dependencies->m_device_transform = device_transform;
   }
-  auto is_rasterized = inverse && !placement.m_projection &&
-    TextRasterizer::is_supported(transform);
   auto rasters = static_cast<const std::vector<TextLevel>*>(nullptr);
+  if(!placement.m_is_referenced) {
+    outline.m_local = std::nullopt;
+  }
   if(is_rasterized) {
+    if(!placement.m_is_referenced) {
+      outline.m_local = to_single(local);
+    }
     rasters = find_rasters(outline, transform);
     if(!rasters && m_is_text_deferred && !m_device_transform) {
       defer(node.get_id(), transform, placement.m_is_referenced);
@@ -365,9 +420,15 @@ const std::vector<SceneBuilder::TextLevel>& SceneBuilder::add_rasters(
       outline.m_rasters.erase(outline.m_rasters.begin());
     }
   }
+  auto rasters =
+    get_default_text_rasterizer().rasterize(outline.m_layout, transform);
+  return outline.m_rasters.emplace_back(transform, to_levels(rasters)).second;
+}
+
+std::vector<SceneBuilder::TextLevel> SceneBuilder::to_levels(
+    const std::vector<TextRaster>& rasters) {
   auto levels = std::vector<TextLevel>();
-  for(auto& raster : get_default_text_rasterizer().rasterize(
-      outline.m_layout, transform)) {
+  for(auto& raster : rasters) {
     auto coverages = make_levels(raster.m_mask);
     for(auto level = 1; level <= LEVELS; ++level) {
       auto& coverage = coverages[level];
@@ -378,7 +439,55 @@ const std::vector<SceneBuilder::TextLevel>& SceneBuilder::add_rasters(
       }
     }
   }
-  return outline.m_rasters.emplace_back(transform, std::move(levels)).second;
+  return levels;
+}
+
+void SceneBuilder::prepare_text() {
+  auto& device = get_text_device();
+  if(!device) {
+    return;
+  }
+  struct Job {
+    TextOutline* m_outline;
+    Matrix m_transform;
+    std::vector<TextRaster> m_rasters;
+    std::vector<TextLevel> m_levels;
+  };
+  auto jobs = std::vector<Job>();
+  auto& nodes = m_document->get_nodes();
+  for(auto& entry : m_texts) {
+    auto& outline = entry.second;
+    if(!outline.m_local ||
+        nodes.get_record(entry.first).get() != outline.m_record.get()) {
+      continue;
+    }
+    if(outline.m_raster_epoch != m_raster_epoch) {
+      outline.m_rasters.clear();
+      outline.m_raster_epoch = m_raster_epoch;
+    }
+    auto transform = *device * *outline.m_local;
+    if(TextRasterizer::is_supported(transform) &&
+        !find_rasters(outline, transform) && (!m_text_region ||
+          m_device_transform || outline.m_bounds.empty() ||
+          get_text_bounds(outline.m_bounds, *outline.m_local).intersects(
+            *m_text_region))) {
+      jobs.push_back(Job(&outline, transform, std::vector<TextRaster>(),
+        std::vector<TextLevel>()));
+    }
+  }
+  for(auto& job : jobs) {
+    job.m_rasters = get_default_text_rasterizer().rasterize(
+      job.m_outline->m_layout, job.m_transform);
+  }
+  std::for_each(std::execution::par, jobs.begin(), jobs.end(),
+    [] (auto& job) {
+      job.m_levels = to_levels(job.m_rasters);
+    });
+  for(auto& job : jobs) {
+    job.m_outline->m_rasters.clear();
+    job.m_outline->m_rasters.emplace_back(
+      job.m_transform, std::move(job.m_levels));
+  }
 }
 
 std::optional<TextRegion> SceneBuilder::find_text(const Path& path) const {

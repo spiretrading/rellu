@@ -767,6 +767,7 @@ void SceneBuilder::discard(const NodeId& id) {
   m_backgrounds.erase(id);
   m_masks.erase(id);
   m_texts.erase(id);
+  m_outlined.erase(id);
   m_large.erase(id);
   forget(id);
 }

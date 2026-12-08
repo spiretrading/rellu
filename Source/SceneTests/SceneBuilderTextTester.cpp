@@ -239,6 +239,60 @@ TEST_SUITE("SceneBuilder") {
       lists.at(0)->size());
   }
 
+  TEST_CASE("text_region") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header(Matrix()), Group());
+    auto text = transaction.append(group,
+      make_header(make_translation(500, 30)), make_text(make_color(0, 0, 0)));
+    transaction.commit();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    auto device = make_scale(2, 2);
+    builder.set_text_transform(device);
+    REQUIRE(!builder.get_text_region());
+    REQUIRE(builder.set_text_region(Rect(0, 0, 100, 100)).empty());
+    REQUIRE(builder.get_text_region() == Rect(0, 0, 100, 100));
+    auto dependencies = SceneDependencies();
+    auto lists = builder.build_lists(group, dependencies);
+    REQUIRE(lists.at(0)->size() == 1);
+    REQUIRE(!dependencies.m_is_device_dependent);
+    REQUIRE(builder.set_text_region(Rect(0, 0, 200, 100)).empty());
+    REQUIRE(builder.set_text_region(Rect(450, 0, 100, 100)) ==
+      std::vector{text});
+    lists = builder.build_lists(group, dependencies);
+    REQUIRE(lists.at(0)->size() > 1);
+    REQUIRE(dependencies.m_is_device_dependent);
+    REQUIRE(dependencies.m_is_rasterized);
+  }
+
+  TEST_CASE("prepared_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(
+      NodeId(), make_header(make_translation(5, 30)), Group());
+    transaction.append(
+      group, make_header(Matrix()), make_text(make_color(0, 0, 0)));
+    transaction.commit();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.set_text_transform(make_scale(2, 2));
+    auto dependencies = SceneDependencies();
+    builder.build_lists(group, dependencies);
+    builder.set_text_deferred(true);
+    auto device = make_scale(3, 3);
+    builder.set_text_transform(device);
+    builder.prepare_text();
+    auto lists = builder.build_lists(group, dependencies);
+    REQUIRE(!builder.has_pending_text());
+    REQUIRE(dependencies.m_is_rasterized);
+    auto fresh = SceneBuilder(document, TOLERANCE);
+    fresh.set_text_transform(device);
+    auto expected = fresh.build_lists(group, dependencies);
+    REQUIRE(expected.at(0)->size() == lists.at(0)->size());
+    REQUIRE(get_fill(*expected.at(0), 0).m_transform ==
+      get_fill(*lists.at(0), 0).m_transform);
+  }
+
   TEST_CASE("late_text") {
     auto document = Document();
     auto transaction = Transaction(document);

@@ -148,6 +148,24 @@ namespace Rellu {
       void set_text_transform(const std::optional<Matrix>& transform);
 
       /**
+       * Returns the region in document coordinates that text is drawn near
+       * to be rasterized for the text transform, if any.
+       */
+      const std::optional<Rect>& get_text_region() const;
+
+      /**
+       * Sets the region in document coordinates that text is drawn near to
+       * be rasterized for the text transform, text drawn outside of it being
+       * drawn as outlines while no device transform is set, reporting the
+       * text drawn as outlines for lying outside of the previous region that
+       * the new region reaches as changed.
+       * @param region The region, or none to rasterize all text.
+       * @return The text nodes reported as changed, whose changed drawing
+       *         must be converted again.
+       */
+      std::vector<NodeId> set_text_region(const std::optional<Rect>& region);
+
+      /**
        * Returns <code>true</code> iff conversions defer rasterizing text for
        * the text transform.
        */
@@ -173,6 +191,14 @@ namespace Rellu {
        *         reported through invalidate.
        */
       std::vector<NodeId> rasterize_text(std::chrono::nanoseconds budget);
+
+      /**
+       * Rasterizes for the text transform, in parallel, the text that the
+       * conversions kept by build_lists rasterized for another transform, so
+       * that converting it again for the text transform reuses what this
+       * rasterizes when its placement is unchanged.
+       */
+      void prepare_text();
 
       /** Returns the text node drawn as it is while edited, or nil. */
       const NodeId& get_edited_text() const;
@@ -345,6 +371,7 @@ namespace Rellu {
         std::vector<std::shared_ptr<const Path>> m_paths;
         std::vector<Rect> m_bounds;
         std::vector<std::pair<Matrix, std::vector<TextLevel>>> m_rasters;
+        std::optional<Matrix> m_local;
         Matrix m_mirror;
         std::uint64_t m_raster_epoch;
         std::uint64_t m_generation;
@@ -379,6 +406,8 @@ namespace Rellu {
       double m_tolerance;
       std::optional<Matrix> m_device_transform;
       std::optional<Matrix> m_text_transform;
+      std::optional<Rect> m_text_region;
+      std::unordered_map<NodeId, Rect> m_outlined;
       std::optional<Matrix> m_raster_transform;
       std::uint64_t m_raster_epoch;
       bool m_is_text_deferred;
@@ -446,6 +475,8 @@ namespace Rellu {
         const TextOutline& outline, const Matrix& transform) const;
       const std::vector<TextLevel>& add_rasters(
         TextOutline& outline, const Matrix& transform, bool is_referenced);
+      static std::vector<TextLevel> to_levels(
+        const std::vector<TextRaster>& rasters);
       void defer(const NodeId& id, const Matrix& transform, bool is_referenced);
   };
 }
