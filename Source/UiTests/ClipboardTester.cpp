@@ -1197,6 +1197,13 @@ TEST_SUITE("Clipboard") {
     REQUIRE(*get_world_bounds(document, picture.get_id()) ==
       Rect(2275, 2280, 50, 40));
     REQUIRE(picture.m_header.m_aspect_lock == Size(50, 40));
+    auto& fill = std::get<ImageFill>(picture.get_shape()->m_style.m_fill);
+    auto& bytes = *document.get_resources().m_images.at(fill.m_image).m_data;
+    auto digest = QCryptographicHash::hash(QByteArray(
+      reinterpret_cast<const char*>(bytes.data()),
+      static_cast<qsizetype>(bytes.size())), QCryptographicHash::Md5);
+    REQUIRE(QByteArray(reinterpret_cast<const char*>(
+      fill.m_image.get_bytes().data()), NodeId::SIZE) == digest);
   }
 
   TEST_CASE("image_appearance") {

@@ -2296,7 +2296,7 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
       buffer.open(QIODevice::WriteOnly);
       image.save(&buffer, "PNG");
       auto resource = ImageResource();
-      resource.m_id = generate_node_id();
+      resource.m_id = Content::make_image_id(bytes);
       resource.m_media_type = "image/png";
       auto raw = std::vector<std::byte>(static_cast<std::size_t>(bytes.size()));
       std::memcpy(raw.data(), bytes.constData(), raw.size());
