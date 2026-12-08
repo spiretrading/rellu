@@ -112,6 +112,11 @@ namespace {
     return right.translated(-width, 0);
   }
 
+  bool is_artboard_row(const QModelIndex& index) {
+    return index.data(LayersModel::KIND_ROLE).toInt() ==
+      static_cast<int>(NodeKind::ARTBOARD);
+  }
+
   class BackButton : public QToolButton {
     protected:
       void paintEvent(QPaintEvent*) override {
@@ -225,17 +230,20 @@ namespace {
         option->state &= ~QStyle::State_HasFocus;
         auto is_hovered =
           static_cast<bool>(option->state & QStyle::State_MouseOver);
+        auto is_artboard = is_artboard_row(index);
         if(index.column() == LayersModel::NAME && m_view->isExpanded(index)) {
           if(auto icon = index.data(LayersModel::EXPANDED_ICON_ROLE);
               icon.isValid()) {
             option->icon = icon.value<QIcon>();
           }
         } else if(index.column() == LayersModel::VISIBILITY &&
-            index.data(LayersModel::VISIBLE_ROLE).toBool() && !is_hovered) {
+            index.data(LayersModel::VISIBLE_ROLE).toBool() &&
+            (!is_hovered || is_artboard)) {
           option->icon = QIcon();
           option->features &= ~QStyleOptionViewItem::HasDecoration;
         } else if(index.column() == LayersModel::LOCK &&
-            !index.data(LayersModel::LOCKED_ROLE).toBool() && is_hovered) {
+            !index.data(LayersModel::LOCKED_ROLE).toBool() && is_hovered &&
+            !is_artboard) {
           static auto unlocked = make_icon(Glyph::LOCK, HOVER_GLYPH);
           option->icon = unlocked;
           option->features |= QStyleOptionViewItem::HasDecoration;
@@ -827,7 +835,8 @@ bool LayersPanel::eventFilter(QObject* watched, QEvent* event) {
       index.column() != LayersModel::EXPORT)) {
     return QWidget::eventFilter(watched, event);
   }
-  if(!m_editor) {
+  if(!m_editor || (index.column() != LayersModel::EXPORT &&
+      is_artboard_row(index))) {
     return QWidget::eventFilter(watched, event);
   } else if(event->type() == QEvent::MouseButtonPress) {
     auto id = m_model->get_id(index);

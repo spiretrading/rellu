@@ -764,6 +764,39 @@ TEST_SUITE("LayersPanel") {
     panel.hide();
   }
 
+  TEST_CASE("artboard_hover_icons") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto& view = panel.get_view();
+    auto& model = panel.get_model();
+    auto artboard = model.find(ids.m_artboard);
+    REQUIRE(artboard.isValid());
+    hover(view, artboard);
+    QCoreApplication::processEvents();
+    for(auto column : {LayersModel::LOCK, LayersModel::VISIBILITY}) {
+      REQUIRE(is_blank(view, view.visualRect(artboard.siblingAtColumn(column)).
+        adjusted(1, 1, -1, -1)));
+    }
+    REQUIRE(!is_blank(view, view.visualRect(
+      artboard.siblingAtColumn(LayersModel::EXPORT)).adjusted(1, 1, -1, -1)));
+    editor.get_selection().select(ids.m_ellipse);
+    QCoreApplication::processEvents();
+    auto ellipse = model.find(ids.m_ellipse);
+    hover(view, ellipse);
+    QCoreApplication::processEvents();
+    for(auto column : {LayersModel::LOCK, LayersModel::VISIBILITY}) {
+      REQUIRE(!is_blank(view, view.visualRect(ellipse.siblingAtColumn(column)).
+        adjusted(1, 1, -1, -1)));
+    }
+    panel.hide();
+  }
+
   TEST_CASE("focused_row") {
     auto document = Document();
     auto ids = build_test_document(document);
