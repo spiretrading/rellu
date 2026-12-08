@@ -148,6 +148,7 @@ namespace Rellu {
       double m_level;
       double m_text_scale;
       bool m_is_text_settled;
+      bool m_is_changed;
       bool m_is_fitting;
       bool m_is_fit_held;
       bool m_is_space_pressed;
@@ -167,6 +168,7 @@ namespace Rellu {
       void update_view();
       void update_text();
       void update_cursor();
+      void repaint_changes();
       void attach_tools();
       TextTool* get_text_tool() const;
       void update_text_editing();

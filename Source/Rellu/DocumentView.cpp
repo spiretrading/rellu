@@ -101,6 +101,7 @@ DocumentView::DocumentView(QWidget* parent)
       m_level(1),
       m_text_scale(0),
       m_is_text_settled(false),
+      m_is_changed(false),
       m_is_fitting(false),
       m_is_fit_held(false),
       m_is_space_pressed(false),
@@ -177,6 +178,7 @@ void DocumentView::set_document(std::unique_ptr<Document> document) {
         m_is_text_settled = false;
         m_text_timer.start();
       }
+      m_is_changed = true;
       update();
     });
   }
@@ -362,9 +364,17 @@ void DocumentView::mouseMoveEvent(QMouseEvent* event) {
   if(forward(event, [&] (const auto& pointer) {
       m_tools->move(pointer);
     })) {
+    repaint_changes();
     return;
   }
   Canvas::mouseMoveEvent(event);
+}
+
+void DocumentView::repaint_changes() {
+  if(m_is_changed) {
+    m_is_changed = false;
+    repaint();
+  }
 }
 
 void DocumentView::mouseReleaseEvent(QMouseEvent* event) {
@@ -448,6 +458,7 @@ void DocumentView::keyPressEvent(QKeyEvent* event) {
     update();
     update_text_editing();
     event->accept();
+    repaint_changes();
     return;
   }
   Canvas::keyPressEvent(event);
