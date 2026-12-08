@@ -416,10 +416,14 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
       merged.insert(
         merged.begin() + index + 1, pieces.begin() + 1, pieces.end());
     };
-    while(index != merged.size() && used != renderers &&
-        (is_prefetching || merged[index].m_priority < 2) &&
-        (used == 0 ||
-          std::chrono::steady_clock::now() - start_time < budget)) {
+    while(index != merged.size()) {
+      auto is_stale = merged[index].m_priority == 1;
+      if(used == (is_stale ? MAXIMUM_BLANK_RENDERERS : renderers) ||
+          (!is_prefetching && merged[index].m_priority >= 2) ||
+          (used != 0 && !is_stale &&
+            std::chrono::steady_clock::now() - start_time >= budget)) {
+        break;
+      }
       auto tiles = trim(drawing, merged[index].m_tiles);
       if(tiles.isEmpty()) {
         ++index;

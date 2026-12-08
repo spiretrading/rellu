@@ -170,7 +170,8 @@ namespace Rellu {
       /**
        * Rasterizes text waiting to be rasterized for the text transform and
        * converts again what draws it, together spending about a budget of
-       * time, leaving the remaining text and conversions to later calls.
+       * time beyond rasterizing the text placed as it was when converted,
+       * leaving the remaining text and conversions to later calls.
        * @param region The region in document coordinates converted first.
        * @param budget The time to spend.
        * @return The regions whose drawing changed.

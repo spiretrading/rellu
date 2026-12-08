@@ -911,6 +911,32 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), builder.build()));
   }
 
+  TEST_CASE("moved_rasters") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(
+      NodeId(), make_header(make_translation(5, 30)), Group());
+    transaction.append(group, make_header(Matrix()), make_text(u"Text"));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    auto region = Rect(0, 0, 200, 200);
+    auto device = make_scale(2, 2);
+    scene.set_text_transform(device);
+    scene.update();
+    auto settled = flatten(scene).size();
+    displace(document, group, Point(3.25, 1.5));
+    scene.update(region, std::chrono::hours(1));
+    REQUIRE(scene.is_current());
+    REQUIRE(!scene.is_rasterized());
+    REQUIRE(flatten(scene).size() == settled);
+    scene.rasterize(region, std::chrono::hours(1));
+    REQUIRE(scene.is_current());
+    REQUIRE(scene.is_rasterized());
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.set_text_transform(device);
+    REQUIRE(is_equal(flatten(scene), builder.build()));
+  }
+
   TEST_CASE("canvas") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);

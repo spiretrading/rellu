@@ -454,18 +454,18 @@ namespace {
       round(matrix.m_d), round(matrix.m_tx), round(matrix.m_ty));
   }
 
-  bool translate(double& value, double offset) {
+  bool translate(double& value, double offset, bool is_exact = true) {
     auto moved = value + offset;
-    if(moved - offset != value || moved - value != offset) {
+    if(is_exact && (moved - offset != value || moved - value != offset)) {
       return false;
     }
     value = moved;
     return true;
   }
 
-  bool translate(Matrix& matrix, Point offset) {
-    return translate(matrix.m_tx, offset.m_x) &&
-      translate(matrix.m_ty, offset.m_y);
+  bool translate(Matrix& matrix, Point offset, bool is_exact = true) {
+    return translate(matrix.m_tx, offset.m_x, is_exact) &&
+      translate(matrix.m_ty, offset.m_y, is_exact);
   }
 
   using ClipMapping =
@@ -515,24 +515,24 @@ namespace {
     return false;
   }
 
-  std::shared_ptr<const DrawList> translate(
-      const DrawList& list, const ClipMapping& clips, Point offset) {
+  std::shared_ptr<const DrawList> translate(const DrawList& list,
+      const ClipMapping& clips, Point offset, bool is_exact) {
     auto moved = list;
     for(auto& command : moved) {
       if(auto fill = std::get_if<FillCommand>(&command)) {
         if(is_projected(fill->m_paint) ||
-            !translate(fill->m_transform, offset) ||
+            !translate(fill->m_transform, offset, is_exact) ||
             !translate(fill->m_clip, clips)) {
           return nullptr;
         }
       } else if(auto layer = std::get_if<BeginLayerCommand>(&command)) {
         if((layer->m_mask &&
-            !translate(layer->m_mask->m_transform, offset)) ||
+            !translate(layer->m_mask->m_transform, offset, is_exact)) ||
             !translate(layer->m_clip, clips)) {
           return nullptr;
         }
       } else if(auto blur = std::get_if<BackdropBlurCommand>(&command)) {
-        if(!translate(blur->m_transform, offset) ||
+        if(!translate(blur->m_transform, offset, is_exact) ||
             !translate(blur->m_clip, clips)) {
           return nullptr;
         }
@@ -1043,6 +1043,7 @@ void SceneBuilder::retain(const NodeId& id, const Placement& parent,
   tree.m_placement = entry->m_placement;
   tree.m_is_stale = false;
   tree.m_is_moved = false;
+  tree.m_residual = Point(0, 0);
   tree.m_is_surveyed = false;
   tree.m_clips.clear();
   tree.m_tolerance = m_tolerance;
@@ -1056,8 +1057,9 @@ void SceneBuilder::retain(const NodeId& id, const Placement& parent,
 bool SceneBuilder::replace(
     const NodeId& id, Subtree& tree, const Placement& parent) {
   if(tree.m_is_stale || m_device_transform ||
-      tree.m_total.m_is_rasterized || !is_reusable(tree.m_total,
-        tree.m_tolerance, m_tolerance, get_text_device(), false)) {
+      (tree.m_total.m_is_rasterized && !m_is_text_deferred) ||
+      !is_reusable(tree.m_total, tree.m_tolerance, m_tolerance,
+        get_text_device(), false)) {
     return false;
   }
   auto node = m_document->find(id);
@@ -1133,13 +1135,23 @@ bool SceneBuilder::replace(
   if(!is_mapped) {
     return false;
   }
+  auto shift = offset;
+  auto residual = Point(0, 0);
+  if(tree.m_total.m_is_rasterized) {
+    auto& device = *get_text_device();
+    auto total = tree.m_residual + offset;
+    shift = Point(std::round(total.m_x * device.m_a) / device.m_a,
+      std::round(total.m_y * device.m_d) / device.m_d);
+    residual = total - shift;
+  }
   auto translations = std::unordered_map<const DrawList*,
     std::shared_ptr<const DrawList>>();
   auto move = [&] (const std::vector<std::shared_ptr<const DrawList>>& lists) {
     for(auto& list : lists) {
       auto& translation = translations[list.get()];
       if(!translation) {
-        translation = translate(*list, clips, offset);
+        translation = translate(
+          *list, clips, shift, !tree.m_total.m_is_rasterized);
         if(!translation) {
           return false;
         }
@@ -1164,6 +1176,10 @@ bool SceneBuilder::replace(
   }
   tree.m_placement = current;
   tree.m_is_moved = false;
+  tree.m_residual = residual;
+  if(tree.m_total.m_is_rasterized) {
+    m_moved_rasters.insert(id);
+  }
   return true;
 }
 
@@ -1357,6 +1373,7 @@ const std::optional<Matrix>& SceneBuilder::get_text_device() const {
 
 void SceneBuilder::clear_retained() {
   m_subtrees.clear();
+  m_moved_rasters.clear();
   m_dependents.clear();
 }
 

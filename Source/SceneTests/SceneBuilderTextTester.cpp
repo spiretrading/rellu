@@ -218,25 +218,31 @@ TEST_SUITE("SceneBuilder") {
       builder.invalidate_transform(group);
       return builder.build_lists(group, dependencies);
     };
+    auto settled = get_fill(*lists.at(0), 0).m_transform;
     lists = move(make_translation(8.3, 32));
-    REQUIRE(lists.at(0)->size() == 1);
-    REQUIRE(get_fill(*lists.at(0), 0).m_transform ==
-      make_translation(8.3, 32));
-    lists = move(make_translation(9.1, 33));
-    REQUIRE(get_fill(*lists.at(0), 0).m_transform ==
-      make_translation(9.1, 33));
-    REQUIRE(builder.has_pending_text());
-    while(builder.has_pending_text()) {
-      for(auto& id : builder.rasterize_text(std::chrono::hours(1))) {
-        builder.invalidate(id);
-      }
-      lists = builder.build_lists(group, dependencies);
-    }
     REQUIRE(lists.at(0)->size() > 1);
+    auto moved = get_fill(*lists.at(0), 0).m_transform;
+    REQUIRE(moved.m_a == settled.m_a);
+    REQUIRE(moved.m_d == settled.m_d);
+    REQUIRE(moved.m_tx == doctest::Approx(settled.m_tx + 3.5));
+    REQUIRE(moved.m_ty == doctest::Approx(settled.m_ty + 2));
+    lists = move(make_translation(9.1, 33));
+    REQUIRE(lists.at(0)->size() > 1);
+    REQUIRE(builder.has_pending_text());
+    REQUIRE(builder.rasterize_text(std::chrono::hours(1)) ==
+      std::vector{group});
+    REQUIRE(!builder.has_pending_text());
+    builder.invalidate(group);
+    builder.set_text_deferred(false);
+    lists = builder.build_lists(group, dependencies);
+    builder.set_text_deferred(true);
+    REQUIRE(!builder.has_pending_text());
     auto rasterized = SceneBuilder(document, TOLERANCE);
     rasterized.set_text_transform(device);
-    REQUIRE(rasterized.build_lists(group, dependencies).at(0)->size() ==
-      lists.at(0)->size());
+    auto fresh = rasterized.build_lists(group, dependencies);
+    REQUIRE(fresh.at(0)->size() == lists.at(0)->size());
+    REQUIRE(get_fill(*fresh.at(0), 0).m_transform ==
+      get_fill(*lists.at(0), 0).m_transform);
   }
 
   TEST_CASE("text_region") {

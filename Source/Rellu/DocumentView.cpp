@@ -324,7 +324,7 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     } else if(!m_scene->is_current()) {
       get_renderer().invalidate(m_scene->update(region, SCENE_BUDGET));
     } else if(m_is_text_settled && !m_scene->is_rasterized()) {
-      get_renderer().invalidate(m_scene->rasterize(region, SCENE_BUDGET));
+      get_renderer().invalidate(m_scene->rasterize(region, RESCALE_BUDGET));
     }
     get_renderer().get_tiles().set_transient(m_is_zooming || m_is_rescaled);
     if(m_is_rescaled || m_is_text_reached || !m_scene->is_current() ||

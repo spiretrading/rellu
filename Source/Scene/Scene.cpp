@@ -298,9 +298,14 @@ std::vector<DrawRegion> Scene::update_rasterized(
 std::vector<DrawRegion> Scene::rasterize(
     const Rect& region, std::chrono::nanoseconds budget) {
   auto start = std::chrono::steady_clock::now();
+  m_builder.prepare_text();
   mark_rasterized(budget / 2);
   auto remaining = budget - (std::chrono::steady_clock::now() - start);
-  return update(&region, std::max(remaining, std::chrono::nanoseconds(0)));
+  m_builder.set_text_deferred(false);
+  auto regions =
+    update(&region, std::max(remaining, std::chrono::nanoseconds(0)));
+  m_builder.set_text_deferred(true);
+  return regions;
 }
 
 void Scene::mark_rasterized(std::chrono::nanoseconds budget) {

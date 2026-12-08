@@ -524,7 +524,7 @@ void SceneBuilder::set_text_deferred(bool is_deferred) {
 }
 
 bool SceneBuilder::has_pending_text() const {
-  return !m_pending.empty();
+  return !m_pending.empty() || !m_moved_rasters.empty();
 }
 
 std::vector<NodeId> SceneBuilder::rasterize_text(
@@ -562,5 +562,7 @@ std::vector<NodeId> SceneBuilder::rasterize_text(
     ids.push_back(pending.m_id);
     m_pending.pop_front();
   }
+  ids.insert(ids.end(), m_moved_rasters.begin(), m_moved_rasters.end());
+  m_moved_rasters.clear();
   return ids;
 }

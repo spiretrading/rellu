@@ -187,8 +187,10 @@ namespace Rellu {
        * to be rasterized, oldest first, until a budget of time is spent,
        * rasterizing at least one text node if any waits.
        * @param budget The time to spend rasterizing.
-       * @return The text nodes rasterized, whose changed drawing must be
-       *         reported through invalidate.
+       * @return The text nodes rasterized, followed by the nodes whose
+       *         rasterized text build_lists moved with them, whose changed
+       *         drawing must be reported through invalidate and converted
+       *         again without deferring.
        */
       std::vector<NodeId> rasterize_text(std::chrono::nanoseconds budget);
 
@@ -293,8 +295,10 @@ namespace Rellu {
       /**
        * Reports a change to a node's transform alone. Where the change moves
        * the node by a translation that its kept draw lists can be moved by
-       * exactly, build_lists reuses them moved; otherwise the change is
-       * treated as invalidate treats it.
+       * exactly, build_lists reuses them moved, including their rasterized
+       * text while conversions defer rasterizing, until rasterize_text
+       * reports the node; otherwise the change is treated as invalidate
+       * treats it.
        * @param id The id of the node whose transform changed.
        */
       void invalidate_transform(const NodeId& id);
@@ -401,6 +405,7 @@ namespace Rellu {
         std::vector<std::shared_ptr<const DrawList>> m_lists;
         std::size_t m_size;
         SceneDependencies m_total;
+        Point m_residual;
       };
       const Document* m_document;
       double m_tolerance;
@@ -408,6 +413,7 @@ namespace Rellu {
       std::optional<Matrix> m_text_transform;
       std::optional<Rect> m_text_region;
       std::unordered_map<NodeId, Rect> m_outlined;
+      std::unordered_set<NodeId> m_moved_rasters;
       std::optional<Matrix> m_raster_transform;
       std::uint64_t m_raster_epoch;
       bool m_is_text_deferred;
