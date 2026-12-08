@@ -764,10 +764,10 @@ namespace {
         break;
       }
       case Glyph::LAYER_PASTEBOARD:
-        stroke_rect(painter, color, QRectF(5.25, 5.75, 13.5, 12.5));
-        fill_rect(painter, color, QRectF(7.5, 8, 4.5, 8));
-        fill_rect(painter, color, QRectF(13, 8, 3.5, 3.5));
-        fill_rect(painter, color, QRectF(13, 12.5, 3.5, 3.5));
+        stroke_rect(painter, color, QRectF(4.75, 5.25, 17, 14.5));
+        fill_rect(painter, color, QRectF(8.25, 7.75, 5, 9.5));
+        fill_rect(painter, color, QRectF(14.25, 7.75, 5, 4.5));
+        fill_rect(painter, tint(color, 0.5), QRectF(14.25, 13.25, 6.5, 5.5));
         break;
       case Glyph::LAYER_REFERENCE:
         stroke(painter, color, make_diamond(7.5), 1.4);
