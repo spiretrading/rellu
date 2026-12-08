@@ -325,6 +325,23 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(panel.get_swatches().empty());
   }
 
+  TEST_CASE("groups_after_assets") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    for(auto blue : {0, 1, 2}) {
+      REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+        ColorSwatch(NodeId(), "", make_color(0, 0, blue)))));
+    }
+    auto swatches = panel.get_swatches();
+    REQUIRE(swatches.size() == 3);
+    REQUIRE(!panel.group_assets({swatches.front()}).empty());
+    REQUIRE(panel.get_swatches() ==
+      std::vector({swatches[1], swatches[2], swatches[0]}));
+  }
+
   TEST_CASE("highlight_on_canvas") {
     auto document = Document();
     auto ids = build_test_document(document);

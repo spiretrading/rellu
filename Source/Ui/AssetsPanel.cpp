@@ -3694,7 +3694,12 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
     QVBoxLayout& layout, int depth) {
   auto& resources = m_document->get_resources();
   auto index = static_cast<int>(section);
-  for(auto& entry : list_assets(resources, group)) {
+  auto entries = list_assets(resources, group);
+  std::stable_partition(entries.begin(), entries.end(),
+    [] (const auto& entry) {
+      return entry.m_group.empty();
+    });
+  for(auto& entry : entries) {
     if(!entry.m_group.empty() && m_found) {
       add_entries(section, entry.m_group, layout, depth);
       continue;
