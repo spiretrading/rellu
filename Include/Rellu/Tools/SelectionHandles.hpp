@@ -226,6 +226,7 @@ namespace Rellu {
       Point m_grab_offset;
       Rect m_resized;
       ResizeRule m_rule;
+      std::shared_ptr<ResizeMemo> m_memo;
       double m_angle;
       double m_raw_angle;
       std::optional<RotationDrag> m_rotation_drag;

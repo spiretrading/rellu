@@ -22,6 +22,8 @@
 #include "Rellu/Rendering/StripRasterizer.hpp"
 #include "Rellu/Scene/Scene.hpp"
 #include "Rellu/Scene/SceneBuilder.hpp"
+#include "Rellu/Text/FontLibrary.hpp"
+#include "Rellu/Text/TextLayout.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 
@@ -39,6 +41,7 @@ namespace {
   constexpr auto SNAP_COUNT = 1000;
   constexpr auto NUDGE_COUNT = 30;
   constexpr auto REDRAW_COUNT = 10;
+  constexpr auto RESIZE_FRAMES = 12;
   constexpr auto ITEM_SIZE = std::size_t(100);
   constexpr auto MAXIMUM_FRAMES = 2000;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
@@ -367,6 +370,101 @@ namespace {
     report(name, redraw);
   }
 
+  void time_redraw(const char* name, Scene& scene, CanvasRenderer& renderer,
+      Harness& harness, const Rect& region, Clock::time_point start,
+      Clock::time_point handled) {
+    renderer.invalidate(scene.update(region, SCENE_BUDGET));
+    auto updated = Clock::now();
+    auto render = harness.render();
+    auto first = to_milliseconds(Clock::now() - start);
+    for(auto i = 0; i != MAXIMUM_FRAMES && (!scene.is_current() ||
+        !renderer.get_tiles().is_view_complete()); ++i) {
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      harness.render();
+    }
+    std::printf("  %s: %.2f ms, first frame %.2f ms (scene %.2f, render "
+      "%.2f), until drawn %.2f ms\n", name,
+      to_milliseconds(handled - start), first,
+      to_milliseconds(updated - handled), render,
+      to_milliseconds(Clock::now() - start));
+  }
+
+  void resize_group(const char* name, Editor& editor, Scene& scene,
+      CanvasRenderer& renderer, Harness& harness, const NodeId& group) {
+    auto& document = editor.get_document();
+    auto tools = ToolManager(editor, [] (const Text& text) {
+      return measure_text(text, get_default_font_library());
+    });
+    auto extent = *get_world_bounds(document, group);
+    auto fit = 0.8 * std::min(
+      SIZE.width() / extent.m_width, SIZE.height() / extent.m_height);
+    auto view = make_translation(SIZE.width() / 2.0, SIZE.height() / 2.0) *
+      make_scale(fit, fit) * make_translation(
+        -extent.get_center().m_x, -extent.get_center().m_y);
+    renderer.set_view(view);
+    tools.set_view(view, 1, Size(SIZE.width(), SIZE.height()));
+    settle(scene, renderer, harness);
+    while(!editor.get_context().get_container().is_nil()) {
+      editor.get_context().exit();
+    }
+    editor.get_selection().select(std::vector{group});
+    auto box = get_selection_box(
+      document, std::vector{group}, tools.get_context().get_text_measurer());
+    if(!box) {
+      return;
+    }
+    auto handle = view.map(box->m_transform.map(
+      Point(box->m_rect.get_right(), box->m_rect.get_center().m_y)));
+    tools.move(
+      make_event(handle, Qt::NoButton, Qt::NoButton, Qt::NoModifier));
+    tools.press(
+      make_event(handle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    auto region = get_view_region(view);
+    auto tool_times = std::vector<double>();
+    auto scene_times = std::vector<double>();
+    auto render_times = std::vector<double>();
+    auto totals = std::vector<double>();
+    for(auto i = 1; i <= RESIZE_FRAMES; ++i) {
+      auto frame_start = Clock::now();
+      tools.move(make_event(handle + Point(4 * i, 0), Qt::NoButton,
+        Qt::LeftButton, Qt::NoModifier));
+      auto moved = Clock::now();
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      auto updated = Clock::now();
+      renderer.set_overlay(tools.draw());
+      render_times.push_back(harness.render());
+      tool_times.push_back(to_milliseconds(moved - frame_start));
+      scene_times.push_back(to_milliseconds(updated - moved));
+      totals.push_back(to_milliseconds(Clock::now() - frame_start));
+    }
+    auto release_start = Clock::now();
+    tools.release(make_event(handle + Point(4 * RESIZE_FRAMES, 0),
+      Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    time_redraw("release", scene, renderer, harness, region, release_start,
+      Clock::now());
+    auto total = get_statistics(totals);
+    auto tool = get_statistics(tool_times);
+    std::printf("  resize %s (%zu nodes): frame median %.2f ms, max %.2f ms; "
+      "tools %.2f (max %.2f), scene %.2f, render %.2f\n", name,
+      count_nodes(document, group), total.m_median, total.m_maximum,
+      tool.m_median, tool.m_maximum, get_statistics(scene_times).m_median,
+      get_statistics(render_times).m_median);
+    rasterize(scene, renderer, harness);
+    auto undo_start = Clock::now();
+    editor.undo();
+    time_redraw("undo of the resize", scene, renderer, harness, region,
+      undo_start, Clock::now());
+    rasterize(scene, renderer, harness);
+    auto redo_start = Clock::now();
+    editor.redo();
+    time_redraw("redo of the resize", scene, renderer, harness, region,
+      redo_start, Clock::now());
+    rasterize(scene, renderer, harness);
+    editor.undo();
+    editor.get_selection().clear();
+    settle(scene, renderer, harness);
+  }
+
   void drag_marquee(const char* name, Editor& editor, Scene& scene,
       CanvasRenderer& renderer, Harness& harness, ToolManager& tools,
       Point start, Point end, Qt::KeyboardModifiers modifiers) {
@@ -675,6 +773,8 @@ namespace {
       drag("largest group", document, scene, renderer, harness, tools,
         group_view.map(inner_center), Qt::NoModifier);
       time_history(editor);
+      resize_group("of the largest group by its right handle", editor, scene,
+        renderer, harness, group);
       editor.get_selection().clear();
       editor.get_context().set_hover(NodeId());
     }

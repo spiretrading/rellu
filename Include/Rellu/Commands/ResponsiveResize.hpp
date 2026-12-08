@@ -1,5 +1,6 @@
 #ifndef RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
 #define RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
+#include <memory>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
@@ -64,6 +65,34 @@ namespace Rellu {
     const NodeId& id, const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Remembers the bounds that resizing measures in a document, reusing each
+   * while the nodes it covers are unchanged. Text must be measured alike
+   * throughout.
+   */
+  class ResizeMemo {
+    public:
+
+      /** Constructs an empty ResizeMemo. */
+      ResizeMemo();
+
+      ~ResizeMemo();
+
+      /** Forgets every measurement remembered. */
+      void clear();
+
+    private:
+      struct State;
+      friend void resize_nodes(const Document& document,
+        Transaction& transaction, const std::vector<NodeId>& nodes,
+        const Matrix& mapping, ResizeRule rule, bool is_pixel_aligned,
+        const TextMeasurer& measurer, ResizeMemo& memo);
+      std::unique_ptr<State> m_state;
+
+      ResizeMemo(const ResizeMemo&) = delete;
+      ResizeMemo& operator =(const ResizeMemo&) = delete;
+  };
+
+  /**
    * Resizes nodes by a mapping in document space as Adobe XD does. A single
    * node is resized along its own axes; several are resized as the children
    * of a group spanning them. Mirroring mappings mirror the contents of
@@ -83,6 +112,22 @@ namespace Rellu {
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
     bool is_pixel_aligned,
     const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Resizes nodes as resize_nodes does, reusing the bounds a memo remembers.
+   * @param document The document holding the nodes.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param nodes The nodes to resize, none an ancestor of another.
+   * @param mapping The mapping in document space.
+   * @param rule The way the contents of containers follow.
+   * @param is_pixel_aligned Whether the contents of containers that lay on
+   *        whole pixels are kept on whole pixels.
+   * @param measurer The function measuring text.
+   * @param memo The memo remembering the bounds measured.
+   */
+  void resize_nodes(const Document& document, Transaction& transaction,
+    const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
+    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo);
 }
 
 #endif

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,6 +32,25 @@ namespace {
   constexpr auto PIXEL_TOLERANCE = 0.01;
   constexpr auto SKEW_TOLERANCE = 0.001;
 
+  struct Measurement {
+    std::optional<Rect> m_bounds;
+    bool m_has_reference;
+  };
+
+  struct Memo {
+    const Document* m_document = nullptr;
+    std::unordered_map<NodeId, Measurement> m_locals =
+      std::unordered_map<NodeId, Measurement>();
+    std::unordered_map<NodeId, Measurement> m_placements =
+      std::unordered_map<NodeId, Measurement>();
+    std::unordered_map<NodeId, std::shared_ptr<const Node>> m_records =
+      std::unordered_map<NodeId, std::shared_ptr<const Node>>();
+    std::unordered_map<NodeId, bool> m_captured =
+      std::unordered_map<NodeId, bool>();
+    std::unordered_set<NodeId> m_failed = std::unordered_set<NodeId>();
+    std::unordered_set<NodeId> m_sources = std::unordered_set<NodeId>();
+  };
+
   struct Context {
     const Document* m_document;
     Transaction* m_transaction;
@@ -42,6 +62,12 @@ namespace {
     std::unordered_set<NodeId> m_materialized = std::unordered_set<NodeId>();
     std::unordered_map<NodeId, std::optional<Rect>> m_placements =
       std::unordered_map<NodeId, std::optional<Rect>>();
+    Memo* m_memo = nullptr;
+    std::unordered_set<NodeId> m_touched = std::unordered_set<NodeId>();
+    std::unordered_set<NodeId> m_rewritten = std::unordered_set<NodeId>();
+    std::unordered_map<NodeId, std::shared_ptr<const Node>> m_originals =
+      std::unordered_map<NodeId, std::shared_ptr<const Node>>();
+    mutable bool m_is_source_touched = false;
   };
 
   struct Span {
@@ -365,6 +391,164 @@ namespace {
     return get_stored(*context.m_document, id);
   }
 
+  void validate(Memo& memo, const Document& document) {
+    auto is_valid = memo.m_document == &document &&
+      std::all_of(memo.m_records.begin(), memo.m_records.end(),
+        [&] (const auto& entry) {
+          return document.find(entry.first) == entry.second.get();
+        });
+    if(!is_valid) {
+      memo = Memo();
+      memo.m_document = &document;
+    }
+  }
+
+  bool is_clean(const Context& context, const NodeId& id) {
+    if(!context.m_memo || context.m_touched.contains(id)) {
+      return false;
+    }
+    auto current = id;
+    for(auto depth = 0; !current.is_nil() && depth <= MAXIMUM_DEPTH;
+        ++depth) {
+      if(context.m_rewritten.contains(current)) {
+        return false;
+      }
+      auto node = context.m_document->find(current);
+      if(!node) {
+        return false;
+      }
+      current = node->m_parent;
+    }
+    return true;
+  }
+
+  const Node* keep(const Context& context, const NodeId& id) {
+    auto& memo = *context.m_memo;
+    if(auto entry = memo.m_records.find(id); entry != memo.m_records.end()) {
+      return entry->second.get();
+    }
+    auto record = std::shared_ptr<const Node>();
+    if(auto original = context.m_originals.find(id);
+        original != context.m_originals.end()) {
+      record = original->second;
+    } else {
+      record = context.m_document->get_nodes().get_record(id);
+    }
+    if(!record) {
+      return nullptr;
+    }
+    return memo.m_records.emplace(id, std::move(record)).first->second.get();
+  }
+
+  void add_source(const Context& context, const NodeId& id) {
+    if(context.m_memo->m_sources.insert(id).second && !is_clean(context, id)) {
+      context.m_is_source_touched = true;
+    }
+  }
+
+  const Node* trace(const Context& context, const NodeId& id) {
+    auto resolution =
+      resolve_reference(context.m_document->get_nodes(), id);
+    if(!resolution) {
+      return nullptr;
+    }
+    auto current = id;
+    for(auto i = 0; i <= MAXIMUM_DEPTH; ++i) {
+      auto node = keep(context, current);
+      if(!node) {
+        return nullptr;
+      }
+      add_source(context, current);
+      if(current == resolution->m_source) {
+        add_source(context, resolution->m_child_source);
+        return keep(context, resolution->m_child_source);
+      }
+      auto reference = node->get_reference();
+      if(!reference) {
+        return nullptr;
+      }
+      current = reference->m_source;
+    }
+    return nullptr;
+  }
+
+  std::optional<bool> capture(
+      const Context& context, const NodeId& id, int depth) {
+    auto& memo = *context.m_memo;
+    if(auto entry = memo.m_captured.find(id);
+        entry != memo.m_captured.end()) {
+      return entry->second;
+    }
+    if(depth > MAXIMUM_DEPTH || memo.m_failed.contains(id)) {
+      return std::nullopt;
+    }
+    auto node = keep(context, id);
+    auto children = node ? &node->m_children : nullptr;
+    auto has_reference = false;
+    if(node && node->get_reference()) {
+      has_reference = true;
+      auto source = trace(context, id);
+      children = source ? &source->m_children : nullptr;
+    }
+    if(!children) {
+      memo.m_failed.insert(id);
+      return std::nullopt;
+    }
+    for(auto& child : *children) {
+      auto result = capture(context, child, depth + 1);
+      if(!result) {
+        memo.m_failed.insert(id);
+        return std::nullopt;
+      }
+      has_reference = has_reference || *result;
+    }
+    memo.m_captured.emplace(id, has_reference);
+    return has_reference;
+  }
+
+  void touch(Context& context, const NodeId& id, bool is_rewritten) {
+    if(!context.m_memo) {
+      return;
+    }
+    if(is_rewritten) {
+      context.m_rewritten.insert(id);
+    }
+    auto current = id;
+    for(auto depth = 0; !current.is_nil() && depth <= MAXIMUM_DEPTH;
+        ++depth) {
+      if(!context.m_touched.insert(current).second) {
+        return;
+      }
+      if(context.m_memo->m_sources.contains(current)) {
+        context.m_is_source_touched = true;
+      }
+      auto node = context.m_document->find(current);
+      if(!node) {
+        return;
+      }
+      current = node->m_parent;
+    }
+  }
+
+  std::optional<Measurement> recall(const Context& context,
+      const std::unordered_map<NodeId, Measurement>& measurements,
+      const NodeId& id) {
+    auto entry = measurements.find(id);
+    if(entry == measurements.end() ||
+        (entry->second.m_has_reference && context.m_is_source_touched)) {
+      return std::nullopt;
+    }
+    return entry->second;
+  }
+
+  void remember(const Context& context,
+      std::unordered_map<NodeId, Measurement>& measurements, const NodeId& id,
+      const std::optional<Rect>& bounds) {
+    if(auto has_reference = capture(context, id, 0)) {
+      measurements.insert_or_assign(id, Measurement(bounds, *has_reference));
+    }
+  }
+
   void store(Context& context, const NodeId& id,
       const Constraints& constraints) {
     context.m_constraints.insert_or_assign(id, constraints);
@@ -376,14 +560,28 @@ namespace {
     if(node.m_header.m_constraints == constraints) {
       return;
     }
+    if(context.m_memo) {
+      context.m_originals.try_emplace(
+        id, document.get_nodes().get_record(id));
+    }
     auto header = node.m_header;
     header.m_constraints = constraints;
     context.m_transaction->replace_header(std::move(header));
   }
 
   std::optional<Rect> get_local(const Context& context, const NodeId& id) {
-    return get_local_bounds(
+    auto is_memoized = is_clean(context, id);
+    if(is_memoized) {
+      if(auto local = recall(context, context.m_memo->m_locals, id)) {
+        return local->m_bounds;
+      }
+    }
+    auto bounds = get_local_bounds(
       *context.m_document, id, BoundsType::GEOMETRY, *context.m_measurer);
+    if(is_memoized) {
+      remember(context, context.m_memo->m_locals, id, bounds);
+    }
+    return bounds;
   }
 
   std::optional<Rect> get_placement(Context& context, const NodeId& id) {
@@ -391,10 +589,20 @@ namespace {
         entry != context.m_placements.end()) {
       return entry->second;
     }
+    auto is_memoized = is_clean(context, id);
+    if(is_memoized) {
+      if(auto placement = recall(context, context.m_memo->m_placements, id)) {
+        context.m_placements.emplace(id, placement->m_bounds);
+        return placement->m_bounds;
+      }
+    }
     auto& document = *context.m_document;
     auto placement = get_bounds(document, id, get_transform(document, id),
       BoundsType::GEOMETRY, *context.m_measurer);
     context.m_placements.emplace(id, placement);
+    if(is_memoized) {
+      remember(context, context.m_memo->m_placements, id, placement);
+    }
     return placement;
   }
 
@@ -859,6 +1067,7 @@ namespace {
           document, std::string(localize("name", "Path")) + ' ');
       }
     }
+    touch(context, id, false);
     transaction.replace_payload(id, std::move(shape));
     transaction.replace_header(std::move(header));
   }
@@ -900,6 +1109,7 @@ namespace {
     }
     auto world = get_parent_transform(document, id);
     if(auto inverse_world = invert(world)) {
+      touch(context, id, true);
       transform_node(document, *context.m_transaction, id,
         world * mapping * *inverse_world, *context.m_measurer);
     }
@@ -920,6 +1130,7 @@ namespace {
     auto shifted = make_translation(-corner.m_x, -corner.m_y) * local;
     auto original = transform.map(*bounds);
     auto final = shifted.map(original);
+    touch(context, id, false);
     set_transform(document, *context.m_transaction, id,
       transform * make_translation(corner.m_x, corner.m_y));
     auto children = document.get(id).m_children;
@@ -993,6 +1204,7 @@ namespace {
     auto is_responsive = context.m_rule == ResizeRule::RESPONSIVE &&
       node.m_header.m_constraints.m_is_enabled;
     auto size = payload.m_frame.get_size();
+    touch(context, id, false);
     context.m_transaction->replace_payload(id, std::move(payload));
     if(is_responsive) {
       layout_children(context, id,
@@ -1015,6 +1227,7 @@ namespace {
     auto shifted = transform * make_translation(
       target.m_x - bounds->m_x, target.m_y - bounds->m_y);
     if(shifted != transform) {
+      touch(context, id, false);
       set_transform(document, *context.m_transaction, id, shifted);
     }
     auto final = Rect(bounds->m_x, bounds->m_y, target.m_width,
@@ -1027,6 +1240,7 @@ namespace {
         for(auto& shape : group.m_mask->m_shapes) {
           shape.m_transform = matrix * shape.m_transform;
         }
+        touch(context, id, false);
         context.m_transaction->replace_payload(id, group);
       }
       padding = get_padding(group);
@@ -1046,6 +1260,7 @@ namespace {
     auto shifted = transform * make_translation(
       target.m_x - bounds->m_x, target.m_y - bounds->m_y);
     if(shifted != transform) {
+      touch(context, id, false);
       set_transform(document, *context.m_transaction, id, shifted);
     }
     auto& grid = *document.get(id).get_group()->m_repeat_grid;
@@ -1053,6 +1268,7 @@ namespace {
       grid.m_size.m_height + target.m_height - bounds->m_height);
     if(!is_near(size.m_width, grid.m_size.m_width) ||
         !is_near(size.m_height, grid.m_size.m_height)) {
+      touch(context, id, true);
       ResizeRepeatGridCommand(id, size).apply(
         document, *context.m_transaction);
     }
@@ -1069,6 +1285,7 @@ namespace {
     auto shifted = transform * make_translation(
       target.m_x - bounds->m_x, target.m_y - bounds->m_y);
     if(shifted != transform) {
+      touch(context, id, false);
       set_transform(document, *context.m_transaction, id, shifted);
     }
     auto group = *document.get(id).get_group();
@@ -1084,6 +1301,7 @@ namespace {
     }
     if(viewport != scroll.m_viewport) {
       scroll.m_viewport = viewport;
+      touch(context, id, false);
       context.m_transaction->replace_payload(id, std::move(group));
     }
   }
@@ -1104,13 +1322,16 @@ namespace {
     }
     if(document.get(id).get_reference()) {
       if(is_translation(relative)) {
+        touch(context, id, false);
         set_transform(
           document, transaction, id, relative * get_transform(document, id));
         return;
       }
+      touch(context, id, true);
       materialize_reference(document, transaction, id);
       context.m_materialized.insert(id);
       if(document.get(id).get_reference()) {
+        touch(context, id, true);
         transform_node(document, transaction, id,
           to_world(document, id, relative), *context.m_measurer);
         return;
@@ -1147,6 +1368,7 @@ namespace {
         return;
       }
     }
+    touch(context, id, true);
     transform_node(document, transaction, id,
       to_world(document, id, relative), *context.m_measurer);
   }
@@ -1200,6 +1422,7 @@ namespace {
     }
     auto relative = *inverse_parent * mapping * parent;
     if(document.get(id).get_reference() && !is_translation(relative)) {
+      touch(context, id, true);
       materialize_reference(document, transaction, id);
     }
     auto transform = get_transform(document, id);
@@ -1217,6 +1440,7 @@ namespace {
         place(context, id, relative, parent, 0);
         return;
       }
+      touch(context, id, true);
       transform_node(
         document, transaction, id, mapping, *context.m_measurer);
       return;
@@ -1226,6 +1450,7 @@ namespace {
     }
     auto bounds = get_local(context, id);
     if(!bounds) {
+      touch(context, id, true);
       transform_node(
         document, transaction, id, mapping, *context.m_measurer);
       return;
@@ -1251,6 +1476,7 @@ namespace {
     if(is_mirrored) {
       auto world = parent * transform;
       if(auto inverse_world = invert(world)) {
+        touch(context, id, true);
         transform_node(document, transaction, id, world * make_reflection(
           target.get_center(), is_horizontal, is_vertical) * *inverse_world,
           *context.m_measurer);
@@ -1267,6 +1493,7 @@ namespace {
       document, nodes, BoundsType::GEOMETRY, *context.m_measurer);
     if(!scale || !bounds) {
       for(auto& id : nodes) {
+        touch(context, id, true);
         transform_node(
           document, transaction, id, mapping, *context.m_measurer);
       }
@@ -1314,6 +1541,7 @@ namespace {
         make_reflection(target.get_center(), is_horizontal, is_vertical);
       for(auto& id : nodes) {
         if(!document.get(id).get_artboard()) {
+          touch(context, id, true);
           transform_node(
             document, transaction, id, reflection, *context.m_measurer);
         }
@@ -1338,6 +1566,37 @@ namespace {
       return std::nullopt;
     }
     return std::pair(scale->m_x < 0, scale->m_y < 0);
+  }
+
+  void resize(const Document& document, Transaction& transaction,
+      const std::vector<NodeId>& nodes, const Matrix& mapping,
+      ResizeRule rule, bool is_pixel_aligned, const TextMeasurer& measurer,
+      Memo* memo) {
+    auto context =
+      Context(&document, &transaction, &measurer, rule, is_pixel_aligned);
+    context.m_memo = memo;
+    auto mirrored = std::vector<std::pair<NodeId, std::pair<bool, bool>>>();
+    for(auto& id : nodes) {
+      if(auto mirroring = get_mirroring(document, id, mapping)) {
+        mirrored.emplace_back(id, *mirroring);
+      }
+    }
+    if(rule == ResizeRule::PROPORTIONAL) {
+      for(auto& id : nodes) {
+        touch(context, id, true);
+        transform_node(
+          document, transaction, id, mapping, *context.m_measurer);
+      }
+    } else if(nodes.size() == 1) {
+      resize_single(context, nodes.front(), mapping);
+    } else if(!nodes.empty()) {
+      resize_multiple(context, nodes, mapping);
+    }
+    for(auto& [id, mirroring] : mirrored) {
+      if(document.find(id)) {
+        flip_pins(context, id, mirroring.first, mirroring.second, false, 0);
+      }
+    }
   }
 }
 
@@ -1384,30 +1643,28 @@ void Rellu::record_constraints(const Document& document,
   record_subtree(context, id);
 }
 
+struct ResizeMemo::State : Memo {};
+
+ResizeMemo::ResizeMemo()
+  : m_state(std::make_unique<State>()) {}
+
+ResizeMemo::~ResizeMemo() = default;
+
+void ResizeMemo::clear() {
+  static_cast<Memo&>(*m_state) = Memo();
+}
+
 void Rellu::resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
     bool is_pixel_aligned, const TextMeasurer& measurer) {
-  auto context =
-    Context(&document, &transaction, &measurer, rule, is_pixel_aligned);
-  auto mirrored = std::vector<std::pair<NodeId, std::pair<bool, bool>>>();
-  for(auto& id : nodes) {
-    if(auto mirroring = get_mirroring(document, id, mapping)) {
-      mirrored.emplace_back(id, *mirroring);
-    }
-  }
-  if(rule == ResizeRule::PROPORTIONAL) {
-    for(auto& id : nodes) {
-      transform_node(
-        document, transaction, id, mapping, *context.m_measurer);
-    }
-  } else if(nodes.size() == 1) {
-    resize_single(context, nodes.front(), mapping);
-  } else if(!nodes.empty()) {
-    resize_multiple(context, nodes, mapping);
-  }
-  for(auto& [id, mirroring] : mirrored) {
-    if(document.find(id)) {
-      flip_pins(context, id, mirroring.first, mirroring.second, false, 0);
-    }
-  }
+  resize(document, transaction, nodes, mapping, rule, is_pixel_aligned,
+    measurer, nullptr);
+}
+
+void Rellu::resize_nodes(const Document& document, Transaction& transaction,
+    const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
+    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo) {
+  validate(*memo.m_state, document);
+  resize(document, transaction, nodes, mapping, rule, is_pixel_aligned,
+    measurer, memo.m_state.get());
 }

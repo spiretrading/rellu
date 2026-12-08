@@ -970,6 +970,10 @@ void TransformCommand::set_adjustments(std::vector<Matrix> adjustments) {
   m_adjustments = std::move(adjustments);
 }
 
+void TransformCommand::set_memo(std::shared_ptr<ResizeMemo> memo) {
+  m_memo = std::move(memo);
+}
+
 std::string TransformCommand::get_label() const {
   return m_label;
 }
@@ -1020,8 +1024,13 @@ void TransformCommand::apply(
       record_rotations(document, id, true, records);
     }
   }
-  resize_nodes(document, transaction, nodes, m_mapping, m_rule,
-    m_mode == TransformMode::DRAG, m_measurer);
+  if(m_memo) {
+    resize_nodes(document, transaction, nodes, m_mapping, m_rule,
+      m_mode == TransformMode::DRAG, m_measurer, *m_memo);
+  } else {
+    resize_nodes(document, transaction, nodes, m_mapping, m_rule,
+      m_mode == TransformMode::DRAG, m_measurer);
+  }
   for(auto& record : records) {
     auto node = document.find(record.m_id);
     if(!node || (!record.m_is_resized &&

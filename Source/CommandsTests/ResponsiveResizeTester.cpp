@@ -1,4 +1,5 @@
 #include <chrono>
+#include <memory>
 #include <string>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
@@ -731,6 +732,51 @@ TEST_SUITE("ResponsiveResize") {
     REQUIRE(constraints.m_right);
     REQUIRE(!constraints.m_left);
     require_bounds(document, pinned, Rect(80, 0, 20, 20));
+  }
+
+  TEST_CASE("resize_memo") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto memo = std::make_shared<ResizeMemo>();
+    auto resize = [&] (const NodeId& id, const Rect& from, const Rect& to,
+        bool is_memoized) {
+      auto command = make_drag(document, id, from, to, ResizeRule::RESPONSIVE);
+      if(is_memoized) {
+        command->set_memo(memo);
+      }
+      REQUIRE(history.execute(std::move(command)));
+      auto snapshot = take_snapshot(document);
+      REQUIRE(history.undo());
+      return snapshot;
+    };
+    auto artboard = Rect(0, 0, 400, 300);
+    for(auto& target : {Rect(0, 0, 520, 300), Rect(0, 0, 610, 420),
+        Rect(0, 0, 300, 200), Rect(-40, 0, 440, 300)}) {
+      REQUIRE(resize(scene.m_artboard, artboard, target, true) ==
+        resize(scene.m_artboard, artboard, target, false));
+    }
+    auto instance = Rect(0, 0, 80, 30);
+    for(auto& target : {Rect(0, 0, 160, 30), Rect(0, 0, 120, 60)}) {
+      REQUIRE(resize(scene.m_instance, instance, target, true) ==
+        resize(scene.m_instance, instance, target, false));
+    }
+    auto group = *get_local_bounds(document, scene.m_group);
+    for(auto scale : {1.5, 0.75}) {
+      auto target = Rect(group.m_x, group.m_y, scale * group.m_width,
+        group.m_height);
+      REQUIRE(resize(scene.m_group, group, target, true) ==
+        resize(scene.m_group, group, target, false));
+    }
+    REQUIRE(history.execute(std::make_unique<TranslateCommand>(
+      std::vector{scene.m_rectangle, scene.m_ellipse}, Point(37, 11))));
+    auto moved = *get_local_bounds(document, scene.m_group);
+    auto target = Rect(moved.m_x, moved.m_y, 2 * moved.m_width,
+      2 * moved.m_height);
+    REQUIRE(resize(scene.m_group, moved, target, true) ==
+      resize(scene.m_group, moved, target, false));
+    REQUIRE(resize(scene.m_artboard, artboard, Rect(0, 0, 610, 420), true) ==
+      resize(scene.m_artboard, artboard, Rect(0, 0, 610, 420), false));
   }
 
   TEST_CASE("large_group") {

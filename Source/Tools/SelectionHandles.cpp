@@ -472,6 +472,7 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
       m_gesture = Gesture::RESIZE;
       m_resized = m_box.m_rect;
       m_rule = ResizeRule::RESPONSIVE;
+      m_memo = std::make_shared<ResizeMemo>();
       m_grab_offset = Point(0, 0);
       if(auto inverse = invert(m_box.m_transform)) {
         m_grab_offset =
@@ -979,8 +980,10 @@ void SelectionHandles::update_resize(
   auto& measurer = context.get_text_measurer();
   auto mapping =
     transform * make_rect_mapping(m_box.m_rect, rect) * *inverse;
-  auto command = std::unique_ptr<Command>(std::make_unique<TransformCommand>(
-    m_nodes, mapping, "Resize", TransformMode::DRAG, rule, measurer));
+  auto transformation = std::make_unique<TransformCommand>(
+    m_nodes, mapping, "Resize", TransformMode::DRAG, rule, measurer);
+  transformation->set_memo(m_memo);
+  auto command = std::unique_ptr<Command>(std::move(transformation));
   if(m_nodes.size() == 1 &&
       (m_handle == Handle::TOP || m_handle == Handle::BOTTOM) &&
       is_auto_height_text(document, m_nodes.front())) {
@@ -1157,6 +1160,10 @@ void SelectionHandles::finish(ToolContext& context) {
     editor.get_history().release_layout();
     editor.get_history().seal();
     context.get_snap_service().end();
+    if(m_memo) {
+      m_memo->clear();
+      m_memo.reset();
+    }
   } else if(m_gesture == Gesture::RADIUS) {
     editor.get_history().seal();
   }

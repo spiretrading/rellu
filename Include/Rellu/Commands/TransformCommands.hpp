@@ -277,6 +277,13 @@ namespace Rellu {
        */
       void set_adjustments(std::vector<Matrix> adjustments);
 
+      /**
+       * Sets the memo remembering the bounds the resize measures, shared by
+       * the TransformCommands of one gesture.
+       * @param memo The memo.
+       */
+      void set_memo(std::shared_ptr<ResizeMemo> memo);
+
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
 
@@ -296,6 +303,7 @@ namespace Rellu {
       TextMeasurer m_measurer;
       std::vector<double> m_rotations;
       std::vector<Matrix> m_adjustments;
+      std::shared_ptr<ResizeMemo> m_memo;
 
       void apply_rotations(
         const Document& document, Transaction& transaction) const;
