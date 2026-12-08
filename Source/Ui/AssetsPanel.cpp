@@ -11,6 +11,7 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDrag>
+#include <QEnterEvent>
 #include <QFontMetrics>
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
@@ -30,6 +31,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QToolButton>
 #include <QToolTip>
 #include <QWidgetAction>
@@ -58,6 +60,7 @@ namespace {
   const auto COMPONENT_TILE = QColor(0xD3, 0xD3, 0xD3);
   constexpr auto THUMBNAIL_RATIO = 3.0;
   constexpr auto ROW_HEIGHT = 32;
+  constexpr auto OVERLAY_BAR_WIDTH = 4;
   constexpr auto ILLUSTRATION_WIDTH = 87;
   constexpr auto ILLUSTRATION_HEIGHT = 71;
   constexpr auto ILLUSTRATION_STROKE = 3.0;
@@ -96,7 +99,7 @@ namespace {
   constexpr auto SECTION_GAP = 12;
   constexpr auto SECTION_HEIGHT = 24;
   constexpr auto SECTION_LEFT = 7;
-  constexpr auto SECTION_RIGHT = 3;
+  constexpr auto SECTION_RIGHT = 11;
   constexpr auto GROUP_HEIGHT = 24;
   constexpr auto GROUP_LEFT = 9;
   constexpr auto GROUP_TEXT_GAP = 2;
@@ -142,7 +145,7 @@ namespace {
   const auto MISSING_CHEVRON_COLOR = QColor(0x66, 0x66, 0x66);
   constexpr auto MISSING_CHEVRON_SIZE = 14;
   constexpr auto MISSING_CHEVRON_DROP = 6.3;
-  constexpr auto MISSING_ALERT_RIGHT = 11.0;
+  constexpr auto MISSING_ALERT_RIGHT = 19.0;
   constexpr auto MISSING_TOP = 4;
   constexpr auto MISSING_ALERT_DROP = -0.7;
   constexpr auto MISSING_ALERT_RADIUS = 7.0;
@@ -501,6 +504,54 @@ namespace {
         bar.setCapStyle(Qt::FlatCap);
         painter.setPen(bar);
         painter.drawLine(QPointF(10, 52), QPointF(35, 52));
+      }
+  };
+
+  class HoverScrollArea : public QScrollArea {
+    public:
+      HoverScrollArea()
+          : m_bar(new QScrollBar(Qt::Vertical, this)) {
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_bar->setObjectName("assets_overlay_bar");
+        m_bar->hide();
+        auto source = verticalScrollBar();
+        QObject::connect(source, &QScrollBar::rangeChanged, m_bar,
+          [this] (int minimum, int maximum) {
+            m_bar->setRange(minimum, maximum);
+            m_bar->setPageStep(viewport()->height());
+            update_bar();
+          });
+        QObject::connect(
+          source, &QScrollBar::valueChanged, m_bar, &QScrollBar::setValue);
+        QObject::connect(
+          m_bar, &QScrollBar::valueChanged, source, &QScrollBar::setValue);
+      }
+
+    protected:
+      void enterEvent(QEnterEvent* event) override {
+        QScrollArea::enterEvent(event);
+        update_bar();
+      }
+
+      void leaveEvent(QEvent* event) override {
+        QScrollArea::leaveEvent(event);
+        update_bar();
+      }
+
+      void resizeEvent(QResizeEvent* event) override {
+        QScrollArea::resizeEvent(event);
+        m_bar->setGeometry(
+          width() - OVERLAY_BAR_WIDTH, 0, OVERLAY_BAR_WIDTH, height());
+        m_bar->setPageStep(viewport()->height());
+      }
+
+    private:
+      QScrollBar* m_bar;
+
+      void update_bar() {
+        m_bar->setVisible(
+          underMouse() && m_bar->maximum() > m_bar->minimum());
+        m_bar->raise();
       }
   };
 
@@ -1743,6 +1794,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_picker(new ColorPicker(this)),
       m_content(new QWidget()),
       m_content_layout(new QVBoxLayout(m_content)),
+      m_missing_layout(nullptr),
       m_is_empty_shown(false),
       m_title(nullptr),
       m_back(nullptr),
@@ -1905,7 +1957,12 @@ AssetsPanel::AssetsPanel(QWidget* parent)
     controls_layout->addWidget(button);
   }
   layout->addWidget(controls);
-  auto scroll = new QScrollArea();
+  auto missing = new QWidget();
+  m_missing_layout = new QVBoxLayout(missing);
+  m_missing_layout->setContentsMargins(0, 0, 0, 0);
+  m_missing_layout->setSpacing(0);
+  layout->addWidget(missing);
+  auto scroll = new HoverScrollArea();
   scroll->setObjectName("assets_scroll");
   scroll->setFrameShape(QFrame::NoFrame);
   scroll->setWidgetResizable(true);
@@ -2729,11 +2786,13 @@ void AssetsPanel::rebuild() {
   m_group_rows.clear();
   m_thumbnail_labels.clear();
   m_component_rows.clear();
-  while(auto item = m_content_layout->takeAt(0)) {
-    if(auto widget = item->widget()) {
-      widget->deleteLater();
+  for(auto content : {m_content_layout, m_missing_layout}) {
+    while(auto item = content->takeAt(0)) {
+      if(auto widget = item->widget()) {
+        widget->deleteLater();
+      }
+      delete item;
     }
-    delete item;
   }
   if(m_document) {
     auto& resources = m_document->get_resources();
@@ -2865,7 +2924,7 @@ void AssetsPanel::add_missing_fonts() {
     line->setPalette(palette);
     layout->addWidget(footer);
   }
-  m_content_layout->addWidget(section);
+  m_missing_layout->addWidget(section);
 }
 
 void AssetsPanel::add_section(AssetSection section, const QString& title) {
@@ -2874,11 +2933,8 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   }
   auto listed = m_entries[static_cast<int>(section)].size();
   auto gap = SECTION_GAP;
-  if(auto count = m_content_layout->count(); count != 0) {
-    if(auto previous = m_content_layout->itemAt(count - 1)->widget();
-        previous && previous->objectName() == "missing_fonts") {
-      gap -= MISSING_TOP;
-    }
+  if(m_content_layout->count() == 0 && m_missing_layout->count() != 0) {
+    gap -= MISSING_TOP;
   }
   auto header = new QWidget();
   header->setFixedHeight(gap + SECTION_HEIGHT);

@@ -137,6 +137,28 @@ QLabel#asset_label {
   color: #505050;
   font-size: 10px;
 }
+QScrollBar#assets_overlay_bar {
+  background: transparent;
+  border: none;
+  width: 4px;
+  margin: 0px;
+}
+QScrollBar#assets_overlay_bar::handle:vertical {
+  background: #8E8E8E;
+  border-radius: 2px;
+  min-height: 20px;
+  margin: 0px;
+}
+QScrollBar#assets_overlay_bar::add-line,
+QScrollBar#assets_overlay_bar::sub-line {
+  height: 0px;
+  border: none;
+  background: transparent;
+}
+QScrollBar#assets_overlay_bar::add-page,
+QScrollBar#assets_overlay_bar::sub-page {
+  background: transparent;
+}
 QScrollArea#missing_fonts_scroll, QWidget#missing_fonts_rows {
   background: #F5F5F5;
 }

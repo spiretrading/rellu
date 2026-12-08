@@ -693,6 +693,7 @@ namespace Rellu {
       std::vector<ComponentId> m_components;
       QWidget* m_content;
       QVBoxLayout* m_content_layout;
+      QVBoxLayout* m_missing_layout;
       bool m_is_empty_shown;
       ComponentThumbnailer m_thumbnailer;
       std::function<void (const ComponentId&)> m_main_component_handler;

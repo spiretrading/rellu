@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
+#include <QEnterEvent>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
@@ -15,6 +16,8 @@
 #include <QFrame>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QMouseEvent>
 #include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
@@ -340,6 +343,39 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(!panel.group_assets({swatches.front()}).empty());
     REQUIRE(panel.get_swatches() ==
       std::vector({swatches[1], swatches[2], swatches[0]}));
+  }
+
+  TEST_CASE("overlay_scroll_bar") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    for(auto blue = 0; blue != 40; ++blue) {
+      REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+        ColorSwatch(NodeId(), "", make_color(0, 0, blue)))));
+    }
+    panel.resize(242, 400);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto scroll = panel.findChild<QScrollArea*>("assets_scroll");
+    REQUIRE(scroll);
+    REQUIRE(scroll->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+    auto bar = panel.findChild<QScrollBar*>("assets_overlay_bar");
+    REQUIRE(bar);
+    REQUIRE(!bar->isVisible());
+    REQUIRE(bar->width() == 4);
+    REQUIRE(bar->geometry().right() == scroll->width() - 1);
+    scroll->setAttribute(Qt::WA_UnderMouse, true);
+    auto enter = QEnterEvent(QPointF(10, 10), QPointF(10, 10),
+      scroll->mapToGlobal(QPointF(10, 10)));
+    QCoreApplication::sendEvent(scroll, &enter);
+    REQUIRE(bar->isVisible());
+    scroll->setAttribute(Qt::WA_UnderMouse, false);
+    auto leave = QEvent(QEvent::Leave);
+    QCoreApplication::sendEvent(scroll, &leave);
+    REQUIRE(!bar->isVisible());
+    panel.hide();
   }
 
   TEST_CASE("highlight_on_canvas") {
