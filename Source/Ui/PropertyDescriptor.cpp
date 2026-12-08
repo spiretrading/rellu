@@ -835,7 +835,14 @@ namespace {
   }
 
   void add_group_style(const Document& document, const Node& group,
-      std::vector<PropertyDescriptor>& sections) {
+      std::vector<PropertyDescriptor>& sections, GroupStyles* styles) {
+    if(styles) {
+      if(auto cached = styles->find(group.get_id()); cached != styles->end()) {
+        sections.insert(
+          sections.end(), cached->second.begin(), cached->second.end());
+        return;
+      }
+    }
     auto leaves = std::vector<const Node*>();
     collect_leaves(document, group, leaves);
     auto style = std::vector<PropertyDescriptor>();
@@ -861,8 +868,11 @@ namespace {
       if(leaves.empty()) {
         set_read_only(section);
       }
-      sections.push_back(std::move(section));
     }
+    if(styles) {
+      styles->insert_or_assign(group.get_id(), style);
+    }
+    sections.insert(sections.end(), style.begin(), style.end());
   }
 
   void set_position(
@@ -922,7 +932,8 @@ namespace {
 
   std::vector<PropertyDescriptor> extract_node_properties(
       const Document& document, const NodeId& id,
-      const TextMeasurer& measurer, const TextSelection* selection) {
+      const TextMeasurer& measurer, const TextSelection* selection,
+      GroupStyles* styles) {
     auto sections = std::vector<PropertyDescriptor>();
     auto node = document.find(id);
     if(!node) {
@@ -971,7 +982,7 @@ namespace {
       sections.push_back(make_grid(*artboard));
       return sections;
     } else if(group) {
-      add_group_style(document, displayed, sections);
+      add_group_style(document, displayed, sections, styles);
     }
     sections.push_back(make_export(displayed));
     return sections;
@@ -981,24 +992,27 @@ namespace {
 std::vector<PropertyDescriptor> Rellu::extract_properties(
     const Document& document, const NodeId& id, const TextMeasurer& measurer,
     const TextSelection* selection) {
-  auto sections = extract_node_properties(document, id, measurer, selection);
-  limit_size(sections, get_stack_limits(document, std::vector{id}));
-  add_item_spacing(sections, document, std::vector{id}, measurer);
-  return sections;
+  return extract_common_properties(
+    document, std::vector{id}, measurer, selection, nullptr);
 }
 
 std::vector<PropertyDescriptor> Rellu::extract_common_properties(
     const Document& document, const std::vector<NodeId>& nodes,
-    const TextMeasurer& measurer, const TextSelection* selection) {
+    const TextMeasurer& measurer, const TextSelection* selection,
+    GroupStyles* styles) {
   if(nodes.empty()) {
     return {};
   } else if(nodes.size() == 1) {
-    return extract_properties(document, nodes.front(), measurer, selection);
+    auto sections = extract_node_properties(
+      document, nodes.front(), measurer, selection, styles);
+    limit_size(sections, get_stack_limits(document, nodes));
+    add_item_spacing(sections, document, nodes, measurer);
+    return sections;
   }
   auto described = std::vector<std::vector<PropertyDescriptor>>();
   for(auto& id : nodes) {
     described.push_back(
-      extract_node_properties(document, id, measurer, selection));
+      extract_node_properties(document, id, measurer, selection, styles));
   }
   auto sections = combine_properties(described);
   for(auto& section : sections) {

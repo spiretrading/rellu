@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 #include <QString>
@@ -67,6 +68,10 @@ namespace Rellu {
     bool m_is_read_only = false;
   };
 
+  /** The style sections described for groups, by the groups' ids. */
+  using GroupStyles =
+    std::unordered_map<NodeId, std::vector<PropertyDescriptor>>;
+
   /**
    * Describes the properties of a node the way Adobe XD's property inspector
    * shows them, grouped into top-level sections in XD's order: align,
@@ -99,12 +104,14 @@ namespace Rellu {
    * @param nodes The nodes' ids.
    * @param measurer The function measuring text.
    * @param selection The text being edited in place, or nullptr.
+   * @param styles The style sections of groups described before, reused
+   *        and added to, or nullptr.
    * @return The sections, or empty if there are no nodes.
    */
   std::vector<PropertyDescriptor> extract_common_properties(
     const Document& document, const std::vector<NodeId>& nodes,
     const TextMeasurer& measurer = estimate_text_bounds,
-    const TextSelection* selection = nullptr);
+    const TextSelection* selection = nullptr, GroupStyles* styles = nullptr);
 
   /**
    * Returns the position and size shown for nodes: the top left corner of

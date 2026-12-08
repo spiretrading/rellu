@@ -1266,6 +1266,36 @@ TEST_SUITE("PropertyInspector") {
       Fill(SolidFill(make_color(0, 0, 0))));
   }
 
+  TEST_CASE("group_style_updates") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_card);
+    auto recolor = [&] (Color color) {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(ids.m_background).get_shape();
+      shape.m_style.m_fill = SolidFill(color);
+      transaction.replace_payload(ids.m_background, shape);
+      auto text = *document.get(ids.m_label).get_text();
+      text.m_style.m_fill = SolidFill(color);
+      transaction.replace_payload(ids.m_label, text);
+      transaction.commit();
+    };
+    recolor(make_color(0, 255, 0));
+    REQUIRE(get_text(inspector, "fill.color") == "#00FF00");
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_card).m_header;
+      header.m_transform = make_translation(7, 3) * header.m_transform;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    REQUIRE(get_text(inspector, "fill.color") == "#00FF00");
+    recolor(make_color(255, 0, 0));
+    REQUIRE(get_text(inspector, "fill.color") == "#FF0000");
+  }
+
   TEST_CASE("field_keys") {
     auto document = Document();
     auto ids = build_test_document(document);

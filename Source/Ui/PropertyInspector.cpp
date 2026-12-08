@@ -2470,6 +2470,7 @@ void PropertyInspector::attach(Document* document) {
   m_subscription.release();
   m_bounds_cache.clear();
   m_extractions.clear();
+  m_group_styles.clear();
   forget_contents();
   m_is_reusable = false;
   m_document = document;
@@ -2538,7 +2539,8 @@ std::vector<PropertyDescriptor> PropertyInspector::extract() {
   }
   auto memo = BoundsMemo(*m_document, m_bounds_cache);
   auto properties =
-    extract_common_properties(*m_document, m_nodes, m_measurer, selection);
+    extract_common_properties(
+      *m_document, m_nodes, m_measurer, selection, &m_group_styles);
   if(!is_editing) {
     if(m_extractions.size() == EXTRACTION_LIMIT) {
       m_extractions.erase(m_extractions.begin());
@@ -3134,6 +3136,16 @@ bool PropertyInspector::is_affected(const ChangeSet& changes) const {
 }
 
 void PropertyInspector::on_change(const ChangeSet& changes) {
+  if(!changes.m_inserted.empty() || !changes.m_removed.empty() ||
+      !changes.m_moved.empty() || !changes.m_components.empty() ||
+      !changes.m_images.empty() || !changes.m_swatches.empty() ||
+      !changes.m_character_styles.empty() ||
+      std::any_of(changes.m_modified.begin(), changes.m_modified.end(),
+        [] (const auto& change) {
+          return change.m_mask != ChangeMask::TRANSFORM;
+        })) {
+    m_group_styles.clear();
+  }
   if(changes.m_is_picker_swatch_changed && m_picker->isVisible()) {
     m_picker->set_swatches(m_document->get_resources().m_picker_swatches);
   }

@@ -264,6 +264,7 @@ namespace Rellu {
       std::vector<NodeId> m_sources;
       std::vector<PropertyDescriptor> m_properties;
       std::vector<Extraction> m_extractions;
+      GroupStyles m_group_styles;
       std::vector<std::pair<std::string, QWidget*>> m_sections;
       std::vector<std::unique_ptr<Field>> m_fields;
       std::vector<Content> m_contents;
