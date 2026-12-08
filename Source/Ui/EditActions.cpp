@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <QClipboard>
@@ -22,6 +25,15 @@
 using namespace Rellu;
 
 namespace {
+  const auto DEFERRED_ACTIONS = std::array<std::string_view, 3>({
+    "object.add_color", "object.add_character_style",
+    "object.align_to_pixel_grid"});
+
+  bool is_deferred(const std::string& name) {
+    return std::find(DEFERRED_ACTIONS.begin(), DEFERRED_ACTIONS.end(), name) !=
+      DEFERRED_ACTIONS.end();
+  }
+
   QString escape(const QString& label) {
     return QString(label).replace("&", "&&");
   }
@@ -179,7 +191,8 @@ EditActions::EditActions(
       m_commands(&commands),
       m_editor(nullptr),
       m_workspace(Workspace::DESIGN),
-      m_measurer(estimate_text_bounds) {
+      m_measurer(estimate_text_bounds),
+      m_is_stale(false) {
   set_action("edit.undo", [this] {
     run([&] { m_editor->undo(); });
   });
@@ -234,6 +247,9 @@ EditActions::EditActions(
       });
     }
     m_command_actions.push_back(name);
+    if(is_deferred(name)) {
+      m_actions->set_validator(name, [this] { validate(); });
+    }
   }
   auto& remove = m_actions->get("edit.delete");
   auto shortcuts = remove.shortcuts();
@@ -250,6 +266,11 @@ EditActions::EditActions(
 
 EditActions::~EditActions() {
   QObject::disconnect(m_clipboard_connection);
+  for(auto& name : m_command_actions) {
+    if(is_deferred(name)) {
+      m_actions->set_validator(name, {});
+    }
+  }
 }
 
 Editor* EditActions::get_editor() const {
@@ -345,6 +366,7 @@ void EditActions::update() {
   m_actions->get("edit.color_profile.unmanaged").setChecked(!is_srgb);
   auto& undo = m_actions->get("edit.undo");
   auto& redo = m_actions->get("edit.redo");
+  m_is_stale = false;
   if(!m_editor) {
     undo.setText(translate("menu", "Undo"));
     redo.setText(translate("menu", "Redo"));
@@ -382,6 +404,10 @@ void EditActions::update() {
   m_actions->set_enabled(
     "edit.deselect_all", !m_editor->get_selection().is_empty());
   for(auto& name : m_command_actions) {
+    if(is_deferred(name)) {
+      m_is_stale = true;
+      continue;
+    }
     auto command = std::unique_ptr<Command>();
     if(is_available(name)) {
       command = m_commands->make(name, *document, nodes);
@@ -472,6 +498,25 @@ bool EditActions::is_available(const std::string& name) const {
     name != "object.transform.flip_horizontally" &&
     name != "object.transform.flip_vertically") ||
     !m_editor->get_text_selection().is_editing();
+}
+
+void EditActions::validate() {
+  if(!m_is_stale) {
+    return;
+  }
+  m_is_stale = false;
+  auto& document = m_editor->get_document();
+  auto& nodes = m_editor->get_selection().get_nodes();
+  auto memo = BoundsMemo(document, m_bounds_cache);
+  for(auto& name : m_command_actions) {
+    if(is_deferred(name)) {
+      auto command = std::unique_ptr<Command>();
+      if(is_available(name)) {
+        command = m_commands->make(name, document, nodes);
+      }
+      m_actions->set_enabled(name, static_cast<bool>(command));
+    }
+  }
 }
 
 bool EditActions::copy_selection() {

@@ -172,18 +172,22 @@ namespace {
     return box;
   }
 
+  std::optional<Rect> make_frame(
+      const std::optional<Rect>& box, const Matrix& transform) {
+    if(!box) {
+      return std::nullopt;
+    }
+    auto origin = transform.map(box->get_top_left());
+    return Rect(origin.m_x, origin.m_y, box->m_width, box->m_height);
+  }
+
   std::optional<Rect> get_node_frame(
       const Document& document, const Node& node, const Matrix& transform,
       const TextMeasurer& measurer) {
     if(auto artboard = node.get_artboard()) {
       return artboard->m_frame;
     }
-    auto bounds = get_box(document, node, measurer);
-    if(!bounds) {
-      return std::nullopt;
-    }
-    auto origin = transform.map(bounds->get_top_left());
-    return Rect(origin.m_x, origin.m_y, bounds->m_width, bounds->m_height);
+    return make_frame(get_box(document, node, measurer), transform);
   }
 
   Point get_artboard_origin(
@@ -204,13 +208,13 @@ namespace {
   }
 
   Point get_position(const Document& document, const NodeId& id,
-      const TextMeasurer& measurer) {
-    auto nodes = std::vector{id};
-    if(auto frame = get_frame(document, nodes, measurer)) {
-      return frame->get_top_left();
+      const std::optional<Rect>& box) {
+    auto origin = get_artboard_origin(document, std::vector{id});
+    if(!box) {
+      return get_world_transform(document, id).map(Point(0, 0)) - origin;
     }
-    return get_world_transform(document, id).map(Point(0, 0)) -
-      get_artboard_origin(document, nodes);
+    auto bounds = get_world_transform(document, id).map(*box);
+    return Point(bounds.m_x - origin.m_x, bounds.m_y - origin.m_y);
   }
 
   bool is_line(const Node& node) {
@@ -295,7 +299,10 @@ namespace {
       const TextMeasurer& measurer) {
     auto section = make_property("transform", "Transform");
     auto& transform = placement.m_transform;
-    auto frame = get_node_frame(document, node, transform, measurer);
+    auto box = node.get_artboard() ? std::optional<Rect>() :
+      get_box(document, node, measurer);
+    auto frame = node.get_artboard() ?
+      std::optional(node.get_artboard()->m_frame) : make_frame(box, transform);
     if(frame && node.get_artboard()) {
       add(section, "width", "W", frame->m_width);
       add(section, "height", "H", frame->m_height);
@@ -307,7 +314,7 @@ namespace {
         get_orientation(*node.get_artboard()), ORIENTATIONS));
       return section;
     }
-    auto origin = get_position(document, node.get_id(), measurer);
+    auto origin = get_position(document, node.get_id(), box);
     if(frame) {
       auto [is_width_fixed, is_height_fixed] =
         get_fixed_dimensions(displayed);

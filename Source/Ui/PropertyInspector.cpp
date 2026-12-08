@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -53,6 +54,8 @@ using namespace Rellu;
 
 namespace {
   constexpr auto LARGE_STEP = 10.0;
+  constexpr auto EXTRACTION_LIMIT = std::size_t(4);
+  constexpr auto CONTENT_LIMIT = std::size_t(3);
   constexpr auto SIDE_MARGIN = 16;
   constexpr auto ALIGN_MARGIN = 10;
   constexpr auto ICON_BUTTON_SIZE = 30;
@@ -2226,10 +2229,12 @@ PropertyInspector::PropertyInspector(QWidget* parent)
       m_workspace(Workspace::DESIGN),
       m_measurer(estimate_text_bounds),
       m_generation(0),
+      m_last_generation(0),
       m_is_committing(false),
       m_is_rebuild_pending(false),
       m_is_locked(false),
       m_is_corner_split(false),
+      m_is_reusable(false),
       m_scroll(new OverlayScrollArea()),
       m_content(nullptr),
       m_layout(nullptr),
@@ -2267,6 +2272,9 @@ PropertyInspector::PropertyInspector(QWidget* parent)
 
 PropertyInspector::~PropertyInspector() {
   discard_preview();
+  for(auto& content : m_contents) {
+    delete content.m_widget;
+  }
 }
 
 void PropertyInspector::set_document(Document* document) {
@@ -2325,6 +2333,7 @@ void PropertyInspector::set_property_editors(PropertyEditors editors) {
 void PropertyInspector::set_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
   m_bounds_cache.clear();
+  m_extractions.clear();
   refresh();
 }
 
@@ -2447,6 +2456,9 @@ QWidget* PropertyInspector::find_display(std::string_view path) const {
 void PropertyInspector::attach(Document* document) {
   m_subscription.release();
   m_bounds_cache.clear();
+  m_extractions.clear();
+  forget_contents();
+  m_is_reusable = false;
   m_document = document;
   m_nodes.clear();
   m_current = NodeId();
@@ -2497,6 +2509,32 @@ void PropertyInspector::show_grid_settings(
   }
 }
 
+std::vector<PropertyDescriptor> PropertyInspector::extract() {
+  auto selection = m_editor ? &m_editor->get_text_selection() : nullptr;
+  auto is_editing = selection && selection->is_editing();
+  auto version = m_document->get_version();
+  std::erase_if(m_extractions, [&] (const auto& extraction) {
+    return extraction.m_version != version;
+  });
+  if(!is_editing) {
+    for(auto& extraction : m_extractions) {
+      if(extraction.m_nodes == m_nodes) {
+        return extraction.m_properties;
+      }
+    }
+  }
+  auto memo = BoundsMemo(*m_document, m_bounds_cache);
+  auto properties =
+    extract_common_properties(*m_document, m_nodes, m_measurer, selection);
+  if(!is_editing) {
+    if(m_extractions.size() == EXTRACTION_LIMIT) {
+      m_extractions.erase(m_extractions.begin());
+    }
+    m_extractions.push_back(Extraction(m_nodes, version, properties));
+  }
+  return properties;
+}
+
 void PropertyInspector::refresh() {
   auto properties = std::vector<PropertyDescriptor>();
   m_sources.clear();
@@ -2504,10 +2542,7 @@ void PropertyInspector::refresh() {
     std::erase_if(m_nodes, [&] (const auto& id) {
       return !m_document->find(id);
     });
-    auto memo = BoundsMemo(*m_document, m_bounds_cache);
-    auto selection = m_editor ? &m_editor->get_text_selection() : nullptr;
-    properties = extract_common_properties(
-      *m_document, m_nodes, m_measurer, selection);
+    properties = extract();
     if(m_is_corner_split) {
       split_corners(properties);
     }
@@ -2524,8 +2559,8 @@ void PropertyInspector::refresh() {
   auto is_locked = find_lock();
   auto is_same = is_same_structure(properties, m_properties) &&
     is_locked == m_is_locked;
-  m_is_locked = is_locked;
-  m_properties = std::move(properties);
+  auto was_locked = std::exchange(m_is_locked, is_locked);
+  auto previous = std::exchange(m_properties, std::move(properties));
   if(is_same && !m_is_rebuild_pending && !m_sections.empty()) {
     update_fields();
   } else if(m_is_committing) {
@@ -2538,13 +2573,83 @@ void PropertyInspector::refresh() {
       });
     }
   } else {
-    rebuild();
+    replace(std::move(previous), was_locked);
   }
 }
 
 void PropertyInspector::rebuild() {
+  forget_contents();
+  build(m_scroll->verticalScrollBar()->value());
+}
+
+void PropertyInspector::forget_contents() {
+  for(auto& content : m_contents) {
+    content.m_widget->deleteLater();
+  }
+  m_contents.clear();
+}
+
+void PropertyInspector::replace(
+    std::vector<PropertyDescriptor> previous, bool was_locked) {
   m_is_rebuild_pending = false;
-  ++m_generation;
+  auto generation = std::exchange(m_generation, ++m_last_generation);
+  discard_preview();
+  if(auto focus = QApplication::focusWidget();
+      focus && m_content && m_content->isAncestorOf(focus)) {
+    focus->clearFocus();
+    release();
+  }
+  auto scroll = m_scroll->verticalScrollBar()->value();
+  if(m_footer) {
+    m_footer->hide();
+    m_footer->setParent(this);
+  }
+  if(auto old = m_scroll->takeWidget(); old && !m_is_reusable) {
+    old->deleteLater();
+  } else if(old) {
+    old->hide();
+    m_contents.push_back(Content(old, m_layout, std::move(m_sections),
+      std::move(m_fields), std::move(previous), was_locked, generation));
+    if(m_contents.size() > CONTENT_LIMIT) {
+      m_contents.front().m_widget->deleteLater();
+      m_contents.erase(m_contents.begin());
+    }
+  }
+  m_sections.clear();
+  m_fields.clear();
+  m_content = nullptr;
+  auto content = std::find_if(m_contents.begin(), m_contents.end(),
+    [&] (const auto& content) {
+      return content.m_is_locked == m_is_locked &&
+        is_same_structure(content.m_properties, m_properties);
+    });
+  if(content == m_contents.end()) {
+    build(scroll);
+    return;
+  }
+  m_content = content->m_widget;
+  m_layout = content->m_layout;
+  m_sections = std::move(content->m_sections);
+  m_fields = std::move(content->m_fields);
+  m_generation = content->m_generation;
+  m_contents.erase(content);
+  m_is_reusable = true;
+  if(m_footer) {
+    m_layout->insertWidget(m_layout->count() - 1, m_footer);
+    m_footer->show();
+  }
+  m_scroll->setWidget(m_content);
+  m_scroll->verticalScrollBar()->setValue(scroll);
+  for(auto& field : m_fields) {
+    if(auto property = find_property(m_properties, field->m_path)) {
+      field->m_update(*property);
+    }
+  }
+}
+
+void PropertyInspector::build(int scroll) {
+  m_is_rebuild_pending = false;
+  m_generation = ++m_last_generation;
   discard_preview();
   if(auto focus = QApplication::focusWidget();
       focus && m_content && m_content->isAncestorOf(focus)) {
@@ -2554,7 +2659,6 @@ void PropertyInspector::rebuild() {
   if(!m_document) {
     m_properties.clear();
   }
-  auto scroll = m_scroll->verticalScrollBar()->value();
   m_fields.clear();
   m_sections.clear();
   if(m_footer) {
@@ -2719,6 +2823,7 @@ void PropertyInspector::rebuild() {
   m_layout->addStretch(1);
   m_scroll->setWidget(m_content);
   m_scroll->verticalScrollBar()->setValue(scroll);
+  m_is_reusable = true;
 }
 
 void PropertyInspector::update_fields() {

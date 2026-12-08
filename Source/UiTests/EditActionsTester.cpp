@@ -14,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QWidget>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -102,6 +103,36 @@ TEST_SUITE("EditActions") {
     fixture.m_edit_actions->set_editor(nullptr);
     REQUIRE(!fixture.is_enabled("edit.delete"));
     REQUIRE(!fixture.is_enabled("edit.select_all"));
+  }
+
+  TEST_CASE("asset_actions") {
+    auto window = QWidget();
+    auto actions = ActionRegistry(window);
+    add_xd_menus(actions);
+    auto commands = CommandRegistry();
+    add_standard_commands(commands);
+    add_asset_commands(commands);
+    auto edit_actions = EditActions(actions, commands);
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    edit_actions.set_editor(&editor);
+    auto& add_color = actions.get("object.add_color");
+    editor.get_selection().select(ids.m_background);
+    actions.validate();
+    REQUIRE(add_color.isEnabled());
+    REQUIRE(actions.trigger("object.add_color"));
+    REQUIRE(!document.get_resources().m_swatches.empty());
+    actions.validate();
+    REQUIRE(!add_color.isEnabled());
+    REQUIRE(!actions.trigger("object.add_color"));
+    editor.undo();
+    actions.validate();
+    REQUIRE(add_color.isEnabled());
+    editor.get_selection().clear();
+    actions.validate();
+    REQUIRE(!add_color.isEnabled());
+    REQUIRE(!actions.get("object.add_character_style").isEnabled());
   }
 
   TEST_CASE("localized_history") {

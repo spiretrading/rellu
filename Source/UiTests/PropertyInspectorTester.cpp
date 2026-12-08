@@ -173,6 +173,33 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(inspector.get_sections() == Sections({"link_settings"}));
   }
 
+  TEST_CASE("restored_sections") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    auto geometry = inspector.find_section("geometry");
+    REQUIRE(geometry);
+    inspector.set_current(ids.m_ellipse);
+    REQUIRE(!inspector.find_section("geometry"));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(ids.m_background).get_shape();
+      auto rectangle = std::get<RectangleShape>(shape.m_geometry);
+      rectangle.m_bounds.m_width = 150;
+      shape.m_geometry = rectangle;
+      transaction.replace_payload(ids.m_background, shape);
+      transaction.commit();
+    }
+    inspector.set_current(ids.m_background);
+    REQUIRE(inspector.find_section("geometry") == geometry);
+    REQUIRE(get_display(inspector, "transform.width").text() == "150");
+    inspector.set_current(ids.m_ellipse);
+    inspector.set_current(ids.m_background);
+    REQUIRE(get_text(inspector, "transform.width") == "150");
+  }
+
   TEST_CASE("width") {
     auto document = Document();
     auto ids = build_test_document(document);

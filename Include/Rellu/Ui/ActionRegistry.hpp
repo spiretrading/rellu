@@ -131,6 +131,18 @@ namespace Rellu {
       void set_enabled(std::string_view name, bool is_enabled);
 
       /**
+       * Sets the function bringing an action's enabled state up to date
+       * before the action is shown, triggered or matched to a shortcut.
+       * @param name The action's name.
+       * @param validator The function, or empty for none.
+       */
+      void set_validator(
+        std::string_view name, std::function<void ()> validator);
+
+      /** Brings the enabled state of every action up to date. */
+      void validate() const;
+
+      /**
        * Triggers an action if it is enabled.
        * @param name The action's name.
        * @return <code>true</code> iff the action was enabled.
@@ -149,6 +161,7 @@ namespace Rellu {
         ActionDefinition m_definition;
         std::unique_ptr<QAction> m_action;
         std::function<void ()> m_handler;
+        std::function<void ()> m_validator;
         bool m_is_enabled;
         int m_sequence;
       };
@@ -156,17 +169,20 @@ namespace Rellu {
         MenuDefinition m_definition;
         int m_sequence;
       };
+      class ShortcutWatcher;
       QWidget* m_owner;
       std::vector<std::unique_ptr<Entry>> m_entries;
       std::vector<MenuEntry> m_menus;
       int m_sequence;
       QPointer<QMenuBar> m_menu_bar;
       std::vector<QPointer<QMenu>> m_built_menus;
+      std::unique_ptr<QObject> m_watcher;
 
       ActionRegistry(const ActionRegistry&) = delete;
       ActionRegistry& operator =(const ActionRegistry&) = delete;
       Entry* find_entry(std::string_view name) const;
       Entry& get_entry(std::string_view name) const;
+      void validate(const QKeySequence& shortcut) const;
       void update(Entry& entry);
       void rebuild();
       bool populate(QWidget& container, const std::string& name);

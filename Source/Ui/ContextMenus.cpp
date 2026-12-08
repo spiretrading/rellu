@@ -102,6 +102,7 @@ namespace {
 
 QMenu* Rellu::make_context_menu(
     const ActionRegistry& actions, ContextMenuKind kind, QWidget* parent) {
+  actions.validate();
   auto menu = new QMenu(parent);
   menu->setObjectName("context_menu");
   auto entries = make_entries(actions, kind);

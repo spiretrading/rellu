@@ -3,6 +3,7 @@
 #include <vector>
 #include <doctest/doctest.h>
 #include <QCoreApplication>
+#include <QKeyEvent>
 #include <QMainWindow>
 #include <QMenuBar>
 #include "Rellu/Ui/ActionRegistry.hpp"
@@ -99,6 +100,52 @@ TEST_SUITE("ActionRegistry") {
     registry.set_enabled("edit.copy", false);
     REQUIRE(!registry.trigger("edit.copy"));
     REQUIRE(count == 2);
+  }
+
+  TEST_CASE("validators") {
+    auto owner = QWidget();
+    auto registry = ActionRegistry(owner);
+    registry.add(MenuDefinition("edit", "Edit"));
+    auto& copy = registry.add(
+      ActionDefinition("edit.copy", "Copy", QKeySequence("Ctrl+C"), "edit"));
+    registry.add(
+      ActionDefinition("edit.paste", "Paste", QKeySequence("Ctrl+V"), "edit"));
+    auto menu_bar = QMenuBar();
+    registry.build(menu_bar);
+    auto count = 0;
+    registry.set_handler("edit.copy", [&] { ++count; });
+    registry.set_enabled("edit.copy", false);
+    auto is_available = true;
+    auto validations = 0;
+    registry.set_validator("edit.copy", [&] {
+      ++validations;
+      registry.set_enabled("edit.copy", is_available);
+    });
+    REQUIRE(!copy.isEnabled());
+    REQUIRE(registry.trigger("edit.copy"));
+    REQUIRE(count == 1);
+    REQUIRE(validations == 1);
+    is_available = false;
+    registry.validate();
+    REQUIRE(!copy.isEnabled());
+    is_available = true;
+    auto paste = QKeyEvent(
+      QEvent::ShortcutOverride, Qt::Key_V, Qt::ControlModifier);
+    QCoreApplication::sendEvent(&owner, &paste);
+    REQUIRE(!copy.isEnabled());
+    auto shortcut = QKeyEvent(
+      QEvent::ShortcutOverride, Qt::Key_C, Qt::ControlModifier);
+    QCoreApplication::sendEvent(&owner, &shortcut);
+    REQUIRE(copy.isEnabled());
+    is_available = false;
+    auto menu = find_menu(menu_bar, "Edit");
+    REQUIRE(menu);
+    Q_EMIT menu->aboutToShow();
+    REQUIRE(!copy.isEnabled());
+    registry.set_validator("edit.copy", {});
+    validations = 0;
+    registry.validate();
+    REQUIRE(validations == 0);
   }
 
   TEST_CASE("checkable") {

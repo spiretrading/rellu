@@ -1,5 +1,6 @@
 #ifndef RELLU_UI_PROPERTY_INSPECTOR_HPP
 #define RELLU_UI_PROPERTY_INSPECTOR_HPP
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -229,6 +230,20 @@ namespace Rellu {
 
     private:
       struct Field;
+      struct Extraction {
+        std::vector<NodeId> m_nodes;
+        std::uint64_t m_version;
+        std::vector<PropertyDescriptor> m_properties;
+      };
+      struct Content {
+        QWidget* m_widget;
+        QVBoxLayout* m_layout;
+        std::vector<std::pair<std::string, QWidget*>> m_sections;
+        std::vector<std::unique_ptr<Field>> m_fields;
+        std::vector<PropertyDescriptor> m_properties;
+        bool m_is_locked;
+        int m_generation;
+      };
       Document* m_document;
       Editor* m_editor;
       ActionRegistry* m_actions;
@@ -248,18 +263,22 @@ namespace Rellu {
       NodeId m_current;
       std::vector<NodeId> m_sources;
       std::vector<PropertyDescriptor> m_properties;
+      std::vector<Extraction> m_extractions;
       std::vector<std::pair<std::string, QWidget*>> m_sections;
       std::vector<std::unique_ptr<Field>> m_fields;
+      std::vector<Content> m_contents;
       std::string m_edited_path;
       std::string m_preview_path;
       std::vector<Node> m_preview_nodes;
       ReleaseHandler m_release_handler;
       std::string m_picked_path;
       int m_generation;
+      int m_last_generation;
       bool m_is_committing;
       bool m_is_rebuild_pending;
       bool m_is_locked;
       bool m_is_corner_split;
+      bool m_is_reusable;
       QScrollArea* m_scroll;
       QWidget* m_content;
       QVBoxLayout* m_layout;
@@ -271,8 +290,13 @@ namespace Rellu {
       void give_initial_grids();
       void show_grid_settings(
         std::vector<PropertyDescriptor>& properties) const;
+      std::vector<PropertyDescriptor> extract();
       void refresh();
       void rebuild();
+      void replace(
+        std::vector<PropertyDescriptor> previous, bool was_locked);
+      void build(int scroll);
+      void forget_contents();
       void update_fields();
       void commit(
         int generation, const std::string& path, const PropertyValue& value);

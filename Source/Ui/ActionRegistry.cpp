@@ -2,9 +2,28 @@
 #include <stdexcept>
 #include <utility>
 #include <variant>
+#include <QCoreApplication>
+#include <QKeyEvent>
 #include "Rellu/Ui/ActionRegistry.hpp"
 
 using namespace Rellu;
+
+class ActionRegistry::ShortcutWatcher : public QObject {
+  public:
+    explicit ShortcutWatcher(const ActionRegistry& actions)
+      : m_actions(&actions) {}
+
+    bool eventFilter(QObject*, QEvent* event) override {
+      if(event->type() == QEvent::ShortcutOverride) {
+        m_actions->validate(QKeySequence(
+          static_cast<QKeyEvent*>(event)->keyCombination()));
+      }
+      return false;
+    }
+
+  private:
+    const ActionRegistry* m_actions;
+};
 
 ActionRegistry::ActionRegistry(QWidget& owner)
   : m_owner(&owner),
@@ -36,8 +55,8 @@ QAction& ActionRegistry::add(ActionDefinition definition) {
   action->setShortcut(definition.m_shortcut);
   action->setCheckable(definition.m_is_checkable);
   auto& entry = *m_entries.emplace_back(std::make_unique<Entry>(
-    std::move(definition), std::move(action), std::function<void ()>(), true,
-    m_sequence++));
+    std::move(definition), std::move(action), std::function<void ()>(),
+    std::function<void ()>(), true, m_sequence++));
   QObject::connect(
     entry.m_action.get(), &QAction::triggered, entry.m_action.get(),
     [entry = &entry] {
@@ -104,7 +123,27 @@ void ActionRegistry::set_enabled(std::string_view name, bool is_enabled) {
   update(entry);
 }
 
+void ActionRegistry::set_validator(
+    std::string_view name, std::function<void ()> validator) {
+  get_entry(name).m_validator = std::move(validator);
+  if(!m_watcher && QCoreApplication::instance()) {
+    m_watcher = std::make_unique<ShortcutWatcher>(*this);
+    QCoreApplication::instance()->installEventFilter(m_watcher.get());
+  }
+}
+
+void ActionRegistry::validate() const {
+  for(auto& entry : m_entries) {
+    if(entry->m_validator) {
+      entry->m_validator();
+    }
+  }
+}
+
 bool ActionRegistry::trigger(std::string_view name) {
+  if(auto& validator = get_entry(name).m_validator) {
+    validator();
+  }
   auto& action = get(name);
   if(!action.isEnabled()) {
     return false;
@@ -134,6 +173,15 @@ ActionRegistry::Entry& ActionRegistry::get_entry(
     return *entry;
   }
   throw std::out_of_range("Action not found.");
+}
+
+void ActionRegistry::validate(const QKeySequence& shortcut) const {
+  for(auto& entry : m_entries) {
+    if(entry->m_validator &&
+        entry->m_action->shortcuts().contains(shortcut)) {
+      entry->m_validator();
+    }
+  }
 }
 
 void ActionRegistry::update(Entry& entry) {
@@ -205,6 +253,9 @@ bool ActionRegistry::populate(QWidget& container, const std::string& name) {
       has_items = true;
       if(auto menu = std::get_if<const MenuEntry*>(&item.second)) {
         auto child = new QMenu((*menu)->m_definition.m_title, &container);
+        QObject::connect(child, &QMenu::aboutToShow, child, [this] {
+          validate();
+        });
         m_built_menus.push_back(child);
         container.addAction(child->menuAction());
         child->menuAction()->setEnabled(
