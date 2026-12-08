@@ -2956,14 +2956,15 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   auto add = make_tool_button(Glyph::PLUS, "Add");
   add->setFixedHeight(ADD_HEIGHT);
   add->setEnabled(false);
-  if(m_editor && section == AssetSection::COLORS) {
+  if(m_editor && !m_found && section == AssetSection::COLORS) {
     add->setToolTip(translate("assets", "Add Color"));
     add->setAccessibleName(add->toolTip());
     add->setEnabled(true);
     QObject::connect(add, &QToolButton::clicked, this, [this] {
       add_colors();
     });
-  } else if(m_editor && section == AssetSection::CHARACTER_STYLES) {
+  } else if(m_editor && !m_found &&
+      section == AssetSection::CHARACTER_STYLES) {
     add->setToolTip(translate("assets", "Add Character Style"));
     add->setAccessibleName(add->toolTip());
     add->setEnabled(true);

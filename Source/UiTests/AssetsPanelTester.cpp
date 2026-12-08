@@ -345,6 +345,30 @@ TEST_SUITE("AssetsPanel") {
       std::vector({swatches[1], swatches[2], swatches[0]}));
   }
 
+  TEST_CASE("search_disables_add") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto is_add_enabled = [&] {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      for(auto button : panel.findChildren<QToolButton*>()) {
+        if(button->toolTip() == "Add Color") {
+          return button->isEnabled();
+        }
+      }
+      return false;
+    };
+    REQUIRE(is_add_enabled());
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(NodeId(), "Accent", make_color(0, 0, 255)))));
+    panel.set_search_text("accent");
+    REQUIRE(!is_add_enabled());
+    panel.set_search_text("");
+    REQUIRE(is_add_enabled());
+  }
+
   TEST_CASE("overlay_scroll_bar") {
     auto document = Document();
     build_test_document(document);
