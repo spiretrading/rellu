@@ -14,6 +14,39 @@ using namespace Rellu;
 namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
 
+  class FlipCommand : public Command {
+    public:
+      FlipCommand(std::vector<NodeId> nodes, bool is_horizontal,
+        TextMeasurer measurer)
+        : m_nodes(std::move(nodes)),
+          m_is_horizontal(is_horizontal),
+          m_measurer(std::move(measurer)) {}
+
+      std::string get_label() const override {
+        return m_is_horizontal ? "Flip Horizontally" : "Flip Vertically";
+      }
+
+      void apply(
+          const Document& document, Transaction& transaction) override {
+        auto bounds = get_world_bounds(
+          document, m_nodes, BoundsType::GEOMETRY, m_measurer);
+        if(!bounds) {
+          return;
+        }
+        auto center = bounds->get_center();
+        auto scale = m_is_horizontal ? make_scale(-1, 1) : make_scale(1, -1);
+        auto mapping = make_translation(center.m_x, center.m_y) * scale *
+          make_translation(-center.m_x, -center.m_y);
+        TransformCommand(m_nodes, mapping, get_label()).apply(
+          document, transaction);
+      }
+
+    private:
+      std::vector<NodeId> m_nodes;
+      bool m_is_horizontal;
+      TextMeasurer m_measurer;
+  };
+
   void edit_headers(const Document& document, Transaction& transaction,
       const std::vector<NodeId>& nodes, auto edit) {
     auto visited = std::unordered_set<NodeId>();
@@ -275,17 +308,14 @@ std::unique_ptr<Command> Rellu::make_flip_command(const Document& document,
     })) {
     return nullptr;
   }
-  auto bounds =
-    get_world_bounds(document, targets, BoundsType::GEOMETRY, measurer);
-  if(!bounds) {
+  if(std::none_of(targets.begin(), targets.end(), [&] (const auto& id) {
+      return static_cast<bool>(
+        get_local_bounds(document, id, BoundsType::GEOMETRY, measurer));
+    })) {
     return nullptr;
   }
-  auto center = bounds->get_center();
-  auto scale = is_horizontal ? make_scale(-1, 1) : make_scale(1, -1);
-  auto mapping = make_translation(center.m_x, center.m_y) * scale *
-    make_translation(-center.m_x, -center.m_y);
-  return std::make_unique<TransformCommand>(std::move(targets), mapping,
-    is_horizontal ? "Flip Horizontally" : "Flip Vertically");
+  return std::make_unique<FlipCommand>(
+    std::move(targets), is_horizontal, measurer);
 }
 
 std::unique_ptr<Command> Rellu::make_pixel_grid_command(
