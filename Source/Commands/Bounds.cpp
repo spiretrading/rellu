@@ -62,6 +62,7 @@ namespace Rellu {
     Accumulator m_accumulator;
     int m_depth;
     bool m_has_reference;
+    bool m_is_probing;
 
     BoundsMeasurement(const Document& document, BoundsType type,
       const TextMeasurer& measurer, BoundsCache* cache);
@@ -231,7 +232,8 @@ BoundsMeasurement::BoundsMeasurement(const Document& document,
     m_measurer(&measurer),
     m_cache(cache),
     m_depth(0),
-    m_has_reference(false) {}
+    m_has_reference(false),
+    m_is_probing(false) {}
 
 void BoundsMeasurement::note_reference(const NodeId& id) {
   m_has_reference = true;
@@ -255,7 +257,7 @@ void BoundsMeasurement::note_reference(const NodeId& id) {
 void BoundsMeasurement::add_child(
     const NodeId& id, const Matrix& parent, int depth, bool is_traced) {
   m_depth = std::max(m_depth, depth);
-  if(depth > MAXIMUM_DEPTH) {
+  if(depth > MAXIMUM_DEPTH || (m_is_probing && m_accumulator.m_bounds)) {
     return;
   }
   auto node = m_document->find(id);
@@ -349,6 +351,7 @@ std::optional<Rect> BoundsMeasurement::measure_inner(
     bool is_traced) {
   auto inner = BoundsMeasurement(*m_document, m_type, *m_measurer, m_cache);
   inner.m_depth = m_depth;
+  inner.m_is_probing = m_is_probing;
   for(auto& child : children) {
     inner.add_child(child, matrix, depth, is_traced);
   }
@@ -547,6 +550,26 @@ std::optional<Rect> Rellu::get_content_bounds(const Document& document,
 std::optional<Rect> Rellu::get_local_bounds(const Document& document,
     const NodeId& id, BoundsType type, const TextMeasurer& measurer) {
   return get_bounds(document, id, Matrix(), type, measurer);
+}
+
+bool Rellu::has_local_bounds(const Document& document, const NodeId& id,
+    BoundsType type, const TextMeasurer& measurer) {
+  if(type == BoundsType::DRAW) {
+    return get_local_bounds(document, id, type, measurer).has_value();
+  }
+  auto node = document.find(id);
+  if(!node) {
+    return false;
+  }
+  auto placement = place(document, *node);
+  if(!placement) {
+    return false;
+  }
+  auto measurement = BoundsMeasurement(document, type, measurer, nullptr);
+  measurement.m_is_probing = true;
+  measurement.add_content(*placement->m_source, *placement->m_children,
+    Matrix(), 0, false);
+  return measurement.m_accumulator.m_bounds.has_value();
 }
 
 std::optional<Rect> Rellu::get_world_bounds(const Document& document,

@@ -91,6 +91,35 @@ TEST_SUITE("Bounds") {
     REQUIRE(get_world_bounds(document, scene.m_ellipse));
   }
 
+  TEST_CASE("has_local_bounds") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto empty = NodeId();
+    auto hidden = NodeId();
+    {
+      auto transaction = Transaction(document);
+      empty = transaction.append(scene.m_artboard, make_header("Empty"),
+        Group());
+      hidden = transaction.append(scene.m_artboard, make_header("Hidden"),
+        Group());
+      auto header = make_header("Invisible");
+      header.m_is_visible = false;
+      transaction.append(hidden, header, make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    for(auto& id : {scene.m_artboard, scene.m_group, scene.m_mask,
+        scene.m_instance, scene.m_rectangle, empty, hidden}) {
+      for(auto type :
+          {BoundsType::GEOMETRY, BoundsType::VISUAL, BoundsType::DRAW}) {
+        REQUIRE(has_local_bounds(document, id, type) ==
+          get_local_bounds(document, id, type).has_value());
+      }
+    }
+    REQUIRE(has_local_bounds(document, scene.m_group));
+    REQUIRE(!has_local_bounds(document, empty));
+    REQUIRE(!has_local_bounds(document, hidden));
+  }
+
   TEST_CASE("stroke_alignment") {
     auto document = Document();
     auto scene = build_scene(document);

@@ -309,8 +309,7 @@ std::unique_ptr<Command> Rellu::make_flip_command(const Document& document,
     return nullptr;
   }
   if(std::none_of(targets.begin(), targets.end(), [&] (const auto& id) {
-      return static_cast<bool>(
-        get_local_bounds(document, id, BoundsType::GEOMETRY, measurer));
+      return has_local_bounds(document, id, BoundsType::GEOMETRY, measurer);
     })) {
     return nullptr;
   }

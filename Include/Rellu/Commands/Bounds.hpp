@@ -123,6 +123,18 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns <code>true</code> iff measuring a node's content in its local
+   * space finds any bounds.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @param type The extents measured.
+   * @param measurer The function measuring text.
+   */
+  bool has_local_bounds(const Document& document, const NodeId& id,
+    BoundsType type = BoundsType::GEOMETRY,
+    const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
    * Measures a node's content in document space.
    * @param document The document holding the node.
    * @param id The node's id.
