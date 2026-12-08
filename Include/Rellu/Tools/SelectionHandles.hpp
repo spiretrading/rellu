@@ -326,6 +326,18 @@ namespace Rellu {
    */
   void add_dashed_line(
     CanvasOverlay& overlay, Point start, Point end, Color color);
+
+  /**
+   * Adds a line to an overlay, dashed as Adobe XD dashes the viewport of a
+   * scroll group edited inside: one unit wide and antialiased, two units on
+   * and two off from its start.
+   * @param overlay The overlay to draw into.
+   * @param start The start in logical units.
+   * @param end The end in logical units.
+   * @param color The color.
+   */
+  void add_viewport_line(
+    CanvasOverlay& overlay, Point start, Point end, Color color);
 }
 
 #endif

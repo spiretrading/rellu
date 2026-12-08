@@ -1321,3 +1321,19 @@ void Rellu::add_dashed_line(
       LINE_WIDTH, color));
   }
 }
+
+void Rellu::add_viewport_line(
+    CanvasOverlay& overlay, Point start, Point end, Color color) {
+  auto length = distance(start, end);
+  if(length == 0) {
+    return;
+  }
+  auto direction = (end - start) / length;
+  for(auto offset = 0.0; offset < length; offset += 2 * DASH_LENGTH) {
+    auto shape = make_overlay_line(start + direction * offset,
+      start + direction * std::min(offset + DASH_LENGTH, length),
+      LINE_WIDTH, color);
+    shape.m_is_snapped = false;
+    overlay.m_shapes.push_back(shape);
+  }
+}

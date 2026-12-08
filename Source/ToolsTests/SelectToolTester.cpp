@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/Components.hpp"
@@ -1721,16 +1722,45 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_context().enter(scroll));
     auto sides = std::vector<Size>();
     auto dashes = 0;
+    auto left = std::numeric_limits<double>::infinity();
     for(auto& shape : tools.draw().m_shapes) {
       if(shape.m_size.m_height == 4) {
         sides.push_back(shape.m_size);
       } else if(shape.m_size == Size(2, 1)) {
+        REQUIRE(!shape.m_is_snapped);
+        left = std::min(left, shape.m_center.m_x);
         ++dashes;
       }
     }
     REQUIRE(sides ==
       std::vector{Size(108, 4), Size(80, 4), Size(108, 4), Size(80, 4)});
     REQUIRE(dashes == 2 * 25);
+    REQUIRE(left == 101);
+  }
+
+  TEST_CASE("scroll_group_context_viewport") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_scroll_group =
+      ScrollGroup(ScrollDirection::HORIZONTAL, Size(144, 0), Point(0, 0));
+    auto scroll = transaction.append(
+      NodeId(), make_header("Scroll", make_translation(100, 100)), group);
+    add_rectangle(transaction, scroll, Rect(0, 0, 76, 18));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(scroll));
+    auto sides = std::vector<Size>();
+    for(auto& shape : tools.draw().m_shapes) {
+      if(shape.m_size.m_height == 4) {
+        sides.push_back(shape.m_size);
+      }
+    }
+    REQUIRE(sides ==
+      std::vector{Size(152, 4), Size(18, 4), Size(152, 4), Size(18, 4)});
   }
 
   TEST_CASE("line_endpoints") {

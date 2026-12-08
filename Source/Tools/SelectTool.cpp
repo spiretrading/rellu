@@ -1339,8 +1339,10 @@ void SelectTool::draw_context(
     m_content_box.m_box = std::nullopt;
     if(auto content = get_content_bounds(document, scroll,
         BoundsType::GEOMETRY, context.get_text_measurer())) {
-      m_content_box.m_box =
-        SelectionBox(*content, get_world_transform(document, scroll));
+      auto& role = *document.get(scroll).get_group()->m_scroll_group;
+      m_content_box.m_box = SelectionBox(
+        unite(*content, get_scroll_frame(role, *content)),
+        get_world_transform(document, scroll));
     }
   }
   if(auto& content = m_content_box.m_box) {
@@ -1354,13 +1356,13 @@ void SelectTool::draw_context(
   auto direction =
     document.get(scroll).get_group()->m_scroll_group->m_direction;
   auto corners = to_view(view, box->get_corners());
-  for(auto i = std::size_t(0); i != corners.size(); ++i) {
-    auto is_shown = i % 2 == 0 ? direction != ScrollDirection::HORIZONTAL :
-      direction != ScrollDirection::VERTICAL;
-    if(is_shown) {
-      add_dashed_line(overlay, corners[i], corners[(i + 1) % corners.size()],
-        SELECTION_COLOR);
-    }
+  if(direction != ScrollDirection::HORIZONTAL) {
+    add_viewport_line(overlay, corners[0], corners[1], SELECTION_COLOR);
+    add_viewport_line(overlay, corners[3], corners[2], SELECTION_COLOR);
+  }
+  if(direction != ScrollDirection::VERTICAL) {
+    add_viewport_line(overlay, corners[1], corners[2], SELECTION_COLOR);
+    add_viewport_line(overlay, corners[0], corners[3], SELECTION_COLOR);
   }
 }
 
