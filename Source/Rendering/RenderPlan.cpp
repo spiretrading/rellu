@@ -64,6 +64,7 @@ namespace {
     std::vector<Operation> m_operations;
     std::vector<Piece> m_pieces;
     bool m_is_whole = false;
+    std::size_t m_parent = NONE;
   };
 
   struct Target {
@@ -267,6 +268,8 @@ namespace {
       void add_piece(Surface& surface, const QRect& bounds,
         std::uint32_t first, std::uint32_t count);
       void close(std::vector<std::size_t>& stack);
+      void clip_effects();
+      std::optional<int> get_reach(std::size_t surface) const;
       QRect get_region(const Surface& surface,
         const BeginLayerCommand& layer) const;
       QRect get_open_region(const QRect& region) const;
@@ -537,9 +540,11 @@ namespace {
       if(std::holds_alternative<FillCommand>(command)) {
         add_strips(m_surfaces[stack.back()], get_first(i), get_count(i));
       } else if(std::holds_alternative<BeginLayerCommand>(command)) {
+        auto parent = stack.back();
         stack.push_back(m_surfaces.size());
         m_surfaces.push_back(
           Surface(i, QRect(), QRect(), std::vector<Operation>()));
+        m_surfaces.back().m_parent = parent;
       } else if(std::holds_alternative<EndLayerCommand>(command)) {
         if(stack.size() > 1) {
           close(stack);
@@ -558,6 +563,80 @@ namespace {
     while(stack.size() > 1) {
       close(stack);
     }
+    clip_effects();
+  }
+
+  void Planner::clip_effects() {
+    if(!m_region) {
+      return;
+    }
+    auto needs = std::vector<std::optional<QRect>>(m_surfaces.size());
+    needs[0] = *m_region;
+    for(auto i = std::size_t(1); i != m_surfaces.size(); ++i) {
+      auto& surface = m_surfaces[i];
+      auto& output = needs[surface.m_parent];
+      auto reach = get_reach(i);
+      if(!output || !reach || surface.m_region.isEmpty()) {
+        continue;
+      }
+      auto need =
+        output->adjusted(-*reach, -*reach, *reach, *reach);
+      needs[i] = need;
+      auto& layer = get_layer(i);
+      if(layer.m_drop_shadows.empty() &&
+          !(layer.m_blur * m_scale >= MINIMUM_RADIUS)) {
+        continue;
+      }
+      auto& region = surface.m_region;
+      auto align = [&] (int value, int origin) {
+        return origin + (value - origin) / MAXIMUM_DOWNSAMPLING *
+          MAXIMUM_DOWNSAMPLING;
+      };
+      auto left = std::max(region.left(), align(need.left(), region.left()));
+      auto top = std::max(region.top(), align(need.top(), region.top()));
+      auto right = region.right();
+      if(need.right() < right) {
+        right = std::min(right, left + (need.right() - left +
+          MAXIMUM_DOWNSAMPLING) / MAXIMUM_DOWNSAMPLING *
+            MAXIMUM_DOWNSAMPLING - 1);
+      }
+      auto bottom = region.bottom();
+      if(need.bottom() < bottom) {
+        bottom = std::min(bottom, top + (need.bottom() - top +
+          MAXIMUM_DOWNSAMPLING) / MAXIMUM_DOWNSAMPLING *
+            MAXIMUM_DOWNSAMPLING - 1);
+      }
+      if(left > right || top > bottom) {
+        region = QRect();
+      } else {
+        region = QRect(QPoint(left, top), QPoint(right, bottom));
+      }
+    }
+  }
+
+  std::optional<int> Planner::get_reach(std::size_t index) const {
+    auto& surface = m_surfaces[index];
+    auto& layer = get_layer(index);
+    if(!layer.m_inner_shadows.empty() || std::any_of(
+        surface.m_operations.begin(), surface.m_operations.end(),
+        [] (const auto& operation) {
+          return operation.m_type == OperationType::BACKDROP;
+        })) {
+      return std::nullopt;
+    }
+    auto reach = 0;
+    for(auto& shadow : layer.m_drop_shadows) {
+      auto offset = map_vector(m_view, shadow.m_offset);
+      reach = std::max(reach, get_margin(shadow.m_radius * m_scale) +
+        to_coordinate(std::ceil(std::abs(offset.m_x) + std::abs(offset.m_y))));
+    }
+    if(layer.m_blur * m_scale >= MINIMUM_RADIUS) {
+      reach += get_margin(layer.m_blur * m_scale);
+    }
+    if(reach != 0) {
+      reach += 2 * MAXIMUM_DOWNSAMPLING + 2;
+    }
+    return reach;
   }
 
   void Planner::add_strips(

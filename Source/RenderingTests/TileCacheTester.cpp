@@ -131,6 +131,36 @@ TEST_SUITE("TileCache") {
     }
   }
 
+  TEST_CASE("large_effects") {
+    auto list = std::make_shared<DrawList>();
+    auto shadow = BeginLayerCommand();
+    shadow.m_drop_shadows.push_back(
+      Shadow(Point(9, 13), 24, make_color(0, 0, 80, 0.7)));
+    shadow.m_drop_shadows.push_back(
+      Shadow(Point(-6, 4), 7, make_color(120, 0, 0, 0.5)));
+    list->push_back(shadow);
+    list->push_back(make_fill(make_rectangle(Rect(40, 30, 90, 70),
+      CornerRadii(8, 8, 8, 8)), make_color(250, 250, 250)));
+    auto inner = BeginLayerCommand();
+    inner.m_blur = 11;
+    list->push_back(inner);
+    list->push_back(
+      make_fill(make_ellipse(Point(85, 65), 25, 18), make_color(0, 140, 0)));
+    list->push_back(EndLayerCommand());
+    list->push_back(EndLayerCommand());
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({make_background(), list});
+    for(auto& view : {make_scale(1, 1),
+        make_translation(3.4, 7.6) * make_scale(1.5, 1.5),
+        make_translation(-61.3, -45.8) * make_scale(2.7, 2.7)}) {
+      auto whole = Harness(drawing, 4096, view).render();
+      for(auto size : {16, 40, 64}) {
+        CAPTURE(size);
+        REQUIRE(Harness(drawing, size, view).render() == whole);
+      }
+    }
+  }
+
   TEST_CASE("batched_layers") {
     auto list = std::make_shared<DrawList>();
     for(auto i = 0; i != 6; ++i) {
