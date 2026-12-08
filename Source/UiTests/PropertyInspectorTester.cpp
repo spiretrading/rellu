@@ -166,7 +166,8 @@ TEST_SUITE("PropertyInspector") {
       "export"}));
     inspector.set_current(ids.m_artboard);
     REQUIRE(inspector.get_sections() == Sections({"align", "boolean",
-      "component", "transform", "layout", "appearance", "fill", "grid"}));
+      "component", "transform", "layout", "scrolling", "appearance", "fill",
+      "grid"}));
     inspector.set_workspace(Workspace::PROTOTYPE);
     REQUIRE(inspector.get_sections() == Sections({"interaction"}));
     inspector.set_workspace(Workspace::SHARE);
@@ -1154,13 +1155,15 @@ TEST_SUITE("PropertyInspector") {
     }
     REQUIRE(use_default);
     REQUIRE(use_default->isEnabled());
+    REQUIRE(use_default->objectName() == "joined_left");
+    REQUIRE(use_default->height() == 32);
     use_default->click();
     QCoreApplication::processEvents();
     REQUIRE(document.get(ids.m_artboard).get_artboard()->m_layout_grid->
       m_column_count == 4);
     REQUIRE(get_line(inspector, "grid.margin_linked").text() == "36");
     auto scrolling =
-      qobject_cast<QComboBox*>(inspector.find_field("layout.scrolling"));
+      qobject_cast<QComboBox*>(inspector.find_field("scrolling.type"));
     REQUIRE(scrolling);
     Q_EMIT scrolling->activated(1);
     QCoreApplication::processEvents();

@@ -93,6 +93,9 @@ namespace {
   constexpr auto GRID_ROW_MARGIN = 14;
   constexpr auto GRID_MARGINS_ROW_MARGIN = 6;
   constexpr auto GRID_DEFAULTS_MARGIN = 22;
+  constexpr auto JOINED_BUTTON_HEIGHT = 32;
+  constexpr auto VIEWPORT_ROW_GAP = 6;
+  constexpr auto VIEWPORT_FIELD_WIDTH = 44;
   const auto ALERT_COLOR = QColor(0xE6, 0x86, 0x19);
   const auto EM_DASH = QString(QChar(0x2014));
   const auto DEGREE = QString(QChar(0x00B0));
@@ -132,7 +135,7 @@ namespace {
   bool is_structural(const std::string& path) {
     return path == "geometry.radii" || path == "stroke.enabled" ||
       path == "grid.visible" || path == "grid.type" ||
-      path == "grid.linked_margins" || path == "layout.scrolling" ||
+      path == "grid.linked_margins" || path == "scrolling.type" ||
       path == "effects.inner_shadow" || path == "effects.drop_shadow" ||
       path == "effects.blur";
   }
@@ -1720,14 +1723,22 @@ namespace {
         frame.m_layout->addWidget(make_number(binding, path, label));
       }
     }
-    if(binding.m_find("layout.scrolling")) {
-      frame.m_layout->addWidget(make_label("SCROLLING", "section_heading"));
-      frame.m_layout->addWidget(make_combo(binding, "layout.scrolling"));
-      if(auto height = make_number(
-          binding, "layout.viewport_height", "Viewport Height")) {
-        frame.m_layout->addWidget(height);
-      }
+  }
+
+  void build_scrolling(const Binding& binding, SectionFrame& frame) {
+    if(auto type = make_combo(binding, "scrolling.type")) {
+      frame.m_layout->addWidget(type);
     }
+    if(!binding.m_find("scrolling.viewport_height")) {
+      return;
+    }
+    frame.m_layout->addSpacing(VIEWPORT_ROW_GAP);
+    auto layout = static_cast<QHBoxLayout*>(nullptr);
+    auto row = make_row(layout, 12);
+    layout->addWidget(make_label("Viewport Height"), 1);
+    layout->addWidget(make_number(binding, "scrolling.viewport_height",
+      QString(), std::nullopt, VIEWPORT_FIELD_WIDTH));
+    frame.m_layout->addWidget(row);
   }
 
   void add_missing_font_alert(const Binding& binding, SectionFrame& frame) {
@@ -2039,10 +2050,15 @@ namespace {
       frame.m_layout->addWidget(margins);
       auto defaults = make_row(layout, 0);
       layout->setContentsMargins(0, GRID_DEFAULTS_MARGIN, 0, 0);
-      layout->addWidget(make_command_button(
-        binding, "Use Default", "grid.use_default"), 1);
-      layout->addWidget(make_command_button(
-        binding, "Make Default", "grid.make_default"), 1);
+      for(auto [text, path, name] : {
+          std::tuple("Use Default", "grid.use_default", "joined_left"),
+          std::tuple("Make Default", "grid.make_default", "joined_right")}) {
+        auto button = make_command_button(binding, text, path);
+        button->setObjectName(name);
+        button->setFixedHeight(JOINED_BUTTON_HEIGHT);
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        layout->addWidget(button, 1);
+      }
       frame.m_layout->addWidget(defaults);
     } else {
       auto square = make_row(layout, 12);
@@ -2783,6 +2799,8 @@ void PropertyInspector::build(int scroll) {
         build_transform(binding, frame);
       } else if(path == "layout") {
         build_layout(binding, frame);
+      } else if(path == "scrolling") {
+        build_scrolling(binding, frame);
       } else if(path == "text") {
         build_text(binding, frame);
       } else if(path == "appearance") {

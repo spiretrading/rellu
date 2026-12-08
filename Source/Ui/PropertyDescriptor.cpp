@@ -369,13 +369,16 @@ namespace {
       }
     }
     add_layout_properties(displayed, section);
-    if(auto artboard = displayed.get_artboard()) {
-      add(section, "scrolling", "Scrolling",
-        Choice(artboard->m_viewport_height ? 1 : 0, ARTBOARD_SCROLLING));
-      if(artboard->m_viewport_height) {
-        add(section, "viewport_height", "Viewport Height",
-          *artboard->m_viewport_height);
-      }
+    return section;
+  }
+
+  PropertyDescriptor make_scrolling(const Artboard& artboard) {
+    auto section = make_property("scrolling", "Scrolling");
+    add(section, "type", "Scrolling",
+      Choice(artboard.m_viewport_height ? 1 : 0, ARTBOARD_SCROLLING));
+    if(artboard.m_viewport_height) {
+      add(section, "viewport_height", "Viewport Height",
+        *artboard.m_viewport_height);
     }
     return section;
   }
@@ -939,6 +942,9 @@ namespace {
         make_transform(document, *node, displayed, *placement, measurer));
     }
     sections.push_back(make_layout(*node, displayed));
+    if(artboard) {
+      sections.push_back(make_scrolling(*artboard));
+    }
     if(text) {
       if(selection && (!selection->is_editing() ||
           selection->get_node() != id)) {

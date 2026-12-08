@@ -52,8 +52,8 @@ TEST_SUITE("PropertyDescriptor") {
     auto ids = build_test_document(document);
     auto properties = extract_properties(document, ids.m_artboard);
     REQUIRE(get_sections(properties) == std::vector<std::string>({"align",
-      "boolean", "component", "transform", "layout", "appearance", "fill",
-      "grid"}));
+      "boolean", "component", "transform", "layout", "scrolling", "appearance",
+      "fill", "grid"}));
     REQUIRE(get_text(properties, "transform.x") == "100");
     REQUIRE(get_text(properties, "transform.y") == "50");
     REQUIRE(get_text(properties, "transform.width") == "375");
@@ -61,7 +61,7 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_text(properties, "transform.orientation") == "Portrait");
     REQUIRE(!find_property(properties, "transform.rotation"));
     REQUIRE(get_text(properties, "layout.responsive") == "Yes");
-    REQUIRE(get_text(properties, "layout.scrolling") == "None");
+    REQUIRE(get_text(properties, "scrolling.type") == "None");
     REQUIRE(!find_property(properties, "appearance.opacity"));
     REQUIRE(get_text(properties, "fill") == "Solid");
     REQUIRE(get_text(properties, "fill.color") == "#FFFFFF");

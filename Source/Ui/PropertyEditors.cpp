@@ -894,8 +894,8 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
     make_editor(make_constraint_setter(&ConstraintsEdit::m_width, measurer)));
   editors.add("layout.responsive.height",
     make_editor(make_constraint_setter(&ConstraintsEdit::m_height, measurer)));
-  editors.add("layout.scrolling", make_editor(set_scrolling));
-  editors.add("layout.viewport_height",
+  editors.add("scrolling.type", make_editor(set_scrolling));
+  editors.add("scrolling.viewport_height",
     make_number_editor(set_viewport_height, 1.0, std::nullopt));
   add_effect_editors(editors, "effects.inner_shadow", EffectKind::INNER_SHADOW);
   add_effect_editors(editors, "effects.drop_shadow", EffectKind::DROP_SHADOW);
