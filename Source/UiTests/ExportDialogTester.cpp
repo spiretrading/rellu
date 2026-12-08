@@ -1,4 +1,6 @@
+#include <QCheckBox>
 #include <QCoreApplication>
+#include <QImage>
 #include <QFocusEvent>
 #include <QFrame>
 #include <QKeyEvent>
@@ -147,6 +149,26 @@ TEST_SUITE("ExportDialog") {
     options.m_is_pdf_single = false;
     dialog.set_options(options);
     REQUIRE(dialog.get_options() == options);
+  }
+
+  TEST_CASE("svg_check_boxes") {
+    auto window = QWidget();
+    auto options = ExportOptions();
+    options.m_format = ExportFormat::SVG;
+    auto dialog = ExportDialog(options, QString(), false, 1, &window);
+    auto boxes = dialog.findChildren<QCheckBox*>();
+    REQUIRE(boxes.size() == 2);
+    for(auto box : boxes) {
+      box->resize(box->sizeHint());
+      auto image = box->grab().toImage();
+      auto center = image.height() / 2;
+      REQUIRE(image.pixelColor(1, center).lightness() < 140);
+      REQUIRE(image.pixelColor(0, center).lightness() < 140);
+      REQUIRE(image.pixelColor(8, center).lightness() > 200);
+      box->setChecked(true);
+      image = box->grab().toImage();
+      REQUIRE(image.pixelColor(3, center - 5).lightness() < 140);
+    }
   }
 
   TEST_CASE("progress") {

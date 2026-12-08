@@ -41,6 +41,9 @@ namespace {
   constexpr auto POPUP_PADDING = 46;
   constexpr auto RADIO_SIZE = 16;
   constexpr auto RADIO_GAP = 12;
+  constexpr auto CHECK_STROKE = 2.0;
+  constexpr auto CHECK_RADIUS = 2.0;
+  constexpr auto BUTTON_GAP = 16;
   constexpr auto DESTINATION_OFFSET = 22;
   constexpr auto PANEL_MINIMUM_HEIGHT = 480;
   constexpr auto ITEM_HEIGHT = 41;
@@ -132,7 +135,7 @@ QPushButton#export_primary, QPushButton#export_secondary {
   font-weight: bold;
   min-height: 28px;
   max-height: 28px;
-  padding: 0px 15px;
+  padding: 0px 14px;
 }
 QPushButton#export_primary {
   border: 2px solid #4B4B4B;
@@ -422,6 +425,56 @@ QProgressBar#export_progress::chunk {
       }
   };
 
+  class OptionCheck : public QCheckBox {
+    public:
+      explicit OptionCheck(const QString& text)
+        : QCheckBox(text) {}
+
+      QSize sizeHint() const override {
+        return QSize(RADIO_SIZE + RADIO_GAP +
+          fontMetrics().horizontalAdvance(text()) + 2, ROW_HEIGHT);
+      }
+
+      QSize minimumSizeHint() const override {
+        return sizeHint();
+      }
+
+    protected:
+      bool hitButton(const QPoint& position) const override {
+        return rect().contains(position);
+      }
+
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto color = isEnabled() ? RADIO : DISABLED;
+        auto box = QRectF(0, (height() - RADIO_SIZE) / 2.0, RADIO_SIZE,
+          RADIO_SIZE);
+        if(isChecked()) {
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(color);
+          painter.drawRoundedRect(box, CHECK_RADIUS, CHECK_RADIUS);
+          auto check = QPainterPath();
+          check.moveTo(box.left() + 4, box.center().y());
+          check.lineTo(box.left() + 7, box.center().y() + 3);
+          check.lineTo(box.right() - 3.5, box.center().y() - 3.5);
+          painter.setPen(QPen(QColor(0xFF, 0xFF, 0xFF), 2));
+          painter.setBrush(Qt::NoBrush);
+          painter.drawPath(check);
+        } else {
+          painter.setPen(QPen(color, CHECK_STROKE));
+          painter.setBrush(Qt::NoBrush);
+          painter.drawRoundedRect(box.adjusted(CHECK_STROKE / 2,
+            CHECK_STROKE / 2, -CHECK_STROKE / 2, -CHECK_STROKE / 2),
+            CHECK_RADIUS, CHECK_RADIUS);
+        }
+        painter.setPen(isEnabled() ? TEXT : DISABLED);
+        painter.setFont(font());
+        painter.drawText(rect().adjusted(RADIO_SIZE + RADIO_GAP, 0, 0, 0),
+          Qt::AlignLeft | Qt::AlignVCenter, text());
+      }
+  };
+
   class HintLabel : public QWidget {
     public:
       void set_text(const QString& text) {
@@ -640,10 +693,10 @@ ExportDialog::ExportDialog(const ExportOptions& options,
   wrap_option(m_link);
   m_images_row =
     make_row(translate("export", "Save images:"), m_embed, m_link);
-  m_minify = new QCheckBox(translate("export", "Optimized (Minified)"));
+  m_minify = new OptionCheck(translate("export", "Optimized (Minified)"));
   wrap_option(m_minify);
   m_minify_row = make_row(translate("export", "File size:"), m_minify);
-  m_outline = new QCheckBox(translate("export", "Outline Stroke"));
+  m_outline = new OptionCheck(translate("export", "Outline Stroke"));
   wrap_option(m_outline);
   m_outline_row = make_row(translate("export", "Path Options:"), m_outline);
   m_single = new OptionRadio(translate("export", "Single PDF file"));
@@ -688,7 +741,7 @@ ExportDialog::ExportDialog(const ExportOptions& options,
   m_buttons = new QWidget();
   auto buttons = new QHBoxLayout(m_buttons);
   buttons->setContentsMargins(0, 0, 0, 0);
-  buttons->setSpacing(17);
+  buttons->setSpacing(BUTTON_GAP);
   buttons->addStretch(1);
   m_export = new QPushButton(get_export_label());
   m_export->setObjectName("export_primary");
