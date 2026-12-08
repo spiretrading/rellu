@@ -422,6 +422,7 @@ TEST_SUITE("PdfExport") {
     add(20, 60, 0, Point(0, 3));
     add(520, 520, 8, Point(0, 3));
     add(40, 40, 9, Point(0, 3));
+    add(300, 300, 9.5, Point(0, 3));
     transaction.commit();
     auto pdf = parse(write_pdf(document, {artboard}));
     auto contents = pdf.get_contents(0);
@@ -438,6 +439,7 @@ TEST_SUITE("PdfExport") {
     REQUIRE(contains(contents, "q\n2 0 0 2 -92 -80 cm\n"));
     REQUIRE(contains(contents, " gs\n0 0 340 340 re\nf\nQ\n"));
     REQUIRE(contains(contents, " gs\n0 0 316 302 re\nf\nQ\n"));
+    REQUIRE(contains(contents, " gs\n0 0 352 352 re\nf\nQ\n"));
     REQUIRE(contents.find("2 0 0 2 1116 156 cm") <
       contents.find("4 0 0 4 1200 240 cm"));
     REQUIRE(!pdf.find("/ColorSpace /DeviceGray").empty());
@@ -458,6 +460,36 @@ TEST_SUITE("PdfExport") {
     REQUIRE(contains(contents, "q\n4 0 0 4 124 844 cm\n"
       "/Pattern CS/Pattern cs/P"));
     REQUIRE(contains(contents, " scn\n/G3 gs\n0 0 74 74 re\nf\nQ\n"));
+  }
+
+  TEST_CASE("background_blur") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 400, 200)));
+    transaction.append(artboard, make_header(), make_shape(
+      Rect(0, 0, 400, 200), make_color(224, 64, 128)));
+    auto add = [&] (double x, double amount) {
+      auto shape = make_shape(Rect(0, 0, 80, 110), make_color(255, 255, 255));
+      auto blur = Blur(amount);
+      blur.m_fill_opacity = 0.5;
+      blur.m_is_background = true;
+      shape.m_style.m_effects.push_back(blur);
+      transaction.append(artboard, make_header(make_translation(x, 20)),
+        shape);
+    };
+    add(20, 10);
+    add(200, 11);
+    transaction.commit();
+    auto pdf = parse(write_pdf(document, {artboard}));
+    REQUIRE(pdf.find("/Width 80\n/Height 110\n").size() == 1);
+    REQUIRE(pdf.find("/Width 40\n/Height 55\n").size() == 1);
+    auto contents = pdf.get_contents(0);
+    auto image = contents.find("320 0 0 -440 80 520 cm\n/G3 gs\n/X");
+    REQUIRE(image != std::string::npos);
+    auto fill = contents.find("q\n4 0 0 4 80 80 cm\n1 1 1 RG 1 1 1 rg\n");
+    REQUIRE(fill != std::string::npos);
+    REQUIRE(image < fill);
   }
 
   TEST_CASE("inner_shadow") {

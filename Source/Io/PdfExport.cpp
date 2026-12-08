@@ -34,12 +34,13 @@ namespace {
   constexpr auto RASTER_SCALE = 4.0;
   constexpr auto SHADOW_SCALE = 2.0;
   constexpr auto BLUR_SCALE = 1.0;
-  constexpr auto LARGE_SHADOW_BLUR = 19.0;
+  constexpr auto LARGE_SHADOW_BLUR = 20.0;
   constexpr auto SHARP_SHADOW_LEAD = 0.04;
   constexpr auto SHARP_SHADOW_SPAN = 3.0;
   constexpr auto INNER_SHADOW_SPREAD = 0.5;
   constexpr auto INNER_SHADOW_SPAN = 2.0;
   constexpr auto BACKDROP_SCALE = 0.5;
+  constexpr auto LARGE_BACKDROP_BLUR = 10.0;
   constexpr auto TOLERANCE = 0.01;
   constexpr auto EQUIVALENT_Y_OFFSET = 0.015;
   constexpr auto PROCEDURES = "[/PDF /Text /ImageB /ImageC /ImageI]";
@@ -911,17 +912,7 @@ namespace {
           } else if(auto fill = std::get_if<FillCommand>(&command)) {
             draw_fill(device, *fill, i);
           } else if(auto blur = std::get_if<BackdropBlurCommand>(&command)) {
-            auto last = i + 1;
-            while(last < end) {
-              auto next = std::get_if<FillCommand>(&list[last]);
-              if(!next || next->m_path != blur->m_path ||
-                  !(next->m_transform == blur->m_transform)) {
-                break;
-              }
-              ++last;
-            }
-            draw_backdrop(device, *blur, last);
-            i = last - 1;
+            draw_backdrop(device, *blur, i + 1);
           } else if(std::holds_alternative<BeginLayerCommand>(command)) {
             auto last = std::min(m_ends[i], end);
             draw_layer(device, i, last);
@@ -1389,8 +1380,9 @@ namespace {
         for(auto i = 0; i < open; ++i) {
           list.push_back(EndLayerCommand());
         }
-        auto image =
-          to_straight(render(list, region, BACKDROP_SCALE));
+        auto scale = blur.m_radius > LARGE_BACKDROP_BLUR ? BACKDROP_SCALE :
+          BLUR_SCALE;
+        auto image = to_straight(render(list, region, scale));
         auto clip = make_clip(device, blur.m_clip);
         clip.add(blur.m_path, device.get_transform() * blur.m_transform);
         if(!device.update_clip(clip)) {
