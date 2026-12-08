@@ -15,6 +15,7 @@ ToolContext::ToolContext(
       m_snap_service(m_default_snap_service.get()),
       m_measurer(estimate_text_bounds),
       m_rich_text_face_finder(find_named_face),
+      m_rich_text_encoder(encode_known_code_page),
       m_scale(1),
       m_size(0, 0),
       m_revision(0) {
@@ -70,6 +71,14 @@ const RichTextFaceFinder& ToolContext::get_rich_text_face_finder() const {
 
 void ToolContext::set_rich_text_face_finder(RichTextFaceFinder finder) {
   m_rich_text_face_finder = std::move(finder);
+}
+
+const RichTextEncoder& ToolContext::get_rich_text_encoder() const {
+  return m_rich_text_encoder;
+}
+
+void ToolContext::set_rich_text_encoder(RichTextEncoder encoder) {
+  m_rich_text_encoder = std::move(encoder);
 }
 
 const Matrix& ToolContext::get_view() const {

@@ -54,6 +54,12 @@ namespace Rellu {
    * RichTextLocale off the Windows platform.
    */
   RichTextLocale get_rich_text_locale();
+
+  /**
+   * Returns the function encoding characters in Windows code pages as
+   * Windows does, or encode_known_code_page off the Windows platform.
+   */
+  RichTextEncoder get_rich_text_encoder();
 }
 
 #endif

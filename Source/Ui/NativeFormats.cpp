@@ -2,7 +2,9 @@
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "NativeFormats.hpp"
 #ifdef Q_OS_WIN
+#include <array>
 #include <cstring>
+#include <string>
 #include <QByteArray>
 #include <QList>
 #include <QMimeData>
@@ -133,4 +135,32 @@ RichTextLocale Rellu::get_rich_text_locale() {
   }
 #endif
   return locale;
+}
+
+RichTextEncoder Rellu::get_rich_text_encoder() {
+#ifdef Q_OS_WIN
+  if(QGuiApplication::platformName() == "windows") {
+    return [] (char32_t character, int code_page) {
+      auto units = std::u16string();
+      if(character < 0x10000) {
+        units += static_cast<char16_t>(character);
+      } else {
+        auto value = character - 0x10000;
+        units += static_cast<char16_t>(0xD800 + (value >> 10));
+        units += static_cast<char16_t>(0xDC00 + (value & 0x3FF));
+      }
+      auto buffer = std::array<char, 8>();
+      auto is_default = BOOL(FALSE);
+      auto size = WideCharToMultiByte(static_cast<UINT>(code_page),
+        WC_NO_BEST_FIT_CHARS, reinterpret_cast<LPCWCH>(units.data()),
+        static_cast<int>(units.size()), buffer.data(),
+        static_cast<int>(buffer.size()), nullptr, &is_default);
+      if(size <= 0 || is_default) {
+        return std::string();
+      }
+      return std::string(buffer.data(), static_cast<std::size_t>(size));
+    };
+  }
+#endif
+  return encode_known_code_page;
 }

@@ -229,6 +229,7 @@ namespace Rellu {
       NodeId m_session;
       mutable Geometry m_geometry;
       mutable Highlight m_highlight;
+      mutable bool m_has_foreign_formats;
 
       const Text* find_text(const ToolContext& context) const;
       void sync(ToolContext& context);

@@ -563,6 +563,37 @@ TEST_SUITE("TextTool") {
     REQUIRE(get_content(document, board.m_text) == u"a\nb");
   }
 
+  TEST_CASE("foreign_clipboard_formats") {
+    auto document = Document();
+    auto board = build_board(document, u"ab\u4e2dcd");
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto& tool = get_text_tool(tools);
+    tools.set_tool("text");
+    auto has_formats = [] {
+      auto data = QGuiApplication::clipboard()->mimeData();
+      auto has = [&] (QString format) {
+        return data->hasFormat(
+          QStringLiteral("application/x-qt-windows-mime;value=\"%1\"").
+            arg(format));
+      };
+      return has("RTF in UTF8") && has("RTF with NCRs for nonASCII");
+    };
+    tool.edit(tools.get_context(), board.m_text, 0, 2);
+    REQUIRE(press_key(tools, Qt::Key_C, Qt::ControlModifier));
+    REQUIRE(!has_formats());
+    tool.edit(tools.get_context(), board.m_text, 1, 3);
+    REQUIRE(press_key(tools, Qt::Key_C, Qt::ControlModifier));
+    REQUIRE(has_formats());
+    auto rich = QGuiApplication::clipboard()->mimeData()->data(
+      "application/x-qt-windows-mime;value=\"RTF in UTF8\"");
+    REQUIRE(rich.startsWith("{\\urtf1"));
+    REQUIRE(rich.contains("b\\f1 \xe4\xb8\xad}"));
+    tool.edit(tools.get_context(), board.m_text, 3, 5);
+    REQUIRE(press_key(tools, Qt::Key_C, Qt::ControlModifier));
+    REQUIRE(has_formats());
+  }
+
   TEST_CASE("input_method") {
     auto document = Document();
     auto board = build_board(document, u"Hello");

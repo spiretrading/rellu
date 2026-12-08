@@ -103,6 +103,19 @@ namespace Rellu {
        */
       void set_rich_text_face_finder(RichTextFaceFinder finder);
 
+      /**
+       * Returns the function encoding characters of rich text copied from
+       * text in code pages.
+       */
+      const RichTextEncoder& get_rich_text_encoder() const;
+
+      /**
+       * Sets the function encoding characters of rich text copied from text
+       * in code pages.
+       * @param encoder The function.
+       */
+      void set_rich_text_encoder(RichTextEncoder encoder);
+
       /** Returns the transform from document space to logical units. */
       const Matrix& get_view() const;
 
@@ -214,6 +227,7 @@ namespace Rellu {
       TextMeasurer m_measurer;
       RichTextLocale m_rich_text_locale;
       RichTextFaceFinder m_rich_text_face_finder;
+      RichTextEncoder m_rich_text_encoder;
       Matrix m_view;
       Matrix m_inverse;
       double m_scale;

@@ -27,6 +27,14 @@ namespace {
     QLatin1StringView("Rich Text Format"),
     QLatin1StringView("Rich Text Format Without Objects"),
     QLatin1StringView("RTF As Text")});
+  constexpr auto UTF8_FORMAT = QLatin1StringView("RTF in UTF8");
+  constexpr auto REFERENCES_FORMAT =
+    QLatin1StringView("RTF with NCRs for nonASCII");
+
+  QString to_native_type(QLatin1StringView format) {
+    return QStringLiteral("application/x-qt-windows-mime;value=\"%1\"").
+      arg(format);
+  }
 
   bool is_shift(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ShiftModifier);
@@ -172,7 +180,8 @@ TextTool::TextTool(const FontLibrary& library) noexcept
     m_last_edit(EditKind::NONE),
     m_preedit_cursor(0),
     m_is_caret_visible(true),
-    m_double_click_position(0, 0) {}
+    m_double_click_position(0, 0),
+    m_has_foreign_formats(false) {}
 
 bool TextTool::is_editing(const ToolContext& context) const {
   return find_text(context) != nullptr;
@@ -909,15 +918,28 @@ void TextTool::copy(const ToolContext& context) const {
     auto selected = std::u16string_view(*text->m_content).substr(
       range.m_start, range.m_end - range.m_start);
     auto data = std::make_unique<QMimeData>();
-    auto rich = QByteArray::fromStdString(write_rich_text(*text,
-      range.m_start, range.m_end, context.get_rich_text_locale(),
-      context.get_rich_text_face_finder()));
+    auto write = [&] (RichTextEncoding encoding) {
+      return QByteArray::fromStdString(write_rich_text(*text,
+        range.m_start, range.m_end, context.get_rich_text_locale(),
+        context.get_rich_text_face_finder(),
+        context.get_rich_text_encoder(), encoding));
+    };
+    auto rich = write(RichTextEncoding::ANSI);
     for(auto format : RICH_TEXT_FORMATS) {
-      data->setData(QStringLiteral(
-        "application/x-qt-windows-mime;value=\"%1\"").arg(format), rich);
+      data->setData(to_native_type(format), rich);
     }
     data->setText(QString::fromUtf16(selected.data(),
       static_cast<qsizetype>(selected.size())));
+    if(has_foreign_characters(*text, range.m_start, range.m_end,
+        context.get_rich_text_locale(), context.get_rich_text_encoder())) {
+      m_has_foreign_formats = true;
+    }
+    if(m_has_foreign_formats) {
+      data->setData(
+        to_native_type(UTF8_FORMAT), write(RichTextEncoding::UTF8));
+      data->setData(to_native_type(REFERENCES_FORMAT),
+        write(RichTextEncoding::REFERENCES));
+    }
     clipboard->setMimeData(data.release());
   }
 }
