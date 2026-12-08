@@ -167,12 +167,16 @@ void TileCache::invalidate(
     if(pixels.isEmpty()) {
       continue;
     }
+    auto mark = [&] (QPoint position, Tile& tile) {
+      tile.m_damage |= pixels & get_pixels(QRect(position, QSize(1, 1)));
+      tile.m_is_stale = true;
+    };
     auto tiles = to_tiles(pixels, m_tile_size);
     if(tiles.width() * static_cast<long long>(tiles.height()) >
         static_cast<long long>(epoch.m_tiles.size())) {
       for(auto& entry : epoch.m_tiles) {
-        if(tiles.contains(to_tile(entry.first))) {
-          entry.second.m_is_stale = true;
+        if(auto position = to_tile(entry.first); tiles.contains(position)) {
+          mark(position, entry.second);
         }
       }
       continue;
@@ -181,7 +185,7 @@ void TileCache::invalidate(
       for(auto column = tiles.left(); column <= tiles.right(); ++column) {
         auto tile = epoch.m_tiles.find(to_key(column, row));
         if(tile != epoch.m_tiles.end()) {
-          tile->second.m_is_stale = true;
+          mark(QPoint(column, row), tile->second);
         }
       }
     }
@@ -403,8 +407,25 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
         std::ceil(estimate / static_cast<double>(m_batch_size))));
       continue;
     }
-    auto extent = query(drawing, tiles, commands);
-    epoch.m_density = static_cast<double>(commands.size()) / area;
+    auto pixels = get_pixels(tiles);
+    if(merged[index].m_priority % 2 == 1) {
+      auto damage = QRect();
+      for(auto row = tiles.top(); row <= tiles.bottom(); ++row) {
+        for(auto column = tiles.left(); column <= tiles.right(); ++column) {
+          auto& tile = epoch.m_tiles[to_key(column, row)];
+          if(tile.m_slot < 0) {
+            damage |= get_pixels(QRect(column, row, 1, 1));
+          } else {
+            damage |= tile.m_damage;
+          }
+        }
+      }
+      pixels &= damage;
+    }
+    auto extent = query(drawing, pixels, commands);
+    if(pixels == get_pixels(tiles)) {
+      epoch.m_density = static_cast<double>(commands.size()) / area;
+    }
     if(commands.size() > m_batch_size && area > 1) {
       split((commands.size() + m_batch_size - 1) / m_batch_size);
       continue;
@@ -414,7 +435,7 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
       m_renderers.back()->initialize(*m_rhi, *m_descriptor, m_sample_count);
       m_renderers.back()->share_images(*m_renderers.front());
     }
-    render_tiles(buffer, tiles, commands, extent, *m_renderers[used],
+    render_tiles(buffer, tiles, pixels, commands, extent, *m_renderers[used],
       background);
     ++used;
     ++index;
@@ -589,12 +610,15 @@ void TileCache::start(double scale, QPoint translation, QSize size) {
   m_is_complete = false;
 }
 
-Rect TileCache::get_region(const QRect& tiles) const {
+QRect TileCache::get_pixels(const QRect& tiles) const {
+  return QRect(tiles.x() * m_tile_size, tiles.y() * m_tile_size,
+    tiles.width() * m_tile_size, tiles.height() * m_tile_size);
+}
+
+Rect TileCache::get_region(const QRect& pixels) const {
   auto& epoch = *m_epoch;
   auto scale = epoch.m_scale;
   auto anchor = epoch.m_anchor;
-  auto pixels = QRect(tiles.x() * m_tile_size, tiles.y() * m_tile_size,
-    tiles.width() * m_tile_size, tiles.height() * m_tile_size);
   return inflate(Rect((pixels.x() + anchor.x()) / scale,
     (pixels.y() + anchor.y()) / scale, pixels.width() / scale,
     pixels.height() / scale), 1 / scale);
@@ -602,12 +626,13 @@ Rect TileCache::get_region(const QRect& tiles) const {
 
 QRect TileCache::trim(const Drawing& drawing, const QRect& tiles) {
   auto& epoch = *m_epoch;
-  if(drawing.is_empty(get_region(tiles), epoch.m_scale)) {
+  if(drawing.is_empty(get_region(get_pixels(tiles)), epoch.m_scale)) {
     for(auto row = tiles.top(); row <= tiles.bottom(); ++row) {
       for(auto column = tiles.left(); column <= tiles.right(); ++column) {
         auto& tile = epoch.m_tiles[to_key(column, row)];
         recycle(tile.m_slot);
         tile.m_is_stale = false;
+        tile.m_damage = QRect();
         tile.m_frame = m_frame;
       }
     }
@@ -628,11 +653,9 @@ QRect TileCache::trim(const Drawing& drawing, const QRect& tiles) {
 }
 
 QRect TileCache::query(
-    const Drawing& drawing, const QRect& tiles, DrawSequence& commands) {
+    const Drawing& drawing, const QRect& pixels, DrawSequence& commands) {
   auto& epoch = *m_epoch;
-  auto pixels = QRect(tiles.x() * m_tile_size, tiles.y() * m_tile_size,
-    tiles.width() * m_tile_size, tiles.height() * m_tile_size);
-  auto area = drawing.query(get_region(tiles), epoch.m_scale, commands);
+  auto area = drawing.query(get_region(pixels), epoch.m_scale, commands);
   return (to_pixels(DrawRegion(area, 1), get_view()) &
     QRect(QPoint(0, 0), epoch.m_size)) | pixels;
 }
@@ -643,8 +666,8 @@ Matrix TileCache::get_view() const {
 }
 
 void TileCache::render_tiles(QRhiCommandBuffer& buffer, const QRect& tiles,
-    const DrawSequence& commands, const QRect& extent, PathRenderer& renderer,
-    const QColor& background) {
+    const QRect& pixels, const DrawSequence& commands, const QRect& extent,
+    PathRenderer& renderer, const QColor& background) {
   auto& epoch = *m_epoch;
   auto view = get_view();
   auto batch = m_rhi->nextResourceUpdateBatch();
@@ -660,16 +683,23 @@ void TileCache::render_tiles(QRhiCommandBuffer& buffer, const QRect& tiles,
         tile.m_slot = allocate();
       }
       tile.m_is_stale = false;
+      tile.m_damage = QRect();
       tile.m_frame = m_frame;
-      auto source = QPoint(column * m_tile_size - extent.x(),
-        row * m_tile_size - extent.y());
+      auto bounds = get_pixels(QRect(column, row, 1, 1));
+      auto part = bounds & pixels;
+      if(part.isEmpty()) {
+        continue;
+      }
+      auto source = part.topLeft() - extent.topLeft();
+      auto offset = part.topLeft() - bounds.topLeft();
       if(m_rhi->isYUpInFramebuffer()) {
-        source.setY(height - source.y() - m_tile_size);
+        source.setY(height - source.y() - part.height());
+        offset.setY(m_tile_size - offset.y() - part.height());
       }
       auto description = QRhiTextureCopyDescription();
-      description.setPixelSize(QSize(m_tile_size, m_tile_size));
+      description.setPixelSize(part.size());
       description.setSourceTopLeft(source);
-      description.setDestinationTopLeft(get_origin(tile.m_slot));
+      description.setDestinationTopLeft(get_origin(tile.m_slot) + offset);
       copies->copyTexture(&get_page(tile.m_slot), &texture, description);
     }
   }

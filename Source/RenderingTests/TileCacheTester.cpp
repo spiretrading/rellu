@@ -197,6 +197,29 @@ TEST_SUITE("TileCache") {
     REQUIRE(image == Harness(drawing, 4096, view).render());
   }
 
+  TEST_CASE("partial_damage") {
+    auto make_list = [] (Point offset) {
+      auto list = std::make_shared<DrawList>();
+      list->push_back(make_fill(make_ellipse(Point(50, 40) + offset, 6, 6),
+        make_color(20, 20, 200)));
+      return list;
+    };
+    for(auto& view : {make_scale(1, 1),
+        make_translation(3.4, 7.6) * make_scale(1.5, 1.5)}) {
+      auto drawing = std::make_shared<Drawing>();
+      drawing->set_lists({make_background(), make_list(Point(0, 0)),
+        make_foreground(Point(0, 0))});
+      auto tiled = Harness(drawing, 64, view);
+      REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+      for(auto i = 1; i != 6; ++i) {
+        tiled.m_renderer.invalidate(drawing->set_lists(
+          {drawing->get_lists()[0], make_list(Point(13 * i, 9 * i)),
+            drawing->get_lists()[2]}));
+        REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+      }
+    }
+  }
+
   TEST_CASE("shared_images") {
     auto drawing = make_drawing();
     auto view = make_translation(2, 1) * make_scale(1.25, 1.25);

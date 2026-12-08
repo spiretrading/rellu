@@ -21,11 +21,12 @@ namespace Rellu {
 
   /**
    * Draws a Drawing through tiles of pixels kept across frames, so that a
-   * frame only renders the tiles that become visible or whose drawing
-   * changed. Tiles are rendered for a frame of pixels anchored at the scale
-   * drawn at, and each pixel of a tile is the same as rendering that whole
-   * frame at once draws it. While tiles are missing, the tiles of the most
-   * recent complete frame at another scale or position stand in for them.
+   * frame only renders the tiles that become visible and the pixels whose
+   * drawing changed. Tiles are rendered for a frame of pixels anchored at
+   * the scale drawn at, and each pixel of a tile is the same as rendering
+   * that whole frame at once draws it. While tiles are missing, the tiles of
+   * the most recent complete frame at another scale or position stand in for
+   * them.
    */
   class TileCache {
     public:
@@ -136,6 +137,7 @@ namespace Rellu {
         int m_slot = -1;
         std::uint64_t m_frame;
         bool m_is_stale;
+        QRect m_damage;
       };
       struct Epoch {
         double m_scale;
@@ -180,13 +182,14 @@ namespace Rellu {
       void discard(Epoch& epoch);
       void recycle(int& slot);
       void start(double scale, QPoint translation, QSize size);
-      Rect get_region(const QRect& tiles) const;
+      QRect get_pixels(const QRect& tiles) const;
+      Rect get_region(const QRect& pixels) const;
       QRect trim(const Drawing& drawing, const QRect& tiles);
       QRect query(
-        const Drawing& drawing, const QRect& tiles, DrawSequence& commands);
+        const Drawing& drawing, const QRect& pixels, DrawSequence& commands);
       Matrix get_view() const;
       void render_tiles(QRhiCommandBuffer& buffer, const QRect& tiles,
-        const DrawSequence& commands, const QRect& extent,
+        const QRect& pixels, const DrawSequence& commands, const QRect& extent,
         PathRenderer& renderer, const QColor& background);
       int allocate();
       QRhiTexture& get_page(int slot) const;
