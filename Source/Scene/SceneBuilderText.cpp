@@ -259,8 +259,7 @@ void SceneBuilder::add_text(
   auto rasters = static_cast<const std::vector<TextLevel>*>(nullptr);
   if(is_rasterized) {
     rasters = find_rasters(outline, transform);
-    if(!rasters && m_is_retaining && m_is_text_deferred &&
-        !m_device_transform) {
+    if(!rasters && m_is_text_deferred && !m_device_transform) {
       defer(node.get_id(), transform, placement.m_is_referenced);
       is_rasterized = false;
     } else if(!rasters) {

@@ -148,13 +148,13 @@ namespace Rellu {
       void set_text_transform(const std::optional<Matrix>& transform);
 
       /**
-       * Returns <code>true</code> iff build_lists defers rasterizing text
-       * for the text transform.
+       * Returns <code>true</code> iff conversions defer rasterizing text for
+       * the text transform.
        */
       bool is_text_deferred() const;
 
       /**
-       * Sets whether build_lists defers rasterizing text for the text
+       * Sets whether conversions defer rasterizing text for the text
        * transform, drawing text not yet rasterized for its placement as
        * outlines until rasterize_text rasterizes it.
        * @param is_deferred <code>true</code> iff rasterizing is deferred.

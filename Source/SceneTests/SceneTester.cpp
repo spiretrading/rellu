@@ -459,6 +459,47 @@ TEST_SUITE("Scene") {
     REQUIRE(scene.get_drawing()->get_lists()[1] == drawn);
   }
 
+  TEST_CASE("ghost_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto group = transaction.append(board, make_header(), Group());
+    transaction.append(group, make_header(make_translation(80, 10)),
+      make_text(u"Outside"));
+    transaction.append(group, make_header(make_translation(10, 50)),
+      make_text(u"Inside"));
+    transaction.commit();
+    auto device = make_translation(0.25, 0.5) * make_scale(1.5, 1.5);
+    auto region = Rect(0, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(device);
+    scene.set_ghosts({group});
+    auto settle = [&] {
+      do {
+        scene.update(region, std::chrono::hours(1));
+        scene.rasterize(region, std::chrono::hours(1));
+      } while(!scene.is_current() || !scene.is_rasterized());
+    };
+    auto is_settled_equal = [&] {
+      auto fresh = Scene(document, TOLERANCE);
+      fresh.set_text_transform(device);
+      fresh.set_ghosts({group});
+      fresh.update();
+      return is_equal(flatten(scene), flatten(fresh));
+    };
+    settle();
+    REQUIRE(scene.get_drawing()->get_lists().size() == 2);
+    REQUIRE(is_settled_equal());
+    for(auto& offset : {Point(1.25, 0.5), Point(-3, 2)}) {
+      displace(document, group, offset);
+      scene.update(region, std::chrono::hours(1));
+      REQUIRE(!scene.is_rasterized());
+      settle();
+      REQUIRE(is_settled_equal());
+    }
+  }
+
   TEST_CASE("revealed") {
     auto document = Document();
     auto transaction = Transaction(document);
