@@ -16,6 +16,7 @@
 #include <QUrl>
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
@@ -391,8 +392,9 @@ void EditActions::update() {
   m_actions->set_enabled("edit.paste", !m_clipboard.is_empty() ||
     (data && (Clipboard::is_loadable(*data) ||
       (m_paste_handler && m_paste_handler(*data, false)))));
-  m_actions->set_enabled("edit.paste_appearance", !nodes.empty() &&
-    std::none_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
+  auto editable = get_editable(*document, nodes);
+  m_actions->set_enabled("edit.paste_appearance", !editable.empty() &&
+    std::none_of(editable.begin(), editable.end(), [&] (const auto& id) {
       auto node = document->find(id);
       return node && node->get_shape() && node->get_shape()->m_video;
     }));
@@ -609,7 +611,8 @@ void EditActions::paste_appearance() {
       m_clipboard.load(*data, m_measurer);
     }
     if(auto command = m_clipboard.make_paste_appearance_command(
-        m_editor->get_selection().get_nodes())) {
+        get_editable(m_editor->get_document(),
+          m_editor->get_selection().get_nodes()))) {
       m_editor->execute(std::move(command));
       remember_text(*m_editor);
     }

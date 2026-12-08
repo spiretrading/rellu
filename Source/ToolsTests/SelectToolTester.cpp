@@ -942,6 +942,14 @@ TEST_SUITE("SelectTool") {
     drag(tools, Point(450, 350), Point(480, 380));
     REQUIRE(get_bounds(document, board.m_locked) == Rect(400, 300, 50, 50));
     REQUIRE(editor.get_history().get_undo_count() == 0);
+    REQUIRE(editor.get_selection().is_empty());
+    drag(tools, Point(420, 320), Point(480, 140));
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{board.m_rectangle});
+    drag(tools, Point(420, 320), Point(480, 380), Qt::AltModifier);
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{board.m_locked});
+    REQUIRE(editor.get_history().get_undo_count() == 0);
+    click(tools, Point(420, 320));
     hover(tools, Point(451, 351));
     REQUIRE(tools.get_cursor().m_kind == CursorKind::ARROW);
     auto overlay = tools.draw();

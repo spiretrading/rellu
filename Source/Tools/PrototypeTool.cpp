@@ -19,6 +19,7 @@
 #include <QTransform>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"

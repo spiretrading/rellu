@@ -5,6 +5,7 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Ui/TextActions.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
 
@@ -212,7 +213,8 @@ std::vector<NodeId> TextActions::get_texts() const {
     return texts;
   }
   auto& document = m_editor->get_document();
-  for(auto& id : m_editor->get_selection().get_nodes()) {
+  for(auto& id :
+      get_editable(document, m_editor->get_selection().get_nodes())) {
     if(auto node = document.find(id); node && node->get_text()) {
       texts.push_back(id);
     }

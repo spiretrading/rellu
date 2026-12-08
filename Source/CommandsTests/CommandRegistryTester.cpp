@@ -1,6 +1,7 @@
 #include <stdexcept>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Fixture.hpp"
@@ -74,6 +75,42 @@ TEST_SUITE("CommandRegistry") {
       registry.make("object.toggle_visibility", document, nodes));
     REQUIRE(registry.make("object.toggle_visibility", document, nodes)->
       get_label() == "Show");
+  }
+
+  TEST_CASE("locked_targets") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto registry = CommandRegistry();
+    add_standard_commands(registry);
+    add_header_commands(registry, estimate_text_bounds);
+    history.execute(std::make_unique<SetLockCommand>(
+      std::vector{scene.m_rectangle, scene.m_group}, true));
+    REQUIRE(!registry.make("edit.delete", document, {scene.m_rectangle}));
+    REQUIRE(!registry.make("edit.duplicate", document, {scene.m_ellipse}));
+    REQUIRE(!registry.make("object.nudge_left", document,
+      {scene.m_rectangle, scene.m_ellipse}));
+    REQUIRE(!registry.make(
+      "object.toggle_lock", document, {scene.m_ellipse, scene.m_artboard}));
+    REQUIRE(!registry.make(
+      "object.mark_for_export", document, {scene.m_ellipse}));
+    REQUIRE(registry.make(
+      "object.mark_for_export", document, {scene.m_rectangle}));
+    history.execute(registry.make("object.toggle_visibility", document,
+      {scene.m_rectangle, scene.m_ellipse}));
+    REQUIRE(!document.get(scene.m_rectangle).m_header.m_is_visible);
+    REQUIRE(!document.get(scene.m_ellipse).m_header.m_is_visible);
+    history.execute(registry.make("object.toggle_lock", document,
+      {scene.m_rectangle, scene.m_ellipse, scene.m_loose}));
+    REQUIRE(document.get(scene.m_loose).m_header.m_is_locked);
+    REQUIRE(!document.get(scene.m_ellipse).m_header.m_is_locked);
+    history.execute(registry.make("object.toggle_lock", document,
+      {scene.m_loose}));
+    history.execute(registry.make("edit.delete", document,
+      {scene.m_rectangle, scene.m_ellipse, scene.m_loose}));
+    REQUIRE(document.find(scene.m_rectangle));
+    REQUIRE(document.find(scene.m_ellipse));
+    REQUIRE(!document.find(scene.m_loose));
   }
 
   TEST_CASE("unhideable") {

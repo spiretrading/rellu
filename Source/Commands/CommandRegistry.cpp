@@ -5,6 +5,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -111,6 +112,9 @@ namespace {
   std::unique_ptr<Command> make_lock_toggle(
       const Document& document, const std::vector<NodeId>& targets) {
     auto nodes = get_distinct(document, targets);
+    std::erase_if(nodes, [&] (const auto& id) {
+      return document.get(id).get_artboard();
+    });
     if(nodes.empty()) {
       return nullptr;
     }
@@ -142,11 +146,13 @@ namespace {
   }
 }
 
-void CommandRegistry::add(std::string name, CommandFactory factory) {
+void CommandRegistry::add(
+    std::string name, CommandFactory factory, CommandScope scope) {
   if(m_factories.contains(name)) {
     throw std::invalid_argument("Duplicate command: " + name);
   }
-  m_factories.emplace(std::move(name), std::move(factory));
+  m_factories.emplace(
+    std::move(name), std::pair(std::move(factory), scope));
 }
 
 bool CommandRegistry::contains(std::string_view name) const {
@@ -168,7 +174,25 @@ std::unique_ptr<Command> CommandRegistry::make(std::string_view name,
   if(entry == m_factories.end()) {
     throw std::out_of_range("Unknown command: " + std::string(name));
   }
-  return entry->second(document, targets);
+  auto& [factory, scope] = entry->second;
+  if(scope == CommandScope::EDITABLE) {
+    if(m_editable.m_document != &document ||
+        m_editable.m_version != document.get_version() ||
+        m_editable.m_targets != targets) {
+      m_editable.m_document = &document;
+      m_editable.m_version = document.get_version();
+      m_editable.m_targets = targets;
+      m_editable.m_nodes = get_editable(document, targets);
+    }
+    return factory(document, m_editable.m_nodes);
+  } else if(scope == CommandScope::UNLOCKED_CONTAINERS) {
+    auto nodes = targets;
+    std::erase_if(nodes, [&] (const auto& id) {
+      return !document.find(id) || has_locked_container(document, id);
+    });
+    return factory(document, nodes);
+  }
+  return factory(document, targets);
 }
 
 void Rellu::add_standard_commands(
@@ -177,8 +201,10 @@ void Rellu::add_standard_commands(
   registry.add("edit.duplicate", make_duplicate);
   registry.add("object.group", make_group_factory(std::move(measurer)));
   registry.add("object.ungroup", make_ungroup);
-  registry.add("object.toggle_lock", make_lock_toggle);
-  registry.add("object.toggle_visibility", make_visibility_toggle);
+  registry.add("object.toggle_lock", make_lock_toggle,
+    CommandScope::UNLOCKED_CONTAINERS);
+  registry.add("object.toggle_visibility", make_visibility_toggle,
+    CommandScope::ALL);
   registry.add("arrange.bring_to_front",
     make_arrange_factory(Arrangement::BRING_TO_FRONT));
   registry.add("arrange.bring_forward",

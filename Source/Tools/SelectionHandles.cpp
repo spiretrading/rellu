@@ -9,6 +9,7 @@
 #include "Rellu/Commands/CornerRadiusCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -1259,20 +1260,6 @@ std::vector<NodeId> Rellu::get_movable_nodes(const ToolContext& context) {
     return is_locked_node(document, id);
   });
   return nodes;
-}
-
-bool Rellu::is_locked_node(const Document& document, const NodeId& id) {
-  auto node = document.find(id);
-  while(node) {
-    if(node->m_header.m_is_locked) {
-      return true;
-    }
-    if(node->m_parent.is_nil()) {
-      return false;
-    }
-    node = document.find(node->m_parent);
-  }
-  return false;
 }
 
 void Rellu::add_box_outline(CanvasOverlay& overlay,

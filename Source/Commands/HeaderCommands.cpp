@@ -372,5 +372,5 @@ void Rellu::add_header_commands(
         });
       return std::make_unique<SetExportMarkCommand>(
         std::move(targets), is_marked);
-    });
+    }, CommandScope::UNLOCKED_CONTAINERS);
 }

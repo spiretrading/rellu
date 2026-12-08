@@ -38,6 +38,7 @@
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
 #include "Rellu/Ui/FeatureCards.hpp"
@@ -2321,14 +2322,7 @@ void PropertyInspector::set_editor(Editor* editor) {
   attach(&m_editor->get_document());
   auto follow = [this] {
     give_initial_grids();
-    auto& selection = m_editor->get_selection();
-    auto nodes = selection.get_nodes();
-    auto primary =
-      std::find(nodes.begin(), nodes.end(), selection.get_primary());
-    if(primary != nodes.end()) {
-      std::rotate(primary, primary + 1, nodes.end());
-    }
-    set_nodes(std::move(nodes));
+    set_nodes(get_shown_nodes());
   };
   m_selection_subscription = m_editor->get_selection().subscribe(follow);
   m_text_selection_subscription =
@@ -2337,6 +2331,9 @@ void PropertyInspector::set_editor(Editor* editor) {
     });
   m_history_subscription = m_editor->get_history().subscribe([this] {
     give_initial_grids();
+    if(auto nodes = get_shown_nodes(); nodes != m_nodes) {
+      set_nodes(std::move(nodes));
+    }
   });
   follow();
 }
@@ -3085,8 +3082,24 @@ bool PropertyInspector::find_lock() const {
   }
   return std::any_of(m_nodes.begin(), m_nodes.end(), [&] (const auto& id) {
     auto header = find_rendered_header(*m_document, id);
-    return header && header->m_is_locked;
+    return (header && header->m_is_locked) ||
+      is_locked_node(*m_document, id);
   });
+}
+
+std::vector<NodeId> PropertyInspector::get_shown_nodes() const {
+  auto& selection = m_editor->get_selection();
+  auto nodes = selection.get_nodes();
+  if(auto editable = get_editable(m_editor->get_document(), nodes);
+      !editable.empty()) {
+    nodes = std::move(editable);
+  }
+  auto primary =
+    std::find(nodes.begin(), nodes.end(), selection.get_primary());
+  if(primary != nodes.end()) {
+    std::rotate(primary, primary + 1, nodes.end());
+  }
+  return nodes;
 }
 
 bool PropertyInspector::is_affected(const ChangeSet& changes) const {

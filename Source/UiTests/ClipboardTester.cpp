@@ -85,6 +85,29 @@ TEST_SUITE("Clipboard") {
     REQUIRE(clipboard.is_empty());
   }
 
+  TEST_CASE("locked") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto header = document.get(ids.m_card).m_header;
+      header.m_is_locked = true;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    REQUIRE(!Clipboard::is_copyable(document, {ids.m_card}));
+    REQUIRE(!Clipboard::is_copyable(document, {ids.m_background}));
+    REQUIRE(Clipboard::get_copied_nodes(document,
+      {ids.m_card, ids.m_ellipse}) == std::vector{ids.m_ellipse});
+    REQUIRE(Clipboard::make_svg_code(document, {ids.m_card}).empty());
+    auto clipboard = Clipboard();
+    REQUIRE(!clipboard.copy(document, {ids.m_background}));
+    REQUIRE(clipboard.copy(document, {ids.m_card, ids.m_ellipse}));
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    REQUIRE(editor.get_selection().get_nodes().size() == 1);
+  }
+
   TEST_CASE("paste") {
     auto document = Document();
     auto ids = build_test_document(document);

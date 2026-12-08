@@ -131,6 +131,7 @@ namespace Rellu {
       Point m_press_document;
       NodeId m_clicked;
       NodeId m_removed;
+      NodeId m_locked_origin;
       NodeId m_badge;
       Point m_pointer;
       bool m_is_marquee_pending;

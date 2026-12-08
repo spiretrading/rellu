@@ -9,6 +9,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -521,6 +522,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
   m_press_document = context.to_document(m_press);
   m_clicked = NodeId();
   m_removed = NodeId();
+  m_locked_origin = NodeId();
   m_is_marquee_pending = false;
   m_is_applied = false;
   context.get_snap_service().measure(std::nullopt, Rect());
@@ -590,16 +592,20 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
     background = hit;
     hit = NodeId();
   }
+  auto stashed = selection.get_nodes();
   if(!hit.is_nil()) {
     auto target = resolve_target(context, hit, modifiers, true);
     if(!target.is_nil()) {
       select(target, hit);
-      return;
+      if(!is_locked_node(document, target) || is_alt(modifiers)) {
+        return;
+      }
+      m_locked_origin = target;
     }
   }
   m_gesture = Gesture::PENDING;
   m_is_marquee_pending = true;
-  m_stashed = selection.get_nodes();
+  m_stashed = std::move(stashed);
   if(!m_stashed.empty() && std::all_of(m_stashed.begin(), m_stashed.end(),
       [&] (const auto& id) {
         return is_artboard(document, id);
@@ -624,7 +630,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
   if(!background.is_nil()) {
     edit.set_artboard(background);
   }
-  if(!is_shift(modifiers)) {
+  if(!is_shift(modifiers) && m_locked_origin.is_nil()) {
     selection.clear();
   }
 }
@@ -825,7 +831,8 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
     step = delta * LARGE_NUDGE;
     auto artboard = editor.get_context().get_artboard();
     auto nudged = std::vector<NodeId>();
-    for(auto& id : editor.get_selection().get_nodes()) {
+    for(auto& id :
+        get_editable(document, editor.get_selection().get_nodes())) {
       if(find_artboard(document, id) == artboard) {
         nudged.push_back(id);
       }
@@ -1188,6 +1195,11 @@ void SelectTool::update_marquee(
     if(members.insert(id).second) {
       ordered.push_back(id);
     }
+  }
+  if(auto origin = document.find(m_locked_origin);
+      origin && origin->m_header.m_is_locked &&
+      !is_locked_node(document, m_scope)) {
+    std::erase(ordered, m_locked_origin);
   }
   m_previous_selection = ordered;
   if(is_artboard_mode) {

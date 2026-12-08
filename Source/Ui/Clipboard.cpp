@@ -34,6 +34,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Io/SvgExport.hpp"
@@ -361,7 +362,7 @@ namespace {
 
   bool can_copy(const Document& document, const NodeId& id) {
     auto& node = document.get(id);
-    return !node.get_reference() &&
+    return !node.get_reference() && !is_locked_node(document, id) &&
       (!node.m_parent.is_nil() || document.is_on_canvas(id));
   }
 

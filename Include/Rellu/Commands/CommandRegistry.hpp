@@ -1,10 +1,12 @@
 #ifndef RELLU_COMMANDS_COMMAND_REGISTRY_HPP
 #define RELLU_COMMANDS_COMMAND_REGISTRY_HPP
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Command.hpp"
@@ -18,6 +20,19 @@ namespace Rellu {
   using CommandFactory = std::function<std::unique_ptr<Command> (
     const Document& document, const std::vector<NodeId>& targets)>;
 
+  /** Lists the targets a command acts on, as Adobe XD selects them. */
+  enum class CommandScope : unsigned char {
+
+    /** The targets neither locked nor inside a locked container. */
+    EDITABLE,
+
+    /** The targets not inside a locked container, locked or not. */
+    UNLOCKED_CONTAINERS,
+
+    /** Every target. */
+    ALL
+  };
+
   /** Names the commands available to menus, shortcuts and scripts. */
   class CommandRegistry {
     public:
@@ -29,8 +44,10 @@ namespace Rellu {
        * Adds a command, throwing std::invalid_argument if the name is taken.
        * @param name The command's name, such as object.group.
        * @param factory The function making the command.
+       * @param scope The targets the command acts on.
        */
-      void add(std::string name, CommandFactory factory);
+      void add(std::string name, CommandFactory factory,
+        CommandScope scope = CommandScope::EDITABLE);
 
       /** Returns <code>true</code> iff a command has the given name. */
       bool contains(std::string_view name) const;
@@ -42,7 +59,8 @@ namespace Rellu {
        * Makes a command, throwing std::out_of_range if none has the name.
        * @param name The command's name.
        * @param document The document the command acts on.
-       * @param targets The nodes the command acts on.
+       * @param targets The nodes the command acts on, reduced to those in
+       *        the command's scope.
        * @return The command, or <code>nullptr</code> if it does not apply to
        *         the <i>targets</i>.
        */
@@ -50,7 +68,15 @@ namespace Rellu {
         const Document& document, const std::vector<NodeId>& targets) const;
 
     private:
-      std::map<std::string, CommandFactory, std::less<>> m_factories;
+      struct Editable {
+        const Document* m_document = nullptr;
+        std::uint64_t m_version = 0;
+        std::vector<NodeId> m_targets;
+        std::vector<NodeId> m_nodes;
+      };
+      std::map<std::string, std::pair<CommandFactory, CommandScope>,
+        std::less<>> m_factories;
+      mutable Editable m_editable;
   };
 
   /**

@@ -1006,6 +1006,20 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(!inspector.find_section("transform")->isEnabled());
     REQUIRE(!get_line(inspector, "appearance.opacity").isEnabled());
     REQUIRE(!inspector.open_color_picker("fill.paint"));
+    editor.get_selection().select(
+      std::vector{ids.m_background, ids.m_ellipse});
+    REQUIRE(!inspector.is_locked());
+    REQUIRE(inspector.get_nodes() == std::vector{ids.m_ellipse});
+    REQUIRE(get_line(inspector, "appearance.opacity").isEnabled());
+    REQUIRE(editor.execute(std::make_unique<SetLockCommand>(
+      std::vector{ids.m_background}, false)));
+    REQUIRE(editor.execute(std::make_unique<SetLockCommand>(
+      std::vector{ids.m_card}, true)));
+    QCoreApplication::processEvents();
+    REQUIRE(inspector.get_nodes() == std::vector{ids.m_ellipse});
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(inspector.is_locked());
+    REQUIRE(inspector.get_nodes() == std::vector{ids.m_background});
   }
 
   TEST_CASE("disabled_fill_picker") {

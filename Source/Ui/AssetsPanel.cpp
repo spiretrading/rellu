@@ -40,6 +40,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Ui/AssetMoveDialog.hpp"
@@ -3105,7 +3106,7 @@ bool AssetsPanel::apply_swatch(const SwatchId& swatch, bool is_border) {
     [&] (const auto& candidate) {
       return candidate.m_id == swatch;
     });
-  auto& nodes = m_editor->get_selection().get_nodes();
+  auto nodes = get_editable(document, m_editor->get_selection().get_nodes());
   if(entry == swatches.end() || nodes.empty()) {
     return false;
   }
@@ -3123,7 +3124,8 @@ bool AssetsPanel::apply_character_style(const CharacterStyleId& style) {
   if(!m_editor) {
     return false;
   }
-  auto& nodes = m_editor->get_selection().get_nodes();
+  auto nodes = get_editable(
+    m_editor->get_document(), m_editor->get_selection().get_nodes());
   if(nodes.empty()) {
     return false;
   }

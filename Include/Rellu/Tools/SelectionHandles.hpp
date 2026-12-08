@@ -289,13 +289,6 @@ namespace Rellu {
   std::vector<NodeId> get_movable_nodes(const ToolContext& context);
 
   /**
-   * Returns <code>true</code> iff a node or one of its containers is locked.
-   * @param document The document holding the node.
-   * @param id The node's id.
-   */
-  bool is_locked_node(const Document& document, const NodeId& id);
-
-  /**
    * Adds the outline of a quadrilateral to an overlay.
    * @param overlay The overlay to draw into.
    * @param corners The corners in logical units, clockwise.
