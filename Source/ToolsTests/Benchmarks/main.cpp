@@ -38,6 +38,7 @@ namespace {
   constexpr auto DRAG_FRAMES = 60;
   constexpr auto SNAP_COUNT = 1000;
   constexpr auto NUDGE_COUNT = 30;
+  constexpr auto REDRAW_COUNT = 10;
   constexpr auto ITEM_SIZE = std::size_t(100);
   constexpr auto MAXIMUM_FRAMES = 2000;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
@@ -273,6 +274,97 @@ namespace {
       harness.render();
     } while(++i != MAXIMUM_FRAMES &&
       (!scene.is_current() || !renderer.is_complete()));
+  }
+
+  struct Redraw {
+    std::vector<double> m_firsts;
+    std::vector<double> m_totals;
+    std::vector<double> m_tools;
+    std::vector<double> m_scene;
+    std::vector<double> m_render;
+  };
+
+  void rasterize(Scene& scene, CanvasRenderer& renderer, Harness& harness) {
+    auto region = get_view_region(renderer.get_view());
+    auto i = 0;
+    do {
+      if(!scene.is_current()) {
+        renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      } else {
+        renderer.invalidate(scene.rasterize(region, SCENE_BUDGET));
+      }
+      harness.render();
+    } while(++i != MAXIMUM_FRAMES && (!scene.is_current() ||
+      !scene.is_rasterized() || !renderer.is_complete()));
+  }
+
+  void measure(Scene& scene, CanvasRenderer& renderer, Harness& harness,
+      ToolManager& tools, Clock::time_point start, Redraw& redraw) {
+    auto region = get_view_region(renderer.get_view());
+    auto handled = Clock::now();
+    renderer.invalidate(scene.update(region, SCENE_BUDGET));
+    auto updated = Clock::now();
+    renderer.set_overlay(tools.draw());
+    auto render = harness.render();
+    redraw.m_firsts.push_back(to_milliseconds(Clock::now() - start));
+    redraw.m_tools.push_back(to_milliseconds(handled - start));
+    redraw.m_scene.push_back(to_milliseconds(updated - handled));
+    redraw.m_render.push_back(render);
+    for(auto i = 0; i != MAXIMUM_FRAMES && (!scene.is_current() ||
+        !renderer.get_tiles().is_view_complete()); ++i) {
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      renderer.set_overlay(tools.draw());
+      harness.render();
+    }
+    redraw.m_totals.push_back(to_milliseconds(Clock::now() - start));
+    rasterize(scene, renderer, harness);
+  }
+
+  void report(const char* name, const Redraw& redraw) {
+    std::printf("  redraw %s: first frame median %.2f ms, max %.2f ms; tools "
+      "%.2f, scene %.2f, render %.2f; until drawn median %.2f ms\n", name,
+      get_statistics(redraw.m_firsts).m_median,
+      get_statistics(redraw.m_firsts).m_maximum,
+      get_statistics(redraw.m_tools).m_median,
+      get_statistics(redraw.m_scene).m_median,
+      get_statistics(redraw.m_render).m_median,
+      get_statistics(redraw.m_totals).m_median);
+  }
+
+  void redraw_drag(const char* name, Scene& scene, CanvasRenderer& renderer,
+      Harness& harness, ToolManager& tools, Point start,
+      Qt::KeyboardModifiers modifiers) {
+    rasterize(scene, renderer, harness);
+    tools.press(make_event(start, Qt::LeftButton, Qt::LeftButton, modifiers));
+    tools.move(make_event(start + Point(6, 0), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    rasterize(scene, renderer, harness);
+    auto redraw = Redraw();
+    for(auto i = 1; i <= REDRAW_COUNT; ++i) {
+      auto move_start = Clock::now();
+      tools.move(make_event(start + Point(6 + 12 * i, 0), Qt::NoButton,
+        Qt::LeftButton, Qt::NoModifier));
+      measure(scene, renderer, harness, tools, move_start, redraw);
+    }
+    tools.release(make_event(start + Point(6 + 12 * REDRAW_COUNT, 0),
+      Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    rasterize(scene, renderer, harness);
+    report(name, redraw);
+  }
+
+  void redraw_nudge(const char* name, Scene& scene, CanvasRenderer& renderer,
+      Harness& harness, ToolManager& tools) {
+    rasterize(scene, renderer, harness);
+    auto event = KeyEvent();
+    event.m_key = Qt::Key_Right;
+    auto redraw = Redraw();
+    for(auto i = 0; i != REDRAW_COUNT; ++i) {
+      auto press_start = Clock::now();
+      tools.key_press(event);
+      tools.key_release(event);
+      measure(scene, renderer, harness, tools, press_start, redraw);
+    }
+    report(name, redraw);
   }
 
   void drag_marquee(const char* name, Editor& editor, Scene& scene,
@@ -637,6 +729,24 @@ namespace {
       corner, across, Qt::NoModifier);
     drag_marquee("over the overview with Shift", editor, scene, renderer,
       harness, tools, corner, across, Qt::ShiftModifier);
+    editor.get_selection().clear();
+    editor.get_context().set_hover(NodeId());
+    scene.set_text_transform(make_scale(fit, fit));
+    scene.set_text_region(get_view_region(overview));
+    redraw_drag("of a deep shape over the overview", scene, renderer, harness,
+      tools, overview.map(get_world_bounds(document, *shape)->get_center()),
+      Qt::ControlModifier);
+    redraw_nudge("of a deep shape over the overview", scene, renderer,
+      harness, tools);
+    while(!editor.get_context().get_container().is_nil()) {
+      editor.get_context().exit();
+    }
+    if(auto inner = find_shape(document, group, 0)) {
+      editor.get_selection().select(std::vector{group});
+      redraw_drag("of the largest group over the overview", scene, renderer,
+        harness, tools, overview.map(
+          get_world_bounds(document, *inner)->get_center()), Qt::NoModifier);
+    }
   }
 }
 
