@@ -197,6 +197,19 @@ TEST_SUITE("TileCache") {
     REQUIRE(image == Harness(drawing, 4096, view).render());
   }
 
+  TEST_CASE("shared_images") {
+    auto drawing = make_drawing();
+    auto view = make_translation(2, 1) * make_scale(1.25, 1.25);
+    auto tiled = Harness(drawing, 16, view);
+    tiled.m_renderer.get_tiles().set_batch_size(1);
+    REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+    for(auto& offset : {Point(-20, 30), Point(40, -10), Point(0, 0)}) {
+      tiled.m_renderer.invalidate(drawing->set_lists(
+        {drawing->get_lists()[0], make_foreground(offset)}));
+      REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+    }
+  }
+
   TEST_CASE("zoom") {
     auto drawing = make_drawing();
     auto tiled = Harness(drawing, 16, make_scale(1, 1));

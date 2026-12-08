@@ -46,6 +46,15 @@ namespace Rellu {
       void release();
 
       /**
+       * Keeps the textures of the images drawn together with another
+       * PathRenderer initialized with the same QRhi, so that an image drawn
+       * by both is uploaded once, with the batch of the first preparation
+       * drawing it, which must be submitted before the other draws it.
+       * @param renderer The other PathRenderer.
+       */
+      void share_images(const PathRenderer& renderer);
+
+      /**
        * Rasterizes a draw list and records the uploads needed to draw it.
        * @param batch The batch receiving the uploads, which must be submitted
        *        within the frame drawing the list.
@@ -139,8 +148,12 @@ namespace Rellu {
       };
       struct ImageTexture {
         std::weak_ptr<const QImage> m_image;
-        std::unique_ptr<QRhiTexture> m_texture;
-        bool m_is_used;
+        std::shared_ptr<QRhiTexture> m_texture;
+        std::uint64_t m_use;
+      };
+      struct ImageStore {
+        std::unordered_map<const QImage*, ImageTexture> m_entries;
+        std::uint64_t m_uses = 0;
       };
       QRhi* m_rhi;
       StripRasterizer m_rasterizer;
@@ -173,7 +186,8 @@ namespace Rellu {
         std::unique_ptr<QRhiShaderResourceBindings>> m_bindings;
       std::vector<Surface> m_surfaces;
       std::vector<int> m_assignments;
-      std::unordered_map<const QImage*, ImageTexture> m_images;
+      std::shared_ptr<ImageStore> m_images;
+      std::vector<std::shared_ptr<QRhiTexture>> m_image_textures;
       std::uint64_t m_preparations;
       std::uint32_t m_uniform_stride;
       bool m_is_corners_uploaded;

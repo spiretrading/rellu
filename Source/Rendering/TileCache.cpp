@@ -412,6 +412,7 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
     if(m_renderers.size() == used) {
       m_renderers.push_back(std::make_unique<PathRenderer>());
       m_renderers.back()->initialize(*m_rhi, *m_descriptor, m_sample_count);
+      m_renderers.back()->share_images(*m_renderers.front());
     }
     render_tiles(buffer, tiles, commands, extent, *m_renderers[used],
       background);

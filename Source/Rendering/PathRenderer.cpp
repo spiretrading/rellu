@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <unordered_set>
 #include <vector>
 #include <QByteArray>
 #include <QMatrix4x4>
@@ -19,6 +20,7 @@ namespace {
   const auto MINIMUM_STRIPS_SIZE = 4096 * sizeof(Strip);
   const auto MINIMUM_UNIFORM_COUNT = 16;
   const auto MAXIMUM_SPARE_AREA = 24LL * 1024 * 1024;
+  const auto MAXIMUM_SPARE_IMAGE_AREA = 32LL * 1024 * 1024;
 
   void create(auto& resource) {
     if(!resource.create()) {
@@ -163,6 +165,7 @@ namespace {
 
 PathRenderer::PathRenderer()
   : m_rhi(nullptr),
+    m_images(std::make_shared<ImageStore>()),
     m_preparations(0),
     m_uniform_stride(0),
     m_is_corners_uploaded(false) {}
@@ -264,7 +267,8 @@ void PathRenderer::release() {
   m_layout.reset();
   m_layout_uniforms.reset();
   m_surfaces.clear();
-  m_images.clear();
+  m_image_textures.clear();
+  m_images = std::make_shared<ImageStore>();
   m_format_target.reset();
   m_format_descriptor.reset();
   m_format_texture.reset();
@@ -279,6 +283,10 @@ void PathRenderer::release() {
   m_corners.reset();
   m_is_corners_uploaded = false;
   m_rhi = nullptr;
+}
+
+void PathRenderer::share_images(const PathRenderer& renderer) {
+  m_images = renderer.m_images;
 }
 
 void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
@@ -589,46 +597,68 @@ void PathRenderer::prepare_surfaces() {
 }
 
 void PathRenderer::prepare_images(QRhiResourceUpdateBatch& batch) {
-  for(auto& entry : m_images) {
-    entry.second.m_is_used = false;
-  }
+  auto& store = *m_images;
+  ++store.m_uses;
   auto limit = m_rhi->resourceLimit(QRhi::TextureSizeMax);
+  auto textures = std::vector<std::shared_ptr<QRhiTexture>>();
+  textures.reserve(m_plan.m_images.size());
   for(auto& image : m_plan.m_images) {
-    auto& entry = m_images[image.get()];
-    if(entry.m_texture && entry.m_image.lock() == image) {
-      entry.m_is_used = true;
-      continue;
+    auto& entry = store.m_entries[image.get()];
+    if(!entry.m_texture || entry.m_image.lock() != image) {
+      auto upload = to_upload(*image, limit);
+      entry.m_image = image;
+      entry.m_texture = std::shared_ptr<QRhiTexture>(m_rhi->newTexture(
+        QRhiTexture::RGBA8, upload.size(), 1, QRhiTexture::MipMapped));
+      create(*entry.m_texture);
+      batch.uploadTexture(entry.m_texture.get(), make_mipmaps(upload));
     }
-    auto upload = to_upload(*image, limit);
-    entry.m_image = image;
-    entry.m_texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8,
-      upload.size(), 1, QRhiTexture::MipMapped));
-    create(*entry.m_texture);
-    batch.uploadTexture(entry.m_texture.get(), make_mipmaps(upload));
-    entry.m_is_used = true;
+    entry.m_use = store.m_uses;
+    textures.push_back(entry.m_texture);
   }
-  auto is_released = false;
-  for(auto entry = m_images.begin(); entry != m_images.end();) {
-    if(!entry->second.m_is_used) {
-      entry = m_images.erase(entry);
-      is_released = true;
-    } else {
-      ++entry;
-    }
+  auto kept = std::unordered_set<const QRhiTexture*>();
+  for(auto& texture : textures) {
+    kept.insert(texture.get());
   }
+  auto is_released = std::any_of(m_image_textures.begin(),
+    m_image_textures.end(), [&] (const auto& texture) {
+      return !kept.contains(texture.get());
+    });
+  m_image_textures = std::move(textures);
   if(is_released) {
     m_bindings.clear();
+  }
+  auto spares = std::vector<std::pair<std::uint64_t, const QImage*>>();
+  auto spare_area = 0LL;
+  for(auto entry = store.m_entries.begin(); entry != store.m_entries.end();) {
+    if(entry->second.m_image.expired()) {
+      entry = store.m_entries.erase(entry);
+      continue;
+    }
+    if(entry->second.m_texture.use_count() == 1) {
+      auto size = entry->second.m_texture->pixelSize();
+      spare_area += static_cast<long long>(size.width()) * size.height();
+      spares.emplace_back(entry->second.m_use, entry->first);
+    }
+    ++entry;
+  }
+  std::sort(spares.begin(), spares.end());
+  for(auto& spare : spares) {
+    if(spare_area <= MAXIMUM_SPARE_IMAGE_AREA) {
+      break;
+    }
+    auto entry = store.m_entries.find(spare.second);
+    auto size = entry->second.m_texture->pixelSize();
+    spare_area -= static_cast<long long>(size.width()) * size.height();
+    store.m_entries.erase(entry);
   }
 }
 
 QRhiTexture* PathRenderer::get_texture(const PlanSource& source) {
   if(source.m_texture >= 0) {
     return m_surfaces[m_assignments[source.m_texture]].m_texture.get();
-  } else if(source.m_image >= 0) {
-    auto entry = m_images.find(m_plan.m_images[source.m_image].get());
-    if(entry != m_images.end()) {
-      return entry->second.m_texture.get();
-    }
+  } else if(source.m_image >= 0 &&
+      static_cast<std::size_t>(source.m_image) < m_image_textures.size()) {
+    return m_image_textures[source.m_image].get();
   }
   return m_blank.get();
 }
