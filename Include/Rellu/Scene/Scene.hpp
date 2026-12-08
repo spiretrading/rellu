@@ -178,6 +178,11 @@ namespace Rellu {
         NodeId m_artboard;
         std::shared_ptr<const DrawList> m_list;
       };
+      struct GhostRecord {
+        Matrix m_world;
+        Rect m_bounds;
+        Rect m_frame;
+      };
       const Document* m_document;
       SceneBuilder m_builder;
       std::optional<Matrix> m_text_transform;
@@ -195,7 +200,9 @@ namespace Rellu {
       NodeId m_revealed;
       std::shared_ptr<const DrawList> m_reveal_list;
       std::unordered_map<NodeId, Ghost> m_ghost_drawings;
+      std::unordered_map<NodeId, GhostRecord> m_ghost_records;
       bool m_is_ghost_dirty;
+      bool m_is_ghost_estimated;
       bool m_is_changed;
       double m_index_rate;
       Subscription m_subscription;
@@ -213,6 +220,7 @@ namespace Rellu {
       bool is_text_stale(const Fragment& fragment) const;
       void mark_text();
       void mark_rasterized(std::chrono::nanoseconds budget);
+      void settle_ghosts();
       std::vector<DrawRegion> update(
         const Rect* region, std::chrono::nanoseconds budget);
   };

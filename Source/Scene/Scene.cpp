@@ -22,6 +22,37 @@ namespace {
     ChangeMask::OPACITY | ChangeMask::BLEND_MODE | ChangeMask::ISOLATION |
     ChangeMask::GEOMETRY | ChangeMask::STYLE | ChangeMask::TEXT |
     ChangeMask::CHILDREN | ChangeMask::ROLES | ChangeMask::REFERENCE;
+
+  std::optional<Matrix> get_world(const Document& document, const Node& node) {
+    auto transform = Matrix();
+    auto current = &node;
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      if(current->get_reference() || current->m_header.m_transform_3d) {
+        return std::nullopt;
+      }
+      if(auto artboard = current->get_artboard()) {
+        transform = make_translation(
+          artboard->m_frame.m_x, artboard->m_frame.m_y) * transform;
+      } else {
+        transform = current->m_header.m_transform * transform;
+      }
+      if(current->m_parent.is_nil()) {
+        return transform;
+      }
+      current = document.find(current->m_parent);
+      if(!current) {
+        return std::nullopt;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool is_inside(const Rect& bounds, const Rect& frame) {
+    return bounds.is_empty() || (bounds.m_x >= frame.get_left() &&
+      bounds.m_y >= frame.get_top() &&
+      bounds.get_right() <= frame.get_right() &&
+      bounds.get_bottom() <= frame.get_bottom());
+  }
 }
 
 Scene::Scene(Document& document, double tolerance)
@@ -30,6 +61,7 @@ Scene::Scene(Document& document, double tolerance)
     m_drawing(std::make_shared<Drawing>()),
     m_view(m_drawing),
     m_is_ghost_dirty(false),
+    m_is_ghost_estimated(false),
     m_is_changed(true),
     m_index_rate(0),
     m_subscription(document.subscribe([this] (const auto& changes) {
@@ -177,13 +209,26 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
   if(!artboard || !artboard->m_parent.is_nil()) {
     return Ghost();
   }
-  auto content = m_builder.build_unclipped(id);
   auto& frame = artboard->get_artboard()->m_frame;
-  if(auto bounds = get_region(content).m_bounds;
-      bounds.is_empty() || (bounds.m_x >= frame.get_left() &&
-        bounds.m_y >= frame.get_top() &&
-        bounds.get_right() <= frame.get_right() &&
-        bounds.get_bottom() <= frame.get_bottom())) {
+  auto world = get_world(*m_document, *node);
+  if(auto record = m_ghost_records.find(id);
+      world && record != m_ghost_records.end() &&
+        record->second.m_frame == frame) {
+    auto& previous = record->second.m_world;
+    if(world->m_a == previous.m_a && world->m_b == previous.m_b &&
+        world->m_c == previous.m_c && world->m_d == previous.m_d &&
+        is_inside(make_translation(world->m_tx - previous.m_tx,
+          world->m_ty - previous.m_ty).map(record->second.m_bounds), frame)) {
+      m_is_ghost_estimated = true;
+      return Ghost();
+    }
+  }
+  m_ghost_records.erase(id);
+  auto content = m_builder.build_unclipped(id);
+  if(auto bounds = get_region(content).m_bounds; is_inside(bounds, frame)) {
+    if(world) {
+      m_ghost_records.insert_or_assign(id, GhostRecord(*world, bounds, frame));
+    }
     return Ghost();
   }
   auto outline = Path();
@@ -258,6 +303,16 @@ void Scene::mark_rasterized(std::chrono::nanoseconds budget) {
 
 void Scene::on_change(const ChangeSet& changes) {
   m_is_changed = true;
+  if(!m_ghost_records.empty() && (!changes.m_inserted.empty() ||
+      !changes.m_removed.empty() || !changes.m_moved.empty() ||
+      !changes.m_images.empty() || !changes.m_components.empty() ||
+      !std::all_of(changes.m_modified.begin(), changes.m_modified.end(),
+        [&] (const auto& change) {
+          return change.m_mask == ChangeMask::TRANSFORM &&
+            m_ghost_records.contains(change.m_id);
+        }))) {
+    m_ghost_records.clear();
+  }
   for(auto& id : changes.m_inserted) {
     mark(id, false);
   }
@@ -474,6 +529,7 @@ std::vector<DrawRegion> Scene::update(
     build_ghosts();
   }
   if(count == 0 && !is_reordered && !is_ghosted) {
+    settle_ghosts();
     return {};
   }
   auto built = std::unordered_set<NodeId>();
@@ -522,5 +578,17 @@ std::vector<DrawRegion> Scene::update(
       m_is_changed = true;
     }
   }
+  settle_ghosts();
   return regions;
+}
+
+void Scene::settle_ghosts() {
+  if(!m_is_ghost_estimated || m_is_changed || !is_rasterized()) {
+    return;
+  }
+  m_is_ghost_estimated = false;
+  m_ghost_records.clear();
+  m_ghost_drawings.clear();
+  m_is_ghost_dirty = true;
+  m_is_changed = true;
 }
