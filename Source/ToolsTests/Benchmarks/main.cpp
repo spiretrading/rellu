@@ -22,6 +22,7 @@
 #include "Rellu/Rendering/StripRasterizer.hpp"
 #include "Rellu/Scene/Scene.hpp"
 #include "Rellu/Scene/SceneBuilder.hpp"
+#include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 
 Q_IMPORT_PLUGIN(QGifPlugin)
@@ -36,6 +37,8 @@ namespace {
   constexpr auto MARQUEE_COUNT = 200;
   constexpr auto DRAG_FRAMES = 60;
   constexpr auto SNAP_COUNT = 1000;
+  constexpr auto NUDGE_COUNT = 30;
+  constexpr auto ITEM_SIZE = std::size_t(100);
   constexpr auto MAXIMUM_FRAMES = 2000;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
   const auto SIZE = QSize(1920, 1080);
@@ -171,18 +174,87 @@ namespace {
       render_times.push_back(render);
       totals.push_back(to_milliseconds(rendered - frame_start));
     }
+    auto release_start = Clock::now();
     tools.release(make_event(start + Point(3 * DRAG_FRAMES, 2 * DRAG_FRAMES),
       Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    auto release = to_milliseconds(Clock::now() - release_start);
     auto tool = get_statistics(tool_times);
     auto update = get_statistics(scene_times);
     auto render = get_statistics(render_times);
     auto total = get_statistics(totals);
     std::printf("  drag %s (%zu nodes moved, %zu undo steps): frame median "
       "%.2f ms, max %.2f ms; tools %.2f (max %.2f), scene %.2f (max %.2f), "
-      "render %.2f (max %.2f)\n", name, size,
+      "render %.2f (max %.2f); release %.2f ms\n", name, size,
       tools.get_context().get_editor().get_history().get_undo_count(),
       total.m_median, total.m_maximum, tool.m_median, tool.m_maximum,
-      update.m_median, update.m_maximum, render.m_median, render.m_maximum);
+      update.m_median, update.m_maximum, render.m_median, render.m_maximum,
+      release);
+  }
+
+  void nudge(const char* name, Scene& scene, CanvasRenderer& renderer,
+      Harness& harness, ToolManager& tools, int key,
+      Qt::KeyboardModifiers modifiers) {
+    auto tool_times = std::vector<double>();
+    auto scene_times = std::vector<double>();
+    auto totals = std::vector<double>();
+    auto view = renderer.get_view();
+    auto region = Rect(-view.m_tx, -view.m_ty, SIZE.width(), SIZE.height());
+    auto event = KeyEvent();
+    event.m_key = key;
+    event.m_modifiers = modifiers;
+    for(auto i = 0; i != NUDGE_COUNT; ++i) {
+      auto frame_start = Clock::now();
+      tools.key_press(event);
+      tools.key_release(event);
+      auto pressed = Clock::now();
+      renderer.invalidate(scene.update(region, SCENE_BUDGET));
+      auto updated = Clock::now();
+      renderer.set_overlay(tools.draw());
+      harness.render();
+      tool_times.push_back(to_milliseconds(pressed - frame_start));
+      scene_times.push_back(to_milliseconds(updated - pressed));
+      totals.push_back(to_milliseconds(Clock::now() - frame_start));
+    }
+    auto tool = get_statistics(tool_times);
+    auto update = get_statistics(scene_times);
+    auto total = get_statistics(totals);
+    std::printf("  nudge %s (%zu undo steps): frame median %.2f ms, max "
+      "%.2f ms; tools %.2f (max %.2f), scene %.2f (max %.2f)\n", name,
+      tools.get_context().get_editor().get_history().get_undo_count(),
+      total.m_median, total.m_maximum, tool.m_median, tool.m_maximum,
+      update.m_median, update.m_maximum);
+  }
+
+  void time_history(Editor& editor) {
+    auto start = Clock::now();
+    editor.undo();
+    auto undone = Clock::now();
+    editor.redo();
+    auto redone = Clock::now();
+    std::printf("  undo of the last edit %.2f ms, redo %.2f ms\n",
+      to_milliseconds(undone - start), to_milliseconds(redone - undone));
+  }
+
+  std::optional<NodeId> find_stack_item(
+      const Document& document, const NodeId& id, int depth) {
+    auto node = document.find(id);
+    if(!node || depth > 64 || !node->m_header.m_is_visible ||
+        node->m_header.m_is_locked) {
+      return std::nullopt;
+    }
+    auto& children = node->m_children;
+    for(auto i = children.rbegin(); i != children.rend(); ++i) {
+      if(auto item = find_stack_item(document, *i, depth + 1)) {
+        return item;
+      }
+    }
+    auto parent = document.find(node->m_parent);
+    auto group = parent ? parent->get_group() : nullptr;
+    if(group && group->m_stack && count_nodes(document, id) <= ITEM_SIZE &&
+        find_shape(document, id, 0)) {
+      return id;
+    }
+    return std::nullopt;
   }
 
   Rect get_view_region(const Matrix& view) {
@@ -450,6 +522,77 @@ namespace {
     drag("top-level", document, scene, renderer, harness, tools,
       view.map(center + Point(3 * DRAG_FRAMES, 2 * DRAG_FRAMES)),
       Qt::NoModifier);
+    time_history(editor);
+    editor.get_selection().clear();
+    editor.get_context().set_hover(NodeId());
+    auto set_view = [&] (const Matrix& matrix) {
+      renderer.set_view(matrix);
+      tools.set_view(matrix, 1, Size(SIZE.width(), SIZE.height()));
+      settle(scene, renderer, harness);
+    };
+    if(auto item = find_stack_item(document, largest, 0)) {
+      auto& stack = *document.get(document.get(*item).m_parent).get_group()->
+        m_stack;
+      auto key = Qt::Key_Right;
+      if(stack.m_orientation == Orientation::HORIZONTAL) {
+        key = Qt::Key_Down;
+      }
+      auto target = *get_world_bounds(document, *find_shape(document, *item,
+        0));
+      auto item_center = target.get_center();
+      auto item_view = make_translation(SIZE.width() / 2.0 - item_center.m_x,
+        SIZE.height() / 2.0 - item_center.m_y);
+      set_view(item_view);
+      while(!editor.get_context().get_container().is_nil()) {
+        editor.get_context().exit();
+      }
+      editor.get_selection().select(std::vector{*item});
+      drag("stack item", document, scene, renderer, harness, tools,
+        item_view.map(item_center), Qt::NoModifier);
+      time_history(editor);
+      editor.get_selection().select(std::vector{*item});
+      if(auto box = get_selection_box(document, std::vector{*item},
+          tools.get_context().get_text_measurer())) {
+        drag("resizing stack item", document, scene, renderer, harness, tools,
+          item_view.map(box->m_transform.map(box->m_rect.get_bottom_right())),
+          Qt::NoModifier);
+        time_history(editor);
+      }
+      editor.get_selection().select(std::vector{*item});
+      nudge("stack item", scene, renderer, harness, tools, key,
+        Qt::NoModifier);
+      editor.get_selection().clear();
+      editor.get_context().set_hover(NodeId());
+    }
+    auto group = NodeId();
+    for(auto& child : document.get(largest).m_children) {
+      if(group.is_nil() ||
+          count_nodes(document, child) > count_nodes(document, group)) {
+        group = child;
+      }
+    }
+    if(auto inner = find_shape(document, group, 0)) {
+      auto inner_center = get_world_bounds(document, *inner)->get_center();
+      auto group_view = make_translation(SIZE.width() / 2.0 - inner_center.m_x,
+        SIZE.height() / 2.0 - inner_center.m_y);
+      set_view(group_view);
+      while(!editor.get_context().get_container().is_nil()) {
+        editor.get_context().exit();
+      }
+      editor.get_selection().select(std::vector{group});
+      drag("largest group", document, scene, renderer, harness, tools,
+        group_view.map(inner_center), Qt::NoModifier);
+      time_history(editor);
+      editor.get_selection().clear();
+      editor.get_context().set_hover(NodeId());
+    }
+    set_view(view);
+    editor.get_selection().select(std::vector{*shape});
+    nudge("deep", scene, renderer, harness, tools, Qt::Key_Right,
+      Qt::NoModifier);
+    nudge("deep with Shift", scene, renderer, harness, tools, Qt::Key_Down,
+      Qt::ShiftModifier);
+    time_history(editor);
     editor.get_selection().clear();
     editor.get_context().set_hover(NodeId());
     auto& frame = document.get(largest).get_artboard()->m_frame;
