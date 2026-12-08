@@ -9,6 +9,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QResizeEvent>
 #include <QString>
 #include <QVBoxLayout>
 #include "Rellu/Io/ExportFormat.hpp"
@@ -152,6 +153,7 @@ namespace Rellu {
     protected:
       void paintEvent(QPaintEvent* event) override;
       void showEvent(QShowEvent* event) override;
+      void resizeEvent(QResizeEvent* event) override;
       void keyPressEvent(QKeyEvent* event) override;
       bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -204,6 +206,7 @@ namespace Rellu {
       void read_controls();
       void update_controls();
       void rebuild();
+      void place_panel();
   };
 }
 

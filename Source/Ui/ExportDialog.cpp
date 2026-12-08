@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
@@ -41,7 +42,7 @@ namespace {
   constexpr auto RADIO_SIZE = 16;
   constexpr auto RADIO_GAP = 12;
   constexpr auto DESTINATION_OFFSET = 22;
-  constexpr auto DIALOG_RISE = 36;
+  constexpr auto PANEL_MINIMUM_HEIGHT = 480;
   constexpr auto ITEM_HEIGHT = 41;
   constexpr auto PATH_WIDTH = 187;
   constexpr auto HINT_WIDTH = 298;
@@ -53,7 +54,13 @@ namespace {
   const auto CHEVRON = QColor(0x4B, 0x4B, 0x4B);
   const auto UNDERLINE = QColor(0xE4, 0xE4, 0xE4);
   const auto ACCENT = QColor(0x14, 0x92, 0xE6);
-  const auto HOVER = QColor(0xF4, 0xF4, 0xF4);
+  const auto HOVER = QColor(0xF5, 0xF5, 0xF5);
+  const auto CURRENT_HOVER = QColor(0xE6, 0xE6, 0xE6);
+  const auto POPUP_BORDER = QColor(0xDD, 0xDD, 0xDD);
+  constexpr auto POPUP_RADIUS = 3.0;
+  constexpr auto POPUP_INSET = 2;
+  constexpr auto ROW_INSET = 1;
+  constexpr auto ACCENT_WIDTH = 2;
   const auto RADIO = QColor(0x66, 0x66, 0x66);
   const auto HINT = QColor(0x8E, 0x8E, 0x8E);
   constexpr auto HINT_FONT_SIZE = 11;
@@ -93,8 +100,8 @@ QComboBox#export_choice::drop-down {
   width: 14px;
 }
 QListView#export_choices {
-  background: #FFFFFF;
-  border: 1px solid #DADADA;
+  background: transparent;
+  border: none;
   color: #3F3F3F;
   font-size: 12px;
   outline: 0;
@@ -221,13 +228,13 @@ QProgressBar#export_progress::chunk {
           const QModelIndex& index) const override {
         painter->save();
         auto is_current = index.row() == m_box->currentIndex();
-        if(option.state & QStyle::State_MouseOver ||
-            option.state & QStyle::State_Selected) {
-          painter->fillRect(option.rect, HOVER);
+        auto row = option.rect.adjusted(0, ROW_INSET, 0, -ROW_INSET);
+        if(option.state & QStyle::State_MouseOver) {
+          painter->fillRect(row, is_current ? CURRENT_HOVER : HOVER);
         }
         if(is_current) {
-          painter->fillRect(QRect(option.rect.left(), option.rect.top() + 2,
-            2, option.rect.height() - 4), ACCENT);
+          painter->fillRect(
+            QRect(row.left(), row.top(), ACCENT_WIDTH, row.height()), ACCENT);
         }
         painter->setPen(is_current ? ACCENT : TEXT);
         painter->setFont(option.font);
@@ -252,6 +259,35 @@ QProgressBar#export_progress::chunk {
       QComboBox* m_box;
   };
 
+  class PopupFrame : public QObject {
+    public:
+      explicit PopupFrame(QFrame& container)
+          : QObject(&container) {
+        container.setWindowFlags(container.windowFlags() |
+          Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        container.setAttribute(Qt::WA_TranslucentBackground);
+        container.setFrameStyle(QFrame::NoFrame);
+        container.setContentsMargins(POPUP_INSET, POPUP_INSET, POPUP_INSET,
+          POPUP_INSET);
+        container.installEventFilter(this);
+      }
+
+    protected:
+      bool eventFilter(QObject* watched, QEvent* event) override {
+        if(event->type() != QEvent::Paint) {
+          return QObject::eventFilter(watched, event);
+        }
+        auto& container = static_cast<QWidget&>(*watched);
+        auto painter = QPainter(&container);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(POPUP_BORDER, 1));
+        painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
+        painter.drawRoundedRect(QRectF(container.rect()).adjusted(0.5, 0.5,
+          -0.5, -0.5), POPUP_RADIUS, POPUP_RADIUS);
+        return true;
+      }
+  };
+
   class ChoiceBox : public QComboBox {
     public:
       explicit ChoiceBox(bool is_underlined)
@@ -261,6 +297,9 @@ QProgressBar#export_progress::chunk {
         auto list = new QListView();
         list->setObjectName("export_choices");
         setView(list);
+        if(auto container = qobject_cast<QFrame*>(list->parentWidget())) {
+          new PopupFrame(*container);
+        }
         setItemDelegate(new ChoiceDelegate(this));
         setFixedHeight(ROW_HEIGHT);
         connect(this, &QComboBox::currentIndexChanged, this, [this] {
@@ -295,8 +334,9 @@ QProgressBar#export_progress::chunk {
           return;
         }
         auto current = std::max(currentIndex(), 0);
-        auto position = mapToGlobal(QPoint(-1,
-          height() / 2 - ITEM_HEIGHT / 2 - current * ITEM_HEIGHT - 1));
+        auto position = mapToGlobal(QPoint(-POPUP_INSET,
+          height() / 2 - ITEM_HEIGHT / 2 - current * ITEM_HEIGHT -
+            POPUP_INSET));
         if(auto screen = this->screen()) {
           auto area = screen->availableGeometry();
           position.setY(std::clamp(position.y(), area.top(),
@@ -523,10 +563,7 @@ ExportDialog::ExportDialog(const ExportOptions& options,
   m_folder_chooser = [this] (const QString& current) {
     return QFileDialog::getExistingDirectory(this, QString(), current);
   };
-  auto outer = new QVBoxLayout(this);
-  outer->setAlignment(Qt::AlignCenter);
-  outer->setContentsMargins(0, 0, 0, DIALOG_RISE);
-  m_panel = new QFrame();
+  m_panel = new QFrame(this);
   m_panel->setObjectName("export_panel");
   m_panel->setFixedWidth(PANEL_WIDTH);
   m_panel->setFocusPolicy(Qt::StrongFocus);
@@ -535,7 +572,6 @@ ExportDialog::ExportDialog(const ExportOptions& options,
   shadow->setOffset(0, 2);
   shadow->setColor(QColor(0, 0, 0, 60));
   m_panel->setGraphicsEffect(shadow);
-  outer->addWidget(m_panel);
   auto panel = new QVBoxLayout(m_panel);
   panel->setContentsMargins(MARGIN, 20, MARGIN, MARGIN);
   panel->setSpacing(0);
@@ -858,6 +894,11 @@ void ExportDialog::showEvent(QShowEvent* event) {
   m_panel->setFocus();
 }
 
+void ExportDialog::resizeEvent(QResizeEvent* event) {
+  QDialog::resizeEvent(event);
+  place_panel();
+}
+
 void ExportDialog::keyPressEvent(QKeyEvent* event) {
   if(event->key() == Qt::Key_Escape) {
     if(m_is_exporting) {
@@ -1032,5 +1073,16 @@ void ExportDialog::rebuild() {
     panel->insertSpacing(buttons_index, has_footer ? 47 : 66);
   }
   panel->invalidate();
-  m_panel->adjustSize();
+  auto height = panel->totalSizeHint().height();
+  if(panel->hasHeightForWidth()) {
+    height = panel->totalHeightForWidth(PANEL_WIDTH);
+  }
+  m_panel->resize(PANEL_WIDTH, height);
+  place_panel();
+}
+
+void ExportDialog::place_panel() {
+  auto height = m_panel->height();
+  m_panel->move((width() - m_panel->width()) / 2,
+    this->height() / 2 - std::max(height, PANEL_MINIMUM_HEIGHT) / 2);
 }

@@ -45,6 +45,7 @@ namespace {
   constexpr auto LOCK_WIDTH = 27;
   constexpr auto VISIBILITY_WIDTH = 35;
   constexpr auto VISIBILITY_ICON_CENTER = 13;
+  constexpr auto EXPORT_ICON_CENTER = 15;
   const auto HOVER_GLYPH = QColor(0xB8, 0xBC, 0xC0);
   constexpr auto ICON_MARGIN = 6;
   constexpr auto NAME_PADDING = 6;
@@ -248,7 +249,12 @@ namespace {
 
       void paint(QPainter* painter, const QStyleOptionViewItem& option,
           const QModelIndex& index) const override {
-        if(index.column() != LayersModel::VISIBILITY) {
+        auto center = 0;
+        if(index.column() == LayersModel::VISIBILITY) {
+          center = VISIBILITY_ICON_CENTER;
+        } else if(index.column() == LayersModel::EXPORT) {
+          center = EXPORT_ICON_CENTER;
+        } else {
           QStyledItemDelegate::paint(painter, option, index);
           return;
         }
@@ -266,7 +272,7 @@ namespace {
         if(has_icon) {
           auto size = m_view->iconSize();
           icon.paint(painter, QRect(QPoint(
-            option.rect.left() + VISIBILITY_ICON_CENTER - size.width() / 2,
+            option.rect.left() + center - size.width() / 2,
             option.rect.top() + (option.rect.height() - size.height()) / 2),
             size));
         }

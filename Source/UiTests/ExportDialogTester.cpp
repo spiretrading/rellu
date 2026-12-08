@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QFocusEvent>
+#include <QFrame>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -55,6 +56,27 @@ TEST_SUITE("ExportDialog") {
     dialog.set_options(options);
     REQUIRE(is_label_shown(dialog, "Save assets as:"));
     REQUIRE(!is_label_shown(dialog, "Styling:"));
+  }
+
+  TEST_CASE("panel_position") {
+    auto window = QWidget();
+    window.resize(1200, 1000);
+    auto dialog = ExportDialog(ExportOptions(), QString(), false, 1, &window);
+    dialog.show();
+    QCoreApplication::processEvents();
+    auto panel = dialog.findChild<QFrame*>("export_panel");
+    REQUIRE(panel);
+    REQUIRE(panel->height() < 480);
+    REQUIRE(panel->y() == 500 - 240);
+    REQUIRE(panel->x() == (1200 - panel->width()) / 2);
+    auto options = ExportOptions();
+    options.m_format = ExportFormat::JPG;
+    options.m_preset = ExportPreset::ANDROID;
+    dialog.set_options(options);
+    QCoreApplication::processEvents();
+    REQUIRE(panel->height() > 480);
+    REQUIRE(panel->y() == 500 - panel->height() / 2);
+    dialog.hide();
   }
 
   TEST_CASE("hint") {

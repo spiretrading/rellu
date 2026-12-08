@@ -730,6 +730,40 @@ TEST_SUITE("LayersPanel") {
     panel.hide();
   }
 
+  TEST_CASE("export_mark_position") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    REQUIRE(panel.toggle_export_mark(ids.m_ellipse));
+    editor.get_selection().select(ids.m_ellipse);
+    QCoreApplication::processEvents();
+    auto& view = panel.get_view();
+    auto cell = view.visualRect(
+      panel.get_model().find(ids.m_ellipse, LayersModel::EXPORT));
+    auto image = view.viewport()->grab().toImage();
+    auto background = image.pixel(cell.left(), cell.center().y());
+    auto left = cell.right();
+    auto right = cell.left();
+    for(auto y = cell.top(); y <= cell.bottom(); ++y) {
+      for(auto x = cell.left(); x <= cell.right(); ++x) {
+        if(image.pixel(x, y) != background) {
+          left = std::min(left, x);
+          right = std::max(right, x);
+        }
+      }
+    }
+    REQUIRE(left <= right);
+    auto center = (left + right + 1) / 2.0 - cell.left();
+    REQUIRE(center >= 14);
+    REQUIRE(center <= 16);
+    panel.hide();
+  }
+
   TEST_CASE("focused_row") {
     auto document = Document();
     auto ids = build_test_document(document);
