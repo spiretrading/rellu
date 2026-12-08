@@ -25,6 +25,8 @@ namespace {
   constexpr auto LARGE_NUDGE = 10.0;
   constexpr auto GRID_TOLERANCE = 0.001;
   constexpr auto CANVAS_MARGIN = 10.0;
+  constexpr auto WITNESS_DEPTH = 32;
+  constexpr auto WITNESS_MARGIN = 0.01;
 
   std::optional<Point> get_axis_scale(const Matrix& matrix) {
     auto magnitude = std::abs(matrix.m_a) + std::abs(matrix.m_d);
@@ -577,6 +579,55 @@ namespace {
     return NodeId();
   }
 
+  bool is_plain_group(const Node& node) {
+    auto group = node.get_group();
+    return group && !node.get_reference() && !group->m_scroll_group &&
+      !(group->m_mask && !group->m_mask->m_shapes.empty());
+  }
+
+  bool has_overlapping_leaf(const Document& document, const Node& group,
+      const Rect& frame, const TextMeasurer& measurer, int depth) {
+    if(depth == WITNESS_DEPTH) {
+      return false;
+    }
+    for(auto& child : group.m_children) {
+      auto node = document.find(child);
+      if(!node || !node->m_header.m_is_visible || node->get_reference()) {
+        continue;
+      }
+      if(is_plain_group(*node)) {
+        if(has_overlapping_leaf(document, *node, frame, measurer, depth + 1)) {
+          return true;
+        }
+      } else if(node->get_shape() || node->get_text()) {
+        if(auto bounds = get_world_bounds(
+            document, child, BoundsType::VISUAL, measurer);
+            bounds && overlaps(*bounds, frame)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  bool is_kept_on_artboard(const Document& document, const Node& node,
+      const TextMeasurer& measurer) {
+    auto parent = document.find(node.m_parent);
+    auto artboard = parent ? parent->get_artboard() : nullptr;
+    if(!artboard || !is_plain_group(node)) {
+      return false;
+    }
+    auto& frame = artboard->m_frame;
+    if(!(frame.m_width > 2 * WITNESS_MARGIN) ||
+        !(frame.m_height > 2 * WITNESS_MARGIN)) {
+      return false;
+    }
+    return has_overlapping_leaf(document, node, Rect(
+      frame.m_x + WITNESS_MARGIN, frame.m_y + WITNESS_MARGIN,
+      frame.m_width - 2 * WITNESS_MARGIN, frame.m_height - 2 * WITNESS_MARGIN),
+      measurer, 0);
+  }
+
   NodeId choose_artboard(const Document& document, const NodeId& parent,
       const Rect& bounds, const std::vector<NodeId>& candidates,
       std::optional<Point> pointer) {
@@ -712,6 +763,9 @@ NodeId Rellu::find_artboard_parent(const Document& document,
     const NodeId& id, std::optional<Point> pointer,
     const TextMeasurer& measurer) {
   auto& node = document.get(id);
+  if(is_kept_on_artboard(document, node, measurer)) {
+    return node.m_parent;
+  }
   auto outline =
     get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
   if(!outline || outline->m_width == 0 && outline->m_height == 0) {

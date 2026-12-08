@@ -863,6 +863,38 @@ TEST_SUITE("TransformCommands") {
     REQUIRE(find_artboard_parent(document, edge).is_nil());
   }
 
+  TEST_CASE("find_artboard_parent_of_group") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(100, 0, 20, 100);
+    auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+    auto straddling =
+      transaction.append(board, make_header("Straddling"), Group());
+    transaction.append(straddling,
+      make_header("Left", make_translation(-40, 10)),
+      make_rectangle_shape(40, 40));
+    transaction.append(straddling,
+      make_header("Right", make_translation(20, 10)),
+      make_rectangle_shape(40, 40));
+    auto nested = transaction.append(board, make_header("Nested"), Group());
+    auto inner = transaction.append(nested, make_header("Inner"), Group());
+    transaction.append(inner,
+      make_header("Deep", make_translation(-10, 50)),
+      make_rectangle_shape(20, 20));
+    auto hidden = transaction.append(board, make_header("Hidden"), Group());
+    auto header = make_header("Invisible", make_translation(0, 10));
+    header.m_is_visible = false;
+    transaction.append(hidden, header, make_rectangle_shape(10, 10));
+    transaction.append(hidden,
+      make_header("Away", make_translation(200, 10)),
+      make_rectangle_shape(10, 10));
+    transaction.commit();
+    REQUIRE(find_artboard_parent(document, straddling) == board);
+    REQUIRE(find_artboard_parent(document, nested) == board);
+    REQUIRE(find_artboard_parent(document, hidden).is_nil());
+  }
+
   TEST_CASE("settle_nested") {
     auto document = Document();
     auto transaction = Transaction(document);
