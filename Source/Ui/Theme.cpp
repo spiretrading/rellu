@@ -132,6 +132,26 @@ QLabel#asset_label {
   color: #3F3F3F;
   font-size: 12px;
 }
+QScrollArea#missing_fonts_scroll, QWidget#missing_fonts_rows {
+  background: #F5F5F5;
+}
+QLabel#font_replacer_title {
+  color: #3F3F3F;
+  font-size: 12px;
+  font-weight: bold;
+}
+QPushButton#font_replacer_confirm {
+  background: #FFFFFF;
+  border: 2px solid #4B4B4B;
+  border-radius: 16px;
+  color: #4B4B4B;
+  font-size: 13px;
+  font-weight: bold;
+}
+QPushButton#font_replacer_confirm:hover {
+  background: #4B4B4B;
+  color: #FFFFFF;
+}
 QLabel#filter_title {
   color: #666666;
   font-size: 11px;

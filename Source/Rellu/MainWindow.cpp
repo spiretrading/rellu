@@ -469,6 +469,8 @@ void MainWindow::set_document(
     if(!canvas.empty()) {
       m_session->get_editor().get_selection().select(canvas.front());
     }
+  } else if(!m_assets->get_missing_fonts().empty()) {
+    show_panel("assets");
   }
 }
 

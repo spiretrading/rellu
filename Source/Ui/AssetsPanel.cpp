@@ -11,9 +11,11 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDrag>
+#include <QFontMetrics>
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,6 +23,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPalette>
 #include <QPixmap>
 #include <QPolygonF>
 #include <QPushButton>
@@ -28,6 +31,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QToolButton>
+#include <QToolTip>
 #include <QWidgetAction>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -35,6 +39,7 @@
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
+#include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Ui/AssetMoveDialog.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "Rellu/Ui/Translation.hpp"
@@ -55,6 +60,60 @@ namespace {
   constexpr auto NO_RESULT_ICON_SIZE = 100;
   constexpr auto RECENT_SEARCH_DELAY = std::chrono::milliseconds(3000);
   constexpr auto STORED_RECENT_SEARCHES = 15;
+  constexpr auto MISSING_FONT_DELAY = std::chrono::milliseconds(2000);
+  constexpr auto REPLACER_WIDTH = 271;
+  constexpr auto REPLACER_HEIGHT = 218;
+  constexpr auto REPLACER_ARROW = 10;
+  constexpr auto REPLACER_SHADOW = 10;
+  constexpr auto REPLACER_GAP = 16;
+  constexpr auto REPLACER_RADIUS = 4.0;
+  constexpr auto REPLACER_PADDING = 23;
+  constexpr auto REPLACER_TITLE_TOP = 23;
+  constexpr auto REPLACER_TITLE_HEIGHT = 16;
+  constexpr auto REPLACER_FAMILY_GAP = 22;
+  constexpr auto REPLACER_STYLE_GAP = 18;
+  constexpr auto REPLACER_FIELD_HEIGHT = 30;
+  constexpr auto REPLACER_BUTTON_GAP = 24;
+  constexpr auto REPLACER_BUTTON_WIDTH = 70;
+  constexpr auto REPLACER_BUTTON_HEIGHT = 32;
+  const auto REPLACER_BORDER = QColor(0xC2, 0xC2, 0xC2);
+  const auto REPLACER_SHADOW_COLOR = QColor(0, 0, 0, 40);
+  constexpr auto MISSING_HEADER_HEIGHT = 32;
+  constexpr auto MISSING_TITLE_SIZE = 14;
+  constexpr auto MISSING_TITLE_X = 28.7;
+  constexpr auto MISSING_CAP_TOP = 13.3;
+  constexpr auto MISSING_CHEVRON_X = 15.7;
+  constexpr auto MISSING_CHEVRON_SPAN = 6.7;
+  constexpr auto MISSING_CHEVRON_WIDTH = 4.0 / 3;
+  constexpr auto MISSING_CHEVRON_OPEN_DROP = 0.4;
+  const auto MISSING_CHEVRON_COLOR = QColor(0x66, 0x66, 0x66);
+  constexpr auto MISSING_CHEVRON_SIZE = 14;
+  constexpr auto MISSING_CHEVRON_DROP = 6.3;
+  constexpr auto MISSING_ALERT_RIGHT = 19.0;
+  constexpr auto MISSING_ALERT_DROP = -0.7;
+  constexpr auto MISSING_ALERT_RADIUS = 7.0;
+  constexpr auto MISSING_ROW_HEIGHT = 32;
+  constexpr auto MISSING_ROW_LEFT = 12;
+  constexpr auto MISSING_THUMBNAIL_LEFT = 24;
+  constexpr auto MISSING_THUMBNAIL_RIGHT = 2;
+  constexpr auto MISSING_THUMBNAIL_HEIGHT = 24;
+  constexpr auto MISSING_THUMBNAIL_RADIUS = 1.0;
+  constexpr auto MISSING_ICON_SPREAD = 3.6;
+  constexpr auto MISSING_ICON_RADIUS_X = 5.4;
+  constexpr auto MISSING_ICON_RADIUS_Y = 5.6;
+  constexpr auto MISSING_ICON_STROKE = 1.8;
+  constexpr auto MISSING_LABEL_LEFT = 17;
+  constexpr auto MISSING_LABEL_SIZE = 11;
+  constexpr auto MISSING_FOOTER = 8;
+  constexpr auto MISSING_ROWS_SHARE = 0.3;
+  const auto MISSING_ALERT = QColor(0xF2, 0x94, 0x23);
+  const auto MISSING_TITLE_COLOR = QColor(0x50, 0x50, 0x50);
+  const auto MISSING_THUMBNAIL = QColor(0xD3, 0xD3, 0xD3);
+  const auto MISSING_ICON_COLOR = QColor(0x78, 0x78, 0x78);
+  const auto MISSING_LABEL_COLOR = QColor(0x9E, 0x9E, 0x9E);
+  const auto MISSING_ROW_HOVER = QColor(0xE8, 0xF0, 0xF5);
+  const auto MISSING_ROW_SELECTED = QColor(0xDE, 0xEB, 0xF4);
+  const auto MISSING_SCROLL_LINE = QColor(0xF0, 0xF0, 0xEF);
   constexpr auto SHOWN_RECENT_SEARCHES = 5;
   constexpr auto RECENT_SEARCH_OFFSET = 8;
   constexpr auto FILTER_DOT_RADIUS = 2.5;
@@ -73,6 +132,8 @@ namespace {
   const auto RECENT_DIM = QColor(0xF5, 0xF5, 0xF5, 0x80);
   const auto RECENT_SHADOW = QColor(0, 0, 0, 0x33);
   const auto PATH_SEPARATOR = QString(" / ");
+  const auto PATH_ELLIPSIS = QString("...");
+  const auto DETAIL_SEPARATOR = QString(", ");
   const auto EM_DASH = QString(QChar(0x2014));
   const auto HIGHLIGHT = QString("background: #E0F0FA;");
   const auto SELECTED_ROW = QColor(0xE0, 0xF0, 0xFA);
@@ -307,7 +368,7 @@ namespace {
   class FilterPopup : public QFrame {
     public:
       explicit FilterPopup(QWidget* parent)
-          : QFrame(parent, Qt::Popup) {
+          : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint) {
         setAttribute(Qt::WA_TranslucentBackground);
       }
 
@@ -403,7 +464,46 @@ namespace {
     return properties;
   }
 
-  void add_detail_line(QWidget& row, const QString& detail) {
+  class DetailLabel : public QLabel {
+    public:
+      DetailLabel(QString basic, QStringList groups)
+          : m_basic(std::move(basic)),
+            m_groups(std::move(groups)) {
+        setText(make_text(QWIDGETSIZE_MAX));
+      }
+
+    protected:
+      void resizeEvent(QResizeEvent* event) override {
+        QLabel::resizeEvent(event);
+        auto text = make_text(contentsRect().width());
+        if(text != this->text()) {
+          setText(text);
+        }
+      }
+
+    private:
+      QString m_basic;
+      QStringList m_groups;
+
+      QString make_text(int width) const {
+        if(m_groups.isEmpty()) {
+          return m_basic;
+        }
+        auto groups = m_groups;
+        if(!m_basic.isEmpty()) {
+          groups.front() = DETAIL_SEPARATOR + groups.front();
+        }
+        auto path = shorten_group_path(groups, fontMetrics(),
+          width - fontMetrics().horizontalAdvance(m_basic));
+        if(!m_basic.isEmpty() && !path.startsWith(DETAIL_SEPARATOR)) {
+          path = DETAIL_SEPARATOR + path;
+        }
+        return m_basic + path;
+      }
+  };
+
+  void add_detail_line(
+      QWidget& row, const QString& basic, const QStringList& groups) {
     auto label = row.findChild<QLabel*>("asset_label");
     auto layout = static_cast<QHBoxLayout*>(row.layout());
     if(!label || !layout) {
@@ -417,7 +517,7 @@ namespace {
     column_layout->setSpacing(2);
     column_layout->addStretch(1);
     column_layout->addWidget(label);
-    auto info = new QLabel(detail);
+    auto info = new DetailLabel(basic, groups);
     info->setObjectName("asset_detail");
     info->setTextFormat(Qt::PlainText);
     info->setMinimumWidth(0);
@@ -603,6 +703,517 @@ namespace {
       ComponentId m_component;
       QPoint m_press;
       bool m_is_pressed = false;
+  };
+
+  bool is_text_changed(const ChangeSet& changes) {
+    return !changes.m_inserted.empty() || !changes.m_removed.empty() ||
+      std::any_of(changes.m_modified.begin(), changes.m_modified.end(),
+        [] (const auto& change) {
+          return is_set(
+            change.m_mask, ChangeMask::TEXT | ChangeMask::REFERENCE);
+        });
+  }
+
+  bool is_font(const Font& font, const MissingFont& missing) {
+    return font.m_family == missing.m_family &&
+      font.m_style == missing.m_style;
+  }
+
+  bool uses_font(const Text& text, const MissingFont& font) {
+    auto runs = get_runs(text);
+    return std::any_of(runs.begin(), runs.end(), [&] (const auto& run) {
+      return is_font(run.m_style.m_font, font);
+    });
+  }
+
+  void collect_font_users(const Document& document, const NodeId& id,
+      const MissingFont& font, std::vector<NodeId>& users) {
+    auto node = document.find(id);
+    if(!node || !node->m_header.m_is_visible) {
+      return;
+    }
+    if(auto text = node->get_text(); text && uses_font(*text, font)) {
+      users.push_back(id);
+    }
+    for(auto& child : node->m_children) {
+      collect_font_users(document, child, font, users);
+    }
+  }
+
+  void collect_texts(const Document& document, const MissingFont& font,
+      std::vector<NodeId>& texts) {
+    auto pending = std::vector<NodeId>(
+      document.get_canvas().rbegin(), document.get_canvas().rend());
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      auto node = document.find(id);
+      if(!node) {
+        continue;
+      }
+      if(auto text = node->get_text(); text && uses_font(*text, font)) {
+        texts.push_back(id);
+      }
+      pending.insert(
+        pending.end(), node->m_children.rbegin(), node->m_children.rend());
+    }
+  }
+
+  class ReplaceFontCommand : public Command {
+    public:
+      ReplaceFontCommand(MissingFont font, std::string family,
+          std::string style) noexcept
+        : m_font(std::move(font)),
+          m_family(std::move(family)),
+          m_style(std::move(style)) {}
+
+      std::string get_label() const override {
+        return "Replace Font";
+      }
+
+      void apply(const Document& document, Transaction& transaction) override {
+        if(m_family == m_font.m_family && m_style == m_font.m_style) {
+          return;
+        }
+        auto texts = std::vector<NodeId>();
+        collect_texts(document, m_font, texts);
+        for(auto& id : texts) {
+          auto& text = *document.get(id).get_text();
+          auto payload = edit_text_style(text,
+            TextRange(0, text.m_content->size()),
+            [&] (const TextStyle& style) {
+              auto edit = TextStyleEdit();
+              if(is_font(style.m_font, m_font)) {
+                edit.m_family = m_family;
+                edit.m_style = m_style;
+              }
+              return edit;
+            });
+          if(!(payload == text)) {
+            transaction.replace_payload(id, std::move(payload));
+          }
+        }
+        for(auto& style : document.get_resources().m_character_styles) {
+          if(is_font(style.m_style.m_font, m_font)) {
+            auto replacement = style;
+            auto& font = replacement.m_style.m_font;
+            font.m_family = m_family;
+            font.m_style = m_style;
+            font.m_postscript_name.clear();
+            transaction.replace_character_style(std::move(replacement));
+          }
+        }
+      }
+
+    private:
+      MissingFont m_font;
+      std::string m_family;
+      std::string m_style;
+  };
+
+  void paint_missing_font_icon(QPainter& painter, QPointF center) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(MISSING_ICON_COLOR, MISSING_ICON_STROKE));
+    painter.setBrush(Qt::NoBrush);
+    for(auto side : {-1.0, 1.0}) {
+      painter.drawEllipse(
+        QPointF(center.x() + side * MISSING_ICON_SPREAD, center.y()),
+        MISSING_ICON_RADIUS_X, MISSING_ICON_RADIUS_Y);
+    }
+    painter.restore();
+  }
+
+  class MissingFontsHeader : public QWidget {
+    public:
+      std::function<void ()> m_toggle;
+
+      MissingFontsHeader(QString title, bool is_collapsed)
+          : m_title(std::move(title)),
+            m_is_collapsed(is_collapsed) {
+        setObjectName("missing_fonts_header");
+        setFixedHeight(MISSING_HEADER_HEIGHT);
+        setAccessibleName(m_title);
+        auto font = this->font();
+        font.setPixelSize(MISSING_TITLE_SIZE);
+        font.setBold(true);
+        m_font = font;
+      }
+
+      QRectF get_chevron_rect() const {
+        return QRectF(MISSING_CHEVRON_X - MISSING_CHEVRON_SIZE / 2.0,
+          MISSING_CAP_TOP + MISSING_CHEVRON_DROP - MISSING_CHEVRON_SIZE / 2.0,
+          MISSING_CHEVRON_SIZE, MISSING_CHEVRON_SIZE);
+      }
+
+      QRectF get_alert_rect() const {
+        auto center = QPointF(width() - MISSING_ALERT_RIGHT,
+          MISSING_CAP_TOP + MISSING_ALERT_DROP);
+        return QRectF(center.x() - MISSING_ALERT_RADIUS,
+          center.y() - MISSING_ALERT_RADIUS, 2 * MISSING_ALERT_RADIUS,
+          2 * MISSING_ALERT_RADIUS);
+      }
+
+    protected:
+      bool event(QEvent* event) override {
+        if(event->type() == QEvent::ToolTip) {
+          auto help = static_cast<QHelpEvent*>(event);
+          if(get_alert_rect().contains(help->pos())) {
+            QToolTip::showText(help->globalPos(),
+              translate("assets", "Missing fonts"), this);
+          } else {
+            QToolTip::hideText();
+          }
+          return true;
+        }
+        return QWidget::event(event);
+      }
+
+      void mousePressEvent(QMouseEvent* event) override {
+        if(event->button() == Qt::LeftButton &&
+            get_chevron_rect().adjusted(-4, -4, 4, 4).contains(
+              event->position()) && m_toggle) {
+          m_toggle();
+          return;
+        }
+        QWidget::mousePressEvent(event);
+      }
+
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto pen = QPen(MISSING_CHEVRON_COLOR, MISSING_CHEVRON_WIDTH);
+        pen.setCapStyle(Qt::FlatCap);
+        painter.setPen(pen);
+        auto chevron = get_chevron_rect().center();
+        auto across = MISSING_CHEVRON_SPAN / 2;
+        auto along = MISSING_CHEVRON_SPAN / 4;
+        if(m_is_collapsed) {
+          painter.drawPolyline(QList<QPointF>({
+            chevron + QPointF(-along, -across), chevron + QPointF(along, 0),
+            chevron + QPointF(-along, across)}));
+        } else {
+          chevron.ry() += MISSING_CHEVRON_OPEN_DROP;
+          painter.drawPolyline(QList<QPointF>({
+            chevron + QPointF(-across, -along), chevron + QPointF(0, along),
+            chevron + QPointF(across, -along)}));
+        }
+        painter.setFont(m_font);
+        painter.setPen(MISSING_TITLE_COLOR);
+        auto metrics = QFontMetricsF(m_font);
+        painter.drawText(QPointF(MISSING_TITLE_X,
+          MISSING_CAP_TOP + metrics.capHeight()), m_title);
+        auto alert = get_alert_rect();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(MISSING_ALERT);
+        painter.drawEllipse(alert);
+        auto center = alert.center();
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(center.x() - 0.8, center.y() - 4,
+          1.6, 4.8), 0.8, 0.8);
+        painter.drawEllipse(QPointF(center.x(), center.y() + 2.9), 0.95, 0.95);
+      }
+
+    private:
+      QString m_title;
+      bool m_is_collapsed;
+      QFont m_font;
+  };
+
+  class MissingFontRow : public QWidget {
+    public:
+      std::function<QMenu* (QWidget*)> m_menu;
+
+      explicit MissingFontRow(QString label)
+          : m_label(std::move(label)),
+            m_is_selected(false) {
+        setObjectName("missing_font_row");
+        setAttribute(Qt::WA_Hover);
+        setFocusPolicy(Qt::ClickFocus);
+        setFixedHeight(MISSING_ROW_HEIGHT);
+        setAccessibleName(m_label);
+        auto font = this->font();
+        font.setPixelSize(MISSING_LABEL_SIZE);
+        m_font = font;
+      }
+
+      const QString& get_label() const {
+        return m_label;
+      }
+
+      bool is_selected() const {
+        return m_is_selected;
+      }
+
+    protected:
+      void mousePressEvent(QMouseEvent* event) override {
+        if(event->button() == Qt::LeftButton) {
+          set_selected(true);
+        }
+        QWidget::mousePressEvent(event);
+      }
+
+      void focusOutEvent(QFocusEvent* event) override {
+        QWidget::focusOutEvent(event);
+        if(event->reason() != Qt::PopupFocusReason) {
+          set_selected(false);
+        }
+      }
+
+      void contextMenuEvent(QContextMenuEvent* event) override {
+        if(!m_menu) {
+          return;
+        }
+        auto menu = m_menu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->popup(event->globalPos());
+      }
+
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        auto row = QRectF(rect()).adjusted(MISSING_ROW_LEFT, 0, 0, 0);
+        if(m_is_selected) {
+          painter.fillRect(row, MISSING_ROW_SELECTED);
+        } else if(underMouse()) {
+          painter.fillRect(row, MISSING_ROW_HOVER);
+        }
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto thumbnail = QRectF(MISSING_THUMBNAIL_LEFT, 0,
+          width() - MISSING_THUMBNAIL_LEFT - MISSING_THUMBNAIL_RIGHT,
+          MISSING_THUMBNAIL_HEIGHT);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(MISSING_THUMBNAIL);
+        painter.drawRoundedRect(thumbnail, MISSING_THUMBNAIL_RADIUS,
+          MISSING_THUMBNAIL_RADIUS);
+        paint_missing_font_icon(painter, thumbnail.center());
+        painter.setFont(m_font);
+        painter.setPen(MISSING_LABEL_COLOR);
+        painter.setClipRect(rect());
+        painter.drawText(QRectF(MISSING_LABEL_LEFT, MISSING_THUMBNAIL_HEIGHT,
+          width() - MISSING_LABEL_LEFT, height()),
+          Qt::AlignLeft | Qt::AlignTop | Qt::TextSingleLine,
+          QFontMetrics(m_font).elidedText(m_label, Qt::ElideRight,
+            width() - MISSING_LABEL_LEFT));
+      }
+
+    private:
+      QString m_label;
+      bool m_is_selected;
+      QFont m_font;
+
+      void set_selected(bool is_selected) {
+        if(is_selected != m_is_selected) {
+          m_is_selected = is_selected;
+          update();
+        }
+      }
+  };
+
+  class FontReplacer : public QFrame {
+    public:
+      using ChangeHandler =
+        std::function<void (const QString& family, const QString& style)>;
+      using CloseHandler = std::function<void (bool is_confirmed)>;
+
+      FontReplacer(const MissingFont& font, const QStringList& families,
+          FontStyleLister styles, ChangeHandler change,
+          CloseHandler dismissal, QWidget* parent)
+          : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint |
+              Qt::NoDropShadowWindowHint),
+            m_styles(std::move(styles)),
+            m_change(std::move(change)),
+            m_close(std::move(dismissal)),
+            m_family(new QComboBox()),
+            m_style(new QComboBox()),
+            m_is_confirmed(false) {
+        setObjectName("font_replacer");
+        setAttribute(Qt::WA_DeleteOnClose);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setFixedSize(REPLACER_WIDTH + REPLACER_ARROW + 2 * REPLACER_SHADOW,
+          REPLACER_HEIGHT + 2 * REPLACER_SHADOW);
+        auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(
+          REPLACER_SHADOW + REPLACER_ARROW + REPLACER_PADDING,
+          REPLACER_SHADOW + REPLACER_TITLE_TOP,
+          REPLACER_SHADOW + REPLACER_PADDING,
+          REPLACER_SHADOW + REPLACER_PADDING);
+        layout->setSpacing(0);
+        auto title = new QLabel(translate("assets", "Replace Missing Font"));
+        title->setObjectName("font_replacer_title");
+        title->setFixedHeight(REPLACER_TITLE_HEIGHT);
+        layout->addWidget(title);
+        layout->addSpacing(REPLACER_FAMILY_GAP);
+        m_family->setObjectName("underlined_choice");
+        m_family->setEditable(true);
+        m_family->setInsertPolicy(QComboBox::NoInsert);
+        m_family->setFixedHeight(REPLACER_FIELD_HEIGHT);
+        set_font_choices(*m_family, families);
+        complete_font_choices(*m_family);
+        m_family->setAccessibleName(translate("assets", "Font Family"));
+        m_family->setEditText(QString::fromStdString(font.m_family));
+        layout->addWidget(m_family);
+        layout->addSpacing(REPLACER_STYLE_GAP);
+        m_style->setObjectName("underlined_choice");
+        m_style->setEditable(true);
+        m_style->setInsertPolicy(QComboBox::NoInsert);
+        m_style->setFixedHeight(REPLACER_FIELD_HEIGHT);
+        complete_font_choices(*m_style);
+        m_style->setAccessibleName(translate("assets", "Font Style"));
+        load_styles(QString::fromStdString(font.m_family));
+        m_style->setEditText(QString::fromStdString(font.m_style));
+        layout->addWidget(m_style);
+        layout->addSpacing(REPLACER_BUTTON_GAP);
+        auto confirm = new QPushButton(translate("assets", "OK"));
+        confirm->setObjectName("font_replacer_confirm");
+        confirm->setAutoDefault(false);
+        confirm->setFixedSize(REPLACER_BUTTON_WIDTH, REPLACER_BUTTON_HEIGHT);
+        confirm->setCursor(Qt::PointingHandCursor);
+        layout->addWidget(confirm, 0, Qt::AlignRight);
+        layout->addStretch(1);
+        if(auto line = m_family->lineEdit()) {
+          QTimer::singleShot(0, line, [line] {
+            line->setFocus();
+            line->selectAll();
+          });
+        }
+        QObject::connect(m_family, &QComboBox::activated, this, [this] {
+          choose_family();
+        });
+        if(auto line = m_family->lineEdit()) {
+          QObject::connect(line, &QLineEdit::editingFinished, this, [this] {
+            choose_family();
+          });
+        }
+        QObject::connect(m_style, &QComboBox::activated, this, [this] {
+          choose_style();
+        });
+        if(auto line = m_style->lineEdit()) {
+          QObject::connect(line, &QLineEdit::editingFinished, this, [this] {
+            choose_style();
+          });
+        }
+        QObject::connect(confirm, &QPushButton::clicked, this, [this] {
+          m_is_confirmed = true;
+          close();
+        });
+      }
+
+      void place(const QRect& panel, QPoint row) {
+        auto tip = QPoint(panel.right() + 1 + REPLACER_GAP, row.y());
+        auto position = QPoint(tip.x() - REPLACER_SHADOW,
+          row.y() - height() / 2);
+        if(auto screen = QGuiApplication::screenAt(tip)) {
+          auto area = screen->availableGeometry();
+          position.setY(std::clamp(position.y(), area.top(),
+            std::max(area.top(), area.bottom() - height())));
+        }
+        m_arrow = row.y() - position.y();
+        move(position);
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto body = QRectF(REPLACER_SHADOW + REPLACER_ARROW, REPLACER_SHADOW,
+          REPLACER_WIDTH, REPLACER_HEIGHT);
+        auto arrow = std::clamp(static_cast<double>(m_arrow),
+          body.top() + REPLACER_RADIUS + REPLACER_ARROW,
+          body.bottom() - REPLACER_RADIUS - REPLACER_ARROW);
+        auto shape = QPainterPath();
+        shape.addRoundedRect(body, REPLACER_RADIUS, REPLACER_RADIUS);
+        auto tip = QPainterPath();
+        tip.moveTo(body.left() + 1, arrow - REPLACER_ARROW);
+        tip.lineTo(body.left() - REPLACER_ARROW, arrow);
+        tip.lineTo(body.left() + 1, arrow + REPLACER_ARROW);
+        tip.closeSubpath();
+        shape = shape.united(tip);
+        painter.setPen(Qt::NoPen);
+        for(auto i = REPLACER_SHADOW; i > 0; --i) {
+          auto color = REPLACER_SHADOW_COLOR;
+          color.setAlphaF(REPLACER_SHADOW_COLOR.alphaF() *
+            (1 - static_cast<double>(i) / (REPLACER_SHADOW + 1)) /
+            REPLACER_SHADOW);
+          painter.setBrush(color);
+          auto stroke = QPainterPathStroker();
+          stroke.setWidth(2 * i);
+          stroke.setJoinStyle(Qt::RoundJoin);
+          painter.drawPath(stroke.createStroke(shape).united(shape));
+        }
+        painter.setPen(QPen(REPLACER_BORDER, 1));
+        painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
+        painter.drawPath(shape);
+      }
+
+      void hideEvent(QHideEvent* event) override {
+        QFrame::hideEvent(event);
+        if(m_close) {
+          std::exchange(m_close, CloseHandler())(m_is_confirmed);
+        }
+      }
+
+    private:
+      FontStyleLister m_styles;
+      ChangeHandler m_change;
+      CloseHandler m_close;
+      QComboBox* m_family;
+      QComboBox* m_style;
+      bool m_is_confirmed;
+      int m_arrow = 0;
+      QString m_chosen_family;
+      QString m_chosen_style;
+
+      void load_styles(const QString& family) {
+        auto styles = m_styles ? m_styles(family) : QStringList();
+        set_font_choices(*m_style, styles);
+        m_style->setEnabled(styles.size() > 1);
+      }
+
+      void choose_family() {
+        auto index = find_font_choice(*m_family, m_family->currentText());
+        if(index < 0) {
+          return;
+        }
+        auto family = m_family->itemData(index).toString();
+        if(family == m_chosen_family) {
+          return;
+        }
+        auto current = m_style->currentText();
+        load_styles(family);
+        auto styles = m_styles ? m_styles(family) : QStringList();
+        auto style = QString();
+        if(styles.contains(current)) {
+          style = current;
+        } else if(styles.contains("Regular")) {
+          style = "Regular";
+        } else if(!styles.isEmpty()) {
+          style = styles.front();
+        }
+        m_style->setEditText(style);
+        apply(family, style);
+      }
+
+      void choose_style() {
+        if(m_chosen_family.isEmpty()) {
+          return;
+        }
+        auto index = find_font_choice(*m_style, m_style->currentText());
+        if(index < 0) {
+          return;
+        }
+        apply(m_chosen_family, m_style->itemData(index).toString());
+      }
+
+      void apply(const QString& family, const QString& style) {
+        if(family == m_chosen_family && style == m_chosen_style) {
+          return;
+        }
+        m_chosen_family = family;
+        m_chosen_style = style;
+        if(m_change) {
+          m_change(family, style);
+        }
+      }
   };
 }
 
@@ -941,8 +1552,14 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_is_no_result_shown(false),
       m_filter_button(nullptr),
       m_filter_popup(nullptr),
-      m_recent(nullptr) {
+      m_recent(nullptr),
+      m_is_missing_fonts_collapsed(true) {
   setObjectName("assets_panel");
+  m_missing_font_timer.setSingleShot(true);
+  m_missing_font_timer.setInterval(MISSING_FONT_DELAY);
+  QObject::connect(&m_missing_font_timer, &QTimer::timeout, this, [this] {
+    update_missing_fonts();
+  });
   m_recent_timer.setSingleShot(true);
   m_recent_timer.setInterval(RECENT_SEARCH_DELAY);
   QObject::connect(&m_recent_timer, &QTimer::timeout, this, [this] {
@@ -1757,9 +2374,10 @@ void AssetsPanel::hide_recent_searches() {
   }
 }
 
-QString AssetsPanel::get_detail(const NodeId& asset) const {
+std::pair<QString, QStringList> AssetsPanel::get_detail(
+    const NodeId& asset) const {
   if(!m_document) {
-    return QString();
+    return {};
   }
   auto& resources = m_document->get_resources();
   auto section = find_section(resources, asset);
@@ -1777,20 +2395,13 @@ QString AssetsPanel::get_detail(const NodeId& asset) const {
     names.push_front(QString::fromStdString(entry->m_name));
     group = entry->m_parent;
   }
-  auto path = names.join(PATH_SEPARATOR);
   auto details = QStringList();
   for(auto& style : resources.m_character_styles) {
     if(style.m_id == asset) {
       details = get_style_properties(style);
     }
   }
-  auto basic = details.join(", ");
-  if(basic.isEmpty()) {
-    return path;
-  } else if(path.isEmpty()) {
-    return basic;
-  }
-  return basic + ", " + path;
+  return std::pair(details.join(DETAIL_SEPARATOR), names);
 }
 
 void AssetsPanel::add_search_result_header(int count) {
@@ -1869,9 +2480,15 @@ void AssetsPanel::attach(Document* document) {
   m_document = document;
   m_thumbnails.clear();
   m_pending.clear();
+  m_missing_font_timer.stop();
+  m_missing_fonts.clear();
   if(m_document) {
+    m_missing_fonts = find_missing_fonts(*m_document, m_font_styles);
     m_subscription = m_document->subscribe([this] (const auto& changes) {
       invalidate_thumbnails(changes);
+      if(!m_missing_font_timer.isActive() && is_text_changed(changes)) {
+        m_missing_font_timer.start();
+      }
       if(!changes.m_components.empty() || !changes.m_swatches.empty() ||
           !changes.m_character_styles.empty() ||
           changes.m_is_asset_group_changed) {
@@ -1909,6 +2526,9 @@ void AssetsPanel::rebuild() {
   }
   if(m_found && m_found->empty()) {
     find_assets();
+  }
+  if(!m_found) {
+    add_missing_fonts();
   }
   add_section(AssetSection::COLORS, "Colors");
   add_section(AssetSection::CHARACTER_STYLES, "Character Styles");
@@ -1972,6 +2592,64 @@ void AssetsPanel::rebuild() {
     m_thumbnail_timer.start();
   }
   update_filter_button();
+}
+
+void AssetsPanel::add_missing_fonts() {
+  if(m_missing_fonts.empty()) {
+    return;
+  }
+  auto section = new QWidget();
+  section->setObjectName("missing_fonts");
+  auto layout = new QVBoxLayout(section);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
+  auto header = new MissingFontsHeader(translate("assets",
+    "Missing Fonts (%1)").arg(m_missing_fonts.size()),
+    m_is_missing_fonts_collapsed);
+  header->m_toggle = [this] {
+    QTimer::singleShot(0, this, [this] {
+      set_missing_fonts_collapsed(!m_is_missing_fonts_collapsed);
+    });
+  };
+  layout->addWidget(header);
+  if(!m_is_missing_fonts_collapsed) {
+    auto rows = new QWidget();
+    rows->setObjectName("missing_fonts_rows");
+    auto rows_layout = new QVBoxLayout(rows);
+    rows_layout->setContentsMargins(0, 0, 0, 0);
+    rows_layout->setSpacing(0);
+    for(auto& font : m_missing_fonts) {
+      auto row = new MissingFontRow(get_missing_font_label(font));
+      row->m_menu = [this, font] (QWidget* parent) {
+        return make_missing_font_menu(font, parent);
+      };
+      rows_layout->addWidget(row);
+    }
+    auto scroll = new QScrollArea();
+    scroll->setObjectName("missing_fonts_scroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(rows);
+    auto content =
+      MISSING_ROW_HEIGHT * static_cast<int>(m_missing_fonts.size());
+    auto limit = std::max(static_cast<int>(height() * MISSING_ROWS_SHARE),
+      MISSING_ROW_HEIGHT);
+    scroll->setFixedHeight(std::min(content, limit));
+    layout->addWidget(scroll);
+    auto footer = new QFrame();
+    footer->setObjectName("missing_fonts_footer");
+    footer->setFixedHeight(MISSING_FOOTER);
+    auto line = new QFrame(footer);
+    line->setGeometry(0, 0, QWIDGETSIZE_MAX, 3);
+    line->setAutoFillBackground(true);
+    auto palette = line->palette();
+    palette.setColor(QPalette::Window, content > scroll->height() ?
+      MISSING_SCROLL_LINE : Colors::PANEL);
+    line->setPalette(palette);
+    layout->addWidget(footer);
+  }
+  m_content_layout->addWidget(section);
 }
 
 void AssetsPanel::add_section(AssetSection section, const QString& title) {
@@ -2478,6 +3156,120 @@ void AssetsPanel::highlight(const NodeId& id) {
 void AssetsPanel::set_font_styles(
     std::function<QStringList (const QString& family)> styles) {
   m_font_styles = std::move(styles);
+  update_missing_fonts();
+}
+
+const std::vector<MissingFont>& AssetsPanel::get_missing_fonts() const {
+  return m_missing_fonts;
+}
+
+bool AssetsPanel::is_missing_fonts_collapsed() const {
+  return m_is_missing_fonts_collapsed;
+}
+
+void AssetsPanel::set_missing_fonts_collapsed(bool is_collapsed) {
+  if(is_collapsed == m_is_missing_fonts_collapsed) {
+    return;
+  }
+  m_is_missing_fonts_collapsed = is_collapsed;
+  rebuild();
+}
+
+void AssetsPanel::set_missing_font_delay(std::chrono::milliseconds delay) {
+  m_missing_font_timer.setInterval(delay);
+}
+
+void AssetsPanel::update_missing_fonts() {
+  m_missing_font_timer.stop();
+  auto fonts = std::vector<MissingFont>();
+  if(m_document) {
+    fonts = find_missing_fonts(*m_document, m_font_styles);
+  }
+  if(fonts == m_missing_fonts) {
+    return;
+  }
+  m_missing_fonts = std::move(fonts);
+  rebuild();
+}
+
+QMenu* AssetsPanel::make_missing_font_menu(
+    const MissingFont& font, QWidget* parent) {
+  auto menu = new QMenu(parent);
+  auto replace = menu->addAction(translate("assets", "Replace font"));
+  replace->setEnabled(m_editor && font.m_unlinked_instances > 0);
+  QObject::connect(replace, &QAction::triggered, this, [this, font] {
+    edit_missing_font(font);
+  });
+  auto highlight = menu->addAction(translate("assets", "Highlight on canvas"));
+  highlight->setEnabled(m_editor != nullptr);
+  QObject::connect(highlight, &QAction::triggered, this, [this, font] {
+    highlight_missing_font(font);
+  });
+  return menu;
+}
+
+bool AssetsPanel::highlight_missing_font(const MissingFont& font) {
+  if(!m_editor) {
+    return false;
+  }
+  auto& document = m_editor->get_document();
+  auto users = std::vector<NodeId>();
+  for(auto& id : document.get_canvas()) {
+    collect_font_users(document, id, font, users);
+  }
+  if(users.empty()) {
+    if(m_highlight_handler) {
+      m_highlight_handler({});
+    }
+    return false;
+  }
+  m_editor->get_selection().clear();
+  if(m_highlight_handler) {
+    m_highlight_handler(users);
+  }
+  return true;
+}
+
+bool AssetsPanel::replace_missing_font(const MissingFont& font,
+    const std::string& family, const std::string& style) {
+  return run(std::make_unique<ReplaceFontCommand>(font, family, style));
+}
+
+void AssetsPanel::edit_missing_font(const MissingFont& font) {
+  if(!m_editor || m_font_editor) {
+    return;
+  }
+  auto row = static_cast<QWidget*>(nullptr);
+  for(auto candidate : findChildren<QWidget*>("missing_font_row")) {
+    if(auto missing = dynamic_cast<MissingFontRow*>(candidate);
+        missing && missing->get_label() == get_missing_font_label(font)) {
+      row = candidate;
+    }
+  }
+  auto is_replaced = std::make_shared<bool>(false);
+  auto replacer = new FontReplacer(font,
+    m_font_families ? m_font_families() : QStringList(), m_font_styles,
+    [this, font, is_replaced] (const QString& family, const QString& style) {
+      if(*is_replaced) {
+        m_editor->undo();
+      }
+      *is_replaced = replace_missing_font(
+        font, family.toStdString(), style.toStdString());
+    },
+    [this, is_replaced] (bool is_confirmed) {
+      if(*is_replaced && !is_confirmed && m_editor) {
+        m_editor->undo();
+      }
+      if(m_editor) {
+        m_editor->get_history().seal();
+      }
+      update_missing_fonts();
+    }, this);
+  m_font_editor = replacer;
+  auto anchor = row ? row : static_cast<QWidget*>(this);
+  replacer->place(QRect(mapToGlobal(QPoint(0, 0)), size()),
+    anchor->mapToGlobal(QPoint(0, anchor->height() / 2)));
+  replacer->show();
 }
 
 void AssetsPanel::set_highlight_handler(
@@ -2728,8 +3520,9 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
     if(row) {
       row->layout()->setContentsMargins(16 + GROUP_INDENT * depth, 0, 16, 0);
       if(m_found) {
-        if(auto detail = get_detail(entry.m_asset); !detail.isEmpty()) {
-          add_detail_line(*row, detail);
+        if(auto [basic, groups] = get_detail(entry.m_asset);
+            !basic.isEmpty() || !groups.isEmpty()) {
+          add_detail_line(*row, basic, groups);
         }
       }
       layout.addWidget(row);
@@ -2997,4 +3790,105 @@ QString Rellu::get_character_style_label(const CharacterStyle& style) {
   }
   auto size = QString::number(std::round(font.m_size * 100) / 100);
   return QString("%1 %2 %3pt").arg(name, EM_DASH, size);
+}
+
+QString Rellu::shorten_group_path(
+    const QStringList& groups, const QFontMetrics& metrics, int width) {
+  auto entries = groups;
+  while(true) {
+    auto path = entries.join(PATH_SEPARATOR);
+    if(width == 0 || entries.size() < 2 ||
+        metrics.horizontalAdvance(path) < width) {
+      return path;
+    }
+    auto is_collapsed = entries[1] == PATH_ELLIPSIS;
+    if(entries.size() == 2 || (is_collapsed && entries.size() == 3)) {
+      return PATH_ELLIPSIS + PATH_SEPARATOR + entries.back();
+    }
+    auto shortened = QStringList({entries.front(), PATH_ELLIPSIS});
+    shortened.append(entries.mid(is_collapsed ? 3 : 2));
+    entries = std::move(shortened);
+  }
+}
+
+std::vector<MissingFont> Rellu::find_missing_fonts(
+    const Document& document, const FontStyleLister& styles) {
+  auto fonts = std::vector<MissingFont>();
+  if(!styles) {
+    return fonts;
+  }
+  auto installed = std::unordered_map<std::string, QStringList>();
+  auto is_missing = [&] (const Font& font) {
+    auto entry = installed.find(font.m_family);
+    if(entry == installed.end()) {
+      entry = installed.emplace(font.m_family,
+        styles(QString::fromStdString(font.m_family))).first;
+    }
+    return !entry->second.contains(QString::fromStdString(font.m_style));
+  };
+  auto pending = std::vector<NodeId>(
+    document.get_canvas().rbegin(), document.get_canvas().rend());
+  while(!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    auto node = document.find(id);
+    if(!node) {
+      continue;
+    }
+    if(auto text = node->get_text()) {
+      auto counted = std::vector<std::pair<std::size_t, bool>>();
+      for(auto& run : get_runs(*text)) {
+        auto& font = run.m_style.m_font;
+        if(!is_missing(font)) {
+          continue;
+        }
+        auto entry = std::find_if(fonts.begin(), fonts.end(),
+          [&] (const auto& candidate) {
+            return is_font(font, candidate);
+          });
+        if(entry == fonts.end()) {
+          auto& added = fonts.emplace_back();
+          added.m_family = font.m_family;
+          added.m_style = font.m_style;
+          entry = fonts.end() - 1;
+        }
+        auto index = static_cast<std::size_t>(entry - fonts.begin());
+        auto is_unlinked = run.m_character_style.is_nil();
+        auto count = [&] (bool is_local) {
+          if(std::find(counted.begin(), counted.end(),
+              std::pair(index, is_local)) != counted.end()) {
+            return;
+          }
+          counted.emplace_back(index, is_local);
+          if(is_local) {
+            ++entry->m_unlinked_instances;
+          } else {
+            ++entry->m_instances;
+          }
+        };
+        count(false);
+        if(is_unlinked) {
+          count(true);
+        }
+      }
+    }
+    pending.insert(
+      pending.end(), node->m_children.rbegin(), node->m_children.rend());
+  }
+  return fonts;
+}
+
+QString Rellu::get_missing_font_label(const MissingFont& font) {
+  auto family = font.m_family.empty() ?
+    translate("assets", "Unavailable") : QString::fromStdString(font.m_family);
+  auto count = QString();
+  if(font.m_instances == 0) {
+    count = translate("assets", "No instances on canvas");
+  } else if(font.m_instances == 1) {
+    count = translate("assets", "1 instance");
+  } else {
+    count = translate("assets", "%1 instances").arg(font.m_instances);
+  }
+  return QString("%1 %2 %3 %4").arg(
+    family, QString::fromStdString(font.m_style), EM_DASH, count);
 }

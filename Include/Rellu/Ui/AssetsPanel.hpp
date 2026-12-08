@@ -8,8 +8,10 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <QAction>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QImage>
 #include <QLabel>
@@ -64,6 +66,50 @@ namespace Rellu {
 
     bool operator ==(const AssetFilter&) const = default;
   };
+
+  /** A font the document's text uses that is not installed. */
+  struct MissingFont {
+
+    /** The font's family. */
+    std::string m_family;
+
+    /** The font's style. */
+    std::string m_style;
+
+    /** The number of text layers using the font. */
+    int m_instances = 0;
+
+    /**
+     * The number of text layers using the font in text not linked to a
+     * character style.
+     */
+    int m_unlinked_instances = 0;
+
+    bool operator ==(const MissingFont&) const = default;
+  };
+
+  /**
+   * Lists the installed styles of a font family.
+   * @param family The family.
+   * @return The styles, empty if the family is not installed.
+   */
+  using FontStyleLister = std::function<QStringList (const QString& family)>;
+
+  /**
+   * Returns the fonts a document's text uses that are not installed, in the
+   * order Adobe XD lists them.
+   * @param document The document.
+   * @param styles Lists the installed styles of a font family.
+   */
+  std::vector<MissingFont> find_missing_fonts(
+    const Document& document, const FontStyleLister& styles);
+
+  /**
+   * Returns the label Adobe XD lists a missing font under, such as
+   * <code>Roboto Bold - 2 instances</code> with an em dash.
+   * @param font The missing font.
+   */
+  QString get_missing_font_label(const MissingFont& font);
 
   /**
    * Renders a component's master into a square image.
@@ -322,6 +368,61 @@ namespace Rellu {
 
       /** Returns <code>true</code> iff the recent searches are shown. */
       bool is_recent_searches_shown() const;
+
+      /**
+       * Returns the fonts listed in the Missing Fonts section, which is
+       * shown above the other sections unless searching.
+       */
+      const std::vector<MissingFont>& get_missing_fonts() const;
+
+      /** Returns <code>true</code> iff the Missing Fonts section is closed. */
+      bool is_missing_fonts_collapsed() const;
+
+      /**
+       * Opens or closes the Missing Fonts section, closed by default.
+       * @param is_collapsed Whether the section is closed.
+       */
+      void set_missing_fonts_collapsed(bool is_collapsed);
+
+      /**
+       * Sets how long after the document's text changes the missing fonts
+       * are listed again, 2 seconds by default.
+       * @param delay The time.
+       */
+      void set_missing_font_delay(std::chrono::milliseconds delay);
+
+      /**
+       * Makes the menu of a missing font: Replace font, Highlight on canvas.
+       * @param font The missing font.
+       * @param parent The menu's parent.
+       * @return The menu.
+       */
+      QMenu* make_missing_font_menu(const MissingFont& font, QWidget* parent);
+
+      /**
+       * Outlines the visible text layers using a missing font on the canvas,
+       * clearing the selection, as its Highlight on canvas does.
+       * @param font The missing font.
+       * @return <code>true</code> iff a layer was found.
+       */
+      bool highlight_missing_font(const MissingFont& font);
+
+      /**
+       * Replaces a missing font in the document's text and character
+       * styles, as one step labelled Replace Font.
+       * @param font The missing font.
+       * @param family The family replacing it.
+       * @param style The style replacing it.
+       * @return <code>true</code> iff the document changed.
+       */
+      bool replace_missing_font(const MissingFont& font,
+        const std::string& family, const std::string& style);
+
+      /**
+       * Opens Adobe XD's Replace Missing Font popover for a missing font.
+       * @param font The missing font.
+       */
+      void edit_missing_font(const MissingFont& font);
 
       /** Returns the color swatches listed, in order. */
       std::vector<SwatchId> get_swatches() const;
@@ -617,10 +718,16 @@ namespace Rellu {
       QTimer m_recent_timer;
       QString m_pending_search;
       QWidget* m_recent;
+      std::vector<MissingFont> m_missing_fonts;
+      bool m_is_missing_fonts_collapsed;
+      QTimer m_missing_font_timer;
+      QPointer<QWidget> m_font_editor;
 
       void attach(Document* document);
       void rebuild();
       void add_section(AssetSection section, const QString& title);
+      void add_missing_fonts();
+      void update_missing_fonts();
       void find_assets();
       void add_search_result_header(int count);
       void add_no_result();
@@ -635,7 +742,7 @@ namespace Rellu {
       void remove_recent_search(const QString& search);
       void show_recent_searches();
       void hide_recent_searches();
-      QString get_detail(const NodeId& asset) const;
+      std::pair<QString, QStringList> get_detail(const NodeId& asset) const;
       QWidget* make_component_row(const Component& component);
       QWidget* make_swatch_row(const ColorSwatch& swatch);
       QWidget* make_character_style_row(const CharacterStyle& style);
@@ -720,6 +827,17 @@ namespace Rellu {
    * @param style The character style.
    */
   QString get_character_style_label(const CharacterStyle& style);
+
+  /**
+   * Returns the path of groups XD shows under a search result within a
+   * width, shortened to <code>A / ... / D</code>, then to
+   * <code>... / D</code>, when it does not fit.
+   * @param groups The names of the groups, the outermost first.
+   * @param metrics The metrics of the font the path is shown in.
+   * @param width The width available in pixels.
+   */
+  QString shorten_group_path(
+    const QStringList& groups, const QFontMetrics& metrics, int width);
 }
 
 #endif

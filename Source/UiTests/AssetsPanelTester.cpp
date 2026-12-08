@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <vector>
 #include <doctest/doctest.h>
@@ -10,6 +11,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QMenu>
 #include <QPushButton>
@@ -560,6 +562,98 @@ TEST_SUITE("AssetsPanel") {
     panel.set_search_text("body");
     REQUIRE(details() == std::vector<QString>(
       {"Roboto " + EM_DASH + " 12pt, Character spacing: 0"}));
+  }
+
+  TEST_CASE("shorten_group_path") {
+    auto metrics = QFontMetrics(QApplication::font());
+    auto width = [&] (const QString& path) {
+      return metrics.horizontalAdvance(path);
+    };
+    auto groups = QStringList({"Brand", "Primary Colors Group",
+      "Secondary Colors Group", "Accents"});
+    auto full = QString(
+      "Brand / Primary Colors Group / Secondary Colors Group / Accents");
+    REQUIRE(shorten_group_path(groups, metrics, width(full) + 1) == full);
+    auto second = QString("Brand / ... / Secondary Colors Group / Accents");
+    REQUIRE(shorten_group_path(groups, metrics, width(full)) == second);
+    auto third = QString("Brand / ... / Accents");
+    REQUIRE(shorten_group_path(groups, metrics, width(second)) == third);
+    REQUIRE(shorten_group_path(groups, metrics, width(third)) ==
+      "... / Accents");
+    REQUIRE(shorten_group_path(groups, metrics, 1) == "... / Accents");
+    REQUIRE(shorten_group_path({"Brand", "Accents"}, metrics, 1) ==
+      "... / Accents");
+    REQUIRE(shorten_group_path({"Primary Colors Group"}, metrics, 1) ==
+      "Primary Colors Group");
+  }
+
+  TEST_CASE("missing_fonts") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_missing_font_delay(std::chrono::milliseconds(0));
+    panel.set_font_styles([] (const QString& family) {
+      if(family == "Roboto") {
+        return QStringList({"Regular", "Bold"});
+      }
+      return QStringList();
+    });
+    panel.set_editor(&editor);
+    {
+      auto transaction = Transaction(document);
+      auto style = CharacterStyle();
+      style.m_style.m_font = Font("Roboto", "Medium", "Roboto-Medium", 14);
+      transaction.add_character_style(style);
+      transaction.commit();
+    }
+    auto expected = MissingFont();
+    expected.m_family = "Roboto";
+    expected.m_style = "Medium";
+    expected.m_instances = 1;
+    expected.m_unlinked_instances = 1;
+    REQUIRE(panel.get_missing_fonts() == std::vector({expected}));
+    REQUIRE(get_missing_font_label(expected) ==
+      "Roboto Medium " + EM_DASH + " 1 instance");
+    auto rows = [&] {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      return panel.findChildren<QWidget*>("missing_font_row").size();
+    };
+    REQUIRE(panel.is_missing_fonts_collapsed());
+    REQUIRE(panel.findChild<QWidget*>("missing_fonts"));
+    REQUIRE(rows() == 0);
+    panel.set_missing_fonts_collapsed(false);
+    REQUIRE(rows() == 1);
+    panel.set_search_text("hello");
+    REQUIRE(rows() == 0);
+    panel.set_search_text("");
+    REQUIRE(rows() == 1);
+    auto menu = std::unique_ptr<QMenu>(
+      panel.make_missing_font_menu(expected, nullptr));
+    auto labels = QStringList();
+    for(auto action : menu->actions()) {
+      labels.push_back(action->text());
+    }
+    REQUIRE(labels == QStringList({"Replace font", "Highlight on canvas"}));
+    auto highlighted = std::vector<NodeId>();
+    panel.set_highlight_handler([&] (const auto& nodes) {
+      highlighted = nodes;
+    });
+    REQUIRE(panel.highlight_missing_font(expected));
+    REQUIRE(highlighted == std::vector({ids.m_label}));
+    REQUIRE(panel.replace_missing_font(expected, "Roboto", "Bold"));
+    REQUIRE(editor.get_history().get_undo_label() == "Replace Font");
+    auto& font = document.get(ids.m_label).get_text()->m_runs.front().
+      m_style.m_font;
+    REQUIRE(font.m_family == "Roboto");
+    REQUIRE(font.m_style == "Bold");
+    REQUIRE(document.get_resources().m_character_styles.front().m_style.
+      m_font.m_style == "Bold");
+    REQUIRE(panel.get_missing_fonts() == std::vector({expected}));
+    QCoreApplication::processEvents();
+    REQUIRE(panel.get_missing_fonts().empty());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    REQUIRE(!panel.findChild<QWidget*>("missing_fonts"));
   }
 
   TEST_CASE("filters") {
