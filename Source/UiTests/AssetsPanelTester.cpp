@@ -130,10 +130,10 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(arrow.pixelColor(25, 25).alpha() == 0);
     auto pixmap = panel.make_drag_pixmap(ids.m_component);
     REQUIRE(!pixmap.isNull());
-    REQUIRE(pixmap.deviceIndependentSize().height() == 38);
-    REQUIRE(pixmap.deviceIndependentSize().width() > 38);
+    REQUIRE(pixmap.deviceIndependentSize().height() == 32);
+    REQUIRE(pixmap.deviceIndependentSize().width() > 32);
     auto image = pixmap.toImage();
-    REQUIRE(image.pixelColor(2, 2) == QColor(0xE0, 0xF0, 0xFA));
+    REQUIRE(image.pixelColor(2, 2) == QColor(0xDE, 0xEB, 0xF4));
     auto has_text = false;
     for(auto x = 60; x != image.width() && !has_text; ++x) {
       for(auto y = 0; y != image.height() && !has_text; ++y) {

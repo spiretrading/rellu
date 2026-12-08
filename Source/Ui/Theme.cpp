@@ -111,10 +111,10 @@ QLineEdit#search_field {
 QLineEdit#assets_search_field {
   background: transparent;
   border: none;
-  border-bottom: 1px solid #CACACA;
+  border-bottom: 1px solid #E4E4E4;
   color: #3F3F3F;
   placeholder-text-color: #666666;
-  font-size: 12px;
+  font-size: 10px;
   padding: 4px 0px 8px 0px;
   selection-background-color: #2680EB;
 }
@@ -124,13 +124,18 @@ QLineEdit#assets_search_field:focus {
 QToolButton#section_toggle {
   border: none;
   background: transparent;
-  color: #3F3F3F;
-  font-weight: 600;
-  font-size: 12px;
+  color: #505050;
+  font-weight: bold;
+  font-size: 10px;
+}
+QLabel#assets_heading {
+  color: #505050;
+  font-size: 10px;
+  letter-spacing: 0.5px;
 }
 QLabel#asset_label {
-  color: #3F3F3F;
-  font-size: 12px;
+  color: #505050;
+  font-size: 10px;
 }
 QScrollArea#missing_fonts_scroll, QWidget#missing_fonts_rows {
   background: #F5F5F5;
@@ -186,7 +191,7 @@ QFrame#filter_divider {
 }
 QLabel#asset_detail {
   color: #9F9F9F;
-  font-size: 11px;
+  font-size: 10px;
 }
 QFrame#recent_searches {
   background: #F5F5F5;
@@ -223,12 +228,14 @@ QToolButton#recent_search_remove {
   background: transparent;
 }
 QLabel#character_style_preview {
-  color: #2C2C2C;
-  font-size: 20px;
+  background: #FFFFFF;
+  border-radius: 1px;
+  color: #000000;
+  font-size: 17px;
 }
 QLabel#empty_message, QLabel#empty_link {
-  color: #6E6E6E;
-  font-size: 12px;
+  color: #717171;
+  font-size: 10px;
 }
 QLabel#empty_title {
   color: #3F3F3F;

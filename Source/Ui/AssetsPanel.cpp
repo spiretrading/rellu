@@ -50,9 +50,62 @@
 using namespace Rellu;
 
 namespace {
-  constexpr auto THUMBNAIL_SIZE = 28;
+  constexpr auto THUMBNAIL_SIZE = 24;
+  constexpr auto THUMBNAIL_RADIUS = 1.0;
+  constexpr auto PANEL_BRIGHTNESS = 245.0;
+  constexpr auto CONTRAST_THRESHOLD = 10.0;
+  const auto THUMBNAIL_BORDER = QColor(0xDB, 0xDB, 0xDB);
+  const auto COMPONENT_TILE = QColor(0xD3, 0xD3, 0xD3);
   constexpr auto THUMBNAIL_RATIO = 3.0;
-  constexpr auto ROW_HEIGHT = 38;
+  constexpr auto ROW_HEIGHT = 32;
+  constexpr auto ILLUSTRATION_WIDTH = 87;
+  constexpr auto ILLUSTRATION_HEIGHT = 71;
+  constexpr auto ILLUSTRATION_STROKE = 3.0;
+  constexpr auto ILLUSTRATION_BAR = 4.0;
+  constexpr auto EMPTY_TOP = 32;
+  constexpr auto EMPTY_MESSAGE_GAP = 15;
+  constexpr auto EMPTY_LINE_HEIGHT = 115;
+  constexpr auto EMPTY_LINK_GAP = 9;
+  const auto ILLUSTRATION_COLOR = QColor(0x71, 0x71, 0x71);
+  constexpr auto HEADER_LEFT = 4;
+  constexpr auto HEADER_TOP = 8;
+  constexpr auto HEADER_RIGHT = 6;
+  constexpr auto HEADER_TITLE_GAP = 1;
+  constexpr auto BACK_WIDTH = 20;
+  constexpr auto SHARE_ICON_SIZE = 20;
+  constexpr auto SEARCH_LEFT = 35;
+  constexpr auto SEARCH_TOP = 2;
+  constexpr auto SEARCH_RIGHT = 3;
+  constexpr auto SEARCH_GAP = 6;
+  constexpr auto SEARCH_HEIGHT = 30;
+  constexpr auto SEARCH_TEXT_LEFT = 22;
+  constexpr auto SEARCH_GLASS_LEFT = 1;
+  constexpr auto SEARCH_GLASS_TOP = 6;
+  constexpr auto CONTROL_ICON_SIZE = 18;
+  constexpr auto ADD_HEIGHT = 21;
+  constexpr auto CONTROLS_LEFT = 11;
+  constexpr auto CONTROLS_TOP = 9;
+  constexpr auto CONTROLS_RIGHT = 11;
+  constexpr auto CONTROLS_BOTTOM = 3;
+  constexpr auto CONTROLS_GAP = 13;
+  constexpr auto VIEW_GAP = 3;
+  constexpr auto ROW_LEFT = 12;
+  constexpr auto ROW_RIGHT = 16;
+  constexpr auto LABEL_GAP = 9;
+  constexpr auto COLOR_LABEL_GAP = 11;
+  constexpr auto SECTION_GAP = 12;
+  constexpr auto SECTION_HEIGHT = 24;
+  constexpr auto SECTION_LEFT = 7;
+  constexpr auto SECTION_RIGHT = 3;
+  constexpr auto GROUP_HEIGHT = 24;
+  constexpr auto GROUP_LEFT = 9;
+  constexpr auto GROUP_TEXT_GAP = 2;
+  constexpr auto TOGGLE_SIZE = 14;
+  constexpr auto CHEVRON_SPAN = 6.7;
+  constexpr auto CHEVRON_WIDTH = 4.0 / 3;
+  const auto CHEVRON_COLOR = QColor(0x66, 0x66, 0x66);
+  const auto ICON = QColor(0x66, 0x66, 0x66);
+  const auto DARK_ICON = QColor(0x50, 0x50, 0x50);
   constexpr auto MAXIMUM_CHECKED_CHANGES = 4096;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto GROUP_INDENT = 16;
@@ -89,7 +142,8 @@ namespace {
   const auto MISSING_CHEVRON_COLOR = QColor(0x66, 0x66, 0x66);
   constexpr auto MISSING_CHEVRON_SIZE = 14;
   constexpr auto MISSING_CHEVRON_DROP = 6.3;
-  constexpr auto MISSING_ALERT_RIGHT = 19.0;
+  constexpr auto MISSING_ALERT_RIGHT = 11.0;
+  constexpr auto MISSING_TOP = 4;
   constexpr auto MISSING_ALERT_DROP = -0.7;
   constexpr auto MISSING_ALERT_RADIUS = 7.0;
   constexpr auto MISSING_ROW_HEIGHT = 32;
@@ -103,7 +157,7 @@ namespace {
   constexpr auto MISSING_ICON_RADIUS_Y = 5.6;
   constexpr auto MISSING_ICON_STROKE = 1.8;
   constexpr auto MISSING_LABEL_LEFT = 17;
-  constexpr auto MISSING_LABEL_SIZE = 11;
+  constexpr auto MISSING_LABEL_SIZE = 10;
   constexpr auto MISSING_FOOTER = 8;
   constexpr auto MISSING_ROWS_SHARE = 0.3;
   const auto MISSING_ALERT = QColor(0xF2, 0x94, 0x23);
@@ -135,8 +189,8 @@ namespace {
   const auto PATH_ELLIPSIS = QString("...");
   const auto DETAIL_SEPARATOR = QString(", ");
   const auto EM_DASH = QString(QChar(0x2014));
-  const auto HIGHLIGHT = QString("background: #E0F0FA;");
-  const auto SELECTED_ROW = QColor(0xE0, 0xF0, 0xFA);
+  const auto SELECTED_ROW = QColor(0xDE, 0xEB, 0xF4);
+  const auto HOVERED_ROW = QColor(0xE8, 0xF0, 0xF5);
 
   std::string get_section_id(AssetSection section) {
     if(section == AssetSection::COLORS) {
@@ -179,7 +233,16 @@ namespace {
     return std::clamp(static_cast<int>(std::lround(component * 255)), 0, 255);
   }
 
-  QPixmap make_thumbnail(auto paint) {
+  QIcon make_inert_icon(Glyph glyph, const QColor& color, int size) {
+    auto source = make_icon(glyph, color);
+    auto icon = QIcon();
+    auto pixmap = source.pixmap(QSize(size, size), THUMBNAIL_RATIO);
+    icon.addPixmap(pixmap, QIcon::Normal);
+    icon.addPixmap(pixmap, QIcon::Disabled);
+    return icon;
+  }
+
+  QPixmap make_thumbnail(auto paint, bool is_bordered) {
     auto ratio = THUMBNAIL_RATIO;
     auto pixmap = QPixmap(static_cast<int>(THUMBNAIL_SIZE * ratio),
       static_cast<int>(THUMBNAIL_SIZE * ratio));
@@ -187,15 +250,26 @@ namespace {
     pixmap.fill(Qt::transparent);
     auto painter = QPainter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    auto bounds = QRectF(0.5, 0.5, THUMBNAIL_SIZE - 1, THUMBNAIL_SIZE - 1);
+    auto bounds = QRectF(0, 0, THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+    auto clip = QPainterPath();
+    clip.addRoundedRect(bounds, THUMBNAIL_RADIUS, THUMBNAIL_RADIUS);
+    painter.setClipPath(clip);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(Qt::white);
-    painter.drawRect(bounds);
     paint(painter, bounds);
-    painter.setPen(QPen(Colors::BORDER, 1));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRect(bounds);
+    if(is_bordered) {
+      painter.setClipping(false);
+      painter.setPen(QPen(THUMBNAIL_BORDER, 1));
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5),
+        THUMBNAIL_RADIUS, THUMBNAIL_RADIUS);
+    }
     return pixmap;
+  }
+
+  bool is_low_contrast(const Color& color) {
+    auto brightness = (to_byte(color.m_red) + to_byte(color.m_green) +
+      to_byte(color.m_blue)) / 3.0;
+    return std::abs(brightness - PANEL_BRIGHTNESS) <= CONTRAST_THRESHOLD;
   }
 
   QPixmap make_swatch_thumbnail(const ColorSwatch& swatch) {
@@ -211,20 +285,20 @@ namespace {
         painter.setBrush(gradient);
       }
       painter.drawRect(bounds);
-    });
+    }, is_low_contrast(swatch.m_color));
   }
 
   QPixmap make_component_thumbnail() {
     return make_thumbnail([] (QPainter& painter, const QRectF& bounds) {
-      painter.setBrush(QColor(0xE1, 0xE1, 0xE1));
+      painter.setBrush(COMPONENT_TILE);
       painter.drawRect(bounds);
-      painter.setBrush(QColor(0xC4, 0xC4, 0xC4));
-      painter.drawRect(bounds.adjusted(6, 11, -6, -11));
-    });
+    }, false);
   }
 
   QPixmap make_component_thumbnail(const QImage& image) {
     return make_thumbnail([&] (QPainter& painter, const QRectF& bounds) {
+      painter.setBrush(COMPONENT_TILE);
+      painter.drawRect(bounds);
       auto inner = bounds.adjusted(2, 2, -2, -2);
       auto size =
         QSizeF(image.size()).scaled(inner.size(), Qt::KeepAspectRatio);
@@ -232,7 +306,7 @@ namespace {
         inner.center().y() - size.height() / 2, size.width(), size.height());
       painter.setRenderHint(QPainter::SmoothPixmapTransform);
       painter.drawImage(target, image);
-    });
+    }, false);
   }
 
   QToolButton* make_tool_button(Glyph glyph, const QString& tip) {
@@ -248,13 +322,38 @@ namespace {
     return button;
   }
 
+  QIcon make_chevron_icon(bool is_open) {
+    auto ratio = THUMBNAIL_RATIO;
+    auto pixmap = QPixmap(static_cast<int>(TOGGLE_SIZE * ratio),
+      static_cast<int>(TOGGLE_SIZE * ratio));
+    pixmap.setDevicePixelRatio(ratio);
+    pixmap.fill(Qt::transparent);
+    auto painter = QPainter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto pen = QPen(CHEVRON_COLOR, CHEVRON_WIDTH);
+    pen.setCapStyle(Qt::FlatCap);
+    painter.setPen(pen);
+    auto center = QPointF(TOGGLE_SIZE / 2.0, TOGGLE_SIZE / 2.0);
+    auto across = CHEVRON_SPAN / 2;
+    auto along = CHEVRON_SPAN / 4;
+    if(is_open) {
+      painter.drawPolyline(QList<QPointF>({center + QPointF(-across, -along),
+        center + QPointF(0, along), center + QPointF(across, -along)}));
+    } else {
+      painter.drawPolyline(QList<QPointF>({center + QPointF(-along, -across),
+        center + QPointF(along, 0), center + QPointF(-along, across)}));
+    }
+    painter.end();
+    return QIcon(pixmap);
+  }
+
   void fill_row(QWidget& row, const QPixmap& thumbnail,
       const QString& thumbnail_text, const QString& label) {
     row.setObjectName("asset_row");
     row.setFixedHeight(ROW_HEIGHT);
     auto layout = new QHBoxLayout(&row);
-    layout->setContentsMargins(16, 0, 16, 0);
-    layout->setSpacing(10);
+    layout->setContentsMargins(ROW_LEFT, 0, ROW_RIGHT, 0);
+    layout->setSpacing(LABEL_GAP);
     auto image = new QLabel();
     image->setObjectName("asset_thumbnail");
     image->setFixedSize(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
@@ -271,13 +370,42 @@ namespace {
     layout->addWidget(text, 1);
   }
 
+  void paint_row_state(QWidget& row) {
+    auto color = QColor();
+    if(row.property("highlighted").toBool()) {
+      color = SELECTED_ROW;
+    } else if(row.underMouse()) {
+      color = HOVERED_ROW;
+    } else {
+      return;
+    }
+    auto painter = QPainter(&row);
+    painter.fillRect(
+      QRect(ROW_LEFT, 0, row.width() - ROW_LEFT, row.height()), color);
+  }
+
+  void set_highlighted(QWidget& row, bool is_highlighted) {
+    if(row.property("highlighted").toBool() != is_highlighted) {
+      row.setProperty("highlighted", is_highlighted);
+      row.update();
+    }
+  }
+
   class AssetRow : public QWidget {
     public:
       std::function<void (Qt::KeyboardModifiers)> m_click;
       std::function<void ()> m_double_click;
       std::function<QMenu* (QWidget*)> m_menu;
 
+      AssetRow() {
+        setAttribute(Qt::WA_Hover);
+      }
+
     protected:
+      void paintEvent(QPaintEvent*) override {
+        paint_row_state(*this);
+      }
+
       void mousePressEvent(QMouseEvent* event) override {
         if(event->button() == Qt::LeftButton && m_click) {
           m_click(event->modifiers());
@@ -320,12 +448,79 @@ namespace {
       arg(to_byte(color.m_blue), 2, 16, QChar('0')).toUpper();
   }
 
+  class EmptyIllustration : public QWidget {
+    public:
+      EmptyIllustration() {
+        setFixedSize(ILLUSTRATION_WIDTH, ILLUSTRATION_HEIGHT);
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto pen = QPen(ILLUSTRATION_COLOR, ILLUSTRATION_STROKE);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.scale(1 / 1.5, 1 / 1.5);
+        auto lines = QPainterPath();
+        lines.moveTo(22.5, 5);
+        lines.lineTo(22.5, 15);
+        lines.moveTo(6, 20.5);
+        lines.lineTo(16, 20.5);
+        lines.moveTo(22.5, 44);
+        lines.lineTo(22.5, 20.5);
+        lines.lineTo(61, 20.5);
+        lines.moveTo(98, 20.5);
+        lines.lineTo(110, 20.5);
+        lines.lineTo(110, 52.5);
+        lines.moveTo(22.5, 54);
+        lines.lineTo(22.5, 74);
+        lines.moveTo(17.5, 74);
+        lines.lineTo(27.5, 74);
+        lines.moveTo(22.5, 80);
+        lines.lineTo(22.5, 86);
+        lines.lineTo(90, 86);
+        lines.moveTo(97, 76);
+        lines.lineTo(77, 76);
+        lines.arcTo(QRectF(69, 60, 16, 16), 270, -180);
+        lines.lineTo(117, 60);
+        lines.arcTo(QRectF(109, 60, 16, 16), 90, -135);
+        painter.drawPath(lines);
+        painter.drawEllipse(QPointF(79.5, 20.5), 13, 13);
+        auto cursor = QPainterPath();
+        cursor.moveTo(105, 64);
+        cursor.lineTo(129, 93);
+        cursor.lineTo(116, 91);
+        cursor.lineTo(107, 101);
+        cursor.closeSubpath();
+        painter.drawPath(cursor);
+        auto bar = pen;
+        bar.setWidthF(ILLUSTRATION_BAR);
+        bar.setCapStyle(Qt::FlatCap);
+        painter.setPen(bar);
+        painter.drawLine(QPointF(10, 52), QPointF(35, 52));
+      }
+  };
+
   class SearchField : public QLineEdit {
     public:
       std::function<void ()> m_escape;
       std::function<void ()> m_click;
 
+      SearchField() {
+        setTextMargins(SEARCH_TEXT_LEFT, 0, 0, 0);
+      }
+
     protected:
+      void paintEvent(QPaintEvent* event) override {
+        QLineEdit::paintEvent(event);
+        auto painter = QPainter(this);
+        get_icon(Glyph::SEARCH).paint(&painter,
+          QRect(SEARCH_GLASS_LEFT, SEARCH_GLASS_TOP, 16, 16));
+      }
+
       void mousePressEvent(QMouseEvent* event) override {
         QLineEdit::mousePressEvent(event);
         if(event->button() == Qt::LeftButton && m_click) {
@@ -654,10 +849,16 @@ namespace {
   class ComponentRow : public QWidget {
     public:
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
-        : m_panel(&panel),
-          m_component(component) {}
+          : m_panel(&panel),
+            m_component(component) {
+        setAttribute(Qt::WA_Hover);
+      }
 
     protected:
+      void paintEvent(QPaintEvent*) override {
+        paint_row_state(*this);
+      }
+
       void mousePressEvent(QMouseEvent* event) override {
         if(event->button() == Qt::LeftButton) {
           m_press = event->position().toPoint();
@@ -1605,30 +1806,33 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   layout->setSpacing(0);
   auto header = new QWidget();
   auto header_layout = new QHBoxLayout(header);
-  header_layout->setContentsMargins(10, 10, 16, 0);
-  header_layout->setSpacing(2);
+  header_layout->setContentsMargins(HEADER_LEFT, HEADER_TOP, HEADER_RIGHT, 0);
+  header_layout->setSpacing(HEADER_TITLE_GAP);
   m_back = make_tool_button(Glyph::CHEVRON_LEFT, "Back");
+  m_back->setIcon(make_inert_icon(Glyph::CHEVRON_LEFT, DARK_ICON, 16));
+  m_back->setFixedWidth(BACK_WIDTH);
   m_back->setEnabled(false);
   header_layout->addWidget(m_back);
   m_title = new QLabel(translate("assets", "DOCUMENT ASSETS"));
-  m_title->setObjectName("panel_heading");
+  m_title->setObjectName("assets_heading");
   header_layout->addWidget(m_title, 1);
   m_share = make_tool_button(Glyph::SHARE, "Share");
+  m_share->setIcon(make_inert_icon(Glyph::SHARE, ICON, SHARE_ICON_SIZE));
+  m_share->setIconSize(QSize(SHARE_ICON_SIZE, SHARE_ICON_SIZE));
   m_share->setEnabled(false);
   header_layout->addWidget(m_share);
-  header->setFixedHeight(header->sizeHint().height());
+  header->setFixedHeight(HEADER_TOP + 24);
   layout->addWidget(header);
   auto search = new QWidget();
   auto search_layout = new QHBoxLayout(search);
-  search_layout->setContentsMargins(46, 6, 16, 0);
-  search_layout->setSpacing(4);
+  search_layout->setContentsMargins(SEARCH_LEFT, SEARCH_TOP, SEARCH_RIGHT, 0);
+  search_layout->setSpacing(SEARCH_GAP);
   auto field = new SearchField();
   m_search = field;
   m_search->setObjectName("assets_search_field");
   m_search->setPlaceholderText(
     translate("assets", "Search document assets"));
   m_search->setMaxLength(MAXIMUM_SEARCH_LENGTH);
-  m_search->addAction(get_icon(Glyph::SEARCH), QLineEdit::LeadingPosition);
   m_clear =
     m_search->addAction(get_icon(Glyph::CLOSE), QLineEdit::TrailingPosition);
   m_clear->setToolTip(translate("assets", "Exit search"));
@@ -1651,21 +1855,25 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       show_recent_searches();
     }
   };
-  search_layout->addWidget(m_search, 1);
+  m_search->setFixedHeight(SEARCH_HEIGHT);
+  search_layout->addWidget(m_search, 1, Qt::AlignTop);
   auto scope = make_tool_button(Glyph::CHEVRON_DOWN, "Search in");
+  scope->setIcon(make_inert_icon(Glyph::CHEVRON_DOWN, ICON, 16));
+  scope->setFixedHeight(SEARCH_HEIGHT);
   scope->setEnabled(false);
-  search_layout->addWidget(scope);
+  search_layout->addWidget(scope, 0, Qt::AlignTop);
   layout->addWidget(search);
   auto controls = new QWidget();
   auto controls_layout = new QHBoxLayout(controls);
-  controls_layout->setContentsMargins(14, 10, 16, 6);
-  controls_layout->setSpacing(10);
+  controls_layout->setContentsMargins(
+    CONTROLS_LEFT, CONTROLS_TOP, CONTROLS_RIGHT, CONTROLS_BOTTOM);
+  controls_layout->setSpacing(0);
   auto filter = new FilterButton();
   filter->setObjectName("panel_button");
   filter->setAutoRaise(true);
   filter->setFocusPolicy(Qt::NoFocus);
   filter->setIcon(get_icon(Glyph::FILTER));
-  filter->setIconSize(QSize(16, 16));
+  filter->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
   filter->setFixedSize(24, 24);
   filter->setToolTip(translate("assets", "Filter"));
   filter->setAccessibleName(filter->toolTip());
@@ -1677,13 +1885,22 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   });
   m_filter_button = filter;
   controls_layout->addWidget(filter);
+  controls_layout->addSpacing(CONTROLS_GAP);
   m_sort = make_tool_button(Glyph::SORT, "Sort");
+  m_sort->setIcon(
+    make_inert_icon(Glyph::SORT, DARK_ICON, CONTROL_ICON_SIZE));
+  m_sort->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
   m_sort->setEnabled(false);
   controls_layout->addWidget(m_sort);
   controls_layout->addStretch(1);
   for(auto [glyph, tip] : {std::pair(Glyph::LIST_VIEW, "List View"),
       std::pair(Glyph::GRID_VIEW, "Grid View")}) {
+    if(glyph == Glyph::GRID_VIEW) {
+      controls_layout->addSpacing(VIEW_GAP);
+    }
     auto button = make_tool_button(glyph, tip);
+    button->setIcon(make_inert_icon(glyph, DARK_ICON, CONTROL_ICON_SIZE));
+    button->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
     button->setEnabled(false);
     controls_layout->addWidget(button);
   }
@@ -1953,7 +2170,7 @@ bool AssetsPanel::rename_component(
 void AssetsPanel::reveal(const ComponentId& component) {
   for(auto& row : m_component_rows) {
     if(row.second) {
-      row.second->setStyleSheet(row.first == component ? HIGHLIGHT : "");
+      set_highlighted(*row.second, row.first == component);
     }
   }
   auto row = m_component_rows.find(component);
@@ -2408,7 +2625,7 @@ void AssetsPanel::add_search_result_header(int count) {
   auto text = count == 1 ? translate("assets", "1 result from document") :
     translate("assets", "%1 results from document").arg(count);
   auto header = new QLabel(text.toUpper());
-  header->setObjectName("panel_heading");
+  header->setObjectName("assets_heading");
   header->setContentsMargins(12, 7, 12, 12);
   m_content_layout->insertWidget(0, header);
 }
@@ -2421,7 +2638,7 @@ void AssetsPanel::add_no_result() {
   layout->setSpacing(0);
   auto header = new QLabel(
     translate("assets", "%1 results from document").arg(0).toUpper());
-  header->setObjectName("panel_heading");
+  header->setObjectName("assets_heading");
   header->setContentsMargins(12, 12, 12, 12);
   layout->addWidget(header);
   auto info = new QWidget();
@@ -2565,20 +2782,19 @@ void AssetsPanel::rebuild() {
   if(m_is_empty_shown) {
     auto invitation = new QWidget();
     auto layout = new QVBoxLayout(invitation);
-    layout->setContentsMargins(24, 40, 24, 0);
-    layout->setSpacing(12);
-    auto illustration = new QLabel();
-    illustration->setAlignment(Qt::AlignCenter);
-    illustration->setPixmap(
-      make_icon(Glyph::ASSETS, Colors::SECONDARY_TEXT).pixmap(72, 72));
-    layout->addWidget(illustration);
-    auto message = new QLabel(translate("assets",
-      "Add your styles and components, or use elements from existing "
-      "libraries."));
+    layout->setContentsMargins(24, EMPTY_TOP, 24, 0);
+    layout->setSpacing(0);
+    layout->addWidget(new EmptyIllustration(), 0, Qt::AlignHCenter);
+    layout->addSpacing(EMPTY_MESSAGE_GAP);
+    auto message = new QLabel(QString(
+      "<p style=\"line-height: %1%\">%2</p>").arg(EMPTY_LINE_HEIGHT).arg(
+        translate("assets", "Add your styles and components, or use "
+          "elements from existing libraries.").toHtmlEscaped()));
     message->setObjectName("empty_message");
     message->setAlignment(Qt::AlignCenter);
     message->setWordWrap(true);
     layout->addWidget(message);
+    layout->addSpacing(EMPTY_LINK_GAP);
     auto link = new QLabel(
       QString("<u>%1</u>").arg(translate("assets", "View libraries")));
     link->setObjectName("empty_link");
@@ -2601,7 +2817,7 @@ void AssetsPanel::add_missing_fonts() {
   auto section = new QWidget();
   section->setObjectName("missing_fonts");
   auto layout = new QVBoxLayout(section);
-  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setContentsMargins(0, MISSING_TOP, 0, 0);
   layout->setSpacing(0);
   auto header = new MissingFontsHeader(translate("assets",
     "Missing Fonts (%1)").arg(m_missing_fonts.size()),
@@ -2657,9 +2873,17 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
     return;
   }
   auto listed = m_entries[static_cast<int>(section)].size();
+  auto gap = SECTION_GAP;
+  if(auto count = m_content_layout->count(); count != 0) {
+    if(auto previous = m_content_layout->itemAt(count - 1)->widget();
+        previous && previous->objectName() == "missing_fonts") {
+      gap -= MISSING_TOP;
+    }
+  }
   auto header = new QWidget();
+  header->setFixedHeight(gap + SECTION_HEIGHT);
   auto header_layout = new QHBoxLayout(header);
-  header_layout->setContentsMargins(10, 10, 16, 4);
+  header_layout->setContentsMargins(SECTION_LEFT, gap, SECTION_RIGHT, 0);
   header_layout->setSpacing(4);
   auto toggle = new QToolButton();
   toggle->setObjectName("section_toggle");
@@ -2668,11 +2892,13 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   toggle->setChecked(true);
   toggle->setFocusPolicy(Qt::NoFocus);
   toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  toggle->setIcon(get_icon(Glyph::CHEVRON_DOWN));
-  toggle->setIconSize(QSize(14, 14));
+  toggle->setIcon(make_chevron_icon(true));
+  toggle->setIconSize(QSize(TOGGLE_SIZE, TOGGLE_SIZE));
+  toggle->setFixedHeight(SECTION_HEIGHT);
   toggle->setText(translate("assets", title));
   header_layout->addWidget(toggle, 1, Qt::AlignLeft);
   auto add = make_tool_button(Glyph::PLUS, "Add");
+  add->setFixedHeight(ADD_HEIGHT);
   add->setEnabled(false);
   if(m_editor && section == AssetSection::COLORS) {
     add->setToolTip(translate("assets", "Add Color"));
@@ -2689,7 +2915,7 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
       add_character_styles();
     });
   }
-  header_layout->addWidget(add);
+  header_layout->addWidget(add, 0, Qt::AlignTop);
   auto rows = new QWidget();
   auto rows_layout = new QVBoxLayout(rows);
   rows_layout->setContentsMargins(0, 0, 0, 0);
@@ -2707,8 +2933,7 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   m_content_layout->addWidget(rows);
   QObject::connect(toggle, &QToolButton::toggled, rows, [=] (bool is_open) {
     rows->setVisible(is_open);
-    toggle->setIcon(
-      get_icon(is_open ? Glyph::CHEVRON_DOWN : Glyph::CHEVRON_RIGHT));
+    toggle->setIcon(make_chevron_icon(is_open));
   });
 }
 
@@ -3065,6 +3290,7 @@ QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   auto row = new AssetRow();
   fill_row(*row, make_swatch_thumbnail(swatch), QString(),
     get_swatch_label(swatch));
+  row->layout()->setSpacing(COLOR_LABEL_GAP);
   row->setToolTip(to_hex(swatch.m_color));
   auto id = swatch.m_id;
   row->m_click = [this, id] (Qt::KeyboardModifiers modifiers) {
@@ -3141,7 +3367,7 @@ void AssetsPanel::highlight(const NodeId& id) {
   update_selection();
   for(auto& row : m_component_rows) {
     if(row.second) {
-      row.second->setStyleSheet(row.first == id ? HIGHLIGHT : "");
+      set_highlighted(*row.second, row.first == id);
     }
   }
   auto row = m_asset_rows.find(id);
@@ -3518,7 +3744,8 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
       }
     }
     if(row) {
-      row->layout()->setContentsMargins(16 + GROUP_INDENT * depth, 0, 16, 0);
+      row->layout()->setContentsMargins(
+        ROW_LEFT + GROUP_INDENT * depth, 0, ROW_RIGHT, 0);
       if(m_found) {
         if(auto [basic, groups] = get_detail(entry.m_asset);
             !basic.isEmpty() || !groups.isEmpty()) {
@@ -3534,18 +3761,20 @@ QWidget* AssetsPanel::make_group_row(
     const AssetGroup& group, QWidget& members, int depth) {
   auto row = new GroupRow();
   row->setObjectName("asset_group_row");
-  row->setFixedHeight(ROW_HEIGHT);
+  row->setFixedHeight(GROUP_HEIGHT);
   auto layout = new QHBoxLayout(row);
-  layout->setContentsMargins(10 + GROUP_INDENT * depth, 0, 16, 0);
-  layout->setSpacing(4);
+  layout->setContentsMargins(
+    GROUP_LEFT + GROUP_INDENT * (depth + 1), 0, ROW_RIGHT, 0);
+  layout->setSpacing(GROUP_TEXT_GAP);
   auto toggle = new QToolButton();
   toggle->setObjectName("section_toggle");
   toggle->setAutoRaise(true);
   toggle->setCheckable(true);
   toggle->setChecked(true);
   toggle->setFocusPolicy(Qt::NoFocus);
-  toggle->setIcon(get_icon(Glyph::CHEVRON_DOWN));
-  toggle->setIconSize(QSize(14, 14));
+  toggle->setIcon(make_chevron_icon(true));
+  toggle->setIconSize(QSize(TOGGLE_SIZE, TOGGLE_SIZE));
+  toggle->setFixedSize(TOGGLE_SIZE, TOGGLE_SIZE);
   toggle->setAccessibleName(QString::fromStdString(group.m_name));
   layout->addWidget(toggle);
   auto label = new QLabel(QString::fromStdString(group.m_name));
@@ -3554,8 +3783,7 @@ QWidget* AssetsPanel::make_group_row(
   QObject::connect(toggle, &QToolButton::toggled, &members,
     [toggle, members = &members] (bool is_open) {
       members->setVisible(is_open);
-      toggle->setIcon(
-        get_icon(is_open ? Glyph::CHEVRON_DOWN : Glyph::CHEVRON_RIGHT));
+      toggle->setIcon(make_chevron_icon(is_open));
     });
   auto id = group.m_id;
   row->m_double_click = [this, id] {
@@ -3666,8 +3894,8 @@ void AssetsPanel::start_group_rename(const std::string& group) {
 void AssetsPanel::update_selection() {
   for(auto& row : m_asset_rows) {
     if(row.second) {
-      row.second->setStyleSheet(std::find(m_selected.begin(),
-        m_selected.end(), row.first) != m_selected.end() ? HIGHLIGHT : "");
+      set_highlighted(*row.second, std::find(m_selected.begin(),
+        m_selected.end(), row.first) != m_selected.end());
     }
   }
 }
