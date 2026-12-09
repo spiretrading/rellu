@@ -167,6 +167,14 @@ void ToolContext::zoom_to(const Rect& region) {
     m_scale, m_size);
 }
 
+void ToolContext::pan(Point delta) {
+  if(m_navigator.m_pan) {
+    m_navigator.m_pan(delta);
+    return;
+  }
+  set_view(make_translation(delta.m_x, delta.m_y) * m_view, m_scale, m_size);
+}
+
 void ToolContext::request_tool(std::string name) {
   m_tool_request = std::move(name);
 }

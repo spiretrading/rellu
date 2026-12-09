@@ -785,6 +785,8 @@ void DocumentView::attach_tools() {
       zoom(factor, QPointF(center.m_x, center.m_y));
     }, [this] (const auto& region) {
       zoom_to(region);
+    }, [this] (auto delta) {
+      pan(QPointF(delta.m_x, delta.m_y));
     }));
   m_tools->get_context().set_scheduler([this] (auto milliseconds, auto task) {
     QTimer::singleShot(milliseconds, this, [this, task = std::move(task)] {

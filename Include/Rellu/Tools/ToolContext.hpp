@@ -32,6 +32,9 @@ namespace Rellu {
 
     /** Zooms and centers the view on a region in document space. */
     std::function<void (const Rect& region)> m_zoom_to;
+
+    /** Moves the view by a translation in logical units. */
+    std::function<void (Point delta)> m_pan;
   };
 
   /**
@@ -203,6 +206,12 @@ namespace Rellu {
        * @param region The region in document space.
        */
       void zoom_to(const Rect& region);
+
+      /**
+       * Moves the view.
+       * @param delta The translation in logical units.
+       */
+      void pan(Point delta);
 
       /**
        * Asks for a tool to become active once the event being handled is

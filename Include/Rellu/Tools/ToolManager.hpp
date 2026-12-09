@@ -26,6 +26,10 @@ namespace Rellu {
    * and the history settles nodes onto or off artboards only once the left
    * button is released, as Adobe XD ends each drag's edit on release, and
    * keeps a node is_auto_animate_matched accepts in its artboard.
+   * While a gesture holds the left button with the pointer near or past an
+   * edge of the canvas, the view pans as AutoPan measures, through the
+   * context's scheduler, and the pointer's last move is replayed after each
+   * step so that the gesture follows the pointer.
    * Tools are registered by name; the select,
    * rectangle, ellipse, polygon, line, pen, path_edit, artboard, zoom, text
    * and prototype tools are registered from the start.
@@ -154,6 +158,8 @@ namespace Rellu {
       std::string m_name;
       PointerEvent m_last_move;
       bool m_has_move;
+      bool m_is_panning;
+      std::shared_ptr<int> m_token;
       NodeId m_drop_target;
       Signal m_signal;
       Signal m_tool_signal;
@@ -165,6 +171,8 @@ namespace Rellu {
       ToolManager& operator =(const ToolManager&) = delete;
       bool replay(const KeyEvent& event);
       void take_request();
+      bool is_auto_panned() const;
+      void auto_pan();
   };
 }
 

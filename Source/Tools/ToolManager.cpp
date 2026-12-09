@@ -9,6 +9,7 @@
 #include "Rellu/Tools/ArtboardGuides.hpp"
 #include "Rellu/Tools/ArtboardTool.hpp"
 #include "Rellu/Tools/ArtboardViewport.hpp"
+#include "Rellu/Tools/AutoPan.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
@@ -59,7 +60,9 @@ ToolManager::ToolManager(Editor& editor, TextMeasurer measurer)
       m_hit_tester(editor.get_document(), measurer),
       m_context(editor, m_hit_tester, m_titles),
       m_tool(nullptr),
-      m_has_move(false) {
+      m_has_move(false),
+      m_is_panning(false),
+      m_token(std::make_shared<int>(0)) {
   m_context.set_text_measurer(std::move(measurer));
   editor.get_history().set_settle_exemption(is_auto_animate_matched);
   add_tool("select", std::make_unique<SelectTool>());
@@ -160,6 +163,7 @@ void ToolManager::press(const PointerEvent& event) {
   m_tool->press(m_context, event);
   take_request();
   m_signal();
+  auto_pan();
 }
 
 void ToolManager::move(const PointerEvent& event) {
@@ -170,6 +174,7 @@ void ToolManager::move(const PointerEvent& event) {
   m_tool->move(m_context, event);
   take_request();
   m_signal();
+  auto_pan();
 }
 
 void ToolManager::release(const PointerEvent& event) {
@@ -287,6 +292,34 @@ bool ToolManager::replay(const KeyEvent& event) {
   m_tool->move(m_context, replayed);
   m_signal();
   return m_tool->is_busy();
+}
+
+bool ToolManager::is_auto_panned() const {
+  return m_has_move && m_last_move.m_buttons.testFlag(Qt::LeftButton) &&
+    m_tool->is_busy() && AutoPan::get_step(
+      m_last_move.m_position, m_context.get_size()) != Point(0, 0);
+}
+
+void ToolManager::auto_pan() {
+  if(m_is_panning || !is_auto_panned()) {
+    return;
+  }
+  m_is_panning = true;
+  m_context.schedule(AutoPan::INTERVAL,
+    [this, token = std::weak_ptr<int>(m_token)] {
+      if(!token.lock()) {
+        return;
+      }
+      m_is_panning = false;
+      if(!is_auto_panned()) {
+        return;
+      }
+      m_context.pan(
+        AutoPan::get_step(m_last_move.m_position, m_context.get_size()));
+      auto replayed = m_last_move;
+      replayed.m_button = Qt::NoButton;
+      move(replayed);
+    });
 }
 
 void ToolManager::take_request() {
