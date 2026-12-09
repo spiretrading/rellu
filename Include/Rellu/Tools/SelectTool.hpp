@@ -10,6 +10,7 @@
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Tools/ArtboardGuides.hpp"
+#include "Rellu/Tools/ArtboardViewport.hpp"
 #include "Rellu/Tools/LayoutHandles.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/SelectionHandles.hpp"
@@ -121,6 +122,7 @@ namespace Rellu {
         HANDLE,
         LAYOUT,
         GUIDE,
+        VIEWPORT,
         BADGE
       };
       struct CachedBox {
@@ -155,6 +157,7 @@ namespace Rellu {
       SelectionHandles m_handles;
       LayoutHandles m_layout_handles;
       ArtboardGuides m_guides;
+      ArtboardViewport m_viewport;
       NodeId m_inner_hover;
       NodeId m_locked_hover;
       mutable CachedBox m_hover_box;

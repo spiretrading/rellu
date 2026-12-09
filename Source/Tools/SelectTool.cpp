@@ -661,6 +661,13 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
       return;
     }
   }
+  if(m_viewport.press(context, event)) {
+    m_gesture = Gesture::VIEWPORT;
+    if(auto cursor = m_viewport.hover(context, event.m_position)) {
+      m_cursor = *cursor;
+    }
+    return;
+  }
   if(m_guides.press(context, event)) {
     m_gesture = Gesture::GUIDE;
     if(auto cursor = m_guides.hover(context, event.m_position)) {
@@ -775,6 +782,9 @@ void SelectTool::move(ToolContext& context, const PointerEvent& event) {
     if(auto cursor = m_guides.hover(context, event.m_position)) {
       m_cursor = *cursor;
     }
+    return;
+  } else if(m_gesture == Gesture::VIEWPORT) {
+    m_viewport.move(context, event);
     return;
   }
   if(m_gesture == Gesture::PENDING) {
@@ -1073,6 +1083,8 @@ void SelectTool::cancel(ToolContext& context) {
     m_handles.cancel(context);
   } else if(m_gesture == Gesture::GUIDE) {
     m_guides.cancel(context);
+  } else if(m_gesture == Gesture::VIEWPORT) {
+    m_viewport.cancel(context);
   } else if(m_gesture == Gesture::MOVE && m_is_applied) {
     editor.undo();
   } else if(m_gesture == Gesture::MARQUEE) {
@@ -1102,6 +1114,7 @@ ToolCursor SelectTool::get_cursor() const {
 void SelectTool::draw(
     const ToolContext& context, CanvasOverlay& overlay) const {
   m_guides.draw(context, overlay);
+  m_viewport.draw(context, overlay);
   auto& editor = context.get_editor();
   auto& selection = editor.get_selection();
   auto& document = context.get_document();
@@ -1392,6 +1405,8 @@ void SelectTool::update_hover(
     m_cursor = *layout;
   } else if(handle) {
     m_cursor = *handle;
+  } else if(auto cursor = m_viewport.hover(context, event.m_position)) {
+    m_cursor = *cursor;
   } else if(auto cursor = m_guides.hover(context, event.m_position)) {
     m_cursor = *cursor;
   }
@@ -1443,6 +1458,8 @@ void SelectTool::drop(ToolContext& context, const PointerEvent& event) {
 void SelectTool::finish(ToolContext& context) {
   if(m_gesture == Gesture::LAYOUT) {
     m_layout_handles.release(context);
+  } else if(m_gesture == Gesture::VIEWPORT) {
+    m_viewport.release(context);
   } else if(m_gesture == Gesture::HANDLE) {
     m_handles.release(context);
   } else if(m_gesture == Gesture::MOVE) {
