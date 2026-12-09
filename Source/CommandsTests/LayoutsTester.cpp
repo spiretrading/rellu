@@ -839,6 +839,29 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("diverged_cell_stack") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_cells[1]).get_group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      group.m_stack->m_spacing.emplace(scene.m_texts[1], 0);
+      transaction.replace_payload(scene.m_cells[1], group);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_texts[0]}));
+    auto& cell = document.get(scene.m_cells[1]);
+    for(auto& entry : cell.get_group()->m_stack->m_spacing) {
+      auto item = document.find(entry.first);
+      REQUIRE(item);
+      REQUIRE(item->m_parent == scene.m_cells[1]);
+    }
+  }
+
   TEST_CASE("unedited_layouts") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
