@@ -45,7 +45,7 @@ namespace {
         : m_duplicate(std::move(nodes)) {}
 
       std::string get_label() const override {
-        return m_duplicate.get_label();
+        return "Move Object";
       }
 
       void apply(const Document& document, Transaction& transaction) override {

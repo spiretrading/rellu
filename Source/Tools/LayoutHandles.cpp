@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
@@ -411,7 +412,8 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     if(size == grid->m_size) {
       return;
     }
-    editor.merge(std::make_unique<ResizeRepeatGridCommand>(m_node, size));
+    editor.merge(std::make_unique<LabeledCommand>("Resize Repeat Grid",
+      std::make_unique<ResizeRepeatGridCommand>(m_node, size)));
   } else {
     auto is_column = m_target.m_part == Part::COLUMN_GAP;
     auto offset = is_column ? delta.m_x : delta.m_y;
@@ -421,9 +423,10 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
         (is_column ? grid->m_column_spacing : grid->m_row_spacing)) {
       return;
     }
-    editor.merge(std::make_unique<SetRepeatGridSpacingCommand>(
-      std::vector{m_node}, is_column ? Orientation::HORIZONTAL :
-        Orientation::VERTICAL, spacing));
+    editor.merge(std::make_unique<LabeledCommand>("Padding",
+      std::make_unique<SetRepeatGridSpacingCommand>(std::vector{m_node},
+        is_column ? Orientation::HORIZONTAL : Orientation::VERTICAL,
+        spacing)));
   }
   m_is_applied = true;
 }

@@ -726,7 +726,7 @@ TEST_SUITE("PrototypeTool") {
     auto& overlay = std::get<Overlay>(
       get_interactions(document, boards.m_button).front()->m_action);
     REQUIRE(overlay.m_position == Point(40, 100));
-    REQUIRE(editor.get_history().get_undo_label() == "Move");
+    REQUIRE(editor.get_history().get_undo_label() == "Move Object");
     REQUIRE(editor.get_selection().get_nodes() ==
       std::vector{boards.m_button});
     tools.set_view(make_scale(0.1, 0.1), 1, Size(1000, 800));

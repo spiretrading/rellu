@@ -984,7 +984,7 @@ TEST_SUITE("SelectTool") {
     REQUIRE(copy != board.m_rectangle);
     REQUIRE(document.get(copy).m_parent.is_nil());
     REQUIRE(document.get(board.m_rectangle).m_parent == board.m_artboard);
-    REQUIRE(history.get_undo_label() == "Duplicate");
+    REQUIRE(history.get_undo_label() == "Move Object");
   }
 
   TEST_CASE("flip") {

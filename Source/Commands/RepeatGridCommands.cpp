@@ -192,7 +192,7 @@ const NodeId& RepeatGridCommand::get_grid() const {
 }
 
 std::string RepeatGridCommand::get_label() const {
-  return "Repeat Grid";
+  return "Make Repeat Grid";
 }
 
 void RepeatGridCommand::apply(

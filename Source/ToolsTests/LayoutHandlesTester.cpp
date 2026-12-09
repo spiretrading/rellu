@@ -187,6 +187,7 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(get_grid(document, board.m_grid).m_column_count == 3);
     REQUIRE(document.get(board.m_grid).m_children.size() == 3);
     REQUIRE(editor.get_history().get_undo_count() == 1);
+    REQUIRE(editor.get_history().get_undo_label() == "Resize Repeat Grid");
     drag(tools, Point(180, 140), Point(180, 200));
     REQUIRE(get_grid(document, board.m_grid).m_row_count == 2);
     REQUIRE(document.get(board.m_grid).m_children.size() == 6);
@@ -208,6 +209,7 @@ TEST_SUITE("LayoutHandles") {
     auto second = document.get(board.m_grid).m_children.back();
     REQUIRE(get_transform(document, second) == make_translation(70, 0));
     REQUIRE(editor.get_history().get_undo_count() == 1);
+    REQUIRE(editor.get_history().get_undo_label() == "Padding");
   }
 
   TEST_CASE("cancel") {

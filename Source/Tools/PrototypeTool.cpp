@@ -1693,7 +1693,8 @@ void PrototypeTool::release(
         commands.push_back(
           std::make_unique<SetInteractionCommand>(std::move(changed)));
         context.get_editor().execute(
-          std::make_unique<CompositeCommand>("Move", std::move(commands)));
+          std::make_unique<CompositeCommand>("Move Object",
+            std::move(commands)));
       }
       break;
     }

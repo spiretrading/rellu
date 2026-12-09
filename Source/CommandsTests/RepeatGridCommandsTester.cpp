@@ -61,7 +61,7 @@ TEST_SUITE("RepeatGridCommands") {
     auto board = build_board(document);
     auto history = History(document);
     auto grid = make_grid(history, board);
-    REQUIRE(history.get_undo_label() == "Repeat Grid");
+    REQUIRE(history.get_undo_label() == "Make Repeat Grid");
     auto& node = document.get(grid);
     REQUIRE(node.m_header.m_name == "Repeat Grid 1");
     REQUIRE(node.m_parent == board.m_artboard);
@@ -217,7 +217,7 @@ TEST_SUITE("RepeatGridCommands") {
       "object.repeat_grid", document, std::vector{board.m_artboard}));
     auto command = registry.make(
       "object.repeat_grid", document, std::vector{board.m_rectangle});
-    REQUIRE(command->get_label() == "Repeat Grid");
+    REQUIRE(command->get_label() == "Make Repeat Grid");
     auto history = History(document);
     auto made = history.execute(std::move(command));
     auto grid = static_cast<const RepeatGridCommand&>(*made).get_grid();
