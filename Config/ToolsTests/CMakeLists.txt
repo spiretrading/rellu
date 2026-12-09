@@ -8,7 +8,8 @@ rellu_install_target(ToolsTests "${TEST_INSTALL_DIRECTORY}/$<CONFIG>")
 file(GLOB benchmark_source_files
   ${RELLU_SOURCE_PATH}/ToolsTests/Benchmarks/*.cpp)
 add_executable(ToolsBenchmarks ${benchmark_source_files})
-target_link_libraries(ToolsBenchmarks PRIVATE RelluIo RelluScene RelluTools)
+target_link_libraries(
+  ToolsBenchmarks PRIVATE RelluIo RelluScene RelluTools RelluUi)
 rellu_link_dependencies(
   ToolsBenchmarks PRIVATE QT_IMAGE_FORMATS QT_OFFSCREEN QT_WINDOWS)
 rellu_install_target(ToolsBenchmarks "${TEST_INSTALL_DIRECTORY}/$<CONFIG>")

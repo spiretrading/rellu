@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QtPlugin>
 #include <rhi/qrhi_platform.h>
 #include "Rellu/Commands/Bounds.hpp"
@@ -27,6 +27,8 @@
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "Rellu/Tools/ZoomAnimation.hpp"
+#include "Harness.hpp"
+#include "Operations.hpp"
 
 Q_IMPORT_PLUGIN(QGifPlugin)
 Q_IMPORT_PLUGIN(QJpegPlugin)
@@ -48,72 +50,9 @@ namespace {
   constexpr auto MAXIMUM_FRAMES = 2000;
   constexpr auto SCENE_BUDGET = std::chrono::milliseconds(8);
   constexpr auto RESCALE_BUDGET = std::chrono::milliseconds(400);
-  const auto SIZE = QSize(1920, 1080);
+  const auto SIZE = BENCHMARK_SIZE;
 
-  using Clock = std::chrono::steady_clock;
-
-  double to_milliseconds(Clock::duration duration) {
-    return std::chrono::duration<double, std::milli>(duration).count();
-  }
-
-  struct Statistics {
-    double m_median;
-    double m_maximum;
-  };
-
-  Statistics get_statistics(std::vector<double> values) {
-    if(values.empty()) {
-      return Statistics(0, 0);
-    }
-    std::sort(values.begin(), values.end());
-    return Statistics(values[values.size() / 2], values.back());
-  }
-
-  class Harness {
-    public:
-      explicit Harness(Renderer& renderer)
-          : m_renderer(&renderer) {
-        auto parameters = QRhiD3D11InitParams();
-        m_rhi.reset(QRhi::create(QRhi::D3D11, &parameters));
-        if(!m_rhi) {
-          throw std::runtime_error("Unable to create the QRhi.");
-        }
-        m_texture.reset(m_rhi->newTexture(
-          QRhiTexture::RGBA8, SIZE, 1, QRhiTexture::RenderTarget));
-        m_texture->create();
-        m_depth_stencil.reset(m_rhi->newRenderBuffer(
-          QRhiRenderBuffer::DepthStencil, SIZE, 1));
-        m_depth_stencil->create();
-        m_target.reset(m_rhi->newTextureRenderTarget(
-          QRhiTextureRenderTargetDescription(
-            QRhiColorAttachment(m_texture.get()), m_depth_stencil.get())));
-        m_descriptor.reset(m_target->newCompatibleRenderPassDescriptor());
-        m_target->setRenderPassDescriptor(m_descriptor.get());
-        m_target->create();
-        m_renderer->initialize(*m_rhi, *m_descriptor, 1);
-      }
-
-      ~Harness() {
-        m_renderer->release();
-      }
-
-      double render() {
-        auto start = Clock::now();
-        auto buffer = static_cast<QRhiCommandBuffer*>(nullptr);
-        m_rhi->beginOffscreenFrame(&buffer);
-        m_renderer->render(*buffer, *m_target, 1);
-        m_rhi->endOffscreenFrame();
-        return to_milliseconds(Clock::now() - start);
-      }
-
-    private:
-      Renderer* m_renderer;
-      std::unique_ptr<QRhi> m_rhi;
-      std::unique_ptr<QRhiTexture> m_texture;
-      std::unique_ptr<QRhiRenderBuffer> m_depth_stencil;
-      std::unique_ptr<QRhiRenderPassDescriptor> m_descriptor;
-      std::unique_ptr<QRhiTextureRenderTarget> m_target;
-  };
+  using Clock = BenchmarkClock;
 
   std::size_t count_nodes(const Document& document, const NodeId& id) {
     auto count = std::size_t(1);
@@ -940,18 +879,34 @@ int main(int argc, char** argv) {
   argc = static_cast<int>(arguments.size());
   arguments.push_back(nullptr);
   argv = arguments.data();
-  auto application = QGuiApplication(argc, argv);
+  auto application = QApplication(argc, argv);
   auto paths = std::vector<std::filesystem::path>();
+  auto folder = std::optional<std::filesystem::path>();
+  auto is_layers = false;
   for(auto i = 1; i < argc; ++i) {
-    paths.push_back(std::filesystem::path(argv[i]));
+    if(std::string_view(argv[i]) == "--operations" && i + 1 < argc) {
+      folder = std::filesystem::path(argv[++i]);
+    } else if(std::string_view(argv[i]) == "--layers") {
+      is_layers = true;
+    } else {
+      paths.push_back(std::filesystem::path(argv[i]));
+    }
   }
   if(paths.empty()) {
-    std::fprintf(stderr, "Usage: ToolsBenchmarks <xd file>...\n");
+    std::fprintf(stderr,
+      "Usage: ToolsBenchmarks [--operations <folder> | --layers] "
+      "<xd file>...\n");
     return 2;
   }
   try {
     for(auto& path : paths) {
-      run(path);
+      if(folder) {
+        run_operations(path, *folder);
+      } else if(is_layers) {
+        run_layers(path);
+      } else {
+        run(path);
+      }
     }
   } catch(const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
