@@ -729,6 +729,40 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
   }
 
+  TEST_CASE("reparented_state_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto& components = document.get_resources().m_components;
+    auto state_rectangle = document.get(
+      components.at(component).m_states.front().m_tree).m_children.front();
+    history.execute(make_fill(state_rectangle, make_color(0, 0, 255)));
+    auto master = components.at(component).m_master;
+    auto master_rectangle = document.get(master).m_children.front();
+    auto group_command = history.execute(std::make_unique<InsertNodeCommand>(
+      "Group", master, make_header("Frame"), Group()));
+    auto group = static_cast<const InsertNodeCommand&>(*group_command).
+      get_node();
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle", group,
+      make_header("Dot"), make_rectangle_shape(4, 4)));
+    auto& hover = components.at(component).m_states.front();
+    auto state_group = document.get(hover.m_tree).m_children.back();
+    REQUIRE(document.get(state_group).get_reference());
+    require_undoable(history, std::make_unique<ReparentCommand>(
+      std::vector{master_rectangle}, group, 0));
+    auto& state = components.at(component).m_states.front();
+    auto& frame = document.get(document.get(state.m_tree).m_children.back());
+    REQUIRE(!frame.get_reference());
+    REQUIRE(frame.m_children.size() == 2);
+    REQUIRE(frame.m_children.front() == state_rectangle);
+    REQUIRE(state.m_overrides.m_properties.at(state_rectangle) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
+  }
+
   TEST_CASE("state_override_carry") {
     auto document = Document();
     auto parts = build_parts(document);

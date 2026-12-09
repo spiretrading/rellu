@@ -2335,13 +2335,36 @@ namespace {
         }
       }
 
-      NodeId find_host(const Context& context, const NodeId& source) {
+      NodeId find_host(const Context& context, const NodeId& source,
+          bool is_materialized) {
         auto& copies = get_copies(context, source);
-        if(copies.size() != 1 || m_document->get(copies.front()).
-            get_reference()) {
+        if(copies.size() != 1) {
+          return NodeId();
+        }
+        auto reference = m_document->get(copies.front()).get_reference();
+        if(reference && (!is_materialized || reference->m_has_children)) {
           return NodeId();
         }
         return copies.front();
+      }
+
+      void adopt(const Context& context, const NodeId& host,
+          const NodeId& child, const NodeId& source) {
+        if(m_document->get(host).get_reference()) {
+          materialize_reference(*m_document, *m_transaction, host);
+          m_inverses.erase(context.m_root);
+        }
+        auto children = m_document->get(host).m_children;
+        auto index = children.size();
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          if(children[i] != child &&
+              get_source(context, children[i]) == source) {
+            m_transaction->remove(children[i]);
+            index = i;
+            break;
+          }
+        }
+        m_transaction->move(child, host, index);
       }
 
       bool has_copied_descendant(
@@ -2481,11 +2504,11 @@ namespace {
           if(moved && find_tree(child_source) != tree) {
             continue;
           }
-          auto host = moved ? find_host(context, moved->m_parent) : NodeId();
+          auto host = moved ? find_host(context, moved->m_parent,
+            !m_document->get(child).get_reference()) : NodeId();
           if(!host.is_nil() && host != id && host != child &&
               !is_ancestor(*m_document, child, host)) {
-            m_transaction->move(
-              child, host, m_document->get(host).m_children.size());
+            adopt(context, host, child, child_source);
           } else {
             m_transaction->remove(child);
           }
