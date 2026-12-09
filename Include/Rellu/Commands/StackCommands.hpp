@@ -132,7 +132,8 @@ namespace Rellu {
 
   /**
    * Sets the padding of groups whose padding is on, labelled Padding, and
-   * fits their backgrounds to it.
+   * fits their backgrounds to it, the padding limited as limit_padding
+   * does, every side alike for ALL.
    */
   class SetPaddingValueCommand : public Command {
     public:
@@ -141,7 +142,7 @@ namespace Rellu {
        * Constructs a SetPaddingValueCommand.
        * @param nodes The groups, other nodes being left unchanged.
        * @param side The side set.
-       * @param value The padding, no less than zero.
+       * @param value The padding.
        * @param measurer The function measuring text.
        */
       SetPaddingValueCommand(std::vector<NodeId> nodes, PaddingSide side,
@@ -253,6 +254,25 @@ namespace Rellu {
    */
   std::optional<Margins> get_padding(
     const Document& document, const NodeId& id);
+
+  /**
+   * Limits a padding requested for a group whose padding is on as Adobe XD
+   * does: each side may shrink, below zero, only while the background still
+   * overlaps every visible item of the content by a unit, unless it is
+   * already lower. Mirrored sides changing together, or every side alike,
+   * may shrink no further than the background keeping a unit's width or
+   * height.
+   * @param document The document holding the group.
+   * @param id The group's id.
+   * @param padding The padding requested.
+   * @param is_mirrored Whether opposite sides change together.
+   * @param is_uniform Whether every side has the same padding.
+   * @param measurer The function measuring text.
+   * @return The padding allowed.
+   */
+  Margins limit_padding(const Document& document, const NodeId& id,
+    Margins padding, bool is_mirrored, bool is_uniform,
+    const TextMeasurer& measurer);
 
   /**
    * Returns the direction a group's visible children are spread along, the

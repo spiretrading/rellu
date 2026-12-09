@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -314,16 +315,19 @@ std::string SetPaddingValueCommand::get_label() const {
 
 void SetPaddingValueCommand::apply(
     const Document& document, Transaction& transaction) {
-  auto value = std::max(m_value, 0.0);
   for(auto& id : get_top_level(document, m_nodes)) {
-    if(!get_padding(document, id)) {
+    auto current = get_padding(document, id);
+    if(!current) {
       continue;
     }
+    set_side(*current, m_side, m_value);
+    auto padding = limit_padding(document, id, *current, false,
+      m_side == PaddingSide::ALL, m_measurer);
     auto group = *find_group(document, id);
     if(group.m_stack) {
-      set_side(group.m_stack->m_padding, m_side, value);
+      group.m_stack->m_padding = padding;
     } else {
-      set_side(group.m_padding->m_padding, m_side, value);
+      group.m_padding->m_padding = padding;
     }
     if(group == *document.get(id).get_group()) {
       continue;
@@ -540,4 +544,74 @@ std::unique_ptr<Command> Rellu::make_stack_nudge(const Document& document,
     return nullptr;
   }
   return std::make_unique<MoveStackItemsCommand>(nodes, along > 0);
+}
+Margins Rellu::limit_padding(const Document& document, const NodeId& id,
+    Margins padding, bool is_mirrored, bool is_uniform,
+    const TextMeasurer& measurer) {
+  auto current = get_padding(document, id);
+  if(!current) {
+    return padding;
+  }
+  auto minimum = Margins(std::min(current->m_top, 0.0),
+    std::min(current->m_right, 0.0), std::min(current->m_bottom, 0.0),
+    std::min(current->m_left, 0.0));
+  auto x_axis = 0.0;
+  auto y_axis = 0.0;
+  auto& children = document.get(id).m_children;
+  auto content = std::optional<Rect>();
+  auto innermost = Margins();
+  for(auto i = std::size_t(1); i < children.size(); ++i) {
+    if(!is_visible(document, children[i])) {
+      continue;
+    }
+    auto bounds = measure(document, children[i], measurer);
+    if(!bounds) {
+      continue;
+    }
+    if(!content) {
+      content = *bounds;
+      innermost = Margins(bounds->get_bottom(), bounds->get_left(),
+        bounds->get_top(), bounds->get_right());
+      continue;
+    }
+    content = unite(*content, *bounds);
+    innermost.m_top = std::min(innermost.m_top, bounds->get_bottom());
+    innermost.m_right = std::max(innermost.m_right, bounds->get_left());
+    innermost.m_bottom = std::max(innermost.m_bottom, bounds->get_top());
+    innermost.m_left = std::min(innermost.m_left, bounds->get_right());
+  }
+  if(content) {
+    minimum = Margins(
+      std::min(content->get_top() - innermost.m_top + 1, current->m_top),
+      std::min(innermost.m_right - content->get_right() + 1,
+        current->m_right),
+      std::min(innermost.m_bottom - content->get_bottom() + 1,
+        current->m_bottom),
+      std::min(content->get_left() - innermost.m_left + 1, current->m_left));
+    x_axis = std::floor(
+      (content->get_left() - content->get_right() + 1) / 2 + 0.5);
+    y_axis = std::floor(
+      (content->get_top() - content->get_bottom() + 1) / 2 + 0.5);
+  }
+  if(is_mirrored) {
+    if(current->m_left != padding.m_left) {
+      auto limit = std::max({x_axis, minimum.m_left, minimum.m_right});
+      minimum.m_left = limit;
+      minimum.m_right = limit;
+    }
+    if(current->m_top != padding.m_top) {
+      auto limit = std::max({y_axis, minimum.m_top, minimum.m_bottom});
+      minimum.m_top = limit;
+      minimum.m_bottom = limit;
+    }
+  }
+  if(is_uniform) {
+    auto limit = std::max({x_axis, y_axis, minimum.m_top, minimum.m_right,
+      minimum.m_bottom, minimum.m_left});
+    minimum = Margins(limit, limit, limit, limit);
+  }
+  return Margins(std::max(minimum.m_top, padding.m_top),
+    std::max(minimum.m_right, padding.m_right),
+    std::max(minimum.m_bottom, padding.m_bottom),
+    std::max(minimum.m_left, padding.m_left));
 }

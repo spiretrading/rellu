@@ -180,7 +180,17 @@ TEST_SUITE("StackCommands") {
     REQUIRE(history.get_undo_count() == 2);
     history.execute(std::make_unique<SetPaddingValueCommand>(
       std::vector{group}, PaddingSide::LEFT, -5, estimate_text_bounds));
-    REQUIRE(get_padding(document, group) == Margins(12, 12, 12, 0));
+    REQUIRE(get_padding(document, group) == Margins(12, 12, 12, -5));
+    require_frame(document, background, Rect(-25, -2, 177, 124));
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::LEFT, -20, estimate_text_bounds));
+    REQUIRE(get_padding(document, group) == Margins(12, 12, 12, -9));
+    REQUIRE(limit_padding(document, group, Margins(12, -200, 12, -200),
+      true, false, estimate_text_bounds) == Margins(12, -9, 12, -9));
+    REQUIRE(limit_padding(document, group, Margins(12, -200, 12, -9), false,
+      false, estimate_text_bounds) == Margins(12, -99, 12, -9));
+    REQUIRE(limit_padding(document, group, Margins(-200, -200, -200, -200),
+      false, true, estimate_text_bounds) == Margins(-9, -9, -9, -9));
     require_frame(document, content, Rect(40, 50, 100, 60));
     history.execute(std::make_unique<SetPaddingCommand>(
       std::vector{group}, false, estimate_text_bounds));

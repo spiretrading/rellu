@@ -176,7 +176,7 @@ TEST_SUITE("LayoutProperties") {
       Choice(0, QStringList({"Horizontal", "Vertical"})));
     REQUIRE(get_transform(document, board.m_second) ==
       make_translation(104, 24));
-    REQUIRE(editors.find("layout.padding.top")->m_minimum == 0);
+    REQUIRE(editors.find("layout.padding.top")->m_minimum == -25000);
     history.execute(std::make_unique<RepeatGridCommand>(
       std::vector{board.m_cell}));
     auto grid = document.get(document.get(board.m_cell).m_parent).m_parent;

@@ -16,6 +16,7 @@ using namespace Rellu;
 namespace {
   const auto ORIENTATIONS = QStringList({"Horizontal", "Vertical"});
   constexpr auto MAXIMUM_SPACING = 10000.0;
+  constexpr auto MAXIMUM_PADDING = 25000.0;
 
   PropertyDescriptor& add(PropertyDescriptor& parent, const std::string& name,
       QString label, PropertyValue value = PropertyValue()) {
@@ -287,14 +288,13 @@ void Rellu::add_layout_property_editors(
     }
     return std::make_unique<SetPaddingCommand>(nodes, *is_enabled, measurer);
   }));
-  editors.add("layout.padding.top", PropertyEditor(
-    make_padding_side_setter(PaddingSide::TOP, measurer), 0.0));
-  editors.add("layout.padding.right", PropertyEditor(
-    make_padding_side_setter(PaddingSide::RIGHT, measurer), 0.0));
-  editors.add("layout.padding.bottom", PropertyEditor(
-    make_padding_side_setter(PaddingSide::BOTTOM, measurer), 0.0));
-  editors.add("layout.padding.left", PropertyEditor(
-    make_padding_side_setter(PaddingSide::LEFT, measurer), 0.0));
+  for(auto [path, side] : {std::pair("layout.padding.top", PaddingSide::TOP),
+      std::pair("layout.padding.right", PaddingSide::RIGHT),
+      std::pair("layout.padding.bottom", PaddingSide::BOTTOM),
+      std::pair("layout.padding.left", PaddingSide::LEFT)}) {
+    editors.add(path, PropertyEditor(make_padding_side_setter(side, measurer),
+      -MAXIMUM_PADDING, MAXIMUM_PADDING));
+  }
   editors.add("layout.stack", PropertyEditor([=] (const Document& document,
       const std::vector<NodeId>& nodes, const PropertyValue& value) ->
       std::unique_ptr<Command> {
