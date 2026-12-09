@@ -123,9 +123,12 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(get_instance_role(document.get(main))->m_state ==
       component.m_states.front().m_id);
     REQUIRE(fixture.is_enabled("component.delete_state"));
-    REQUIRE(fixture.m_actions.trigger("component.add_hover_state"));
+    REQUIRE(!fixture.is_enabled("component.add_hover_state"));
+    REQUIRE(fixture.is_enabled("component.add_toggle_state"));
+    REQUIRE(fixture.m_actions.trigger("component.add_toggle_state"));
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
-      m_states.back().m_name == "Hover State 2");
+      m_states.back().m_name == "Toggle State");
+    REQUIRE(!fixture.is_enabled("component.add_toggle_state"));
     REQUIRE(fixture.m_actions.trigger("component.delete_state"));
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
       m_states.size() == 1);

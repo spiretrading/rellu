@@ -229,8 +229,30 @@ void ComponentActions::update() {
     }));
   auto is_main_editable = is_editable && !main.is_nil();
   m_actions->set_enabled(ADD_STATE, is_main_editable);
-  m_actions->set_enabled(ADD_HOVER_STATE, is_main_editable);
-  m_actions->set_enabled(ADD_TOGGLE_STATE, is_main_editable);
+  auto has_trigger = [&] (auto is_trigger) {
+    if(!is_main_editable) {
+      return false;
+    }
+    auto& document = m_editor->get_document();
+    auto& master = document.get_resources().m_components.at(
+      get_instance_role(document.get(main))->m_component).m_master;
+    return std::ranges::any_of(document.get_prototype().m_interactions,
+      [&] (const auto& interaction) {
+        return interaction.m_owner == master &&
+          is_trigger(interaction.m_trigger);
+      });
+  };
+  auto has_states = is_main_editable && !m_editor->get_document().
+    get_resources().m_components.at(get_instance_role(
+      m_editor->get_document().get(main))->m_component).m_states.empty();
+  m_actions->set_enabled(ADD_HOVER_STATE, is_main_editable && (!has_states ||
+    !has_trigger([] (const Trigger& trigger) {
+      return std::holds_alternative<HoverTrigger>(trigger);
+    })));
+  m_actions->set_enabled(ADD_TOGGLE_STATE, is_main_editable &&
+    !has_trigger([] (const Trigger& trigger) {
+      return std::holds_alternative<TapTrigger>(trigger);
+    }));
   auto has_state = is_main_editable && !get_instance_role(
     m_editor->get_document().get(main))->m_state.is_nil();
   m_actions->set_enabled(DELETE_STATE, has_state);
