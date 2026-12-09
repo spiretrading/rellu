@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <numbers>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -359,5 +361,95 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(editor.get_selection().get_nodes() == std::vector{first});
     REQUIRE(editor.get_context().get_container() == stack);
     REQUIRE(editor.get_history().get_undo_label() == "Stack Spacing");
+  }
+
+  TEST_CASE("padding") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding();
+    group.m_padding->m_padding = Margins(20, 10, 20, 10);
+    group.m_padding->m_has_background = true;
+    auto padded = transaction.append(
+      NodeId(), make_header("Padded", make_translation(100, 100)), group);
+    transaction.append(
+      padded, make_header("Background"), make_rectangle_shape(120, 80));
+    transaction.append(padded,
+      make_header("Content", make_translation(10, 20)),
+      make_rectangle_shape(100, 40));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& context = tools.get_context();
+    auto get_margins = [&] {
+      return document.get(padded).get_group()->m_padding->m_padding;
+    };
+    auto count = [&] (const CanvasOverlay& overlay, Color fill) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == fill;
+        });
+    };
+    editor.get_selection().select(padded);
+    auto handles = LayoutHandles();
+    REQUIRE(handles.get_padded(context).is_nil());
+    REQUIRE(!handles.hover(context, Point(150, 110)));
+    REQUIRE(handles.key_press(KeyEvent(Qt::Key_S, Qt::NoModifier)));
+    REQUIRE(handles.get_padded(context) == padded);
+    auto cursor = handles.hover(context, Point(150, 110));
+    REQUIRE(cursor);
+    REQUIRE(cursor->m_kind == CursorKind::RESIZE);
+    REQUIRE(cursor->m_angle == doctest::Approx(std::numbers::pi / 2));
+    REQUIRE(handles.hover(context, Point(105, 140))->m_angle ==
+      doctest::Approx(0));
+    REQUIRE(!handles.hover(context, Point(150, 140)));
+    handles.hover(context, Point(150, 110));
+    auto overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count(overlay, make_color(255, 74, 225, 0.4)) == 1);
+    REQUIRE(count(overlay, make_color(255, 74, 225, 0.2)) == 0);
+    REQUIRE(count(overlay, make_color(255, 74, 225)) == 2);
+    REQUIRE(overlay.m_images.size() == 1);
+    handles.hover(context, Point(150, 110), Qt::ShiftModifier);
+    overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count(overlay, make_color(255, 74, 225, 0.2)) == 3);
+    REQUIRE(handles.key_release(KeyEvent(Qt::Key_Shift, Qt::NoModifier)));
+    REQUIRE(handles.key_press(KeyEvent(Qt::Key_Alt, Qt::AltModifier)));
+    overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count(overlay, make_color(255, 74, 225, 0.2)) == 1);
+    tools.key_press(KeyEvent(Qt::Key_S, Qt::NoModifier));
+    drag(tools, Point(150, 110), Point(150, 105));
+    REQUIRE(get_margins() == Margins(25, 10, 20, 10));
+    REQUIRE(get_transform(document, padded) == make_translation(100, 100));
+    REQUIRE(editor.get_history().get_undo_label() == "Padding");
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    tools.press(PointerEvent(Point(215, 140), Qt::LeftButton, Qt::LeftButton,
+      Qt::AltModifier));
+    tools.move(PointerEvent(Point(220, 140), Qt::NoButton, Qt::LeftButton,
+      Qt::AltModifier));
+    REQUIRE(get_margins() == Margins(25, 15, 20, 15));
+    tools.release(PointerEvent(Point(220, 140), Qt::LeftButton, Qt::NoButton,
+      Qt::AltModifier));
+    REQUIRE(editor.get_history().get_undo_count() == 2);
+    tools.press(PointerEvent(Point(150, 170), Qt::LeftButton, Qt::LeftButton,
+      Qt::ShiftModifier));
+    tools.move(PointerEvent(Point(150, 173), Qt::NoButton, Qt::LeftButton,
+      Qt::ShiftModifier));
+    REQUIRE(get_margins() == Margins(23, 23, 23, 23));
+    tools.move(PointerEvent(Point(150, 100), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    REQUIRE(get_margins() == Margins(25, 15, 0, 15));
+    tools.release(PointerEvent(Point(150, 100), Qt::LeftButton, Qt::NoButton,
+      Qt::NoModifier));
+    REQUIRE(editor.get_history().get_undo_count() == 3);
+    editor.undo();
+    REQUIRE(get_margins() == Margins(25, 15, 20, 15));
+    tools.key_release(KeyEvent(Qt::Key_S, Qt::NoModifier));
+    drag(tools, Point(150, 170), Point(150, 180));
+    REQUIRE(get_margins() == Margins(25, 15, 20, 15));
   }
 }

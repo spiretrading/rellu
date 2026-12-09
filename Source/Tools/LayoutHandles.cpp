@@ -191,6 +191,39 @@ namespace {
     return count;
   }
 
+  enum PaddingIndex : int {
+    TOP_PADDING,
+    RIGHT_PADDING,
+    BOTTOM_PADDING,
+    LEFT_PADDING
+  };
+
+  bool is_horizontal_side(int side) {
+    return side == TOP_PADDING || side == BOTTOM_PADDING;
+  }
+
+  double& get_side(Margins& margins, int side) {
+    if(side == TOP_PADDING) {
+      return margins.m_top;
+    } else if(side == RIGHT_PADDING) {
+      return margins.m_right;
+    } else if(side == BOTTOM_PADDING) {
+      return margins.m_bottom;
+    }
+    return margins.m_left;
+  }
+
+  PaddingSide to_padding_side(int side) {
+    if(side == TOP_PADDING) {
+      return PaddingSide::TOP;
+    } else if(side == RIGHT_PADDING) {
+      return PaddingSide::RIGHT;
+    } else if(side == BOTTOM_PADDING) {
+      return PaddingSide::BOTTOM;
+    }
+    return PaddingSide::LEFT;
+  }
+
   bool is_activation_key(int key) {
     return key == Qt::Key_S || key == Qt::Key_QuoteLeft ||
       key == Qt::Key_AsciiTilde;
@@ -247,7 +280,8 @@ LayoutHandles::LayoutHandles()
     m_is_applied(false),
     m_is_all(false),
     m_is_activated(false),
-    m_is_shift(false) {}
+    m_is_shift(false),
+    m_is_alt(false) {}
 
 NodeId LayoutHandles::get_grid(const ToolContext& context) const {
   auto id = get_selected(context);
@@ -273,7 +307,35 @@ std::vector<NodeId> LayoutHandles::get_stacks(
   return stacks;
 }
 
+NodeId LayoutHandles::get_padded(const ToolContext& context) const {
+  if(!m_is_activated) {
+    return NodeId();
+  }
+  auto& document = context.get_document();
+  auto is_padded = [&] (const NodeId& id) {
+    auto node = document.find(id);
+    return node && !node->m_header.m_transform_3d &&
+      get_padding(document, id) && !is_locked(document, id);
+  };
+  auto& container = context.get_editor().get_context().get_container();
+  if(!container.is_nil() && is_padded(container)) {
+    return container;
+  }
+  auto selected = get_selected(context);
+  if(!selected.is_nil() && is_padded(selected)) {
+    return selected;
+  }
+  return NodeId();
+}
+
 bool LayoutHandles::key_press(const KeyEvent& event) {
+  if(event.m_key == Qt::Key_Shift || event.m_key == Qt::Key_Alt) {
+    auto& flag = event.m_key == Qt::Key_Shift ? m_is_shift : m_is_alt;
+    auto is_changed = !flag;
+    flag = true;
+    return is_changed && (m_hover.m_part == Part::PADDING ||
+      m_target.m_part == Part::PADDING);
+  }
   if(!is_activation_key(event.m_key) || m_is_activated) {
     return false;
   }
@@ -282,6 +344,13 @@ bool LayoutHandles::key_press(const KeyEvent& event) {
 }
 
 bool LayoutHandles::key_release(const KeyEvent& event) {
+  if(event.m_key == Qt::Key_Shift || event.m_key == Qt::Key_Alt) {
+    auto& flag = event.m_key == Qt::Key_Shift ? m_is_shift : m_is_alt;
+    auto is_changed = flag;
+    flag = false;
+    return is_changed && (m_hover.m_part == Part::PADDING ||
+      m_target.m_part == Part::PADDING);
+  }
   if(!is_activation_key(event.m_key) || event.m_is_repeat ||
       !m_is_activated) {
     return false;
@@ -293,6 +362,7 @@ bool LayoutHandles::key_release(const KeyEvent& event) {
 std::optional<ToolCursor> LayoutHandles::hover(const ToolContext& context,
     Point position, Qt::KeyboardModifiers modifiers, bool is_handle_hit) {
   m_is_shift = modifiers.testFlag(Qt::ShiftModifier);
+  m_is_alt = modifiers.testFlag(Qt::AltModifier);
   auto target = find(context, position, is_handle_hit);
   m_hover = target.value_or(Target(Part::NONE, 0, NodeId()));
   if(!target) {
@@ -303,7 +373,9 @@ std::optional<ToolCursor> LayoutHandles::hover(const ToolContext& context,
   auto stack = find_stack(context.get_document(), target->m_node);
   if(target->m_part == Part::BOTTOM || target->m_part == Part::ROW_GAP ||
       (target->m_part == Part::STACK_GAP && stack &&
-        stack->m_orientation == Orientation::VERTICAL)) {
+        stack->m_orientation == Orientation::VERTICAL) ||
+      (target->m_part == Part::PADDING &&
+        is_horizontal_side(target->m_index))) {
     angle += std::numbers::pi / 2;
   }
   return ToolCursor(CursorKind::RESIZE, angle);
@@ -335,6 +407,9 @@ bool LayoutHandles::press(
     m_item = slots[static_cast<std::size_t>(m_target.m_index)].first;
     m_initial = get_stack_margin(
       document, *find_stack(document, m_node), m_item);
+  } else if(m_target.m_part == Part::PADDING) {
+    m_initial_padding = get_padding(document, m_node).value_or(Margins());
+    m_padding = m_initial_padding;
   } else {
     auto& grid = *find_grid(document, m_node);
     if(m_target.m_part == Part::RIGHT) {
@@ -362,8 +437,53 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
   }
   m_is_dragging = true;
   m_is_shift = event.m_modifiers.testFlag(Qt::ShiftModifier);
+  m_is_alt = event.m_modifiers.testFlag(Qt::AltModifier);
   auto delta = inverse->map(event.m_position) - m_press;
   auto& editor = context.get_editor();
+  if(m_target.m_part == Part::PADDING) {
+    auto offset = Point(std::round(delta.m_x), std::round(delta.m_y));
+    auto padding = m_initial_padding;
+    auto side = m_target.m_index;
+    auto value = 0.0;
+    if(side == TOP_PADDING) {
+      value = padding.m_top - offset.m_y;
+    } else if(side == RIGHT_PADDING) {
+      value = padding.m_right + offset.m_x;
+    } else if(side == BOTTOM_PADDING) {
+      value = padding.m_bottom + offset.m_y;
+    } else {
+      value = padding.m_left - offset.m_x;
+    }
+    value = std::max(value, 0.0);
+    get_side(padding, side) = value;
+    if(m_is_shift) {
+      padding = Margins(value, value, value, value);
+    } else if(m_is_alt) {
+      get_side(padding, (side + 2) % 4) = value;
+    }
+    if(padding == m_padding) {
+      return;
+    }
+    if(m_is_applied) {
+      editor.undo();
+      m_is_applied = false;
+    }
+    m_padding = padding;
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    for(auto i = 0; i != 4; ++i) {
+      auto changed = get_side(padding, i);
+      if(changed != get_side(m_initial_padding, i)) {
+        commands.push_back(std::make_unique<SetPaddingValueCommand>(
+          std::vector{m_node}, to_padding_side(i), changed,
+          context.get_text_measurer()));
+      }
+    }
+    if(!commands.empty() && editor.execute(std::make_unique<CompositeCommand>(
+        "Padding", std::move(commands)))) {
+      m_is_applied = true;
+    }
+    return;
+  }
   if(m_target.m_part == Part::STACK_GAP) {
     auto stack = find_stack(document, m_node);
     if(!stack) {
@@ -456,6 +576,10 @@ bool LayoutHandles::is_active() const {
 void LayoutHandles::draw(
     const ToolContext& context, CanvasOverlay& overlay) const {
   auto shown = is_active() ? m_target : m_hover;
+  if(shown.m_part == Part::PADDING &&
+      (is_active() || get_padded(context) == shown.m_node)) {
+    draw_padding(context, overlay, shown);
+  }
   if(shown.m_part == Part::STACK_GAP) {
     auto stacks = get_stacks(context);
     if(is_active() || std::find(stacks.begin(), stacks.end(),
@@ -579,6 +703,25 @@ std::optional<LayoutHandles::Target> LayoutHandles::find(
       return target;
     }
   }
+  auto padded = get_padded(context);
+  if(padded.is_nil() || is_handle_hit) {
+    return std::nullopt;
+  }
+  auto inverse = invert(get_view_transform(context, padded));
+  if(!inverse) {
+    return std::nullopt;
+  }
+  auto point = inverse->map(position);
+  for(auto side : {BOTTOM_PADDING, TOP_PADDING, LEFT_PADDING,
+      RIGHT_PADDING}) {
+    auto target = Target(Part::PADDING, side, padded);
+    auto rect = get_padding_rect(context, target, true);
+    if(rect && point.m_x >= rect->get_left() &&
+        point.m_x <= rect->get_right() && point.m_y >= rect->get_top() &&
+        point.m_y <= rect->get_bottom()) {
+      return target;
+    }
+  }
   return std::nullopt;
 }
 
@@ -689,4 +832,75 @@ void LayoutHandles::draw_stack(const ToolContext& context,
   add_label(context, overlay,
     make_label(context, std::format("{}", std::lround(size))), matrix, *gap,
     is_horizontal);
+}
+
+std::optional<Rect> LayoutHandles::get_padding_rect(
+    const ToolContext& context, const Target& target, bool is_widened) const {
+  auto& document = context.get_document();
+  auto padding = get_padding(document, target.m_node);
+  auto bounds = get_local_bounds(document, target.m_node, BoundsType::GEOMETRY,
+    context.get_text_measurer());
+  auto scale = get_scale(get_view_transform(context, target.m_node));
+  if(!padding || !bounds || scale <= 0) {
+    return std::nullopt;
+  }
+  auto side = target.m_index;
+  auto size = std::abs(get_side(*padding, side));
+  auto rect = *bounds;
+  if(side == TOP_PADDING) {
+    rect.m_height = size;
+  } else if(side == BOTTOM_PADDING) {
+    rect.m_y = bounds->get_bottom() - size;
+    rect.m_height = size;
+  } else if(side == LEFT_PADDING) {
+    rect.m_width = size;
+  } else {
+    rect.m_x = bounds->get_right() - size;
+    rect.m_width = size;
+  }
+  auto reach = GAP_REACH / scale;
+  if(is_widened && is_horizontal_side(side) && rect.m_height < reach) {
+    rect.m_y -= reach / 2;
+    rect.m_height = reach;
+  } else if(is_widened && !is_horizontal_side(side) && rect.m_width < reach) {
+    rect.m_x -= reach / 2;
+    rect.m_width = reach;
+  }
+  return rect;
+}
+
+void LayoutHandles::draw_padding(const ToolContext& context,
+    CanvasOverlay& overlay, const Target& shown) const {
+  auto padding = get_padding(context.get_document(), shown.m_node);
+  if(!padding) {
+    return;
+  }
+  auto matrix = get_view_transform(context, shown.m_node);
+  auto ghost = [&] (int side) {
+    if(auto rect = get_padding_rect(
+        context, Target(Part::PADDING, side, shown.m_node), false)) {
+      overlay.m_shapes.push_back(
+        make_box(matrix, *rect, PALE_GAP_FILL, Color(0, 0, 0, 0), 0));
+    }
+  };
+  if(m_is_shift) {
+    for(auto side = 0; side != 4; ++side) {
+      if(side != shown.m_index) {
+        ghost(side);
+      }
+    }
+  } else if(m_is_alt) {
+    ghost((shown.m_index + 2) % 4);
+  }
+  auto rect = get_padding_rect(context, shown, false);
+  if(!rect) {
+    return;
+  }
+  overlay.m_shapes.push_back(
+    make_box(matrix, *rect, GAP_FILL, Color(0, 0, 0, 0), 0));
+  auto is_vertical = !is_horizontal_side(shown.m_index);
+  add_gap_sides(overlay, matrix, *rect, is_vertical);
+  add_label(context, overlay, make_label(context, std::format("{}",
+    std::lround(get_side(*padding, shown.m_index)))), matrix, *rect,
+    is_vertical);
 }

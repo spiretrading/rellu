@@ -4,6 +4,7 @@
 #include <vector>
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
+#include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Tools/Tool.hpp"
 
@@ -27,7 +28,13 @@ namespace Rellu {
    * Spacing. The gap under the pointer is filled in pink and labelled with
    * its size, a selected stack's in a deeper pink lined along its sides,
    * and while Shift is held the stack's other gaps are filled in pale pink.
-   * Each drag is one undoable step.
+   * While an activation key is held, the padding of the container entered,
+   * or else of a container selected alone, is dragged side by side,
+   * labelled Padding: the side under the pointer is filled in pink, lined
+   * along its length and labelled with its padding, Shift giving every
+   * side the dragged side's padding and filling the others in pale pink,
+   * and Alt giving the opposite side the same padding and filling it in
+   * pale pink. Each drag is one undoable step.
    */
   class LayoutHandles {
     public:
@@ -66,17 +73,28 @@ namespace Rellu {
       std::vector<NodeId> get_stacks(const ToolContext& context) const;
 
       /**
+       * Returns the container whose padding is dragged: the container
+       * entered, or else the container selected alone, while an activation
+       * key is held, unlocked, with padding on and no 3D transform.
+       * @param context The context worked in.
+       */
+      NodeId get_padded(const ToolContext& context) const;
+
+      /**
        * Records a key pressed, the S, backtick and tilde keys activating
-       * the gaps of a stack selected alone.
+       * the gaps of a stack selected alone and padding, Shift and Alt
+       * changing how a hovered padding side is shown.
        * @param event The key pressed.
-       * @return <code>true</code> iff the gaps became active.
+       * @return <code>true</code> iff the gaps became active or the padding
+       *         shown changed.
        */
       bool key_press(const KeyEvent& event);
 
       /**
        * Records a key released.
        * @param event The key released.
-       * @return <code>true</code> iff the gaps stopped being active.
+       * @return <code>true</code> iff the gaps stopped being active or the
+       *         padding shown changed.
        */
       bool key_release(const KeyEvent& event);
 
@@ -142,7 +160,8 @@ namespace Rellu {
         BOTTOM,
         COLUMN_GAP,
         ROW_GAP,
-        STACK_GAP
+        STACK_GAP,
+        PADDING
       };
       struct Target {
         Part m_part;
@@ -162,6 +181,9 @@ namespace Rellu {
       bool m_is_all;
       bool m_is_activated;
       bool m_is_shift;
+      bool m_is_alt;
+      Margins m_initial_padding;
+      Margins m_padding;
 
       std::optional<Target> find(const ToolContext& context, Point position,
         bool is_handle_hit) const;
@@ -169,6 +191,10 @@ namespace Rellu {
       std::optional<Rect> get_gap(const ToolContext& context,
         const Target& target, bool is_widened = true) const;
       void draw_stack(const ToolContext& context, CanvasOverlay& overlay,
+        const Target& shown) const;
+      std::optional<Rect> get_padding_rect(const ToolContext& context,
+        const Target& target, bool is_widened) const;
+      void draw_padding(const ToolContext& context, CanvasOverlay& overlay,
         const Target& shown) const;
   };
 }
