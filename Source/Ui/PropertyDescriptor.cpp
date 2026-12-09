@@ -1376,3 +1376,18 @@ std::optional<BlendMode> Rellu::get_blend_mode(const Choice& choice) {
   }
   return BLEND_MODE_ORDER[i];
 }
+
+std::optional<PaddingSide> Rellu::get_padding_side(std::string_view path) {
+  if(path == "layout.padding.all") {
+    return PaddingSide::ALL;
+  } else if(path == "layout.padding.top") {
+    return PaddingSide::TOP;
+  } else if(path == "layout.padding.right") {
+    return PaddingSide::RIGHT;
+  } else if(path == "layout.padding.bottom") {
+    return PaddingSide::BOTTOM;
+  } else if(path == "layout.padding.left") {
+    return PaddingSide::LEFT;
+  }
+  return std::nullopt;
+}

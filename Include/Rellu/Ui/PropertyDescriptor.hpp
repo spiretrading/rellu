@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Editor/TextSelection.hpp"
 #include "Rellu/Geometry/BlendMode.hpp"
 #include "Rellu/Geometry/Color.hpp"
@@ -153,6 +154,14 @@ namespace Rellu {
    *         names none.
    */
   std::optional<BlendMode> get_blend_mode(const Choice& choice);
+
+  /**
+   * Returns the padding side a property's field sets.
+   * @param path The property's path.
+   * @return The side, or <code>std::nullopt</code> if the field sets no
+   *         padding.
+   */
+  std::optional<PaddingSide> get_padding_side(std::string_view path);
 }
 
 #endif

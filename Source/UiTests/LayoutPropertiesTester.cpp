@@ -358,6 +358,9 @@ TEST_SUITE("LayoutProperties") {
       PropertyValue(Choice(0, modes)));
     apply(history, editors, "layout.padding.all", {padded}, 15.0);
     REQUIRE(get_padding(document, padded) == Margins(15, 15, 15, 15));
+    REQUIRE(get_padding_side("layout.padding.all") == PaddingSide::ALL);
+    REQUIRE(get_padding_side("layout.padding.left") == PaddingSide::LEFT);
+    REQUIRE(!get_padding_side("layout.padding.mode"));
     REQUIRE(history.get_undo_label() == "Top Padding Value");
     REQUIRE(!editors.find("layout.padding.mode")->m_setter(
       document, {padded}, Choice(1, modes)));
