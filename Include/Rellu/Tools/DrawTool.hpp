@@ -5,10 +5,12 @@
 #include <optional>
 #include <string>
 #include "Rellu/Commands/Command.hpp"
+#include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/NodeHeader.hpp"
+#include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Tools/LayoutHandles.hpp"
 #include "Rellu/Tools/SelectionHandles.hpp"
 #include "Rellu/Tools/Tool.hpp"
@@ -125,6 +127,18 @@ namespace Rellu {
       bool is_drawing() const;
 
       /**
+       * Returns the container the node being drawn goes in, as found when
+       * the drag began drawing.
+       */
+      const NodeId& get_drawing_parent() const;
+
+      /**
+       * Returns the transform from the drawing parent's space to document
+       * space, as it was when the drag began drawing.
+       */
+      const Matrix& get_drawing_transform() const;
+
+      /**
        * Shapes the node being drawn again for the point the drag last
        * reached, as after the shape make_command makes changes.
        * @param context The context worked in.
@@ -141,6 +155,8 @@ namespace Rellu {
       Point m_start;
       PointerEvent m_last;
       std::optional<NodeHeader> m_header;
+      NodeId m_parent;
+      Matrix m_parent_transform;
       ToolCursor m_cursor;
       SelectionHandles m_handles;
       LayoutHandles m_layout_handles;

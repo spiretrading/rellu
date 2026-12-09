@@ -110,9 +110,8 @@ Point ShapeTool::snap_end(
 std::unique_ptr<Command> ShapeTool::make_command(ToolContext& context,
     NodeHeader header, Point start, Point end,
     Qt::KeyboardModifiers modifiers) {
-  auto& document = context.get_document();
-  auto parent = find_parent(context, start);
-  auto inverse = invert(get_world_transform(document, parent));
+  auto parent = get_drawing_parent();
+  auto inverse = invert(get_drawing_transform());
   if(!inverse) {
     return nullptr;
   }

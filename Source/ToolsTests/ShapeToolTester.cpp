@@ -626,6 +626,50 @@ TEST_SUITE("ShapeTool") {
     REQUIRE(get_drawn(editor).m_parent == artboard);
   }
 
+  TEST_CASE("growing_repeat_grid_cell") {
+    auto document = Document();
+    auto artboard = build_artboard(document);
+    auto transaction = Transaction(document);
+    auto role = Group();
+    role.m_repeat_grid = RepeatGrid(Size(40, 40), 20, 10, 1, 3, Size(40, 140));
+    auto grid = transaction.append(
+      artboard, make_header("Grid", make_translation(300, 50)), role);
+    auto cells = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      auto cell = transaction.append(
+        grid, make_header("", make_translation(0, 50 * i)), Group());
+      transaction.append(
+        cell, make_header("Bar"), make_rectangle_shape(40, 20));
+      cells.push_back(cell);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto snap = SnapService();
+    tools.get_context().set_snap_service(snap);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(grid));
+    REQUIRE(editor.get_context().enter(cells[1]));
+    tools.set_tool("rectangle");
+    auto get_layout = [&] {
+      auto layout = std::vector<Rect>();
+      for(auto& cell : cells) {
+        auto& drawn = document.get(cell).m_children.back();
+        layout.push_back(*get_bounds(document, drawn,
+          get_world_transform(document, drawn)));
+      }
+      return layout;
+    };
+    drag(tools, Point(405, 205), Point(425, 285));
+    auto gradual = get_layout();
+    REQUIRE(editor.undo());
+    tools.press(make_event(Point(405, 205), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(425, 285), Qt::NoButton, Qt::LeftButton));
+    tools.release(make_event(Point(425, 285), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(get_layout() == gradual);
+  }
+
   TEST_CASE("entered_stack") {
     auto document = Document();
     auto artboard = build_artboard(document);

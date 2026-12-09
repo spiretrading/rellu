@@ -280,6 +280,14 @@ bool DrawTool::is_drawing() const {
   return m_is_pressed && m_is_applied;
 }
 
+const NodeId& DrawTool::get_drawing_parent() const {
+  return m_parent;
+}
+
+const Matrix& DrawTool::get_drawing_transform() const {
+  return m_parent_transform;
+}
+
 void DrawTool::redraw(ToolContext& context) {
   if(is_drawing()) {
     update(context, m_last);
@@ -295,8 +303,10 @@ void DrawTool::update(ToolContext& context, const PointerEvent& event) {
     m_header = NodeHeader();
     m_header->m_id = generate_node_id();
     m_header->m_name = make_node_name(context.get_document(), m_prefix);
-    m_is_held = hold_drawn_layout(
-      context, find_parent(context, m_start), m_header->m_id);
+    m_parent = find_parent(context, m_start);
+    m_parent_transform =
+      get_world_transform(context.get_document(), m_parent);
+    m_is_held = hold_drawn_layout(context, m_parent, m_header->m_id);
   }
   auto end = snap_end(
     context, context.to_document(event.m_position), event.m_modifiers);
@@ -305,8 +315,12 @@ void DrawTool::update(ToolContext& context, const PointerEvent& event) {
   if(!command) {
     return;
   }
-  m_is_applied = static_cast<bool>(context.get_editor().merge(
-    std::move(command)));
+  auto& editor = context.get_editor();
+  if(m_is_applied) {
+    editor.undo();
+    m_is_applied = false;
+  }
+  m_is_applied = static_cast<bool>(editor.execute(std::move(command)));
   if(auto bounds = get_world_bounds(context.get_document(), m_header->m_id,
       BoundsType::GEOMETRY, context.get_text_measurer())) {
     context.get_snap_service().place(*bounds);
