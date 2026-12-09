@@ -426,6 +426,12 @@ void History::push(Step step) {
 }
 
 void History::synchronize() {
+  auto redos = std::count_if(m_redo.begin(), m_redo.end(),
+    [] (const auto& step) { return !step.m_is_external; });
+  if(static_cast<std::size_t>(redos) > m_document->get_redo_count()) {
+    m_redo.clear();
+    m_signal();
+  }
   auto count = m_document->get_undo_count();
   if(get_depth() >= count) {
     return;

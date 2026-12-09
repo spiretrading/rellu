@@ -51,6 +51,29 @@ namespace {
 }
 
 TEST_SUITE("History") {
+  TEST_CASE("amend_after_undo") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto name = document.get(scene.m_rectangle).m_header.m_name;
+    history.execute(make_rename(scene.m_rectangle, "one"));
+    history.execute(make_rename(scene.m_rectangle, "two"));
+    REQUIRE(history.undo());
+    REQUIRE(history.can_redo());
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(scene.m_rectangle).m_header;
+      header.m_is_visible = false;
+      transaction.replace_header(header);
+      REQUIRE(transaction.amend());
+    }
+    REQUIRE(!history.redo());
+    REQUIRE(history.get_undo_count() == 1);
+    REQUIRE(history.undo());
+    REQUIRE(document.get(scene.m_rectangle).m_header.m_name == name);
+    REQUIRE(document.get(scene.m_rectangle).m_header.m_is_visible);
+  }
+
   TEST_CASE("labels") {
     auto document = Document();
     auto scene = build_scene(document);
