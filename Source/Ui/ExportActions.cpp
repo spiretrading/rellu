@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QStandardPaths>
 #include "Rellu/Ui/DocumentSettings.hpp"
 #include "Rellu/Ui/ExportActions.hpp"
 #include "Rellu/Ui/Translation.hpp"
@@ -217,7 +218,17 @@ void ExportActions::export_assets(
   if(!m_editor || assets.empty()) {
     return;
   }
-  auto dialog = ExportDialog(m_options, m_scale_text, m_folder,
+  auto folder = m_folder;
+  if(folder.isEmpty()) {
+    if(auto path = m_path_provider ? m_path_provider() : QString();
+        !path.isEmpty()) {
+      folder = QFileInfo(path).absolutePath();
+    } else {
+      folder =
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    }
+  }
+  auto dialog = ExportDialog(m_options, m_scale_text, folder,
     is_all_artboards, static_cast<int>(assets.size()), m_window);
   dialog.set_export_handler([&] {
     run(dialog, assets);

@@ -68,7 +68,8 @@ namespace Rellu {
    * applies: showing the Export Assets dialog, confirming the replacement
    * of existing files, writing the files and reporting the assets that
    * failed. The options and folder of the latest export are remembered for
-   * the next.
+   * the next, the first export starting in the document's folder, or in the
+   * Documents folder for an untitled document.
    */
   class ExportActions {
     public:

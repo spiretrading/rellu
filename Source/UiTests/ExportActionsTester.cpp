@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QWidget>
 #include <doctest/doctest.h>
@@ -71,7 +72,8 @@ TEST_SUITE("ExportActions") {
     fixture.m_exports->set_dialog_handler([&] (auto& dialog) {
       ++shown;
       REQUIRE(dialog.get_folder() ==
-        (shown == 1 ? QString() : directory.path()));
+        (shown == 1 ? QStandardPaths::writableLocation(
+          QStandardPaths::DocumentsLocation) : directory.path()));
       auto options = dialog.get_options();
       options.m_scale = 2;
       dialog.set_options(options);
@@ -95,6 +97,23 @@ TEST_SUITE("ExportActions") {
     REQUIRE(fixture.m_alerts.size() == 1);
     REQUIRE(fixture.m_alerts[0].m_message ==
       "\"Icon.png\" already exists. Do you want to replace it?");
+  }
+
+  TEST_CASE("starting_folder") {
+    auto fixture = Fixture();
+    auto icon = add_icon(fixture.m_document, "Icon");
+    fixture.m_exports->set_editor(&fixture.m_editor);
+    fixture.m_exports->set_path_provider([] {
+      return QString("C:/work/designs/Home.xd");
+    });
+    auto folder = QString();
+    fixture.m_exports->set_dialog_handler([&] (auto& dialog) {
+      folder = dialog.get_folder();
+      dialog.reject();
+    });
+    fixture.m_exports->export_nodes({icon}, false);
+    REQUIRE(folder == "C:/work/designs");
+    REQUIRE(fixture.m_exports->get_folder().isEmpty());
   }
 
   TEST_CASE("cancelled_options") {
