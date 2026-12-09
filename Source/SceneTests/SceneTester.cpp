@@ -524,6 +524,43 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), flatten(fresh)));
   }
 
+  TEST_CASE("restored_text") {
+    for(auto is_updated : {false, true}) {
+      auto document = Document();
+      auto transaction = Transaction(document);
+      auto board = transaction.append(
+        NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+      auto text = transaction.append(board,
+        make_header(make_translation(10, 50)), make_text(u"Text"));
+      transaction.commit();
+      document.clear_history();
+      auto device = make_scale(1.5, 1.5);
+      auto region = Rect(0, 0, 200, 200);
+      auto scene = Scene(document, TOLERANCE);
+      scene.set_text_transform(device);
+      scene.update(region, std::chrono::hours(1));
+      REQUIRE(!scene.is_rasterized());
+      {
+        auto removal = Transaction(document);
+        removal.remove(text);
+        removal.commit();
+      }
+      if(is_updated) {
+        scene.update(region, std::chrono::hours(1));
+      }
+      scene.rasterize(region, std::chrono::hours(1));
+      REQUIRE(document.undo());
+      do {
+        scene.update(region, std::chrono::hours(1));
+        scene.rasterize(region, std::chrono::hours(1));
+      } while(!scene.is_current() || !scene.is_rasterized());
+      auto fresh = Scene(document, TOLERANCE);
+      fresh.set_text_transform(device);
+      fresh.update();
+      REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+    }
+  }
+
   TEST_CASE("ghost_text") {
     auto document = Document();
     auto transaction = Transaction(document);

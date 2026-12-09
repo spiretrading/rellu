@@ -548,9 +548,14 @@ std::vector<NodeId> SceneBuilder::rasterize_text(
     auto& pending = m_pending.front();
     auto latest = m_latest.find(pending.m_id);
     auto node = m_document->find(pending.m_id);
-    if((!pending.m_is_referenced && (latest == m_latest.end() ||
-        latest->second != pending.m_transform)) || !node ||
-        !node->get_text()) {
+    if(!pending.m_is_referenced && (latest == m_latest.end() ||
+        latest->second != pending.m_transform)) {
+      m_pending.pop_front();
+      continue;
+    } else if(!node || !node->get_text()) {
+      if(!pending.m_is_referenced) {
+        m_latest.erase(latest);
+      }
       m_pending.pop_front();
       continue;
     }
