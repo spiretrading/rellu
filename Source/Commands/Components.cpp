@@ -2116,6 +2116,58 @@ namespace {
         return sources;
       }
 
+      bool has_mirrored_descendant(
+          const Context& context, const NodeId& id, const NodeId& tree) {
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        for(auto i = std::size_t(1); i < nodes.size(); ++i) {
+          auto source = get_source(context, nodes[i]);
+          if(!source.is_nil() && m_document->find(source) &&
+              find_tree(source) == tree) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      void push_copy(const Context& context, const NodeId& id,
+          const NodeId& parent, std::size_t index) {
+        auto& node = m_document->get(id);
+        if(get_instance_role(node) || node.get_reference() ||
+            !has_mirrored_descendant(context, id, find_tree(parent))) {
+          auto mapping = std::unordered_map<NodeId, NodeId>();
+          clone_subtree(*m_document, *m_transaction, id, parent, index,
+            mapping);
+          edit_sync_map(context, [&] (auto& sync_map) {
+            for(auto& entry : mapping) {
+              sync_map.insert_or_assign(entry.first, entry.second);
+            }
+          });
+          return;
+        }
+        auto header = node.m_header;
+        header.m_id = generate_node_id();
+        auto payload = node.m_payload;
+        auto copy = m_transaction->insert(
+          parent, index, std::move(header), std::move(payload));
+        edit_sync_map(context, [&] (auto& sync_map) {
+          sync_map.insert_or_assign(id, copy);
+        });
+        push_structure(context, id, copy);
+        auto mapping = std::unordered_map<NodeId, NodeId>();
+        for(auto& child : m_document->get(id).m_children) {
+          auto child_source = get_source(context, child);
+          if(!child_source.is_nil()) {
+            mapping.emplace(child, child_source);
+          }
+        }
+        auto remapped = m_document->get(copy).m_payload;
+        remap_copy(remapped, mapping);
+        if(remapped != m_document->get(copy).m_payload) {
+          m_transaction->replace_payload(copy, std::move(remapped));
+        }
+      }
+
       void push_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         editable(source);
@@ -2126,14 +2178,8 @@ namespace {
           auto source_node = child_source.is_nil() ? nullptr :
             m_document->find(child_source);
           if(!source_node) {
-            auto mapping = std::unordered_map<NodeId, NodeId>();
-            clone_subtree(*m_document, *m_transaction, child, source,
-              m_document->get(source).m_children.size(), mapping);
-            edit_sync_map(context, [&] (auto& sync_map) {
-              for(auto& entry : mapping) {
-                sync_map.insert_or_assign(entry.first, entry.second);
-              }
-            });
+            push_copy(context, child, source,
+              m_document->get(source).m_children.size());
             is_changed = true;
           } else if(source_node->m_parent != source &&
               find_tree(child_source) == find_tree(source) &&
@@ -2285,6 +2331,71 @@ namespace {
         }
       }
 
+      NodeId find_host(const Context& context, const NodeId& source) {
+        auto& copies = get_copies(context, source);
+        if(copies.size() != 1 || m_document->get(copies.front()).
+            get_reference()) {
+          return NodeId();
+        }
+        return copies.front();
+      }
+
+      bool has_copied_descendant(
+          const Context& context, const NodeId& source) {
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, source, nodes);
+        for(auto i = std::size_t(1); i < nodes.size(); ++i) {
+          if(!get_copies(context, nodes[i]).empty()) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      NodeId relocate(const Context& context, const NodeId& id,
+          const NodeId& source, std::size_t index) {
+        auto copies = get_copies(context, source);
+        if(copies.size() == 1) {
+          auto copy = copies.front();
+          if(copy == id || copy == context.m_root ||
+              is_ancestor(*m_document, copy, id)) {
+            return NodeId();
+          }
+          m_transaction->move(copy, id, index);
+          m_inverses.erase(context.m_root);
+          return copy;
+        } else if(!copies.empty()) {
+          return NodeId();
+        }
+        auto& node = m_document->get(source);
+        if(!node.get_group() || get_instance_role(node) ||
+            !has_copied_descendant(context, source)) {
+          return NodeId();
+        }
+        auto header = node.m_header;
+        header.m_id = generate_node_id();
+        auto payload = node.m_payload;
+        auto copy = m_transaction->insert(
+          id, index, std::move(header), std::move(payload));
+        edit_sync_map(context, [&] (auto& sync_map) {
+          sync_map.insert_or_assign(copy, source);
+        });
+        sync_structure(context, copy, source);
+        auto mapping = std::unordered_map<NodeId, NodeId>();
+        for(auto& child : m_document->get(copy).m_children) {
+          auto child_source = get_source(context, child);
+          if(!child_source.is_nil()) {
+            mapping.emplace(child_source, child);
+          }
+        }
+        auto remapped = m_document->get(copy).m_payload;
+        remap_copy(remapped, mapping);
+        if(remapped != m_document->get(copy).m_payload) {
+          m_transaction->replace_payload(copy, std::move(remapped));
+        }
+        return copy;
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -2312,15 +2423,6 @@ namespace {
         auto sources = std::unordered_set<NodeId>(
           source_children.begin(), source_children.end());
         auto tree = find_tree(source);
-        for(auto& child : std::vector<NodeId>(node->m_children)) {
-          auto child_source = get_source(context, child);
-          if(!child_source.is_nil() && !sources.contains(child_source) &&
-              !added.contains(child) && (!m_document->find(child_source) ||
-                find_tree(child_source) == tree)) {
-            m_transaction->remove(child);
-            is_changed = true;
-          }
-        }
         auto copies = std::unordered_map<NodeId, NodeId>();
         for(auto& child : m_document->get(id).m_children) {
           auto child_source = get_source(context, child);
@@ -2345,19 +2447,45 @@ namespace {
               children.begin(), children.end(), previous) -
               children.begin()) + 1;
           }
-          auto copy = NodeId();
-          if(can_contain(m_document->get(id).m_payload, NodeKind::REFERENCE)) {
-            auto header = NodeHeader();
-            header.m_id = generate_node_id();
-            copy = m_transaction->insert(
-              id, index, std::move(header), Reference(child));
-          } else {
-            auto mapping = std::unordered_map<NodeId, NodeId>();
-            copy = clone_subtree(
-              *m_document, *m_transaction, child, id, index, mapping);
+          auto copy = relocate(context, id, child, index);
+          if(copy.is_nil()) {
+            if(can_contain(
+                m_document->get(id).m_payload, NodeKind::REFERENCE)) {
+              auto header = NodeHeader();
+              header.m_id = generate_node_id();
+              copy = m_transaction->insert(
+                id, index, std::move(header), Reference(child));
+            } else {
+              auto mapping = std::unordered_map<NodeId, NodeId>();
+              copy = clone_subtree(
+                *m_document, *m_transaction, child, id, index, mapping);
+            }
+            inserted.emplace(copy, child);
+            m_inverses.erase(context.m_root);
           }
-          inserted.emplace(copy, child);
           previous = copy;
+          is_changed = true;
+        }
+        for(auto& child :
+            std::vector<NodeId>(m_document->get(id).m_children)) {
+          auto child_source = get_source(context, child);
+          if(child_source.is_nil() || sources.contains(child_source) ||
+              added.contains(child)) {
+            continue;
+          }
+          auto moved = m_document->find(child_source);
+          if(moved && find_tree(child_source) != tree) {
+            continue;
+          }
+          auto host = moved ? find_host(context, moved->m_parent) : NodeId();
+          if(!host.is_nil() && host != id && host != child &&
+              !is_ancestor(*m_document, child, host)) {
+            m_transaction->move(
+              child, host, m_document->get(host).m_children.size());
+          } else {
+            m_transaction->remove(child);
+          }
+          m_inverses.erase(context.m_root);
           is_changed = true;
         }
         if(!inserted.empty() || is_changed) {

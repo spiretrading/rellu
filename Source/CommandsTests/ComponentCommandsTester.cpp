@@ -647,6 +647,53 @@ TEST_SUITE("ComponentCommands") {
       copy_rectangle)) == make_color(0, 0, 255));
   }
 
+  TEST_CASE("grouped_state_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto& components = document.get_resources().m_components;
+    auto state_rectangle = document.get(
+      components.at(component).m_states.front().m_tree).m_children.front();
+    auto main_rectangle = find_copy(document, parts.m_group, state_rectangle);
+    edit(history, main_rectangle,
+      make_fill(main_rectangle, make_color(0, 0, 255)));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, component));
+    auto master_rectangle =
+      get_master_node(document, parts.m_group, parts.m_rectangle);
+    require_undoable(history,
+      std::make_unique<GroupCommand>(std::vector{parts.m_rectangle}));
+    auto& master = components.at(component).m_master;
+    REQUIRE(document.get(master).m_children.size() == 2);
+    auto master_group = document.get(master).m_children.front();
+    REQUIRE(document.get(master_group).m_children ==
+      std::vector{master_rectangle});
+    auto& hover = components.at(component).m_states.front();
+    REQUIRE(document.get(hover.m_tree).m_children.size() == 2);
+    auto state_group = document.get(hover.m_tree).m_children.front();
+    REQUIRE(hover.m_sync_map.at(state_group) == master_group);
+    REQUIRE(document.get(state_group).m_children ==
+      std::vector{state_rectangle});
+    REQUIRE(hover.m_sync_map.at(state_rectangle) == master_rectangle);
+    REQUIRE(hover.m_overrides.m_properties.at(state_rectangle) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
+    REQUIRE(get_fill(document, master_rectangle) == make_color(255, 0, 0));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, state));
+    auto& children = document.get(instance).m_children;
+    REQUIRE(children.size() == 2);
+    auto& group = resolve_node(document, children.front());
+    REQUIRE(group.m_children.size() == 1);
+    REQUIRE(get_fill(document, group.m_children.front()) ==
+      make_color(0, 0, 255));
+  }
+
   TEST_CASE("state_override_carry") {
     auto document = Document();
     auto parts = build_parts(document);
