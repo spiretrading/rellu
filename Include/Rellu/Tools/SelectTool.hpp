@@ -25,8 +25,9 @@ namespace Rellu {
    * to the tool named text for editing or hands the shape clicked to the
    * tool named path_edit, as Enter does for a single selected shape, Ctrl
    * selects the deepest node, Shift adds a node, or removes a selected one
-   * when released without a drag, a drag with Alt held moves a
-   * copy of the selection, and a drag over empty canvas
+   * when released without a drag, a drag moves a copy of the selection
+   * while Alt is held and the selection itself otherwise, and a drag over
+   * empty canvas
    * draws a marquee. A press on a node that is selected, or whose part under
    * the pointer is, keeps the selection, so a drag moves all of it. While
    * several nodes including an artboard are selected, a press inside that
@@ -136,6 +137,7 @@ namespace Rellu {
       Point m_pointer;
       bool m_is_marquee_pending;
       std::vector<NodeId> m_nodes;
+      std::vector<NodeId> m_originals;
       SelectionBox m_box;
       Point m_delta;
       std::optional<bool> m_is_horizontal;
@@ -161,6 +163,7 @@ namespace Rellu {
         Qt::KeyboardModifiers modifiers, bool is_entering) const;
       void begin_drag(ToolContext& context, const PointerEvent& event);
       void copy(ToolContext& context);
+      void uncopy(ToolContext& context);
       void update_move(ToolContext& context, const PointerEvent& event);
       void update_marquee(ToolContext& context, const PointerEvent& event);
       void update_hover(ToolContext& context, const PointerEvent& event);

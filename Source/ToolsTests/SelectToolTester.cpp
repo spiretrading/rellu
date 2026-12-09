@@ -917,6 +917,24 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
     REQUIRE(editor.undo());
     REQUIRE(!document.find(copy));
+    tools.press(make_event(
+      Point(450, 175), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    drag_to(tools, Point(450, 175), Point(470, 185), Qt::AltModifier);
+    REQUIRE(nodes.front() != board.m_rectangle);
+    copy = nodes.front();
+    drag_to(tools, Point(470, 185), Point(480, 175));
+    REQUIRE(!document.find(copy));
+    REQUIRE(nodes == std::vector{board.m_rectangle});
+    REQUIRE(get_bounds(document, board.m_rectangle) ==
+      Rect(430, 150, 100, 50));
+    drag_to(tools, Point(480, 175), Point(490, 175), Qt::AltModifier);
+    tools.release(make_event(
+      Point(490, 175), Qt::LeftButton, Qt::NoButton, Qt::AltModifier));
+    REQUIRE(nodes.front() != board.m_rectangle);
+    REQUIRE(get_bounds(document, nodes.front()) == Rect(440, 150, 100, 50));
+    REQUIRE(get_bounds(document, board.m_rectangle) ==
+      Rect(400, 150, 100, 50));
+    REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
   TEST_CASE("drag_off_artboard") {

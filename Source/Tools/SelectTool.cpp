@@ -1179,6 +1179,7 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
   m_is_horizontal = std::nullopt;
   m_gesture = Gesture::MOVE;
   m_is_copied = false;
+  m_originals = m_nodes;
   context.get_editor().get_history().seal();
   if(is_alt(event.m_modifiers)) {
     copy(context);
@@ -1208,11 +1209,32 @@ void SelectTool::copy(ToolContext& context) {
   }
 }
 
+void SelectTool::uncopy(ToolContext& context) {
+  m_is_copied = false;
+  if(m_nodes == m_originals) {
+    return;
+  }
+  auto& editor = context.get_editor();
+  if(m_is_applied) {
+    editor.undo();
+    m_is_applied = false;
+  }
+  m_delta = Point(0, 0);
+  m_nodes = m_originals;
+  if(editor.get_selection().get_nodes() != m_originals) {
+    editor.get_selection().select(m_originals);
+  }
+}
+
 void SelectTool::update_move(ToolContext& context, const PointerEvent& event) {
-  if(!m_is_copied && is_alt(event.m_modifiers)) {
+  if(m_is_copied != is_alt(event.m_modifiers)) {
     auto& history = context.get_editor().get_history();
     history.release_layout();
-    copy(context);
+    if(m_is_copied) {
+      uncopy(context);
+    } else {
+      copy(context);
+    }
     history.hold_layout(m_nodes);
     context.get_snap_service().begin(
       get_container(context.get_document(), m_nodes), m_nodes);
