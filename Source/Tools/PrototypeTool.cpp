@@ -4,6 +4,7 @@
 #include <functional>
 #include <initializer_list>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -258,11 +259,12 @@ namespace {
   }
 
   void add_outline(CanvasOverlay& overlay, const std::array<Point, 4>& corners,
-      double width, Color color, const std::array<bool, 4>& dashes = {}) {
+      double width, Color color, const std::array<bool, 4>& dashes = {},
+      const std::optional<Rect>& visible = std::nullopt) {
     for(auto i = std::size_t(0); i != corners.size(); ++i) {
       auto& end = corners[(i + 1) % corners.size()];
       if(dashes[i]) {
-        add_dashed_line(overlay, corners[i], end, color);
+        add_dashed_line(overlay, corners[i], end, color, visible);
       } else {
         add_line(overlay, corners[i], end, width, color);
       }
@@ -1914,8 +1916,10 @@ void PrototypeTool::draw(
       if(nodes.size() == 1) {
         dashes = get_scroll_dashes(document, id);
       }
+      auto size = context.get_size();
       add_outline(overlay, to_view(context, box->get_corners()),
-        OUTLINE_WIDTH, WIRE_COLOR, dashes);
+        OUTLINE_WIDTH, WIRE_COLOR, dashes,
+        Rect(0, 0, size.m_width, size.m_height));
     }
   }
   for(auto& id : nodes) {

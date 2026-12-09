@@ -1927,6 +1927,33 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
+  TEST_CASE("far_repeat_grid_outline") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_repeat_grid =
+      RepeatGrid(Size(40, 40), 20, 20, 2, 1, Size(100, 40));
+    auto grid = transaction.append(
+      NodeId(), make_header("Grid", make_translation(100, 100)), group);
+    auto cell = transaction.append(grid, make_header(""), Group());
+    add_rectangle(transaction, cell, Rect(0, 0, 40, 40));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(make_translation(-1e7, -1e7) * make_scale(1e5, 1e5), 1,
+      Size(1000, 800));
+    editor.get_selection().select(grid);
+    auto dashes = std::size_t(0);
+    for(auto& shape : tools.draw().m_shapes) {
+      if(shape.m_radius == 0 && shape.m_fill == make_color(30, 203, 64)) {
+        ++dashes;
+      }
+    }
+    REQUIRE(dashes > 0);
+    REQUIRE(dashes < 1000);
+  }
+
   TEST_CASE("repeat_grid_rotation") {
     auto document = Document();
     auto transaction = Transaction(document);

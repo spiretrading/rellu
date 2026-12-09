@@ -416,10 +416,13 @@ namespace Rellu {
    * @param dashes Whether each side, from a corner to the next, is dashed
    *        as Adobe XD dashes its decorations, two units on and two off
    *        from half a unit past the corner.
+   * @param visible The area of the view in logical units outside which no
+   *        dash is added, if any.
    */
   void add_box_outline(CanvasOverlay& overlay,
     const std::array<Point, 4>& corners, Color color,
-    const std::array<bool, 4>& dashes = {});
+    const std::array<bool, 4>& dashes = {},
+    const std::optional<Rect>& visible = std::nullopt);
 
   /**
    * Returns the corners of the line along which Adobe XD centers a box's
@@ -436,9 +439,11 @@ namespace Rellu {
    * @param start The start in logical units.
    * @param end The end in logical units.
    * @param color The color.
+   * @param visible The area of the view in logical units outside which no
+   *        dash is added, if any.
    */
-  void add_dashed_line(
-    CanvasOverlay& overlay, Point start, Point end, Color color);
+  void add_dashed_line(CanvasOverlay& overlay, Point start, Point end,
+    Color color, const std::optional<Rect>& visible = std::nullopt);
 
   /**
    * Adds a line to an overlay, dashed as Adobe XD dashes the viewport of a
@@ -448,9 +453,11 @@ namespace Rellu {
    * @param start The start in logical units.
    * @param end The end in logical units.
    * @param color The color.
+   * @param visible The area of the view in logical units outside which no
+   *        dash is added, if any.
    */
-  void add_viewport_line(
-    CanvasOverlay& overlay, Point start, Point end, Color color);
+  void add_viewport_line(CanvasOverlay& overlay, Point start, Point end,
+    Color color, const std::optional<Rect>& visible = std::nullopt);
 }
 
 #endif

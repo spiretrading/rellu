@@ -1623,13 +1623,19 @@ void SelectTool::draw_context(
   auto direction =
     document.get(scroll).get_group()->m_scroll_group->m_direction;
   auto corners = to_view(view, box->get_corners());
+  auto size = context.get_size();
+  auto visible = Rect(0, 0, size.m_width, size.m_height);
   if(direction != ScrollDirection::HORIZONTAL) {
-    add_viewport_line(overlay, corners[0], corners[1], SELECTION_COLOR);
-    add_viewport_line(overlay, corners[3], corners[2], SELECTION_COLOR);
+    add_viewport_line(
+      overlay, corners[0], corners[1], SELECTION_COLOR, visible);
+    add_viewport_line(
+      overlay, corners[3], corners[2], SELECTION_COLOR, visible);
   }
   if(direction != ScrollDirection::VERTICAL) {
-    add_viewport_line(overlay, corners[1], corners[2], SELECTION_COLOR);
-    add_viewport_line(overlay, corners[0], corners[3], SELECTION_COLOR);
+    add_viewport_line(
+      overlay, corners[1], corners[2], SELECTION_COLOR, visible);
+    add_viewport_line(
+      overlay, corners[0], corners[3], SELECTION_COLOR, visible);
   }
 }
 

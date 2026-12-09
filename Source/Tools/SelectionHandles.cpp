@@ -2,6 +2,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
@@ -55,6 +56,46 @@ namespace {
   constexpr auto GRIP_INSET = 5.4;
   constexpr auto GRIP_GAP = 3.0;
   constexpr auto DISTANT_ZOOM = 0.33;
+
+  std::optional<std::pair<double, double>> get_dash_span(Point start,
+      Point end, const std::optional<Rect>& visible, double phase) {
+    auto length = distance(start, end);
+    if(!visible) {
+      return std::pair(phase, length);
+    }
+    auto margin = DASH_LENGTH + LINE_WIDTH;
+    auto low = 0.0;
+    auto high = 1.0;
+    auto delta = end - start;
+    auto clip = [&] (double p, double q) {
+      if(p == 0) {
+        return q >= 0;
+      }
+      auto ratio = q / p;
+      if(p < 0) {
+        if(ratio > high) {
+          return false;
+        }
+        low = std::max(low, ratio);
+      } else {
+        if(ratio < low) {
+          return false;
+        }
+        high = std::min(high, ratio);
+      }
+      return true;
+    };
+    if(!clip(-delta.m_x, start.m_x - visible->get_left() + margin) ||
+        !clip(delta.m_x, visible->get_right() + margin - start.m_x) ||
+        !clip(-delta.m_y, start.m_y - visible->get_top() + margin) ||
+        !clip(delta.m_y, visible->get_bottom() + margin - start.m_y)) {
+      return std::nullopt;
+    }
+    auto period = 2 * DASH_LENGTH;
+    auto first = phase +
+      std::floor(std::max(low * length - phase, 0.0) / period) * period;
+    return std::pair(first, high * length);
+  }
 
   struct Frame {
     Point m_origin;
@@ -965,7 +1006,9 @@ void SelectionHandles::draw_outline(const ToolContext& context,
   if(nodes.size() != 1 || !is_area_text(document, nodes.front())) {
     corners = inset_outline(corners);
   }
-  add_box_outline(overlay, corners, color, dashes);
+  auto size = context.get_size();
+  add_box_outline(overlay, corners, color, dashes,
+    Rect(0, 0, size.m_width, size.m_height));
 }
 
 void SelectionHandles::update_cache(const ToolContext& context) const {
@@ -1935,7 +1978,7 @@ std::vector<NodeId> Rellu::get_movable_nodes(const ToolContext& context) {
 
 void Rellu::add_box_outline(CanvasOverlay& overlay,
     const std::array<Point, 4>& corners, Color color,
-    const std::array<bool, 4>& dashes) {
+    const std::array<bool, 4>& dashes, const std::optional<Rect>& visible) {
   for(auto i = std::size_t(0); i != corners.size(); ++i) {
     auto start = corners[i];
     auto end = corners[(i + 1) % corners.size()];
@@ -1944,7 +1987,7 @@ void Rellu::add_box_outline(CanvasOverlay& overlay,
       continue;
     }
     if(dashes[i]) {
-      add_dashed_line(overlay, start, end, color);
+      add_dashed_line(overlay, start, end, color, visible);
       continue;
     }
     auto extension = (end - start) * (LINE_WIDTH / 2 / length);
@@ -1965,14 +2008,18 @@ std::array<Point, 4> Rellu::inset_outline(
     corners[3] + across - down});
 }
 
-void Rellu::add_dashed_line(
-    CanvasOverlay& overlay, Point start, Point end, Color color) {
+void Rellu::add_dashed_line(CanvasOverlay& overlay, Point start, Point end,
+    Color color, const std::optional<Rect>& visible) {
   auto length = distance(start, end);
   if(length == 0) {
     return;
   }
+  auto span = get_dash_span(start, end, visible, DASH_OFFSET);
+  if(!span) {
+    return;
+  }
   auto direction = (end - start) / length;
-  for(auto offset = DASH_OFFSET; offset < length;
+  for(auto offset = span->first; offset < span->second;
       offset += 2 * DASH_LENGTH) {
     overlay.m_shapes.push_back(make_overlay_line(start + direction * offset,
       start + direction * std::min(offset + DASH_LENGTH, length),
@@ -1980,14 +2027,19 @@ void Rellu::add_dashed_line(
   }
 }
 
-void Rellu::add_viewport_line(
-    CanvasOverlay& overlay, Point start, Point end, Color color) {
+void Rellu::add_viewport_line(CanvasOverlay& overlay, Point start, Point end,
+    Color color, const std::optional<Rect>& visible) {
   auto length = distance(start, end);
   if(length == 0) {
     return;
   }
+  auto span = get_dash_span(start, end, visible, 0);
+  if(!span) {
+    return;
+  }
   auto direction = (end - start) / length;
-  for(auto offset = 0.0; offset < length; offset += 2 * DASH_LENGTH) {
+  for(auto offset = span->first; offset < span->second;
+      offset += 2 * DASH_LENGTH) {
     auto shape = make_overlay_line(start + direction * offset,
       start + direction * std::min(offset + DASH_LENGTH, length),
       LINE_WIDTH, color);
