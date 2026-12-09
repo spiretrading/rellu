@@ -257,6 +257,21 @@ TEST_SUITE("Layouts") {
     REQUIRE(!stack.m_spacing.contains(scene.m_a));
   }
 
+  TEST_CASE("stack_background_arrangement") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto history = History(document);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_c}, Arrangement::SEND_TO_BACK));
+    auto& children = document.get(scene.m_stack).m_children;
+    REQUIRE(children.front() == scene.m_background);
+    REQUIRE(children[1] == scene.m_c);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_c}, Arrangement::SEND_BACKWARD));
+    REQUIRE(document.get(scene.m_stack).m_children.front() ==
+      scene.m_background);
+  }
+
   TEST_CASE("stack_margin_reorder") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

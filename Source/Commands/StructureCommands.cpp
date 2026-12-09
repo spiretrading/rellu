@@ -335,8 +335,23 @@ void ArrangeCommand::apply(const Document& document, Transaction& transaction) {
   for(auto& selection : selections) {
     auto& parent = selection.first;
     auto children = document.get_children(parent);
-    auto order =
-      arrange(document, children, selection.second, m_arrangement);
+    auto background = NodeId();
+    if(auto container = document.find(parent)) {
+      if(auto group = container->get_group(); group &&
+          ((group->m_stack && group->m_stack->m_has_background) ||
+            (group->m_padding && group->m_padding->m_has_background)) &&
+          !children.empty()) {
+        background = children.front();
+      }
+    }
+    auto items = children;
+    if(!background.is_nil()) {
+      items.erase(items.begin());
+    }
+    auto order = arrange(document, items, selection.second, m_arrangement);
+    if(!background.is_nil()) {
+      order.insert(order.begin(), background);
+    }
     if(order == children) {
       continue;
     }
