@@ -5,6 +5,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -14,13 +15,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSet>
 #include <QString>
 #include <QUrl>
 #include <private/qzipwriter_p.h>
 #include "Rellu/Io/XdClipboard.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPackage.hpp"
+#include "Rellu/Io/XdValue.hpp"
 #include "Rellu/Io/XdWriter.hpp"
 
 using namespace Rellu;
@@ -28,23 +29,23 @@ using namespace Rellu;
 namespace {
   const auto VERSION = QStringLiteral("1.5.0");
 
-  QJsonObject make_matrix(const Matrix& matrix) {
-    auto json = QJsonObject();
-    json.insert("a", matrix.m_a);
-    json.insert("b", matrix.m_b);
-    json.insert("c", matrix.m_c);
-    json.insert("d", matrix.m_d);
-    json.insert("tx", matrix.m_tx);
-    json.insert("ty", matrix.m_ty);
+  XdValue make_matrix(const Matrix& matrix) {
+    auto json = XdValue::make_object();
+    json.set("a", matrix.m_a);
+    json.set("b", matrix.m_b);
+    json.set("c", matrix.m_c);
+    json.set("d", matrix.m_d);
+    json.set("tx", matrix.m_tx);
+    json.set("ty", matrix.m_ty);
     return json;
   }
 
-  QJsonObject make_rect(const Rect& rect) {
-    auto json = QJsonObject();
-    json.insert("x", rect.m_x);
-    json.insert("y", rect.m_y);
-    json.insert("width", rect.m_width);
-    json.insert("height", rect.m_height);
+  XdValue make_rect(const Rect& rect) {
+    auto json = XdValue::make_object();
+    json.set("x", rect.m_x);
+    json.set("y", rect.m_y);
+    json.set("width", rect.m_width);
+    json.set("height", rect.m_height);
     return json;
   }
 
@@ -110,19 +111,72 @@ namespace {
     return object;
   }
 
-  void strip_id(QJsonObject& object) {
-    if(!object.contains("type")) {
+  XdValue* find_ux(XdValue& object) {
+    auto meta = object.find("meta");
+    if(!meta || !meta->is_object()) {
+      return nullptr;
+    }
+    auto ux = meta->find("ux");
+    if(!ux || !ux->is_object()) {
+      return nullptr;
+    }
+    return ux;
+  }
+
+  XdValue& get_ux(XdValue& object) {
+    auto meta = object.find("meta");
+    if(!meta || !meta->is_object()) {
+      meta = &object.set("meta", XdValue::make_object());
+    }
+    auto ux = meta->find("ux");
+    if(!ux || !ux->is_object()) {
+      ux = &meta->set("ux", XdValue::make_object());
+    }
+    return *ux;
+  }
+
+  void prune_meta(XdValue& object) {
+    auto meta = object.find("meta");
+    if(!meta || !meta->is_object()) {
       return;
     }
-    if(auto id = object.take("id"); id.isString()) {
-      auto ux = get_ux(object);
-      ux.insert("sourceGuid", id);
-      set_ux(object, ux);
+    if(auto ux = meta->find("ux"); ux && ux->is_object() &&
+        ux->get_members().empty()) {
+      meta->erase("ux");
+    }
+    if(meta->get_members().empty()) {
+      object.erase("meta");
     }
   }
 
-  QSet<QString> find_destinations(const Document& document) {
-    auto destinations = QSet<QString>();
+  void remove_ux_member(XdValue& object, std::string_view key) {
+    if(auto ux = find_ux(object); ux && ux->erase(key)) {
+      prune_meta(object);
+    }
+  }
+
+  bool is_string(const XdValue* value) {
+    return value && value->get_type() == XdValue::Type::STRING;
+  }
+
+  void strip_id(XdValue& object) {
+    if(!object.find("type")) {
+      return;
+    }
+    auto id = object.find("id");
+    if(!id) {
+      return;
+    }
+    auto value = *id;
+    object.erase("id");
+    if(value.get_type() == XdValue::Type::STRING) {
+      get_ux(object).set("sourceGuid", std::move(value));
+    }
+  }
+
+  std::unordered_set<std::string> find_destinations(
+      const Document& document) {
+    auto destinations = std::unordered_set<std::string>();
     for(auto& interaction : document.get_prototype().m_interactions) {
       auto destination = std::visit([] (const auto& action) {
         using Action = std::decay_t<decltype(action)>;
@@ -135,29 +189,26 @@ namespace {
         }
       }, interaction.m_action);
       if(!destination.is_nil()) {
-        destinations.insert(QString::fromStdString(to_string(destination)));
+        destinations.insert(to_string(destination));
       }
     }
     return destinations;
   }
 
-  void mark_destination(
-      QJsonObject& object, const QSet<QString>& destinations) {
-    if(object.contains("type") &&
-        destinations.contains(object.value("id").toString())) {
-      auto ux = get_ux(object);
-      ux.insert("isDestination", true);
-      set_ux(object, ux);
+  void mark_destination(XdValue& object,
+      const std::unordered_set<std::string>& destinations) {
+    if(!object.find("type")) {
+      return;
+    }
+    if(auto id = object.find("id"); is_string(id) &&
+        destinations.contains(std::string(id->to_string()))) {
+      get_ux(object).set("isDestination", true);
     }
   }
 
-  void remove_asset_data(QJsonObject& object) {
-    if(!object.contains("type")) {
-      return;
-    }
-    if(auto ux = get_ux(object); ux.contains("assetGroupData")) {
-      ux.remove("assetGroupData");
-      set_ux(object, ux);
+  void remove_asset_data(XdValue& object) {
+    if(object.find("type")) {
+      remove_ux_member(object, "assetGroupData");
     }
   }
 
@@ -226,17 +277,34 @@ namespace {
     return transform_objects(value, localize);
   }
 
-  void mark_instance(QJsonObject& object, const QJsonObject& times) {
-    auto ux = get_ux(object);
-    auto symbol = ux.value("symbolId").toString();
-    if(symbol.isEmpty()) {
+  void mark_instance(XdValue& object,
+      const std::unordered_map<std::string, double>& times) {
+    auto ux = find_ux(object);
+    if(!ux) {
       return;
     }
-    ux.insert("symbolOnClipboard", true);
-    if(auto time = times.value(symbol); time.isDouble()) {
-      ux.insert("definitionModTime", time);
+    auto symbol = ux->find("symbolId");
+    if(!is_string(symbol) || symbol->to_string().empty()) {
+      return;
     }
-    set_ux(object, ux);
+    auto time = times.find(std::string(symbol->to_string()));
+    ux->set("symbolOnClipboard", true);
+    if(time != times.end()) {
+      ux->set("definitionModTime", time->second);
+    }
+  }
+
+  void prepare(XdValue& value, auto& visitor) {
+    if(value.is_array()) {
+      for(auto& element : value.get_elements()) {
+        prepare(element, visitor);
+      }
+    } else if(value.is_object()) {
+      visitor(value);
+      for(auto& member : value.get_members()) {
+        prepare(member.m_value, visitor);
+      }
+    }
   }
 
   QByteArray find_image(
@@ -350,16 +418,16 @@ namespace {
         }
       }
 
-      void link(QJsonObject& object) {
-        if(m_directory.empty() || !object.contains("href") ||
-            !object.value("meta").isObject()) {
+      void link(XdValue& object) {
+        if(m_directory.empty() || !object.find("href")) {
           return;
         }
-        auto uid = object.value("meta").toObject().value("ux").toObject().
-          value("uid").toString().toStdString();
-        if(uid.empty()) {
+        auto ux = find_ux(object);
+        auto value = ux ? ux->find("uid") : nullptr;
+        if(!is_string(value) || value->to_string().empty()) {
           return;
         }
+        auto uid = std::string(value->to_string());
         auto image = m_images.find(uid);
         if(image == m_images.end()) {
           return;
@@ -369,24 +437,25 @@ namespace {
           auto path = m_directory / uid;
           auto file = QFile(QString::fromStdU16String(path.u16string()));
           auto& data = *image->second->m_data;
-          auto href = QString();
+          auto href = std::string();
           if(file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
               file.write(reinterpret_cast<const char*>(data.data()),
                 static_cast<qsizetype>(data.size())) ==
               static_cast<qsizetype>(data.size())) {
-            href = QString::fromStdU16String(path.make_preferred().u16string());
+            auto text = path.make_preferred().u8string();
+            href = std::string(text.begin(), text.end());
           }
           written = m_written.emplace(uid, href).first;
         }
-        if(!written->second.isEmpty()) {
-          object.insert("href", written->second);
+        if(!written->second.empty()) {
+          object.set("href", written->second);
         }
       }
 
     private:
       std::filesystem::path m_directory;
       std::unordered_map<std::string, const ImageResource*> m_images;
-      std::unordered_map<std::string, QString> m_written;
+      std::unordered_map<std::string, std::string> m_written;
   };
 
   QByteArray make_archive(
@@ -413,15 +482,12 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
   }
   auto options = XdWriteOptions();
   options.m_layout = layout;
-  auto text = write_xd_nodes(document, ids, options);
-  auto nodes = QJsonDocument::fromJson(QByteArray(text.data(),
-    static_cast<qsizetype>(text.size()))).array();
   auto destinations = find_destinations(document);
-  auto resources = QJsonObject();
-  resources.insert("gradients", QJsonObject());
-  resources.insert("clipPaths", QJsonObject());
-  resources.insert("patterns", QJsonObject());
-  auto times = QJsonObject();
+  auto resources = XdValue::make_object();
+  resources.set("gradients", XdValue::make_object());
+  resources.set("clipPaths", XdValue::make_object());
+  resources.set("patterns", XdValue::make_object());
+  auto times = std::unordered_map<std::string, double>();
   auto linker = ImageLinker(document, directory);
   auto components = collect_components(document, ids);
   if(!components.empty()) {
@@ -430,43 +496,45 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
     for(auto& id : components) {
       masters.push_back(definitions.at(id).m_master);
     }
-    auto serialized = write_xd_nodes(document, masters, options);
-    auto symbols = QJsonDocument::fromJson(QByteArray(serialized.data(),
-      static_cast<qsizetype>(serialized.size()))).array();
-    for(auto symbol : symbols) {
-      auto ux = get_ux(symbol.toObject());
-      if(auto time = ux.value("modTime"); time.isDouble()) {
-        times.insert(ux.value("symbolId").toString(), time);
+    auto symbols = parse_xd_value(write_xd_nodes(document, masters, options)).
+      value_or(XdValue::make_array());
+    for(auto& symbol : symbols.get_elements()) {
+      if(auto ux = find_ux(symbol)) {
+        auto time = ux->find("modTime");
+        auto id = ux->find("symbolId");
+        if(time && time->get_type() == XdValue::Type::NUMBER &&
+            is_string(id)) {
+          times.insert_or_assign(std::string(id->to_string()),
+            time->to_number());
+        }
       }
     }
-    auto path = QString();
+    auto path = std::string();
     if(!source.m_path.empty()) {
-      path = "data:text/plain;path=" + QString::fromLatin1(
-        QUrl::toPercentEncoding(QString::fromStdString(source.m_path),
-          "!*'()")) + ";relativePath=,";
+      path = "data:text/plain;path=" + QUrl::toPercentEncoding(
+        QString::fromStdString(source.m_path), "!*'()").toStdString() +
+        ";relativePath=,";
     }
-    for(auto i = qsizetype(0); i != symbols.size(); ++i) {
-      auto object = symbols.at(i).toObject();
-      auto ux = get_ux(object);
-      if(!path.isEmpty() && !ux.contains("linkedElementRef")) {
-        ux.insert("linkedElementRef", path);
-        set_ux(object, ux);
-        symbols.replace(i, object);
+    for(auto& symbol : symbols.get_elements()) {
+      auto ux = find_ux(symbol);
+      if(!path.empty() && (!ux || !ux->find("linkedElementRef"))) {
+        get_ux(symbol).set("linkedElementRef", path);
       }
     }
-    auto prepare = [&] (QJsonObject& object) {
+    auto visitor = [&] (XdValue& object) {
       mark_instance(object, times);
       remove_asset_data(object);
       linker.link(object);
     };
-    auto ux = QJsonObject();
-    ux.insert("symbols", transform_objects(symbols, prepare));
-    auto meta = QJsonObject();
-    meta.insert("ux", ux);
-    resources.insert("meta", meta);
+    prepare(symbols, visitor);
+    auto ux = XdValue::make_object();
+    ux.set("symbols", std::move(symbols));
+    auto meta = XdValue::make_object();
+    meta.set("ux", std::move(ux));
+    resources.set("meta", std::move(meta));
   }
-  auto prepare = [&] (QJsonObject& object) {
-    if(!destinations.isEmpty()) {
+  auto visitor = [&] (XdValue& object) {
+    if(!destinations.empty()) {
       mark_destination(object, destinations);
     }
     strip_id(object);
@@ -476,72 +544,91 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
     }
     linker.link(object);
   };
-  auto children = QJsonArray();
-  auto artboards = QJsonObject();
-  auto offsets = QJsonArray();
-  auto artboard_ids = QJsonArray();
+  auto indices = std::unordered_map<NodeId, std::size_t>();
   for(auto i = std::size_t(0); i != items.size(); ++i) {
-    auto& item = items[i];
+    indices.emplace(items[i].m_id, i);
+  }
+  auto artboards = XdValue::make_object();
+  auto offsets = XdValue::make_array();
+  auto artboard_ids = XdValue::make_array();
+  auto place = [&] (const XdClipboardItem& item, XdValue& json) {
     auto& node = document.get(item.m_id);
-    auto json = nodes.at(static_cast<qsizetype>(i)).toObject();
-    if(!destinations.isEmpty()) {
+    if(!destinations.empty()) {
       mark_destination(json, destinations);
     }
     if(auto artboard = node.get_artboard()) {
-      auto reference = QString("artboard%1").arg(artboards.size() + 1);
-      auto body = json.value("artboard").toObject();
-      body.insert("ref", reference);
-      body.remove("meta");
-      json.insert("artboard", body);
-      json.remove("id");
-      auto frame = QJsonObject();
-      frame.insert("width", artboard->m_frame.m_width);
-      frame.insert("height", artboard->m_frame.m_height);
-      frame.insert("name", QString::fromStdString(node.m_header.m_name));
-      frame.insert("x", artboard->m_frame.m_x);
-      frame.insert("y", artboard->m_frame.m_y);
-      if(artboard->m_viewport_height) {
-        frame.insert("viewportHeight", *artboard->m_viewport_height);
+      auto reference = "artboard" +
+        std::to_string(artboards.get_members().size() + 1);
+      auto body = json.find("artboard");
+      if(!body || !body->is_object()) {
+        body = &json.set("artboard", XdValue::make_object());
       }
-      artboards.insert(reference, frame);
+      body->set("ref", reference);
+      body->erase("meta");
+      json.erase("id");
+      auto frame = XdValue::make_object();
+      frame.set("width", artboard->m_frame.m_width);
+      frame.set("height", artboard->m_frame.m_height);
+      frame.set("name", node.m_header.m_name);
+      frame.set("x", artboard->m_frame.m_x);
+      frame.set("y", artboard->m_frame.m_y);
+      if(artboard->m_viewport_height) {
+        frame.set("viewportHeight", *artboard->m_viewport_height);
+      }
+      artboards.set(reference, std::move(frame));
     } else {
       if(!node.m_header.m_transform_3d) {
-        json.insert("transform", make_matrix(item.m_transform));
+        json.set("transform", make_matrix(item.m_transform));
       }
-      auto ux = get_ux(json);
-      ux.remove("localTransform");
-      set_ux(json, ux);
+      if(auto ux = find_ux(json)) {
+        ux->erase("localTransform");
+      }
+      prune_meta(json);
       if(item.m_offset) {
-        auto offset = QJsonObject();
-        offset.insert("x", item.m_offset->m_x);
-        offset.insert("y", item.m_offset->m_y);
-        offsets.append(offset);
+        auto offset = XdValue::make_object();
+        offset.set("x", item.m_offset->m_x);
+        offset.set("y", item.m_offset->m_y);
+        offsets.append(std::move(offset));
       } else {
-        offsets.append(QJsonValue::Null);
+        offsets.append(XdValue());
       }
-      artboard_ids.append(QJsonValue::Null);
+      artboard_ids.append(XdValue());
     }
-    children.append(transform_objects(json, prepare));
+  };
+  options.m_hook = [&] (const NodeId& id, XdValue& json) {
+    if(auto index = indices.find(id); index != indices.end()) {
+      place(items[index->second], json);
+    }
+    prepare(json, visitor);
+  };
+  auto children = write_xd_nodes(document, ids, options);
+  auto ux = XdValue::make_object();
+  if(!offsets.get_elements().empty()) {
+    ux.set("artboardOffset", std::move(offsets));
+    ux.set("artboardId", std::move(artboard_ids));
   }
-  auto ux = QJsonObject();
-  if(!offsets.isEmpty()) {
-    ux.insert("artboardOffset", offsets);
-    ux.insert("artboardId", artboard_ids);
-  }
-  ux.insert("groupItems", false);
+  ux.set("groupItems", false);
   if(!source.m_id.empty()) {
-    ux.insert("docId", QString::fromStdString(source.m_id));
-    ux.insert("docPath", QString::fromStdString(source.m_path));
-    ux.insert("isCloudDocument", false);
+    ux.set("docId", source.m_id);
+    ux.set("docPath", source.m_path);
+    ux.set("isCloudDocument", false);
   }
-  auto meta = QJsonObject();
-  meta.insert("ux", ux);
-  auto root = make_content(children);
-  root.insert("resources", resources);
-  root.insert("artboards", artboards);
-  root.insert("viewSource", make_rect(bounds));
-  root.insert("meta", meta);
-  auto encoded = QString::fromUtf8(to_bytes(root));
+  auto meta = XdValue::make_object();
+  meta.set("ux", std::move(ux));
+  auto text = std::string("{\"version\":");
+  append_json(XdValue(VERSION.toStdString()), text);
+  text += ",\"children\":";
+  text += children;
+  text += ",\"resources\":";
+  append_json(resources, text);
+  text += ",\"artboards\":";
+  append_json(artboards, text);
+  text += ",\"viewSource\":";
+  append_json(make_rect(bounds), text);
+  text += ",\"meta\":";
+  append_json(meta, text);
+  text += '}';
+  auto encoded = QString::fromStdString(text);
   encoded.append(QChar(0));
   return QByteArray(reinterpret_cast<const char*>(encoded.utf16()),
     encoded.size() * static_cast<qsizetype>(sizeof(char16_t)));

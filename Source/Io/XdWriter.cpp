@@ -548,6 +548,9 @@ namespace {
         XdGenerator::get_cache_hash(json) == data.m_cache_hash;
       apply_patch(data.m_patch, json, is_cache_valid);
     }
+    if(m_options->m_hook) {
+      m_options->m_hook(node.get_id(), json);
+    }
     serialize(json, out, XdStructure::get_node(),
       [&] (std::size_t index, std::string& out) {
         if(index == 3) {
@@ -563,12 +566,18 @@ namespace {
           is_first = false;
           write();
         };
+        auto write_orphan = [&] (std::string_view view) {
+          auto value = decode_value(view);
+          if(m_options->m_hook) {
+            m_options->m_hook(NodeId(), value);
+          }
+          append_json(value, out);
+        };
         auto write_orphans = [&] (const NodeId& anchor) {
           for(auto& orphan : data.m_orphans) {
             if(orphan.first == anchor) {
               add([&] {
-                auto view = orphan.second;
-                append_json(decode_value(view), out);
+                write_orphan(orphan.second);
               });
             }
           }
@@ -586,8 +595,7 @@ namespace {
         for(auto& orphan : data.m_orphans) {
           if(!children.contains(orphan.first)) {
             add([&] {
-              auto view = orphan.second;
-              append_json(decode_value(view), out);
+              write_orphan(orphan.second);
             });
           }
         }

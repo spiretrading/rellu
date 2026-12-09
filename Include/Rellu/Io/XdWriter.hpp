@@ -1,18 +1,31 @@
 #ifndef RELLU_IO_XD_WRITER_HPP
 #define RELLU_IO_XD_WRITER_HPP
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <QByteArray>
 #include <QDateTime>
 #include "Rellu/Io/XdGenerator.hpp"
 #include "Rellu/Io/XdPreview.hpp"
+#include "Rellu/Io/XdValue.hpp"
 #include "Rellu/Model/Document.hpp"
 
 namespace Rellu {
 
+  /**
+   * The type of function adjusting the object of a layer before it is
+   * written, without its children.
+   * @param id The layer's id, or nil for a layer preserved without one.
+   * @param json The object written for the layer.
+   */
+  using XdLayerHook = std::function<void (const NodeId& id, XdValue& json)>;
+
   /** Specifies how an Adobe XD package is written. */
   struct XdWriteOptions {
+
+    /** The function adjusting each layer written, or empty for none. */
+    XdLayerHook m_hook;
 
     /**
      * The layout of text without a stored layout, or empty to write such
