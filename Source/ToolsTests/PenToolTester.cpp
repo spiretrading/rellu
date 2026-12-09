@@ -224,16 +224,19 @@ TEST_SUITE("PenTool") {
     auto id = setup.get_drawn();
     click(tools, Point(250, 150));
     click(tools, Point(250, 250));
+    tools.move(make_event(Point(152, 149), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor() == ToolCursor());
+    tools.move(make_event(Point(400, 400), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::PEN);
     click(tools, Point(153, 148));
     REQUIRE(setup.m_editor.get_history().get_undo_count() == 4);
     REQUIRE(setup.m_editor.get_history().get_undo_label() == "Close Path");
-    REQUIRE(setup.get_pen().get_path(tools.get_context()).is_nil());
     auto contours = setup.get_contours(id);
     REQUIRE(contours.size() == 1);
     REQUIRE(contours.front().m_is_closed);
     REQUIRE(contours.front().m_anchors.size() == 3);
-    click(tools, Point(500, 400));
-    REQUIRE(setup.get_drawn() != id);
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    REQUIRE(setup.m_editor.get_selection().get_nodes() == std::vector{id});
   }
 
   TEST_CASE("close_with_drag") {

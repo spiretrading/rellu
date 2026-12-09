@@ -146,7 +146,8 @@ PenTool::PenTool() noexcept
     m_is_closing(false),
     m_anchor(0),
     m_press(0, 0),
-    m_is_over_end(false) {}
+    m_is_over_end(false),
+    m_is_over_anchor(false) {}
 
 NodeId PenTool::get_path(const ToolContext& context) const {
   if(load_drawing(context)) {
@@ -160,6 +161,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
     return;
   }
   m_is_over_end = false;
+  m_is_over_anchor = false;
   auto& editor = context.get_editor();
   editor.get_history().seal();
   m_is_dragging = false;
@@ -246,10 +248,15 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
   m_hover = event.m_position;
   m_modifiers = event.m_modifiers;
   m_is_over_end = false;
+  m_is_over_anchor = false;
   if(!m_is_dragging) {
     auto& snap = context.get_snap_service();
     if(m_is_drawing) {
       snap.end();
+      if(auto path = load_drawing(context)) {
+        m_is_over_anchor = static_cast<bool>(
+          find_anchor(context, *path, event.m_position, ANCHOR_REACH));
+      }
     } else {
       auto point = context.to_document(event.m_position);
       snap.begin(find_drawing_parent(context, point), std::vector<NodeId>());
@@ -262,7 +269,7 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
     m_is_dragging = false;
     context.get_snap_service().end();
     if(m_is_closing) {
-      finish();
+      edit_closed(context);
     }
     return;
   }
@@ -284,7 +291,7 @@ void PenTool::release(ToolContext& context, const PointerEvent& event) {
   m_is_dragging = false;
   m_is_dragged = false;
   if(m_is_closing) {
-    finish();
+    edit_closed(context);
   }
 }
 
@@ -313,6 +320,7 @@ void PenTool::double_click(ToolContext& context, const PointerEvent& event) {
 void PenTool::leave(ToolContext& context) {
   m_hover = std::nullopt;
   m_is_over_end = false;
+  m_is_over_anchor = false;
   if(!m_is_dragging) {
     context.get_snap_service().end();
   }
@@ -375,10 +383,25 @@ bool PenTool::is_busy() const {
 }
 
 ToolCursor PenTool::get_cursor() const {
+  if(m_is_over_anchor) {
+    return ToolCursor();
+  }
   if(m_is_over_end) {
     return ToolCursor(CursorKind::PEN_EXTEND);
   }
   return ToolCursor(CursorKind::PEN);
+}
+
+void PenTool::edit_closed(ToolContext& context) {
+  auto node = m_node;
+  finish();
+  auto& editor = context.get_editor();
+  editor.get_history().seal();
+  if(!context.get_document().find(node)) {
+    return;
+  }
+  editor.get_selection().select(node);
+  context.request_tool("path_edit");
 }
 
 bool PenTool::is_over_end(const ToolContext& context, Point position) const {
