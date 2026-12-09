@@ -903,7 +903,7 @@ int main(int argc, char** argv) {
   if(paths.empty()) {
     std::fprintf(stderr,
       "Usage: ToolsBenchmarks [--operations <folder> [--phase edits | "
-      "typing | files | memory | open] | --layers] <xd file>...\n");
+      "typing | files | memory | open | duplicate] | --layers] <xd file>...\n");
     return 2;
   }
   try {

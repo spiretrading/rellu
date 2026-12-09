@@ -46,6 +46,7 @@ namespace {
   constexpr auto RESCALE_BUDGET = std::chrono::milliseconds(400);
   constexpr auto OPERAND_COUNT = std::size_t(8);
   constexpr auto TYPED_COUNT = 20;
+  constexpr auto DUPLICATE_REPEATS = 6;
   constexpr auto SLOWEST_COUNT = std::size_t(6);
 
   using Clock = BenchmarkClock;
@@ -569,6 +570,15 @@ void Rellu::run_operations(const std::filesystem::path& path,
       time_typing(stage, editor, measurer);
     } else if(phase == "files") {
       time_files(document, path, folder, measurer);
+    } else if(phase == "duplicate") {
+      editor.get_selection().select(std::vector{group});
+      for(auto i = 0; i != DUPLICATE_REPEATS; ++i) {
+        stage.time("duplicate of the largest group", editor, [&] {
+          return editor.execute(std::make_unique<DuplicateCommand>(
+            std::vector{group}, Point(0, 0), DuplicateMode::DESIGN)) !=
+            nullptr;
+        });
+      }
     }
     return;
   }
