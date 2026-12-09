@@ -5,7 +5,7 @@
 using namespace Rellu;
 
 namespace {
-  Path make_star(const PolygonShape& shape) {
+  std::vector<Point> make_star(const PolygonShape& shape) {
     auto star = make_polygon_vertices(shape.m_corner_count,
       Rect(0, 0, shape.m_size.m_width, shape.m_size.m_height),
       shape.m_star_ratio);
@@ -14,7 +14,7 @@ namespace {
       star[4].m_x - star[0].m_x, star[4].m_y - star[0].m_y, 0, 0);
     auto inverse = invert(source);
     if(!inverse) {
-      return make_polygon(corners, shape.m_corner_radius);
+      return corners;
     }
     auto target = Matrix(corners[1].m_x - corners[0].m_x,
       corners[1].m_y - corners[0].m_y, corners[2].m_x - corners[0].m_x,
@@ -24,8 +24,22 @@ namespace {
     for(auto& vertex : star) {
       vertex = mapping.map(vertex);
     }
-    return make_polygon(star, shape.m_corner_radius);
+    return star;
   }
+}
+
+std::vector<Point> Rellu::get_polygon_vertices(const PolygonShape& shape) {
+  if(shape.m_vertices.empty()) {
+    return make_polygon_vertices(shape.m_corner_count,
+      Rect(0, 0, shape.m_size.m_width, shape.m_size.m_height),
+      shape.m_star_ratio);
+  }
+  if(shape.m_star_ratio < 100 && shape.m_corner_count >= 3 &&
+      shape.m_vertices.size() ==
+        static_cast<std::size_t>(shape.m_corner_count)) {
+    return make_star(shape);
+  }
+  return shape.m_vertices;
 }
 
 Path Rellu::to_path(const ShapeGeometry& geometry) {
@@ -38,17 +52,7 @@ Path Rellu::to_path(const ShapeGeometry& geometry) {
     } else if constexpr(std::is_same_v<Type, LineShape>) {
       return make_line(shape.m_start, shape.m_end);
     } else if constexpr(std::is_same_v<Type, PolygonShape>) {
-      if(shape.m_vertices.empty()) {
-        return make_polygon(shape.m_corner_count,
-          Rect(0, 0, shape.m_size.m_width, shape.m_size.m_height),
-          shape.m_corner_radius, shape.m_star_ratio);
-      }
-      if(shape.m_star_ratio < 100 && shape.m_corner_count >= 3 &&
-          shape.m_vertices.size() ==
-            static_cast<std::size_t>(shape.m_corner_count)) {
-        return make_star(shape);
-      }
-      return make_polygon(shape.m_vertices, shape.m_corner_radius);
+      return make_polygon(get_polygon_vertices(shape), shape.m_corner_radius);
     } else if constexpr(std::is_same_v<Type, PathShape>) {
       auto path = *shape.m_path;
       path.set_fill_rule(shape.m_fill_rule);

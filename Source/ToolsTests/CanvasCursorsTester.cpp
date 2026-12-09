@@ -44,6 +44,8 @@ TEST_SUITE("CanvasCursors") {
       Expectation(CursorKind::AREA_TEXT, QPoint(9, 9), QPoint(14, 14)),
       Expectation(CursorKind::TRASH, QPoint(1, 1), QPoint(1, 1)),
       Expectation(CursorKind::WIRING, QPoint(1, 1), QPoint(1, 1)),
+      Expectation(CursorKind::STAR_RATIO, QPoint(1, 1), QPoint(1, 1)),
+      Expectation(CursorKind::ARROW_ADD, QPoint(1, 1), QPoint(1, 1)),
       Expectation(CursorKind::ZOOM_IN, QPoint(8, 8), QPoint(12, 12)),
       Expectation(CursorKind::ZOOM_OUT, QPoint(8, 8), QPoint(12, 12)),
       Expectation(CursorKind::OPEN_HAND, QPoint(11, 11), QPoint(17, 17)),

@@ -930,6 +930,88 @@ TEST_SUITE("SelectTool") {
     REQUIRE(get_handle_centers(tools.draw()).empty());
   }
 
+  TEST_CASE("polygon_handles") {
+    auto document = Document();
+    auto add_polygon = [&] (int count, double side, Point origin) {
+      auto transaction = Transaction(document);
+      auto shape = Shape();
+      shape.m_geometry = PolygonShape(count, Size(side, side));
+      auto id = transaction.append(NodeId(),
+        make_header("Polygon", make_translation(origin.m_x, origin.m_y)),
+        shape);
+      transaction.commit();
+      document.clear_history();
+      return id;
+    };
+    auto triangle = add_polygon(3, 200, Point(100, 100));
+    auto small = add_polygon(3, 30, Point(500, 100));
+    auto pentagon = add_polygon(5, 200, Point(600, 300));
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto get_polygon = [&] (const NodeId& id) {
+      return std::get<PolygonShape>(document.get(id).get_shape()->m_geometry);
+    };
+    auto is_star = [] (const OverlayShape& shape) {
+      return shape.m_radius == SelectionHandles::STAR_RATIO_HANDLE_RADIUS &&
+        shape.m_stroke_width == 1.5;
+    };
+    auto count_stars = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(
+        overlay.m_shapes.begin(), overlay.m_shapes.end(), is_star);
+    };
+    auto find_radius = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [] (const auto& shape) {
+          return shape.m_radius == HandleLayout::HANDLE_OUTER_RADIUS &&
+            std::abs(shape.m_center.m_x - 200) < 0.5 &&
+            std::abs(shape.m_center.m_y - 119.8) < 0.5;
+        });
+    };
+    editor.get_selection().select(triangle);
+    hover(tools, Point(200, 250));
+    auto overlay = tools.draw();
+    REQUIRE(count_stars(overlay) == 1);
+    REQUIRE(find_radius(overlay) == 1);
+    hover(tools, Point(250, 200));
+    REQUIRE(tools.get_cursor() == ToolCursor(CursorKind::STAR_RATIO));
+    hover(tools, Point(320, 250));
+    REQUIRE(count_stars(tools.draw()) == 0);
+    drag(tools, Point(250, 200), Point(223.5, 217.67));
+    REQUIRE(get_polygon(triangle).m_star_ratio == 47);
+    REQUIRE(editor.get_history().get_undo_label() == "Star Ratio");
+    REQUIRE(editor.undo());
+    drag(tools, Point(250, 200), Point(223.5, 217.67), Qt::ShiftModifier);
+    REQUIRE(get_polygon(triangle).m_star_ratio == 50);
+    REQUIRE(editor.undo());
+    drag(tools, Point(250, 200), Point(0, 400));
+    REQUIRE(get_polygon(triangle).m_star_ratio == 1);
+    REQUIRE(editor.undo());
+    drag(tools, Point(200, 120), Point(200, 140));
+    REQUIRE(get_polygon(triangle).m_corner_radius == 18);
+    REQUIRE(editor.get_history().get_undo_label() == "Corner Radius");
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    drag(tools, Point(200, 140), Point(200, 600));
+    REQUIRE(get_polygon(triangle).m_corner_radius == 62);
+    editor.get_selection().select(small);
+    hover(tools, Point(515, 120));
+    overlay = tools.draw();
+    REQUIRE(count_stars(overlay) == 0);
+    editor.get_selection().select(pentagon);
+    hover(tools, Point(700, 420));
+    auto start = Point(0, 0);
+    for(auto& shape : tools.draw().m_shapes) {
+      if(is_star(shape)) {
+        start = shape.m_center;
+      }
+    }
+    REQUIRE(start != Point(0, 0));
+    auto center = Point(700, 300 + 200 * 0.5527864);
+    drag(tools, start, center + (start - center) * 0.46);
+    REQUIRE(get_polygon(pentagon).m_star_ratio ==
+      doctest::Approx(47.2135955));
+  }
+
   TEST_CASE("copy_drag") {
     auto document = Document();
     auto board = build_board(document);

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <utility>
 #include <variant>
@@ -11,11 +12,13 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Locks.hpp"
+#include "Rellu/Commands/PolygonCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
+#include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Text/FontLibrary.hpp"
 #include "Rellu/Text/TextLayout.hpp"
 #include "Rellu/Tools/SelectionHandles.hpp"
@@ -37,6 +40,15 @@ namespace {
   constexpr auto RADIUS_STACKING =
     std::array<std::size_t, 4>({2, 3, 1, 0});
   constexpr auto RADIUS_DOT_RADIUS = 1.5;
+  constexpr auto STAR_DOT_RADIUS = 1.5;
+  constexpr auto STAR_STROKE_WIDTH = 1.5;
+  constexpr auto POLYGON_EDGE_INSET = 6.0;
+  constexpr auto HANDLE_OVERLAP = 2.0;
+  constexpr auto SNAP_LINE_COLOR = make_color(32, 224, 255);
+  constexpr auto FEWEST_SNAPPED_CORNERS = 5;
+  constexpr auto MOST_SNAPPED_CORNERS = 20;
+  constexpr auto SMALLEST_STAR_RATIO = 1.0;
+  constexpr auto LARGEST_STAR_RATIO = 100.0;
   constexpr auto MINIMUM_SIZE = 1.0;
   constexpr auto MINIMUM_VIEWPORT = 2.0;
   constexpr auto MAXIMUM_OUTLINES = std::size_t(1000);
@@ -445,6 +457,110 @@ namespace {
     add_handle(overlay, center, RADIUS_DOT_RADIUS, dot, Color(0, 0, 0, 0));
   }
 
+  void add_star_handle(
+      CanvasOverlay& overlay, Point center, bool is_highlighted) {
+    auto shape = OverlayShape();
+    shape.m_center = center;
+    auto radius = SelectionHandles::STAR_RATIO_HANDLE_RADIUS;
+    shape.m_size = Size(2 * radius, 2 * radius);
+    shape.m_radius = radius;
+    shape.m_fill = SELECTION_COLOR;
+    shape.m_stroke = HANDLE_FILL;
+    shape.m_stroke_width = STAR_STROKE_WIDTH;
+    overlay.m_shapes.push_back(shape);
+    add_handle(overlay, center, STAR_DOT_RADIUS,
+      is_highlighted ? SELECTION_COLOR : HANDLE_FILL, Color(0, 0, 0, 0));
+  }
+
+  double get_angle_at(Point previous, Point vertex, Point next) {
+    auto before = previous - vertex;
+    auto after = next - vertex;
+    if(length(before) == 0 || length(after) == 0) {
+      return 0;
+    }
+    return std::atan2(std::abs(cross(before, after)), dot(before, after));
+  }
+
+  double get_maximum_polygon_radius(const std::vector<Point>& vertices) {
+    auto count = vertices.size();
+    auto distances = std::vector<double>(count, 0);
+    for(auto i = std::size_t(0); i != count; ++i) {
+      auto half_tangent = std::tan(get_angle_at(vertices[(i + count - 1) %
+        count], vertices[i], vertices[(i + 1) % count]) / 2);
+      if(half_tangent > 0) {
+        distances[i] = 1 / half_tangent;
+      }
+    }
+    auto maximum = std::numeric_limits<double>::infinity();
+    for(auto i = std::size_t(0); i != count; ++i) {
+      auto next = (i + 1) % count;
+      auto needed = distances[i] + distances[next];
+      if(needed > 0) {
+        maximum = std::min(
+          maximum, distance(vertices[i], vertices[next]) / needed);
+      }
+    }
+    if(!std::isfinite(maximum)) {
+      return 0;
+    }
+    return maximum;
+  }
+
+  double get_line_distance(Point point, Point start, Point end) {
+    auto direction = end - start;
+    auto extent = length(direction);
+    if(extent == 0) {
+      return distance(point, start);
+    }
+    return std::abs(cross(direction, point - start)) / extent;
+  }
+
+  std::optional<double> get_star_snap(int corner_count) {
+    if(corner_count < FEWEST_SNAPPED_CORNERS ||
+        corner_count > MOST_SNAPPED_CORNERS) {
+      return std::nullopt;
+    }
+    auto start = -std::numbers::pi / 2;
+    if(corner_count % 2 == 0) {
+      start += std::numbers::pi / corner_count;
+    }
+    auto get_corner = [&] (int index) {
+      auto angle = start + 2 * std::numbers::pi * index / corner_count;
+      return Point(std::cos(angle), std::sin(angle));
+    };
+    auto first = get_corner(0);
+    auto second = get_corner(1);
+    auto third = get_corner(2);
+    auto outer = cross(third, first);
+    auto inner = cross(third, second);
+    return 100 * 2 * std::abs(outer) / std::abs(2 * inner + outer);
+  }
+
+  struct RadiusPlacement {
+    double m_reach;
+    double m_radius;
+  };
+
+  RadiusPlacement place_polygon_radius(
+      double radius, double maximum, double angle, double zoom) {
+    auto half = std::sin(angle / 2);
+    auto handle_radius = SelectionHandles::RADIUS_HANDLE_RADIUS / zoom;
+    auto inset = SelectionHandles::POLYGON_RADIUS_INSET / zoom;
+    auto edge = POLYGON_EDGE_INSET / zoom;
+    auto reach = half != 0 ? radius / half : 0.0;
+    if(reach > inset && radius > handle_radius) {
+      return RadiusPlacement(reach, radius);
+    } else if(reach <= inset && inset * half > handle_radius) {
+      return RadiusPlacement(inset, inset * half);
+    }
+    auto edge_reach = half != 0 ? edge / half : 0.0;
+    auto maximum_reach = half != 0 ? maximum / half : 0.0;
+    if(edge_reach > maximum_reach) {
+      return RadiusPlacement(maximum_reach, maximum);
+    }
+    return RadiusPlacement(edge_reach, edge);
+  }
+
   void add_lock_badge(CanvasOverlay& overlay, Point center) {
     auto radius = SelectionHandles::LOCK_BADGE_RADIUS;
     auto origin = center - Point(radius, radius);
@@ -510,6 +626,11 @@ std::optional<ToolCursor> SelectionHandles::hover(
     }
     return ToolCursor(CursorKind::ROTATE, angle);
   } else if(find_radius_handle(context, position)) {
+    return ToolCursor();
+  } else if(auto gesture = find_polygon_handle(context, position)) {
+    if(*gesture == Gesture::STAR_RATIO) {
+      return ToolCursor(CursorKind::STAR_RATIO);
+    }
     return ToolCursor();
   }
   return std::nullopt;
@@ -601,6 +722,20 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
     editor.get_history().seal();
     return true;
   }
+  if(auto gesture = find_polygon_handle(context, position)) {
+    m_polygon = get_polygon_handles(context);
+    m_gesture = *gesture;
+    m_cursor = *hover(context, position);
+    if(m_gesture == Gesture::POLYGON_RADIUS) {
+      auto shape = document.get(m_polygon->m_id).get_shape();
+      m_radius = place_polygon_radius(std::round(
+        std::get<PolygonShape>(shape->m_geometry).m_corner_radius),
+        m_polygon->m_maximum, m_polygon->m_angle,
+        context.get_zoom()).m_radius;
+    }
+    editor.get_history().seal();
+    return true;
+  }
   return false;
 }
 
@@ -618,6 +753,9 @@ void SelectionHandles::move(ToolContext& context, const PointerEvent& event) {
     update_radius(context, event);
   } else if(m_gesture == Gesture::ENDPOINT) {
     update_endpoint(context, event);
+  } else if(m_gesture == Gesture::POLYGON_RADIUS ||
+      m_gesture == Gesture::STAR_RATIO) {
+    update_polygon(context, event);
   }
 }
 
@@ -703,6 +841,10 @@ void SelectionHandles::draw(const ToolContext& context,
   } else if(m_is_moved && m_gesture == Gesture::RADIUS) {
     draw_dragged_radius(context, overlay);
     return;
+  } else if(m_is_moved && (m_gesture == Gesture::POLYGON_RADIUS ||
+      m_gesture == Gesture::STAR_RATIO)) {
+    draw_dragged_polygon(context, overlay);
+    return;
   }
   update_cache(context);
   auto& view = context.get_view();
@@ -769,6 +911,16 @@ void SelectionHandles::draw(const ToolContext& context,
         add_radius_handle(overlay, handles->m_points[i],
           hover.m_gesture == Gesture::RADIUS && hover.m_index == i);
       }
+    }
+  }
+  if(auto polygon = get_polygon_handles(context)) {
+    if(polygon->m_is_radius_shown) {
+      add_radius_handle(overlay, polygon->m_radius_handle,
+        hover.m_gesture == Gesture::POLYGON_RADIUS);
+    }
+    if(polygon->m_is_star_shown) {
+      add_star_handle(overlay, polygon->m_star_handle,
+        hover.m_gesture == Gesture::STAR_RATIO);
     }
   }
 }
@@ -889,6 +1041,8 @@ SelectionHandles::Hover SelectionHandles::find_hover(
     return Hover(Gesture::ROTATE, static_cast<std::size_t>(grab->m_handle));
   } else if(auto corner = find_radius_handle(context, *m_hover)) {
     return Hover(Gesture::RADIUS, *corner);
+  } else if(auto gesture = find_polygon_handle(context, *m_hover)) {
+    return Hover(*gesture, 0);
   }
   return Hover(Gesture::NONE, 0);
 }
@@ -976,6 +1130,274 @@ std::optional<std::size_t> SelectionHandles::find_radius_handle(
     }
   }
   return std::nullopt;
+}
+
+std::optional<SelectionHandles::PolygonHandles>
+    SelectionHandles::get_polygon_handles(const ToolContext& context) const {
+  auto& document = context.get_document();
+  auto& nodes = context.get_editor().get_selection().get_nodes();
+  if(nodes.size() != 1 || get_movable_nodes(context).size() != 1) {
+    return std::nullopt;
+  }
+  auto node = document.find(nodes.front());
+  auto shape = node ? node->get_shape() : nullptr;
+  auto polygon =
+    shape ? std::get_if<PolygonShape>(&shape->m_geometry) : nullptr;
+  if(!polygon) {
+    return std::nullopt;
+  }
+  auto vertices = get_polygon_vertices(*polygon);
+  if(vertices.size() < 3) {
+    return std::nullopt;
+  }
+  auto count = polygon->m_corner_count;
+  auto is_star = polygon->m_star_ratio < 100 &&
+    vertices.size() == 2 * static_cast<std::size_t>(count);
+  auto center = Point(0, 0);
+  auto corners = 0;
+  auto low = vertices.front();
+  auto high = vertices.front();
+  for(auto i = std::size_t(0); i != vertices.size(); ++i) {
+    low = Point(std::min(low.m_x, vertices[i].m_x),
+      std::min(low.m_y, vertices[i].m_y));
+    high = Point(std::max(high.m_x, vertices[i].m_x),
+      std::max(high.m_y, vertices[i].m_y));
+    if(!is_star || i % 2 == 0) {
+      center = center + vertices[i];
+      ++corners;
+    }
+  }
+  center = center / corners;
+  auto bounds =
+    Rect(low.m_x, low.m_y, high.m_x - low.m_x, high.m_y - low.m_y);
+  auto maximum = get_maximum_polygon_radius(vertices);
+  auto radius = std::min(maximum, polygon->m_corner_radius);
+  auto angle = get_angle_at(vertices.back(), vertices[0], vertices[1]);
+  auto middle = (vertices[0] + vertices[is_star ? 2 : 1]) / 2;
+  auto transform = get_world_transform(document, node->get_id());
+  auto zoom = context.get_zoom();
+  auto handles = PolygonHandles(node->get_id(), transform, vertices, center,
+    middle, count, radius, maximum, polygon->m_star_ratio, angle,
+    Point(0, 0), Point(0, 0), true, true);
+  auto position =
+    place_polygon_radius(radius, maximum, angle, zoom).m_reach;
+  auto half = std::sin(angle / 2);
+  if(m_gesture == Gesture::POLYGON_RADIUS && m_is_moved) {
+    position = half != 0 ? radius / half : 0.0;
+  }
+  auto is_bisected = count % 2 == 0 && count != 4;
+  auto local = Point(bounds.m_x + bounds.m_width / 2, bounds.m_y + position);
+  if(is_bisected) {
+    auto before = vertices.back() - vertices[0];
+    auto after = vertices[1] - vertices[0];
+    auto bisector = before / std::max(length(before), 1e-12) +
+      after / std::max(length(after), 1e-12);
+    if(length(bisector) > 0) {
+      local = vertices[0] + bisector / length(bisector) * position;
+    }
+  }
+  auto to_screen = [&] (Point point) {
+    return context.to_view(transform.map(point));
+  };
+  handles.m_radius_handle = to_screen(local);
+  auto direction = middle - center;
+  auto base = length(direction);
+  auto extra = 0.0;
+  if(is_star && polygon->m_star_ratio != 0) {
+    auto inner = std::sin(get_angle_at(vertices[0], vertices[1],
+      vertices[2]) / 2);
+    if(inner != 0) {
+      extra = radius / inner - radius;
+    }
+  }
+  if(base > 0) {
+    handles.m_star_handle = to_screen(center + direction / base *
+      (polygon->m_star_ratio / 100 * base + extra));
+  } else {
+    handles.m_star_handle = to_screen(center);
+  }
+  auto box = get_box(context);
+  if(!box) {
+    return std::nullopt;
+  }
+  auto size = get_size(to_view(context.get_view(), box->get_corners()));
+  auto side = std::min(size.m_width, size.m_height);
+  if(is_bisected) {
+    side = std::min(size.m_width / 2, side);
+  }
+  if(2 * POLYGON_RADIUS_INSET > side) {
+    handles.m_is_radius_shown = false;
+    handles.m_is_star_shown = false;
+    return handles;
+  }
+  auto first = to_screen(vertices[0]);
+  if(get_line_distance(handles.m_radius_handle, to_screen(vertices.back()),
+      first) < RADIUS_HANDLE_RADIUS && get_line_distance(
+        handles.m_radius_handle, first, to_screen(vertices[1])) <
+          RADIUS_HANDLE_RADIUS) {
+    handles.m_is_radius_shown = false;
+  }
+  auto layout = get_layout(context, *box);
+  auto resizers = std::vector<Point>();
+  for(auto handle : HANDLES) {
+    if(layout.is_resizer(handle)) {
+      resizers.push_back(get_handle_center(context, *box, handle));
+    }
+  }
+  auto reach = HandleLayout::HANDLE_OUTER_RADIUS + RADIUS_HANDLE_RADIUS;
+  for(auto& resizer : resizers) {
+    if(std::abs(resizer.m_x - handles.m_radius_handle.m_x) < reach &&
+        std::abs(resizer.m_y - handles.m_radius_handle.m_y) < reach) {
+      handles.m_is_radius_shown = false;
+    }
+  }
+  if(!is_star && radius > 0) {
+    auto edge = vertices[1] - vertices[0];
+    auto extent = length(edge);
+    auto start_tangent = std::tan(angle / 2);
+    auto end_tangent = std::tan(
+      get_angle_at(vertices[0], vertices[1], vertices[2 % vertices.size()]) /
+        2);
+    if(extent > 0 && start_tangent > 0 && end_tangent > 0) {
+      auto unit = edge / extent;
+      auto start = vertices[0] + unit * (radius / start_tangent);
+      auto end = vertices[1] - unit * (radius / end_tangent);
+      auto is_inside = [] (double value, double low, double high) {
+        return std::min(low, high) < value && value < std::max(low, high);
+      };
+      if(!is_inside(middle.m_x, start.m_x, end.m_x) ||
+          !is_inside(middle.m_y, start.m_y, end.m_y)) {
+        handles.m_is_star_shown = false;
+      }
+    }
+  }
+  auto clearance = STAR_RATIO_HANDLE_RADIUS +
+    HandleLayout::HANDLE_OUTER_RADIUS + HANDLE_OVERLAP;
+  if(handles.m_is_radius_shown && distance(handles.m_star_handle,
+      handles.m_radius_handle) < STAR_RATIO_HANDLE_RADIUS +
+        RADIUS_HANDLE_RADIUS + HANDLE_OVERLAP) {
+    handles.m_is_star_shown = false;
+  }
+  for(auto& resizer : resizers) {
+    if(distance(handles.m_star_handle, resizer) < clearance) {
+      handles.m_is_star_shown = false;
+    }
+  }
+  if(m_hover && m_gesture != Gesture::STAR_RATIO) {
+    if(auto inverse = invert(transform)) {
+      auto pointer = inverse->map(context.to_document(*m_hover));
+      if(!bounds.contains(pointer)) {
+        handles.m_is_star_shown = false;
+      }
+    }
+  }
+  return handles;
+}
+
+std::optional<SelectionHandles::Gesture>
+    SelectionHandles::find_polygon_handle(
+      const ToolContext& context, Point position) const {
+  auto handles = get_polygon_handles(context);
+  if(!handles) {
+    return std::nullopt;
+  }
+  if(handles->m_is_star_shown && distance(handles->m_star_handle,
+      position) <= STAR_RATIO_HANDLE_RADIUS) {
+    return Gesture::STAR_RATIO;
+  } else if(handles->m_is_radius_shown && distance(
+      handles->m_radius_handle, position) <= HandleLayout::HANDLE_REACH) {
+    return Gesture::POLYGON_RADIUS;
+  }
+  return std::nullopt;
+}
+
+void SelectionHandles::update_polygon(
+    ToolContext& context, const PointerEvent& event) {
+  auto inverse = invert(m_polygon->m_transform);
+  if(!inverse) {
+    return;
+  }
+  auto local = inverse->map(context.to_document(event.m_position));
+  auto nodes = std::vector{m_polygon->m_id};
+  if(m_gesture == Gesture::POLYGON_RADIUS) {
+    auto count = m_polygon->m_corner_count;
+    auto factor = 1.0;
+    if(count % 2 != 0 || count == 4) {
+      factor = std::sin(m_polygon->m_angle / 2);
+    }
+    auto offset = local.m_y - inverse->map(m_press_document).m_y;
+    auto radius = std::round(std::min(m_polygon->m_maximum,
+      std::max(m_radius + offset * factor, 0.0)));
+    context.get_editor().merge(
+      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius));
+  } else {
+    auto direction = m_polygon->m_middle - m_polygon->m_center;
+    auto squared = dot(direction, direction);
+    auto ratio = SMALLEST_STAR_RATIO;
+    auto projection = squared > 0 ?
+      dot(local - m_polygon->m_center, direction) / squared : 0.0;
+    if(projection >= 0) {
+      auto step =
+        is_shift(event.m_modifiers) ? STAR_RATIO_LARGE_STEP : STAR_RATIO_STEP;
+      ratio = std::clamp(std::round(100 * projection / step) * step,
+        SMALLEST_STAR_RATIO, LARGEST_STAR_RATIO);
+      if(auto snap = get_star_snap(m_polygon->m_corner_count);
+          snap && ratio != LARGEST_STAR_RATIO &&
+            std::abs(ratio - *snap) <= STAR_RATIO_SNAP) {
+        ratio = *snap;
+      }
+    }
+    context.get_editor().merge(
+      std::make_unique<SetStarRatioCommand>(std::move(nodes), ratio));
+  }
+  m_is_applied = true;
+}
+
+void SelectionHandles::draw_dragged_polygon(
+    const ToolContext& context, CanvasOverlay& overlay) const {
+  auto handles = get_polygon_handles(context);
+  if(!handles) {
+    return;
+  }
+  if(m_gesture == Gesture::POLYGON_RADIUS) {
+    add_radius_handle(overlay, handles->m_radius_handle, true);
+    return;
+  }
+  auto& vertices = handles->m_vertices;
+  auto snap = get_star_snap(handles->m_corner_count);
+  auto is_snapped = handles->m_ratio == LARGEST_STAR_RATIO ||
+    (snap && std::abs(handles->m_ratio - *snap) < 1e-9);
+  if(is_snapped) {
+    auto add_edge = [&] (std::size_t start, std::size_t end) {
+      if(end >= vertices.size()) {
+        return;
+      }
+      auto first = vertices[start];
+      auto second = vertices[end];
+      auto edge = second - first;
+      auto extent = length(edge);
+      if(handles->m_radius > 0 && extent > 0) {
+        auto count = vertices.size();
+        auto start_tangent = std::tan(get_angle_at(
+          vertices[(start + count - 1) % count], first, second) / 2);
+        auto end_tangent = std::tan(get_angle_at(
+          first, second, vertices[(end + 1) % count]) / 2);
+        if(start_tangent > 0 && end_tangent > 0) {
+          first = first + edge / extent * (handles->m_radius / start_tangent);
+          second = second - edge / extent * (handles->m_radius / end_tangent);
+        }
+      }
+      overlay.m_shapes.push_back(make_overlay_line(
+        context.to_view(handles->m_transform.map(first)),
+        context.to_view(handles->m_transform.map(second)), LINE_WIDTH,
+        SNAP_LINE_COLOR));
+    };
+    add_edge(0, 1);
+    if(handles->m_ratio != LARGEST_STAR_RATIO) {
+      add_edge(3, 4);
+    }
+  }
+  add_star_handle(overlay, handles->m_star_handle, true);
 }
 
 std::optional<SelectionHandles::LineHandles>
@@ -1391,9 +1813,12 @@ void SelectionHandles::finish(ToolContext& context) {
       m_memo->clear();
       m_memo.reset();
     }
-  } else if(m_gesture == Gesture::RADIUS) {
+  } else if(m_gesture == Gesture::RADIUS ||
+      m_gesture == Gesture::POLYGON_RADIUS ||
+      m_gesture == Gesture::STAR_RATIO) {
     editor.get_history().seal();
   }
+  m_polygon = std::nullopt;
   m_gesture = Gesture::NONE;
   m_is_scroll_drag = false;
   m_radius_handles = std::nullopt;

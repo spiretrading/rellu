@@ -74,6 +74,13 @@ namespace {
     return glyph;
   }
 
+  Glyph make_arrow_add() {
+    auto glyph = make_arrow();
+    glyph.m_ink.push_back(make_rect(13.4, 17.3, 19.6, 18.7));
+    glyph.m_ink.push_back(make_rect(15.8, 14.9, 17.2, 21.1));
+    return glyph;
+  }
+
   Glyph make_resize() {
     auto glyph = Glyph();
     glyph.m_ink.push_back(make_polygon(
@@ -276,6 +283,23 @@ namespace {
     return glyph;
   }
 
+  Glyph make_star_ratio() {
+    auto glyph = make_arrow();
+    auto star = QPolygonF();
+    for(auto i = 0; i != 10; ++i) {
+      auto angle = -std::numbers::pi / 2 + i * std::numbers::pi / 5;
+      auto radius = i % 2 == 0 ? 4.6 : 2.0;
+      star << QPointF(16.5 + radius * std::cos(angle),
+        17 + radius * std::sin(angle));
+    }
+    auto outline = QPainterPath();
+    outline.addPolygon(star);
+    outline.closeSubpath();
+    glyph.m_paper = outline;
+    glyph.m_ink.push_back(stroke(outline, BADGE_WIDTH));
+    return glyph;
+  }
+
   Glyph make_wiring() {
     auto glyph = make_arrow();
     auto wire = QPainterPath(QPointF(4.5, 0.5));
@@ -320,6 +344,10 @@ namespace {
       return make_trash();
     } else if(cursor.m_kind == CursorKind::WIRING) {
       return make_wiring();
+    } else if(cursor.m_kind == CursorKind::STAR_RATIO) {
+      return make_star_ratio();
+    } else if(cursor.m_kind == CursorKind::ARROW_ADD) {
+      return make_arrow_add();
     }
     return make_arrow();
   }
@@ -327,9 +355,11 @@ namespace {
   QTransform get_placement(const ToolCursor& cursor) {
     auto hot_spot = QPointF(get_hot_spot(cursor));
     if(cursor.m_kind == CursorKind::ARROW ||
+        cursor.m_kind == CursorKind::ARROW_ADD ||
         cursor.m_kind == CursorKind::PEN_EXTEND ||
         cursor.m_kind == CursorKind::TRASH ||
-        cursor.m_kind == CursorKind::WIRING) {
+        cursor.m_kind == CursorKind::WIRING ||
+        cursor.m_kind == CursorKind::STAR_RATIO) {
       return QTransform::fromTranslate(hot_spot.x(), hot_spot.y());
     } else if(cursor.m_kind == CursorKind::PEN) {
       return QTransform::fromTranslate(hot_spot.x(), hot_spot.y()).rotate(

@@ -47,6 +47,9 @@ namespace Rellu {
     /** The standard arrow. */
     ARROW,
 
+    /** An arrow with a plus sign, adding a gradient stop. */
+    ARROW_ADD,
+
     /** A double arrow resizing along an angle. */
     RESIZE,
 
@@ -102,7 +105,10 @@ namespace Rellu {
     TRASH,
 
     /** An arrow with a dotted wire, linking a layer to a destination. */
-    WIRING
+    WIRING,
+
+    /** An arrow with a star, setting a polygon's star ratio. */
+    STAR_RATIO
   };
 
   /** The pointer a tool shows over the canvas. */

@@ -3,6 +3,7 @@
 #include <functional>
 #include <vector>
 #include <QComboBox>
+#include <QCursor>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -97,6 +98,14 @@ namespace Rellu {
       using KeyHandler = std::function<bool (const QKeyEvent& event)>;
 
       /**
+       * The type of function giving the pointer shown outside the picker,
+       * such as over a gradient's handles on the canvas.
+       * @param position The pointer's position in global coordinates.
+       * @return The pointer.
+       */
+      using PointerHandler = std::function<QCursor (QPointF position)>;
+
+      /**
        * Constructs a ColorPicker editing a black solid fill.
        * @param parent The parent widget.
        */
@@ -148,6 +157,12 @@ namespace Rellu {
        * @param handler The function.
        */
       void set_key_handler(KeyHandler handler);
+
+      /**
+       * Sets the function giving the pointer shown outside the picker.
+       * @param handler The function.
+       */
+      void set_pointer_handler(PointerHandler handler);
 
       /** Returns whether gradient fills are offered. */
       bool is_gradient_enabled() const;
@@ -254,6 +269,7 @@ namespace Rellu {
       ModelHandler m_model_handler;
       CanvasHandler m_canvas_handler;
       KeyHandler m_key_handler;
+      PointerHandler m_pointer_handler;
       QComboBox* m_type;
       GradientBar* m_bar;
       SaturationSquare* m_square;

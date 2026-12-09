@@ -784,3 +784,82 @@ GradientEdit GradientHandles::move(const GradientFill& fill,
 void GradientHandles::release() {
   m_part = Part::NONE;
 }
+
+GradientPointer GradientHandles::get_pointer(const GradientFill& fill,
+    const GradientFrame& frame, Point position) const {
+  auto pointer = GradientPointer();
+  if(!is_editable(fill)) {
+    return pointer;
+  }
+  auto& stops = fill.m_stops;
+  if(auto angular = std::get_if<AngularGradient>(&fill.m_geometry)) {
+    auto to_view = get_unit_to_view(frame);
+    auto center = to_view.map(angular->m_center);
+    auto radians = m_handle_angle * std::numbers::pi / 180;
+    auto direction = Point(std::cos(radians), std::sin(radians));
+    if(m_part == Part::CENTER) {
+      pointer.m_kind = GradientPointerKind::CLOSED_HAND;
+      return pointer;
+    } else if(m_part == Part::ROTATION) {
+      pointer.m_kind = GradientPointerKind::ROTATE;
+      pointer.m_angle = radians;
+      return pointer;
+    } else if(m_part != Part::NONE) {
+      pointer.m_kind = GradientPointerKind::ARROW;
+      return pointer;
+    }
+    for(auto& stop : stops) {
+      if(get_length(get_angular_point(fill, to_view, stop.m_offset) -
+          position) <= HANDLE_TOLERANCE) {
+        pointer.m_kind = GradientPointerKind::ARROW;
+        return pointer;
+      }
+    }
+    auto edge = get_angular_point(fill, to_view,
+      get_angular_offset(*angular, to_unit(frame, center + direction)));
+    auto handle = center + direction *
+      (get_length(edge - center) + ROTATION_HANDLE_DISTANCE);
+    if(get_length(handle - position) <= HANDLE_TOLERANCE) {
+      pointer.m_kind = GradientPointerKind::ROTATE;
+      pointer.m_angle = radians;
+    } else if(get_length(center - position) <= HANDLE_TOLERANCE) {
+      pointer.m_kind = GradientPointerKind::OPEN_HAND;
+    } else if(get_length(get_angular_point(fill, to_view, get_angular_offset(
+        *angular, to_unit(frame, position))) - position) <=
+          HANDLE_TOLERANCE) {
+      pointer.m_kind = GradientPointerKind::ADD;
+    }
+    return pointer;
+  }
+  if(m_part != Part::NONE) {
+    pointer.m_kind = GradientPointerKind::ARROW;
+    return pointer;
+  }
+  auto track = get_track(fill, frame);
+  for(auto& stop : stops) {
+    if(get_length(track.m_start + (track.m_end - track.m_start) *
+        stop.m_offset - position) <= HANDLE_TOLERANCE) {
+      pointer.m_kind = GradientPointerKind::ARROW;
+      return pointer;
+    }
+  }
+  if(get_length(track.m_start - position) <= HANDLE_TOLERANCE ||
+      get_length(track.m_end - position) <= HANDLE_TOLERANCE) {
+    pointer.m_kind = GradientPointerKind::ARROW;
+    return pointer;
+  }
+  if(std::holds_alternative<RadialGradient>(fill.m_geometry)) {
+    auto ellipse = get_ellipse(fill, frame.m_bounds);
+    auto corner = frame.m_to_view.map(
+      get_point(ellipse, ellipse.m_radius_x, ellipse.m_radius_y));
+    if(get_length(corner - position) <= HANDLE_TOLERANCE) {
+      pointer.m_kind = GradientPointerKind::ARROW;
+      return pointer;
+    }
+  }
+  if(get_segment_distance(position, track.m_start, track.m_end) <=
+      HANDLE_TOLERANCE) {
+    pointer.m_kind = GradientPointerKind::ADD;
+  }
+  return pointer;
+}

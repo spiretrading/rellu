@@ -905,6 +905,11 @@ void ColorPicker::set_key_handler(KeyHandler handler) {
   m_key_handler = std::move(handler);
 }
 
+void ColorPicker::set_pointer_handler(PointerHandler handler) {
+  m_pointer_handler = std::move(handler);
+  setMouseTracking(static_cast<bool>(m_pointer_handler));
+}
+
 void ColorPicker::mousePressEvent(QMouseEvent* event) {
   if(!rect().contains(event->position().toPoint()) && m_canvas_handler) {
     if(auto focus = focusWidget(); focus && focus != this) {
@@ -922,6 +927,16 @@ void ColorPicker::mousePressEvent(QMouseEvent* event) {
 void ColorPicker::mouseMoveEvent(QMouseEvent* event) {
   if(m_is_canvas_dragging) {
     m_canvas_handler(CanvasEvent::MOVE, event->globalPosition());
+  }
+  if(m_pointer_handler) {
+    if(m_is_canvas_dragging ||
+        !rect().contains(event->position().toPoint())) {
+      setCursor(m_pointer_handler(event->globalPosition()));
+    } else {
+      unsetCursor();
+    }
+  }
+  if(m_is_canvas_dragging) {
     event->accept();
     return;
   }

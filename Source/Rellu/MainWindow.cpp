@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -53,6 +54,7 @@
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Rendering/RenderPlan.hpp"
 #include "Rellu/Text/FontLibrary.hpp"
+#include "Rellu/Tools/CanvasCursors.hpp"
 #include "Rellu/Tools/ViewFit.hpp"
 #include "Rellu/Ui/CanvasFrame.hpp"
 #include "Rellu/Ui/CaptionButtons.hpp"
@@ -308,6 +310,10 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   m_inspector->get_color_picker().set_key_handler([this] (const auto& event) {
     return handle_gradient_key(event);
   });
+  m_inspector->get_color_picker().set_pointer_handler(
+    [this] (auto position) {
+      return get_gradient_pointer(position);
+    });
   m_inspector->get_color_picker().set_model_handler([this] (auto model) {
     m_assets->get_color_picker().set_model(model);
   });
@@ -875,6 +881,27 @@ bool MainWindow::handle_gradient_event(
   }
   m_gradient_overlay->update();
   return edit.m_is_handled;
+}
+
+QCursor MainWindow::get_gradient_pointer(QPointF position) const {
+  auto cursor = ToolCursor();
+  if(auto target = find_gradient_target()) {
+    auto local = QPointF(m_view->mapFromGlobal(position.toPoint()));
+    auto pointer = m_gradient_handles.get_pointer(
+      target->m_fill, target->m_frame, Point(local.x(), local.y()));
+    if(pointer.m_kind == GradientPointerKind::ADD) {
+      cursor = ToolCursor(CursorKind::ARROW_ADD);
+    } else if(pointer.m_kind == GradientPointerKind::OPEN_HAND) {
+      cursor = ToolCursor(CursorKind::OPEN_HAND);
+    } else if(pointer.m_kind == GradientPointerKind::CLOSED_HAND) {
+      cursor = ToolCursor(CursorKind::CLOSED_HAND);
+    } else if(pointer.m_kind == GradientPointerKind::ROTATE) {
+      cursor = ToolCursor(CursorKind::ROTATE, pointer.m_angle);
+    }
+  }
+  auto hot_spot = get_hot_spot(cursor);
+  return QCursor(QPixmap::fromImage(draw_cursor(cursor, devicePixelRatio())),
+    hot_spot.x(), hot_spot.y());
 }
 
 bool MainWindow::handle_gradient_key(const QKeyEvent& event) {

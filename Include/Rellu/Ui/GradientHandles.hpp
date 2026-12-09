@@ -37,6 +37,38 @@ namespace Rellu {
     std::string m_label;
   };
 
+  /** Lists the pointers shown over a gradient's handles. */
+  enum class GradientPointerKind : unsigned char {
+
+    /** No handle is under the pointer. */
+    NONE,
+
+    /** The arrow, over a stop or an end point. */
+    ARROW,
+
+    /** An arrow with a plus sign, over the track where a press adds a stop. */
+    ADD,
+
+    /** An open hand, over an angular gradient's center. */
+    OPEN_HAND,
+
+    /** A closed hand, moving an angular gradient's center. */
+    CLOSED_HAND,
+
+    /** A rotation arrow, over an angular gradient's rotation handle. */
+    ROTATE
+  };
+
+  /** The pointer shown over a gradient's handles. */
+  struct GradientPointer {
+
+    /** The kind of pointer. */
+    GradientPointerKind m_kind = GradientPointerKind::NONE;
+
+    /** The angle in radians, in the view, a ROTATE pointer turns to. */
+    double m_angle = 0;
+  };
+
   /**
    * Edits a gradient fill with handles over the canvas while its color
    * picker is open, as Adobe XD does. The stops lie along a track drawn as
@@ -175,6 +207,15 @@ namespace Rellu {
 
       /** Handles the release, ending the drag. */
       void release();
+
+      /**
+       * Returns the pointer shown over the handles, as Adobe XD shows it.
+       * @param fill The fill.
+       * @param frame Where the fill lies.
+       * @param position The pointer's position in the view.
+       */
+      GradientPointer get_pointer(const GradientFill& fill,
+        const GradientFrame& frame, Point position) const;
 
     private:
       enum class Part : unsigned char {

@@ -97,6 +97,12 @@ TEST_SUITE("GradientHandles") {
     REQUIRE(edit.m_fill->m_stops[2].m_offset == 1);
     handles.release();
     REQUIRE(!handles.press(fill, frame, Point(60, 70)).m_is_handled);
+    auto get_kind = [&] (Point position) {
+      return handles.get_pointer(fill, frame, position).m_kind;
+    };
+    REQUIRE(get_kind(Point(60, 36)) == GradientPointerKind::ADD);
+    REQUIRE(get_kind(Point(11, 36)) == GradientPointerKind::ARROW);
+    REQUIRE(get_kind(Point(60, 70)) == GradientPointerKind::NONE);
   }
 
   TEST_CASE("radial") {
@@ -144,8 +150,12 @@ TEST_SUITE("GradientHandles") {
     auto handles = GradientHandles();
     auto frame = make_frame();
     auto fill = make_fill(AngularGradient());
+    REQUIRE(handles.get_pointer(fill, frame, Point(60, 35)).m_kind ==
+      GradientPointerKind::OPEN_HAND);
     auto edit = handles.press(fill, frame, Point(60, 35));
     REQUIRE(edit.m_is_handled);
+    REQUIRE(handles.get_pointer(fill, frame, Point(70, 45)).m_kind ==
+      GradientPointerKind::CLOSED_HAND);
     edit = handles.move(fill, frame, Point(70, 45), {});
     require_near(std::get<AngularGradient>(edit.m_fill->m_geometry).m_center,
       Point(0.6, 0.7));

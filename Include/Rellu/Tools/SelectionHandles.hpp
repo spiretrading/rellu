@@ -37,6 +37,14 @@ namespace Rellu {
    * each other. Dragging one rounds every corner alike, or only its own
    * corner while Alt is held, to the radius it showed plus the larger of
    * the drag's inward components, showing only that handle once it moves.
+   * A single polygon shows a corner radius handle on its first corner's
+   * bisector and a star ratio handle on the line from its center to the
+   * middle of its first edge, as Adobe XD's polygon decoration places and
+   * hides them, the star ratio handle only while the pointer is within the
+   * polygon's bounds. Dragging the first sets every corner's radius, and
+   * the second the star ratio, in steps of STAR_RATIO_STEP, or
+   * STAR_RATIO_LARGE_STEP while Shift is held, snapping to the ratio
+   * drawing a perfect star within STAR_RATIO_SNAP.
    * Dragging the top or bottom handle of auto
    * height text first makes it fixed size. Several nodes selected are
    * outlined each, and locked nodes are framed in grey, with small grey
@@ -126,6 +134,27 @@ namespace Rellu {
        * within which one of them is hidden.
        */
       static constexpr auto RADIUS_OVERLAP = 6.0;
+
+      /** The radius in logical units of a polygon's star ratio handle. */
+      static constexpr auto STAR_RATIO_HANDLE_RADIUS = 4.5;
+
+      /**
+       * The distance in logical units from a polygon's first corner within
+       * which its corner radius handle stays while the radius is small.
+       */
+      static constexpr auto POLYGON_RADIUS_INSET = 14 * 1.4142135623730951;
+
+      /** The step a polygon's star ratio is dragged by. */
+      static constexpr auto STAR_RATIO_STEP = 1.0;
+
+      /** The step a polygon's star ratio is dragged by while Shift is held. */
+      static constexpr auto STAR_RATIO_LARGE_STEP = 10.0;
+
+      /**
+       * The distance from the ratio drawing a perfect star within which a
+       * dragged star ratio snaps to it.
+       */
+      static constexpr auto STAR_RATIO_SNAP = 4.0;
 
       /** The radius in logical units rounding a scroll group's handles. */
       static constexpr auto SCROLL_HANDLE_RADIUS = 3.0;
@@ -247,7 +276,9 @@ namespace Rellu {
         RESIZE,
         ROTATE,
         RADIUS,
-        ENDPOINT
+        ENDPOINT,
+        POLYGON_RADIUS,
+        STAR_RATIO
       };
       struct RadiusHandles {
         NodeId m_id;
@@ -258,6 +289,22 @@ namespace Rellu {
         double m_minimum;
         std::array<Point, 4> m_points;
         std::array<bool, 4> m_is_shown;
+      };
+      struct PolygonHandles {
+        NodeId m_id;
+        Matrix m_transform;
+        std::vector<Point> m_vertices;
+        Point m_center;
+        Point m_middle;
+        int m_corner_count;
+        double m_radius;
+        double m_maximum;
+        double m_ratio;
+        double m_angle;
+        Point m_radius_handle;
+        Point m_star_handle;
+        bool m_is_radius_shown;
+        bool m_is_star_shown;
       };
       struct LineHandles {
         NodeId m_id;
@@ -290,6 +337,7 @@ namespace Rellu {
       bool m_is_applied;
       bool m_is_moved;
       std::optional<RadiusHandles> m_radius_handles;
+      std::optional<PolygonHandles> m_polygon;
       std::size_t m_corner;
       double m_radius;
       NodeId m_line;
@@ -324,6 +372,13 @@ namespace Rellu {
         const ToolContext& context) const;
       std::optional<std::size_t> find_radius_handle(
         const ToolContext& context, Point position) const;
+      std::optional<PolygonHandles> get_polygon_handles(
+        const ToolContext& context) const;
+      std::optional<Gesture> find_polygon_handle(
+        const ToolContext& context, Point position) const;
+      void update_polygon(ToolContext& context, const PointerEvent& event);
+      void draw_dragged_polygon(
+        const ToolContext& context, CanvasOverlay& overlay) const;
       std::optional<LineHandles> get_line_handles(
         const ToolContext& context) const;
       std::optional<std::size_t> find_endpoint(

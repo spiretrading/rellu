@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QPainter>
+#include <QCursor>
 #include <QPointF>
 #include <QPolygonF>
 #include <QMenuBar>
@@ -256,6 +257,7 @@ namespace Rellu {
       void paint_gradient_editor(QPainter& painter);
       bool handle_gradient_event(
         ColorPicker::CanvasEvent event, QPointF position);
+      QCursor get_gradient_pointer(QPointF position) const;
       bool handle_gradient_key(const QKeyEvent& event);
       Point get_gradient_nudge(Point direction, bool is_large) const;
       void update_gradient_editor();

@@ -134,6 +134,13 @@ namespace Rellu {
    */
   Path to_path(const ShapeGeometry& geometry);
 
+  /**
+   * Returns the vertices of a polygon in the node's local space, its corners
+   * and, for a star, an inner vertex after each corner.
+   * @param shape The polygon.
+   */
+  std::vector<Point> get_polygon_vertices(const PolygonShape& shape);
+
   inline bool EllipseShape::operator ==(const EllipseShape& ellipse) const {
     return m_center == ellipse.m_center &&
       equals(m_x_radius, ellipse.m_x_radius) &&
