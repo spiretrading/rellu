@@ -498,7 +498,7 @@ namespace Rellu {
    * does, labelled Apply Color, or Apply Gradient for a gradient. As a
    * fill, the swatch paints the nodes other than lines and the shapes and
    * text within groups whose fill is on and not an image, a gradient
-   * skipping text and keeping the geometry of a linear gradient it
+   * skipping text and keeping the geometry of a gradient of its kind it
    * replaces. As a border, its color
    * turns on the border of the nodes other than artboards and of the shapes
    * and text within groups whose border is on.
@@ -559,10 +559,18 @@ namespace Rellu {
 
   /**
    * Returns the fill painting a color swatch: a solid fill linked to it, or
-   * a top to bottom linear gradient of its stops.
+   * a gradient of its stops, top to bottom when linear, filling the
+   * bounding box from its center when radial, and around its center when
+   * angular.
    * @param swatch The swatch.
    */
   Fill make_swatch_fill(const ColorSwatch& swatch);
+
+  /**
+   * Returns the kind of swatch gradient a gradient's geometry paints.
+   * @param geometry The geometry.
+   */
+  SwatchGradient get_swatch_gradient(const GradientGeometry& geometry);
 
   /**
    * Returns the character style describing the first character of a text.

@@ -1285,10 +1285,16 @@ XdValue XdGenerator::make_resources(
         entry.set("color", make_json_color(stop.m_color));
         entry.set("stop", stop.m_offset);
       }
+      auto representation =
+        "application/vnd.adobe.xdlineargradient+json";
+      if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+        representation = "application/vnd.adobe.xdradialgradient+json";
+      } else if(swatch.m_gradient_kind == SwatchGradient::ANGULAR) {
+        representation = "application/vnd.adobe.xdangulargradient+json";
+      }
       elements.append(make_element(id, swatch.m_name,
-        "application/vnd.adobe.element.gradient+dcx",
-        "application/vnd.adobe.xdlineargradient+json", std::move(stops),
-        swatch.m_placements));
+        "application/vnd.adobe.element.gradient+dcx", representation,
+        std::move(stops), swatch.m_placements));
     }
   }
   for(auto& style : resources.m_character_styles) {

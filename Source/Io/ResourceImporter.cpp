@@ -267,6 +267,15 @@ namespace {
       }
       auto swatch = ColorSwatch(id, name, Color(0, 0, 0, 1),
         std::vector<GradientStop>(), read_placements(element));
+      auto representation_type =
+        representation->get_json().value("type"_L1).toString();
+      if(representation_type ==
+          "application/vnd.adobe.xdradialgradient+json"_L1) {
+        swatch.m_gradient_kind = SwatchGradient::RADIAL;
+      } else if(representation_type ==
+          "application/vnd.adobe.xdangulargradient+json"_L1) {
+        swatch.m_gradient_kind = SwatchGradient::ANGULAR;
+      }
       for(auto i = std::size_t(0); i != content->get_size(); ++i) {
         auto stop = content->get_object(i);
         if(!stop) {

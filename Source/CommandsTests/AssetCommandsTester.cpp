@@ -417,5 +417,13 @@ TEST_SUITE("AssetCommands") {
       GradientStop(1, make_color(255, 255, 255))};
     auto fill = std::get<GradientFill>(make_swatch_fill(gradient));
     REQUIRE(fill.m_stops == gradient.m_gradient);
+    REQUIRE(fill.m_geometry ==
+      GradientGeometry(LinearGradient(Point(0.5, 0), Point(0.5, 1))));
+    gradient.m_gradient_kind = SwatchGradient::RADIAL;
+    fill = std::get<GradientFill>(make_swatch_fill(gradient));
+    REQUIRE(std::holds_alternative<RadialGradient>(fill.m_geometry));
+    REQUIRE(get_swatch_gradient(fill.m_geometry) == SwatchGradient::RADIAL);
+    REQUIRE(get_swatch_gradient(AngularGradient()) ==
+      SwatchGradient::ANGULAR);
   }
 }

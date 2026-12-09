@@ -55,6 +55,19 @@ namespace Rellu {
     bool operator ==(const AssetGroup&) const = default;
   };
 
+  /** Lists the kinds of gradient a color swatch paints. */
+  enum class SwatchGradient : unsigned char {
+
+    /** A gradient along a line. */
+    LINEAR,
+
+    /** A gradient spreading from a center. */
+    RADIAL,
+
+    /** A gradient sweeping around a center. */
+    ANGULAR
+  };
+
   /** A named color in the document's library. */
   struct ColorSwatch {
 
@@ -72,6 +85,9 @@ namespace Rellu {
 
     /** The places of the swatch among the groups of assets. */
     std::vector<AssetPlacement> m_placements;
+
+    /** The kind of gradient painted, for a gradient swatch. */
+    SwatchGradient m_gradient_kind = SwatchGradient::LINEAR;
 
     bool operator ==(const ColorSwatch&) const = default;
   };

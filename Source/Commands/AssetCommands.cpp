@@ -274,7 +274,8 @@ namespace {
         (swatch.m_gradient.empty() && solid->m_color == swatch.m_color);
     } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
       return !swatch.m_gradient.empty() &&
-        gradient->m_stops == swatch.m_gradient;
+        gradient->m_stops == swatch.m_gradient &&
+        get_swatch_gradient(gradient->m_geometry) == swatch.m_gradient_kind;
     }
     return false;
   }
@@ -801,8 +802,8 @@ void ApplySwatchCommand::apply(
     if(auto gradient = std::get_if<GradientFill>(&painted)) {
       auto enabled = enable_fill(*fill);
       auto current = std::get_if<GradientFill>(&enabled);
-      if(current &&
-          std::holds_alternative<LinearGradient>(current->m_geometry)) {
+      if(current && get_swatch_gradient(current->m_geometry) ==
+          m_swatch.m_gradient_kind) {
         auto stops = std::move(gradient->m_stops);
         *gradient = *current;
         gradient->m_stops = std::move(stops);
@@ -824,7 +825,8 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
   auto add = [&] (ColorSwatch swatch) {
     auto is_same = [&] (const ColorSwatch& other) {
       return other.m_color == swatch.m_color &&
-        other.m_gradient == swatch.m_gradient;
+        other.m_gradient == swatch.m_gradient &&
+        other.m_gradient_kind == swatch.m_gradient_kind;
     };
     if(std::none_of(existing.begin(), existing.end(), is_same) &&
         std::none_of(swatches.begin(), swatches.end(), is_same)) {
@@ -837,8 +839,10 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
     } else if(auto gradient = std::get_if<GradientFill>(&fill); gradient &&
         !gradient->m_stops.empty() &&
         !std::holds_alternative<AngularGradient>(gradient->m_geometry)) {
-      add(ColorSwatch(SwatchId(), std::string(),
-        gradient->m_stops.front().m_color, gradient->m_stops));
+      auto swatch = ColorSwatch(SwatchId(), std::string(),
+        gradient->m_stops.front().m_color, gradient->m_stops);
+      swatch.m_gradient_kind = get_swatch_gradient(gradient->m_geometry);
+      add(std::move(swatch));
     }
   };
   for(auto leaf : leaves) {
@@ -1401,9 +1405,24 @@ Fill Rellu::make_swatch_fill(const ColorSwatch& swatch) {
     return SolidFill(swatch.m_color, swatch.m_id);
   }
   auto gradient = GradientFill();
-  gradient.m_geometry = LinearGradient(Point(0.5, 0), Point(0.5, 1));
+  if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+    gradient.m_geometry = RadialGradient();
+  } else if(swatch.m_gradient_kind == SwatchGradient::ANGULAR) {
+    gradient.m_geometry = AngularGradient();
+  } else {
+    gradient.m_geometry = LinearGradient(Point(0.5, 0), Point(0.5, 1));
+  }
   gradient.m_stops = swatch.m_gradient;
   return gradient;
+}
+
+SwatchGradient Rellu::get_swatch_gradient(const GradientGeometry& geometry) {
+  if(std::holds_alternative<RadialGradient>(geometry)) {
+    return SwatchGradient::RADIAL;
+  } else if(std::holds_alternative<AngularGradient>(geometry)) {
+    return SwatchGradient::ANGULAR;
+  }
+  return SwatchGradient::LINEAR;
 }
 
 CharacterStyle Rellu::make_character_style(const Text& text) {
@@ -1432,7 +1451,10 @@ const ColorSwatch* Rellu::find_swatch(
     }
   } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
     for(auto& swatch : swatches) {
-      if(!swatch.m_gradient.empty() && swatch.m_gradient == gradient->m_stops) {
+      if(!swatch.m_gradient.empty() &&
+          swatch.m_gradient == gradient->m_stops &&
+          swatch.m_gradient_kind ==
+            get_swatch_gradient(gradient->m_geometry)) {
         return &swatch;
       }
     }

@@ -29,6 +29,7 @@
 #include <QPixmap>
 #include <QPolygonF>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QScrollArea>
@@ -314,6 +315,13 @@ namespace {
     return make_thumbnail([&] (QPainter& painter, const QRectF& bounds) {
       if(swatch.m_gradient.empty()) {
         painter.setBrush(to_qcolor(swatch.m_color));
+      } else if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+        auto gradient = QRadialGradient(bounds.center(), bounds.width() / 2);
+        for(auto& stop : swatch.m_gradient) {
+          gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
+            to_qcolor(stop.m_color));
+        }
+        painter.setBrush(gradient);
       } else {
         auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
         for(auto& stop : swatch.m_gradient) {
@@ -1891,6 +1899,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       swatch.m_gradient.clear();
     } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
       swatch.m_gradient = gradient->m_stops;
+      swatch.m_gradient_kind = get_swatch_gradient(gradient->m_geometry);
       if(!gradient->m_stops.empty()) {
         swatch.m_color = gradient->m_stops.front().m_color;
       }

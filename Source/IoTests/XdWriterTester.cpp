@@ -1020,6 +1020,47 @@ TEST_SUITE("XdWriter") {
     REQUIRE(imported.get_resources().m_swatches.size() == 1);
   }
 
+  TEST_CASE("gradient_swatch_kinds") {
+    auto document = Document();
+    auto stops = std::vector({GradientStop(0, make_color(255, 0, 0)),
+      GradientStop(1, make_color(0, 0, 255))});
+    auto kinds = std::vector({SwatchGradient::LINEAR, SwatchGradient::RADIAL,
+      SwatchGradient::ANGULAR});
+    {
+      auto transaction = Transaction(document);
+      for(auto kind : kinds) {
+        auto swatch = ColorSwatch(generate_node_id(), "",
+          make_color(255, 0, 0), stops, std::vector<AssetPlacement>());
+        swatch.m_gradient_kind = kind;
+        transaction.add_swatch(swatch);
+      }
+      transaction.commit();
+    }
+    auto bytes = write_xd(document);
+    auto package = XdPackage(bytes);
+    auto elements = get_ux(package.read_json(
+      "resources/graphics/graphicContent.agc").value(
+        "resources"_L1).toObject()).value("documentLibrary"_L1).toObject().
+          value("elements"_L1).toArray();
+    auto types = QStringList();
+    for(auto element : elements) {
+      types.push_back(element.toObject().value("representations"_L1).
+        toArray().first().toObject().value("type"_L1).toString());
+    }
+    REQUIRE(types == QStringList({
+      "application/vnd.adobe.xdlineargradient+json",
+      "application/vnd.adobe.xdradialgradient+json",
+      "application/vnd.adobe.xdangulargradient+json"}));
+    auto imported = Document();
+    import_package(bytes, imported);
+    auto& swatches = imported.get_resources().m_swatches;
+    REQUIRE(swatches.size() == 3);
+    for(auto i = std::size_t(0); i != kinds.size(); ++i) {
+      REQUIRE(swatches[i].m_gradient_kind == kinds[i]);
+      REQUIRE(swatches[i].m_gradient == stops);
+    }
+  }
+
   TEST_CASE("script_layout") {
     auto document = Document();
     {
