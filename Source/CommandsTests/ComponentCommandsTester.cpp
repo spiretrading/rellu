@@ -437,6 +437,17 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!commands.make("object.ungroup_component", document, children));
   }
 
+  TEST_CASE("ungroup_component_states") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    REQUIRE(document.find(scene.m_state_tree));
+    require_undoable(history, std::make_unique<UngroupComponentCommand>(
+      std::vector{scene.m_instance}));
+    REQUIRE(!document.find(scene.m_instance));
+    REQUIRE(!document.find(scene.m_state_tree));
+  }
+
   TEST_CASE("reset_overrides") {
     auto document = Document();
     auto parts = build_parts(document);

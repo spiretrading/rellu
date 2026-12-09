@@ -1053,6 +1053,11 @@ void UngroupComponentCommand::apply(
     header.m_opaque = OpaqueData();
     transaction.replace_header(std::move(header));
     auto group = *document.get(id).get_group();
+    for(auto& state : group.m_component_instance->m_states) {
+      if(document.find(state.m_tree)) {
+        transaction.remove(state.m_tree);
+      }
+    }
     group.m_component_instance = std::nullopt;
     transaction.replace_payload(id, std::move(group));
   }
