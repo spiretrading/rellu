@@ -6019,6 +6019,18 @@ namespace {
         "\xB2\xD0\xB5\xD1\x81\xD1\x82\xD0\xB8",
         "\xE6\x92\xAD\xE6\x94\xBE"}),
     Translation("",
+      "PlayStation",
+      "app:TRIGGER_EVENT_TOOLTIP_DUALSHOCK4", {
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation",
+        "PlayStation"}),
+    Translation("",
       "Playback",
       "app:ACTION_VIEW_VIDEO_ACTION", {
         "Wiedergabe",
@@ -7949,18 +7961,6 @@ namespace {
         "\x8F \xD0\xB7\xD0\xB2\xD0\xB5\xD0\xB7\xD0\xB4",
         "\xE6\x98\x9F\xE5\xBD\xA2\xE6\xAF\x94"}),
     Translation("",
-      "Stop",
-      "native:PluginProgressOverlay/StopButton", {
-        "Stop",
-        "Detener",
-        "Arr\xC3\xAAter",
-        "Arresta",
-        "\xE5\x81\x9C\xE6\xAD\xA2",
-        "\xEC\xA4\x91\xEB\x8B\xA8",
-        "Parar",
-        "\xD0\xA1\xD1\x82\xD0\xBE\xD0\xBF",
-        "\xE5\x81\x9C\xE6\xAD\xA2"}),
-    Translation("",
       "Stops",
       "libraries:DL_INFO_GRADIENT_STOPS", {
         "Stopps",
@@ -8547,6 +8547,24 @@ namespace {
         "\xB8\xD1\x82\xD1\x8C \xD1\x80\xD0\xB0\xD0\xB7\xD0\xBC\xD1\x8B\xD1\x82"
         "\xD0\xB8\xD0\xB5",
         "\xE5\x88\x87\xE6\x8D\xA2\xE6\xA8\xA1\xE7\xB3\x8A"}),
+    Translation("",
+      "Toggle Play / Pause",
+      "app:VIDEO_TOGGLE_PLAY_PAUSE", {
+        "Wiedergabe/Pause umschalten",
+        "Activar Reproducir/Pausa",
+        "Bouton Lecture/Pause",
+        "Alterna Riproduci/Pausa",
+        "\xE5\x86\x8D\xE7\x94\x9F / \xE4\xB8\x80\xE6\x99\x82\xE5\x81\x9C\xE6"
+        "\xAD\xA2\xE3\x81\xAE\xE5\x88\x87\xE3\x82\x8A\xE6\x9B\xBF\xE3\x81\x88",
+        "\xEC\x9E\xAC\xEC\x83\x9D / \xEC\x9D\xBC\xEC\x8B\x9C \xEC\xA0\x95\xEC"
+        "\xA7\x80 \xEC\xA0\x84\xED\x99\x98",
+        "Alternar reprodu\xC3\xA7\xC3\xA3o/pausa",
+        "\xD0\x9F\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0"
+        "\xB8\xD1\x82\xD1\x8C \xD0\xB2\xD0\xBE\xD1\x81\xD0\xBF\xD1\x80\xD0\xBE"
+        "\xD0\xB8\xD0\xB7\xD0\xB2\xD0\xB5\xD0\xB4\xD0\xB5\xD0\xBD\xD0\xB8\xD0"
+        "\xB5 / \xD0\xBF\xD0\xB0\xD1\x83\xD0\xB7\xD0\xB0",
+        "\xE5\x88\x87\xE6\x8D\xA2\xE6\x92\xAD\xE6\x94\xBE/\xE6\x9A\x82\xE5"
+        "\x81\x9C"}),
     Translation("",
       "Toggle State",
       "app:NEW_STATE_MENU_TOGGLE_STATE", {
@@ -9466,6 +9484,18 @@ namespace {
         "X",
         "X",
         "X"}),
+    Translation("",
+      "Xbox",
+      "app:TRIGGER_EVENT_TOOLTIP_XBOXONE", {
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        "Xbox"}),
     Translation("",
       "Y",
       "native:ShadowControl_ShadowY/Header", {
