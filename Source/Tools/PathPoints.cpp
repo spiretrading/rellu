@@ -175,6 +175,22 @@ std::optional<SegmentPosition> Rellu::find_segment(const ToolContext& context,
   return nearest;
 }
 
+void Rellu::move_handle(
+    Anchor& anchor, HandleSide side, Point point, bool is_linked) {
+  auto& handle = side == HandleSide::IN ? anchor.m_in : anchor.m_out;
+  handle = point;
+  if(!is_linked) {
+    return;
+  }
+  auto& opposite = side == HandleSide::IN ? anchor.m_out : anchor.m_in;
+  auto vector = anchor.m_point - point;
+  auto magnitude = length(vector);
+  if(magnitude != 0) {
+    opposite = anchor.m_point +
+      vector * (distance(anchor.m_point, opposite) / magnitude);
+  }
+}
+
 Point Rellu::constrain_to_45_degrees(Point delta) {
   if(delta == Point(0, 0)) {
     return delta;

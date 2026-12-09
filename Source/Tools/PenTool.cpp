@@ -144,7 +144,10 @@ PenTool::PenTool() noexcept
     m_is_dragging(false),
     m_is_dragged(false),
     m_is_closing(false),
+    m_is_moving(false),
+    m_is_linked(false),
     m_anchor(0),
+    m_grab(0, 0),
     m_press(0, 0),
     m_is_over_end(false),
     m_is_over_anchor(false) {}
@@ -167,6 +170,8 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
   m_is_dragging = false;
   m_is_dragged = false;
   m_is_closing = false;
+  m_is_moving = false;
+  m_handle = std::nullopt;
   m_press = event.m_position;
   m_modifiers = event.m_modifiers;
   auto point = context.to_document(event.m_position);
@@ -183,17 +188,30 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
       m_is_dragging = true;
       return;
     }
+    auto active = get_active(*path);
     m_anchor = anchors.size() - 1;
     m_is_dragging = true;
     context.get_snap_service().begin(get_parent(context.get_document(),
       path->m_node), std::vector{path->m_node});
-    if(distance(view.map(anchors.back().m_point), event.m_position) <=
-        ANCHOR_REACH) {
+    if(auto handle = find_handle(context, *path, std::vector{active},
+        event.m_position, ANCHOR_REACH)) {
+      m_anchor = handle->m_anchor.m_anchor;
+      m_handle = handle->m_side;
+      m_is_linked = is_smooth(anchors[m_anchor]);
+      return;
+    }
+    if(auto index = find_anchor(context, *path, event.m_position,
+        ANCHOR_REACH); index && index->m_contour == m_contour) {
+      m_anchor = index->m_anchor;
+      m_selected = m_anchor;
+      m_is_moving = true;
+      m_grab = path->m_transform.map(anchors[m_anchor].m_point) - point;
       return;
     }
     if(auto position = find_inner_segment(context, *path, event.m_position)) {
       split_segment(path->m_contours[position->m_contour],
         position->m_position.m_segment, position->m_position.m_t);
+      m_selected = std::nullopt;
       apply(context, *path, "Add Anchor Point");
       context.get_snap_service().end();
       m_is_dragging = false;
@@ -208,6 +226,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
       previous, point, is_constrained, false, event.m_modifiers).m_end;
     anchors.push_back(make_anchor(to_local(*path, point)));
     m_anchor = anchors.size() - 1;
+    m_selected = std::nullopt;
     apply(context, *path, "Add Anchor Point");
     return;
   }
@@ -254,8 +273,10 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
     if(m_is_drawing) {
       snap.end();
       if(auto path = load_drawing(context)) {
-        m_is_over_anchor = static_cast<bool>(
-          find_anchor(context, *path, event.m_position, ANCHOR_REACH));
+        m_is_over_anchor = find_anchor(
+          context, *path, event.m_position, ANCHOR_REACH) ||
+            find_handle(context, *path, std::vector{get_active(*path)},
+              event.m_position, ANCHOR_REACH);
       }
     } else {
       auto point = context.to_document(event.m_position);
@@ -422,10 +443,7 @@ bool PenTool::is_over_end(const ToolContext& context, Point position) const {
 void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
   if(auto path = load_drawing(context)) {
     auto& contour = path->m_contours[m_contour];
-    auto active = AnchorIndex(m_contour, contour.m_anchors.size() - 1);
-    if(m_is_dragging) {
-      active = AnchorIndex(m_contour, m_anchor);
-    }
+    auto active = get_active(*path);
     auto hover = std::optional<Point>();
     if(!m_is_dragging) {
       hover = m_hover;
@@ -599,6 +617,13 @@ void PenTool::drag(ToolContext& context, const PointerEvent& event) {
     m_is_dragging = false;
     return;
   }
+  if(m_is_moving) {
+    move_anchor(context, *path, event);
+    return;
+  } else if(m_handle) {
+    move_control_point(context, *path, event);
+    return;
+  }
   auto& anchor = contour.m_anchors[m_anchor];
   auto center = path->m_transform.map(anchor.m_point);
   auto handle = context.to_document(event.m_position);
@@ -629,6 +654,48 @@ void PenTool::drag(ToolContext& context, const PointerEvent& event) {
   }
 }
 
+void PenTool::move_anchor(ToolContext& context, EditablePath& path,
+    const PointerEvent& event) {
+  auto& anchor = path.m_contours[m_contour].m_anchors[m_anchor];
+  auto target = context.get_snap_service().snap_point(
+    context.to_document(event.m_position) + m_grab, SnapAxes::BOTH,
+    event.m_modifiers);
+  auto delta = to_local(path, target) - anchor.m_point;
+  anchor.m_point = anchor.m_point + delta;
+  anchor.m_in = anchor.m_in + delta;
+  anchor.m_out = anchor.m_out + delta;
+  apply(context, path, "Move Anchor Point");
+}
+
+void PenTool::move_control_point(ToolContext& context, EditablePath& path,
+    const PointerEvent& event) {
+  auto& anchor = path.m_contours[m_contour].m_anchors[m_anchor];
+  auto center = path.m_transform.map(anchor.m_point);
+  auto handle = context.to_document(event.m_position);
+  if(is_shift(event.m_modifiers)) {
+    auto opposite = *m_handle == HandleSide::IN ? anchor.m_out : anchor.m_in;
+    auto linked =
+      get_degrees(path.m_transform.map(opposite) - center) + 180;
+    if(linked > 360) {
+      linked -= 360;
+    }
+    handle = snap_handle_angle(handle, center, linked);
+  }
+  move_handle(anchor, *m_handle, to_local(path, handle),
+    m_is_linked && !is_alt(event.m_modifiers));
+  apply(context, path, "Move Control Point");
+}
+
+AnchorIndex PenTool::get_active(const EditablePath& path) const {
+  auto count = path.m_contours[m_contour].m_anchors.size();
+  if(m_is_dragging && m_anchor < count) {
+    return AnchorIndex(m_contour, m_anchor);
+  } else if(m_selected && *m_selected < count) {
+    return AnchorIndex(m_contour, *m_selected);
+  }
+  return AnchorIndex(m_contour, count - 1);
+}
+
 void PenTool::finish() {
   m_is_drawing = false;
   m_is_reversed = false;
@@ -636,4 +703,7 @@ void PenTool::finish() {
   m_is_dragging = false;
   m_is_dragged = false;
   m_is_closing = false;
+  m_is_moving = false;
+  m_handle = std::nullopt;
+  m_selected = std::nullopt;
 }

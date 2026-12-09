@@ -40,29 +40,6 @@ namespace {
     return anchor.m_out;
   }
 
-  Point get_direction(Point vector) {
-    auto magnitude = length(vector);
-    if(magnitude == 0) {
-      return Point(0, 0);
-    }
-    return vector / magnitude;
-  }
-
-  void move_handle(Anchor& anchor, HandleSide side, Point local,
-      bool is_linked) {
-    get_handle(anchor, side) = local;
-    if(!is_linked) {
-      return;
-    }
-    auto& opposite = get_handle(
-      anchor, side == HandleSide::IN ? HandleSide::OUT : HandleSide::IN);
-    auto direction = get_direction(anchor.m_point - local);
-    if(direction != Point(0, 0)) {
-      opposite =
-        anchor.m_point + direction * distance(anchor.m_point, opposite);
-    }
-  }
-
   Rect make_rect(Point first, Point second) {
     auto left = std::min(first.m_x, second.m_x);
     auto top = std::min(first.m_y, second.m_y);

@@ -197,6 +197,61 @@ TEST_SUITE("PenTool") {
     REQUIRE(!is_smooth(anchors[1]));
   }
 
+  TEST_CASE("control_points_while_drawing") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto& history = setup.m_editor.get_history();
+    click(tools, Point(150, 150));
+    auto id = setup.get_drawn();
+    drag(tools, Point(250, 150), Point(300, 150));
+    tools.move(make_event(Point(300, 151), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor() == ToolCursor());
+    drag(tools, Point(300, 150), Point(300, 200));
+    REQUIRE(history.get_undo_label() == "Move Control Point");
+    auto anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 2);
+    REQUIRE(anchors[1].m_point == Point(150, 50));
+    REQUIRE(anchors[1].m_in.m_x == doctest::Approx(150 - 50 / std::sqrt(2)));
+    REQUIRE(anchors[1].m_in.m_y == doctest::Approx(50 - 50 / std::sqrt(2)));
+    drag(tools, Point(215, 115), Point(200, 200), Qt::AltModifier);
+    anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors[1].m_in == Point(100, 100));
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    click(tools, Point(450, 150));
+    anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 3);
+    REQUIRE(anchors[1] == Anchor(Point(150, 50), Point(100, 100),
+      Point(200, 100)));
+  }
+
+  TEST_CASE("anchor_moved_while_drawing") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto& history = setup.m_editor.get_history();
+    click(tools, Point(150, 150));
+    auto id = setup.get_drawn();
+    click(tools, Point(250, 150));
+    click(tools, Point(350, 250));
+    auto count = history.get_undo_count();
+    click(tools, Point(251, 150), Qt::AltModifier);
+    REQUIRE(history.get_undo_count() == count);
+    REQUIRE(setup.get_contours(id).front().m_anchors.size() == 3);
+    drag(tools, Point(251, 150), Point(251, 120), Qt::AltModifier);
+    REQUIRE(history.get_undo_label() == "Move Anchor Point");
+    auto anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 3);
+    REQUIRE(anchors[1] == make_anchor(Point(150, 20)));
+    drag(tools, Point(350, 250), Point(350, 230));
+    anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 3);
+    REQUIRE(anchors[2] == make_anchor(Point(250, 130)));
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    click(tools, Point(450, 250));
+    anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[3].m_point == Point(350, 150));
+  }
+
   TEST_CASE("constraint") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

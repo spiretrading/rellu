@@ -20,7 +20,12 @@ namespace Rellu {
    * points from the previous point as constrain_drag does and turns
    * handles about their point, keeping their length, to the nearest
    * multiple of fifteen degrees, or to the direction opposite the point's
-   * other handle within six degrees of it. Clicking the first point closes
+   * other handle within six degrees of it. While a path is drawn, pressing
+   * one of its other points selects it, showing its handles, and dragging
+   * moves it, labelled Move Anchor Point, and dragging a handle shown moves
+   * it, turning the other handle of a smooth point unless Alt is held,
+   * labelled Move Control Point, Alt changing nothing else; the next point
+   * placed follows the last one. Clicking the first point closes
    * the path, clicking one of its segments adds a point there, with no
    * segment shown to the pointer while one is hovered, and Enter finishes
    * an open path. Escape finishes it too and
@@ -85,7 +90,12 @@ namespace Rellu {
       bool m_is_dragging;
       bool m_is_dragged;
       bool m_is_closing;
+      bool m_is_moving;
+      bool m_is_linked;
       std::size_t m_anchor;
+      std::optional<std::size_t> m_selected;
+      std::optional<HandleSide> m_handle;
+      Point m_grab;
       Point m_press;
       std::optional<Point> m_hover;
       Qt::KeyboardModifiers m_modifiers;
@@ -104,6 +114,11 @@ namespace Rellu {
         const AnchorIndex& index);
       void start(ToolContext& context, Point point);
       void drag(ToolContext& context, const PointerEvent& event);
+      void move_anchor(ToolContext& context, EditablePath& path,
+        const PointerEvent& event);
+      void move_control_point(ToolContext& context, EditablePath& path,
+        const PointerEvent& event);
+      AnchorIndex get_active(const EditablePath& path) const;
       void finish();
   };
 }
