@@ -148,6 +148,15 @@ namespace {
     }
   }
 
+  const Node* find_displayed(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node || !node->get_reference()) {
+      return node;
+    }
+    auto resolution = resolve_reference(document.get_nodes(), id);
+    return resolution ? document.find(resolution->m_source) : nullptr;
+  }
+
   const NodeHeader& get_displayed_header(
       const Document& document, const NodeId& id) {
     if(auto header = find_rendered_header(document, id)) {
@@ -165,7 +174,8 @@ namespace {
     } else if(nodes.size() != 1) {
       return true;
     }
-    auto& node = document.get(nodes.front());
+    auto displayed = find_displayed(document, nodes.front());
+    auto& node = displayed ? *displayed : document.get(nodes.front());
     if(node.get_artboard()) {
       return true;
     } else if(auto shape = node.get_shape()) {
@@ -226,15 +236,6 @@ namespace {
   Point from_frame(const Frame& frame, Point point) {
     return frame.m_origin + frame.m_across * point.m_x +
       frame.m_down * point.m_y;
-  }
-
-  const Node* find_displayed(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    if(!node || !node->get_reference()) {
-      return node;
-    }
-    auto resolution = resolve_reference(document.get_nodes(), id);
-    return resolution ? document.find(resolution->m_source) : nullptr;
   }
 
   bool is_point_text(const Document& document, const NodeId& id) {
