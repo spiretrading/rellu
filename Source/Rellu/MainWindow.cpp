@@ -1748,6 +1748,8 @@ void MainWindow::install(
   restore_properties();
   auto& editor = m_session->get_editor();
   editor.get_history().set_text_measurer(m_measurer);
+  editor.get_history().set_text_outliner(
+    make_text_outliner(get_default_font_library()));
   editor.get_context().set_prototyping(
     m_app_bar->get_workspace() == Workspace::PROTOTYPE);
   m_layers->set_editor(&editor);

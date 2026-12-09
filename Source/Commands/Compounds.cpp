@@ -123,7 +123,7 @@ namespace {
 }
 
 bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
-    const CompoundFilter& filter) {
+    const CompoundFilter& filter, const TextOutliner& outliner) {
   auto compounds = std::vector<Entry>();
   auto lineage = std::unordered_set<NodeId>();
   auto add_changed = [&] (const NodeId& id) {
@@ -174,7 +174,8 @@ bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
     if(!compound || (filter && !filter(*node))) {
       continue;
     }
-    auto result = combine_operands(document.get_nodes(), *node, TOLERANCE);
+    auto result =
+      combine_operands(document.get_nodes(), *node, TOLERANCE, {}, outliner);
     if(!result || *result == *compound->m_path) {
       continue;
     }

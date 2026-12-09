@@ -7,6 +7,7 @@
 #include "Rellu/Commands/Command.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Geometry/Path.hpp"
+#include "Rellu/Model/CompoundResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Style.hpp"
 #include "Rellu/Model/Text.hpp"
@@ -106,24 +107,28 @@ namespace Rellu {
   };
 
   /**
-   * Combines shapes into a new compound shape, as Adobe XD's boolean
-   * operations do, labelled after the operation. The compound shape takes
-   * the place of the topmost shape with the style of the bottom-most one,
-   * holds the shapes as its operands, each keeping where it appears on the
-   * canvas, and stores the result of combining them. It is named after the
-   * operation with the next number free, such as Union 1, and its operands
-   * and their descendants lose their responsive resize pins.
+   * Combines shapes, text and groups into a new compound shape, as Adobe
+   * XD's boolean operations do, labelled after the operation. The compound
+   * shape takes the place of the topmost node with the style of the first
+   * shape or text found from the bottom-most node down through groups,
+   * holds the nodes as its operands, each keeping where it appears on the
+   * canvas, and stores the result of combining their outlines, a group's
+   * being the union of its children's. It is named after the operation with
+   * the next number free, such as Union 1, and its operands and their
+   * descendants lose their responsive resize pins.
    */
   class BooleanCommand : public Command {
     public:
 
       /**
        * Constructs a BooleanCommand.
-       * @param nodes The shapes to combine, at least two.
+       * @param nodes The nodes to combine, at least two.
        * @param operation The operation combining them.
+       * @param outliner The function outlining the glyphs of text, or none
+       *        if text contributes nothing.
        */
-      BooleanCommand(
-        std::vector<NodeId> nodes, CompoundOperation operation) noexcept;
+      BooleanCommand(std::vector<NodeId> nodes, CompoundOperation operation,
+        TextOutliner outliner = TextOutliner()) noexcept;
 
       /** Returns the compound shape made by the last application, or nil. */
       const NodeId& get_compound() const;
@@ -135,6 +140,7 @@ namespace Rellu {
     private:
       std::vector<NodeId> m_nodes;
       CompoundOperation m_operation;
+      TextOutliner m_outliner;
       NodeId m_compound;
   };
 
@@ -150,9 +156,12 @@ namespace Rellu {
        * Constructs a SetCompoundOperationCommand.
        * @param nodes The compound shapes to change.
        * @param operation The operation to set.
+       * @param outliner The function outlining the glyphs of text, or none
+       *        if text contributes nothing.
        */
-      SetCompoundOperationCommand(
-        std::vector<NodeId> nodes, CompoundOperation operation) noexcept;
+      SetCompoundOperationCommand(std::vector<NodeId> nodes,
+        CompoundOperation operation,
+        TextOutliner outliner = TextOutliner()) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -160,14 +169,8 @@ namespace Rellu {
     private:
       std::vector<NodeId> m_nodes;
       CompoundOperation m_operation;
+      TextOutliner m_outliner;
   };
-
-  /**
-   * The type of function returning the outlines of the glyphs of text as
-   * they are drawn, in the text's local space.
-   * @param text The text.
-   */
-  using TextOutliner = std::function<Path (const Text& text)>;
 
   /**
    * Tests whether Outline Stroke changes a node, as Adobe XD enables it: a
@@ -220,12 +223,13 @@ namespace Rellu {
   /**
    * Adds the commands of Adobe XD's Object > Path menu acting on targets:
    * object.path.add, object.path.subtract, object.path.intersect and
-   * object.path.exclude, which combine two or more shapes or change the
+   * object.path.exclude, which combine two or more shapes, text or groups
+   * other than component instances, scroll groups and videos, or change the
    * operation of a single compound shape, object.path.convert and
    * object.path.outline_stroke.
    * @param registry The registry to add to.
-   * @param outliner The function outlining the glyphs of text whose border
-   *        is outlined, or none to leave text as it is.
+   * @param outliner The function outlining the glyphs of text, or none to
+   *        leave text out of boolean operations and Outline Stroke.
    */
   void add_path_commands(
     CommandRegistry& registry, TextOutliner outliner = TextOutliner());

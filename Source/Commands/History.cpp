@@ -67,6 +67,10 @@ void History::set_text_measurer(TextMeasurer measurer) {
   m_bounds_cache.clear();
 }
 
+void History::set_text_outliner(TextOutliner outliner) {
+  m_outliner = std::move(outliner);
+}
+
 void History::set_pointer(std::optional<Point> pointer) {
   m_pointer = pointer;
 }
@@ -142,8 +146,8 @@ void History::release_layout() {
     auto recording = Guard(m_is_recording);
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
     if(refresh_layouts(*m_document, changes, m_layout)) {
-      refresh_compounds(
-        *m_document, std::exchange(m_changes, ChangeSet()), m_filter);
+      refresh_compounds(*m_document,
+        std::exchange(m_changes, ChangeSet()), m_filter, m_outliner);
     }
     m_changes = ChangeSet();
   }
@@ -430,12 +434,12 @@ bool History::refresh() {
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   refresh_components(*m_document, changes);
   auto recording = Guard(m_is_recording);
-  if(refresh_compounds(*m_document, changes, m_filter)) {
+  if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   if(refresh_layouts(*m_document, changes, m_layout)) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
-    refresh_compounds(*m_document, laid_out, m_filter);
+    refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();

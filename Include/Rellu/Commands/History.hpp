@@ -87,6 +87,14 @@ namespace Rellu {
       void set_text_measurer(TextMeasurer measurer);
 
       /**
+       * Sets the function outlining the glyphs of text when commands' steps
+       * recompute compound shapes, by default none, which keeps the results
+       * of those with text among their operands.
+       * @param outliner The function outlining the glyphs of text.
+       */
+      void set_text_outliner(TextOutliner outliner);
+
+      /**
        * Sets the pointer's position, by which nodes overlapping several
        * artboards are settled.
        * @param pointer The position in document space, or none.
@@ -263,6 +271,7 @@ namespace Rellu {
       bool m_is_applying;
       bool m_is_recording;
       CompoundFilter m_filter;
+      TextOutliner m_outliner;
       LayoutOptions m_layout;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;

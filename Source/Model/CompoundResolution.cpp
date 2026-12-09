@@ -10,11 +10,12 @@ namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
 
   std::optional<Path> get_outline(const NodeStore& nodes, const Node& operand,
-    double tolerance, const NestedCompound& nested, int depth);
+    double tolerance, const NestedCompound& nested,
+    const TextOutliner& outliner, int depth);
 
   std::optional<Path> unite(const NodeStore& nodes,
       const std::vector<NodeId>& children, double tolerance,
-      const NestedCompound& nested, int depth) {
+      const NestedCompound& nested, const TextOutliner& outliner, int depth) {
     auto outlines = std::vector<Path>();
     outlines.reserve(children.size());
     for(auto& id : children) {
@@ -22,7 +23,8 @@ namespace {
       if(!child) {
         return std::nullopt;
       }
-      auto outline = get_outline(nodes, *child, tolerance, nested, depth + 1);
+      auto outline =
+        get_outline(nodes, *child, tolerance, nested, outliner, depth + 1);
       if(!outline) {
         return std::nullopt;
       }
@@ -38,7 +40,8 @@ namespace {
 
   std::optional<Path> get_local_outline(const NodeStore& nodes,
       const Node& source, const std::vector<NodeId>& children,
-      double tolerance, const NestedCompound& nested, int depth) {
+      double tolerance, const NestedCompound& nested,
+      const TextOutliner& outliner, int depth) {
     if(auto shape = source.get_shape()) {
       if(auto compound = std::get_if<CompoundShape>(&shape->m_geometry)) {
         if(nested) {
@@ -51,13 +54,16 @@ namespace {
       if(group->m_mask) {
         return std::nullopt;
       }
-      return unite(nodes, children, tolerance, nested, depth);
+      return unite(nodes, children, tolerance, nested, outliner, depth);
+    } else if(auto text = source.get_text(); text && outliner) {
+      return outliner(*text);
     }
     return std::nullopt;
   }
 
   std::optional<Path> get_outline(const NodeStore& nodes, const Node& operand,
-      double tolerance, const NestedCompound& nested, int depth) {
+      double tolerance, const NestedCompound& nested,
+      const TextOutliner& outliner, int depth) {
     if(depth == MAXIMUM_DEPTH) {
       return std::nullopt;
     }
@@ -72,14 +78,14 @@ namespace {
         return std::nullopt;
       }
       auto outline = get_local_outline(nodes, *source,
-        child_source->m_children, tolerance, nested, depth);
+        child_source->m_children, tolerance, nested, outliner, depth);
       if(!outline) {
         return std::nullopt;
       }
       return transform(*outline, resolution->m_transform);
     }
-    auto outline = get_local_outline(
-      nodes, operand, operand.m_children, tolerance, nested, depth);
+    auto outline = get_local_outline(nodes, operand, operand.m_children,
+      tolerance, nested, outliner, depth);
     if(!outline) {
       return std::nullopt;
     }
@@ -101,12 +107,14 @@ BooleanOperation Rellu::to_boolean_operation(CompoundOperation operation) {
 }
 
 std::optional<Path> Rellu::get_operand_outline(const NodeStore& nodes,
-    const Node& operand, double tolerance, const NestedCompound& nested) {
-  return get_outline(nodes, operand, tolerance, nested, 0);
+    const Node& operand, double tolerance, const NestedCompound& nested,
+    const TextOutliner& outliner) {
+  return get_outline(nodes, operand, tolerance, nested, outliner, 0);
 }
 
 std::optional<Path> Rellu::combine_operands(const NodeStore& nodes,
-    const Node& compound, double tolerance, const NestedCompound& nested) {
+    const Node& compound, double tolerance, const NestedCompound& nested,
+    const TextOutliner& outliner) {
   auto shape = compound.get_shape();
   if(!shape) {
     return std::nullopt;
@@ -122,7 +130,7 @@ std::optional<Path> Rellu::combine_operands(const NodeStore& nodes,
     if(!child) {
       return std::nullopt;
     }
-    auto outline = get_outline(nodes, *child, tolerance, nested, 0);
+    auto outline = get_outline(nodes, *child, tolerance, nested, outliner, 0);
     if(!outline) {
       return std::nullopt;
     }

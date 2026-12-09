@@ -17,6 +17,13 @@ namespace Rellu {
   using NestedCompound = std::function<Path (const Node& compound)>;
 
   /**
+   * The type of function returning the outlines of the glyphs of text as
+   * they are drawn, in the text's local space.
+   * @param text The text.
+   */
+  using TextOutliner = std::function<Path (const Text& text)>;
+
+  /**
    * Returns the boolean operation combining a compound shape's operands.
    * @param operation The compound shape's operation.
    */
@@ -33,12 +40,15 @@ namespace Rellu {
    * @param tolerance The greatest distance a curve may be flattened by.
    * @param nested The results of compound shapes among the operand's
    *        descendants, or empty to use their stored results.
+   * @param outliner The function outlining the glyphs of text, or empty if
+   *        text cannot be outlined.
    * @return The outline, or <code>std::nullopt</code> if the operand or a
-   *         descendant is not something Adobe XD combines, such as text or
-   *         a masked group, or is a broken reference.
+   *         descendant cannot be outlined, such as a masked group or text
+   *         without an outliner, or is a broken reference.
    */
   std::optional<Path> get_operand_outline(const NodeStore& nodes,
-    const Node& operand, double tolerance, const NestedCompound& nested = {});
+    const Node& operand, double tolerance, const NestedCompound& nested = {},
+    const TextOutliner& outliner = {});
 
   /**
    * Combines the operands of a compound shape the way Adobe XD computes its
@@ -48,12 +58,15 @@ namespace Rellu {
    * @param tolerance The greatest distance a curve may be flattened by.
    * @param nested The results of compound shapes among the operands'
    *        descendants, or empty to use their stored results.
+   * @param outliner The function outlining the glyphs of text, or empty if
+   *        text cannot be outlined.
    * @return The result in the compound shape's local space, or
    *         <code>std::nullopt</code> if the node is not a compound shape,
    *         has no operands or has an operand get_operand_outline rejects.
    */
   std::optional<Path> combine_operands(const NodeStore& nodes,
-    const Node& compound, double tolerance, const NestedCompound& nested = {});
+    const Node& compound, double tolerance, const NestedCompound& nested = {},
+    const TextOutliner& outliner = {});
 }
 
 #endif

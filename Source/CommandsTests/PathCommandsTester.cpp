@@ -9,6 +9,8 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/BooleanOperation.hpp"
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
@@ -652,6 +654,71 @@ TEST_SUITE("PathCommands") {
     require_near(get_world_transform(document, board.m_bottom),
       make_translation(110, 110));
     REQUIRE(contains(*get_compound(document, outer).m_path, Point(115, 115)));
+  }
+
+  TEST_CASE("boolean_text_and_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto outliner = [] (const Text&) {
+      return make_rectangle(Rect(0, 0, 20, 10));
+    };
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_text).m_header;
+      header.m_transform = make_translation(100, 100);
+      transaction.replace_header(std::move(header));
+      auto scroll = Group();
+      scroll.m_scroll_group = ScrollGroup();
+      auto scroll_id =
+        transaction.append(board.m_artboard, make_header("Scroll"), scroll);
+      transaction.append(
+        scroll_id, make_header("Cell"), make_rectangle_shape(5, 5));
+      auto video = make_rectangle_shape(5, 5);
+      video.m_video = Video();
+      transaction.append(board.m_artboard, make_header("Video"), video);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto& children = document.get(board.m_artboard).m_children;
+    auto scroll = children[children.size() - 2];
+    auto video = children.back();
+    auto registry = CommandRegistry();
+    add_path_commands(registry, outliner);
+    add_standard_commands(registry);
+    auto history = History(document);
+    history.set_text_outliner(outliner);
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_bottom, board.m_top})))->get_group();
+    REQUIRE(!make_registry().make(
+      "object.path.add", document, std::vector{group, board.m_text}));
+    REQUIRE(!registry.make(
+      "object.path.add", document, std::vector{group, scroll}));
+    REQUIRE(!registry.make(
+      "object.path.add", document, std::vector{group, video}));
+    auto command = registry.make(
+      "object.path.add", document, std::vector{board.m_text, group});
+    REQUIRE(command);
+    auto recorded = require_undoable(history, std::move(command));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    REQUIRE(document.get(id).m_children == std::vector{group, board.m_text});
+    REQUIRE(get_shape(document, id).m_style ==
+      get_shape(document, board.m_bottom).m_style);
+    auto& path = *get_compound(document, id).m_path;
+    REQUIRE(contains(path, Point(15, 15)));
+    REQUIRE(contains(path, Point(65, 65)));
+    REQUIRE(contains(path, Point(105, 105)));
+    REQUIRE(!contains(path, Point(65, 15)));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{board.m_text}, Point(100, 100)));
+    auto& moved = *get_compound(document, id).m_path;
+    REQUIRE(!contains(moved, Point(105, 105)));
+    REQUIRE(contains(moved, Point(205, 205)));
+    auto text = static_cast<const BooleanCommand*>(history.execute(
+      registry.make("object.path.subtract", document,
+        std::vector{board.m_text, board.m_ellipse})))->get_compound();
+    REQUIRE(get_shape(document, text).m_style ==
+      document.get(board.m_text).get_text()->m_style);
   }
 
   TEST_CASE("applicability") {

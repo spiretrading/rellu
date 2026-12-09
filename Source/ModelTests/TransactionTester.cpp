@@ -353,7 +353,7 @@ TEST_SUITE("Transaction") {
     });
     require_invalid(document, [&] (auto& transaction) {
       transaction.append(
-        sample.m_compound, make_header("Child"), make_text(u"Text"));
+        sample.m_compound, make_header("Child"), Artboard());
     });
     auto reference = NodeId();
     require_invalid(document, [&] (auto& transaction) {
@@ -656,8 +656,10 @@ TEST_SUITE("Transaction") {
       transaction.append(compound, make_header("Group"), Group());
     auto reference = transaction.append(
       compound, make_header("Reference"), Reference(operand));
+    auto text =
+      transaction.append(compound, make_header("Text"), make_text(u"Text"));
     REQUIRE(document.get_children(compound) ==
-      std::vector<NodeId>({operand, group, reference}));
+      std::vector<NodeId>({operand, group, reference, text}));
     transaction.commit();
   }
 }

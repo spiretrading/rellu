@@ -101,7 +101,7 @@ namespace Rellu {
     }
     if(auto shape = std::get_if<Box<Shape>>(&parent)) {
       return (kind == NodeKind::SHAPE || kind == NodeKind::GROUP ||
-        kind == NodeKind::REFERENCE) &&
+        kind == NodeKind::TEXT || kind == NodeKind::REFERENCE) &&
         std::holds_alternative<CompoundShape>((*shape)->m_geometry);
     } else if(auto reference = std::get_if<Reference>(&parent)) {
       return reference->m_has_children;

@@ -88,11 +88,11 @@ namespace {
   }
 
   Path combine_children(const Document& document, const NodeId& id,
-      CompoundOperation operation) {
+      CompoundOperation operation, const TextOutliner& outliner) {
     auto operands = std::vector<Path>();
     for(auto& child_id : document.get(id).m_children) {
-      if(auto outline = get_operand_outline(
-          document.get_nodes(), document.get(child_id), TOLERANCE)) {
+      if(auto outline = get_operand_outline(document.get_nodes(),
+          document.get(child_id), TOLERANCE, {}, outliner)) {
         operands.push_back(std::move(*outline));
       }
     }
@@ -108,19 +108,65 @@ namespace {
     return nodes;
   }
 
-  CommandFactory make_boolean_factory(CompoundOperation operation) {
+  bool is_outlinable(const Document& document, const Node& node,
+      const TextOutliner& outliner) {
+    if(node.get_shape() || node.get_reference()) {
+      return true;
+    } else if(node.get_text()) {
+      return static_cast<bool>(outliner);
+    } else if(auto group = node.get_group(); group && !group->m_mask) {
+      return std::all_of(node.m_children.begin(), node.m_children.end(),
+        [&] (const auto& child) {
+          return is_outlinable(document, document.get(child), outliner);
+        });
+    }
+    return false;
+  }
+
+  bool is_combinable(const Document& document, const NodeId& id,
+      const TextOutliner& outliner) {
+    auto& node = document.get(id);
+    if(auto shape = node.get_shape(); shape && shape->m_video) {
+      return false;
+    } else if(auto group = node.get_group();
+        group && (group->m_component_instance || group->m_scroll_group)) {
+      return false;
+    }
+    return is_outlinable(document, node, outliner);
+  }
+
+  const Style* find_style_source(
+      const Document& document, const std::vector<NodeId>& nodes) {
+    for(auto& id : nodes) {
+      auto& node = document.get(id);
+      if(auto shape = node.get_shape()) {
+        return &shape->m_style;
+      } else if(auto text = node.get_text()) {
+        return &text->m_style;
+      } else if(auto style = find_style_source(document, node.m_children)) {
+        return style;
+      }
+    }
+    return nullptr;
+  }
+
+  CommandFactory make_boolean_factory(
+      CompoundOperation operation, TextOutliner outliner) {
     return [=] (const auto& document, const auto& targets) ->
         std::unique_ptr<Command> {
       auto nodes = get_operands(document, targets);
       if(nodes.size() == 1 && get_compound(document.get(nodes.front()))) {
         return std::make_unique<SetCompoundOperationCommand>(
-          std::move(nodes), operation);
+          std::move(nodes), operation, outliner);
       }
       if(nodes.size() < 2 || std::any_of(nodes.begin(), nodes.end(),
-          [&] (const auto& id) { return !document.get(id).get_shape(); })) {
+          [&] (const auto& id) {
+            return !is_combinable(document, id, outliner);
+          })) {
         return nullptr;
       }
-      return std::make_unique<BooleanCommand>(std::move(nodes), operation);
+      return std::make_unique<BooleanCommand>(
+        std::move(nodes), operation, outliner);
     };
   }
 
@@ -335,10 +381,11 @@ void ConvertToPathCommand::apply(
   }
 }
 
-BooleanCommand::BooleanCommand(
-  std::vector<NodeId> nodes, CompoundOperation operation) noexcept
+BooleanCommand::BooleanCommand(std::vector<NodeId> nodes,
+  CompoundOperation operation, TextOutliner outliner) noexcept
   : m_nodes(std::move(nodes)),
-    m_operation(operation) {}
+    m_operation(operation),
+    m_outliner(std::move(outliner)) {}
 
 const NodeId& BooleanCommand::get_compound() const {
   return m_compound;
@@ -352,11 +399,11 @@ void BooleanCommand::apply(
     const Document& document, Transaction& transaction) {
   auto nodes = get_operands(document, m_nodes);
   if(nodes.size() < 2) {
-    throw std::invalid_argument("A boolean operation needs two shapes.");
+    throw std::invalid_argument("A boolean operation needs two nodes.");
   }
   for(auto& id : nodes) {
-    if(!document.get(id).get_shape()) {
-      throw std::invalid_argument("Only shapes can be combined.");
+    if(!is_combinable(document, id, m_outliner)) {
+      throw std::invalid_argument("The node cannot be combined.");
     }
   }
   sort_by_z_order(document, nodes);
@@ -371,13 +418,15 @@ void BooleanCommand::apply(
   kind.pop_back();
   header.m_name =
     make_node_name(document, std::string(localize("name", kind)) + ' ');
-  auto shape = Shape(CompoundShape(m_operation, Shared(Path())),
-    document.get(nodes.front()).get_shape()->m_style);
+  auto shape = Shape(CompoundShape(m_operation, Shared(Path())));
+  if(auto style = find_style_source(document, nodes)) {
+    shape.m_style = *style;
+  }
   m_compound = transaction.insert(parent, index, std::move(header), shape);
   ReparentCommand(nodes, m_compound, 0).apply(document, transaction);
   clear_pins(document, transaction, m_compound);
   std::get<CompoundShape>(shape.m_geometry).m_path =
-    Shared(combine_children(document, m_compound, m_operation));
+    Shared(combine_children(document, m_compound, m_operation, m_outliner));
   transaction.replace_payload(m_compound, std::move(shape));
 }
 
@@ -386,9 +435,11 @@ std::optional<std::vector<NodeId>> BooleanCommand::get_selection() const {
 }
 
 SetCompoundOperationCommand::SetCompoundOperationCommand(
-  std::vector<NodeId> nodes, CompoundOperation operation) noexcept
+  std::vector<NodeId> nodes, CompoundOperation operation,
+  TextOutliner outliner) noexcept
   : m_nodes(std::move(nodes)),
-    m_operation(operation) {}
+    m_operation(operation),
+    m_outliner(std::move(outliner)) {}
 
 std::string SetCompoundOperationCommand::get_label() const {
   return get_operation_label(m_operation);
@@ -409,7 +460,7 @@ void SetCompoundOperationCommand::apply(
     auto shape = *node->get_shape();
     auto is_renamed = !node->m_header.m_has_custom_name;
     shape.m_geometry = CompoundShape(m_operation,
-      Shared(combine_children(document, id, m_operation)));
+      Shared(combine_children(document, id, m_operation, m_outliner)));
     transaction.replace_payload(id, std::move(shape));
     if(is_renamed) {
       auto header = document.get(id).m_header;
@@ -572,14 +623,14 @@ void OutlineStrokeCommand::outline(const Document& document,
 
 void Rellu::add_path_commands(
     CommandRegistry& registry, TextOutliner outliner) {
-  registry.add(
-    "object.path.add", make_boolean_factory(CompoundOperation::UNION));
+  registry.add("object.path.add",
+    make_boolean_factory(CompoundOperation::UNION, outliner));
   registry.add("object.path.subtract",
-    make_boolean_factory(CompoundOperation::SUBTRACT));
+    make_boolean_factory(CompoundOperation::SUBTRACT, outliner));
   registry.add("object.path.intersect",
-    make_boolean_factory(CompoundOperation::INTERSECT));
+    make_boolean_factory(CompoundOperation::INTERSECT, outliner));
   registry.add("object.path.exclude",
-    make_boolean_factory(CompoundOperation::EXCLUDE));
+    make_boolean_factory(CompoundOperation::EXCLUDE, outliner));
   registry.add("object.path.convert", make_convert);
   registry.add("object.path.outline_stroke",
     make_outline_stroke(std::move(outliner)));

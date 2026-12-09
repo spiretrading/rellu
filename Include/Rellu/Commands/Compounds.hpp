@@ -2,6 +2,7 @@
 #define RELLU_COMMANDS_COMPOUNDS_HPP
 #include <functional>
 #include "Rellu/Model/ChangeSet.hpp"
+#include "Rellu/Model/CompoundResolution.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/Node.hpp"
 
@@ -24,10 +25,13 @@ namespace Rellu {
    * @param changes The changes the most recent revision made.
    * @param filter The test of the compound shapes that can be recomputed,
    *        or empty to accept all of them.
+   * @param outliner The function outlining the glyphs of text, or empty to
+   *        keep the results of compound shapes with text among their
+   *        operands.
    * @return <code>true</code> iff a stored result changed.
    */
   bool refresh_compounds(Document& document, const ChangeSet& changes,
-    const CompoundFilter& filter);
+    const CompoundFilter& filter, const TextOutliner& outliner = {});
 }
 
 #endif
