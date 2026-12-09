@@ -1749,6 +1749,32 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!spacing.contains(items[2]));
   }
 
+  TEST_CASE("nested_sync_map") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      auto glyphs = transaction.append(icon, make_header("Glyphs"), Group());
+      transaction.append(
+        glyphs, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto icon_component = make_component(history, icon);
+    make_component(history, parts.m_group);
+    auto nested = add_instance(history, icon_component, parts.m_group, 2, 2);
+    auto glyphs = document.get(nested).m_children.front();
+    REQUIRE(history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{glyphs}, 0.5)));
+    auto& role = get_role(document, parts.m_group);
+    auto tree = get_source_tree(document, role);
+    for(auto& entry : role.m_sync_map) {
+      REQUIRE(is_ancestor(document, tree, entry.second));
+    }
+  }
+
   TEST_CASE("measurer") {
     auto document = Document();
     auto parts = build_parts(document);

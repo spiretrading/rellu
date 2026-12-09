@@ -1325,8 +1325,11 @@ std::vector<NodeId> Rellu::materialize_reference(
         ancestor = find_instance(
           document, document.get(ancestor).m_parent)) {
       edit_role(document, transaction, ancestor, [&] (auto& role) {
+        auto tree = get_source_tree(document, role);
         for(auto& entry : mapping) {
-          role.m_sync_map.insert_or_assign(entry.first, entry.second);
+          if(is_ancestor(document, tree, entry.second)) {
+            role.m_sync_map.insert_or_assign(entry.first, entry.second);
+          }
         }
       });
     }
