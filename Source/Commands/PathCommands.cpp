@@ -15,6 +15,7 @@
 #include "Rellu/Geometry/Stroke.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 
 using namespace Rellu;
 
@@ -108,14 +109,30 @@ namespace {
     return nodes;
   }
 
+  std::pair<const Node*, const Node*> resolve_rendered(
+      const Document& document, const Node& node) {
+    if(!node.get_reference()) {
+      return std::pair(&node, &node);
+    }
+    auto resolution = resolve_reference(document.get_nodes(), node.get_id());
+    if(!resolution) {
+      return std::pair(nullptr, nullptr);
+    }
+    return std::pair(&document.get(resolution->m_source),
+      &document.get(resolution->m_child_source));
+  }
+
   bool is_outlinable(const Document& document, const Node& node,
       const TextOutliner& outliner) {
-    if(node.get_shape() || node.get_reference()) {
+    auto [rendered, parent] = resolve_rendered(document, node);
+    if(!rendered) {
+      return false;
+    } else if(rendered->get_shape()) {
       return true;
-    } else if(node.get_text()) {
+    } else if(rendered->get_text()) {
       return static_cast<bool>(outliner);
-    } else if(auto group = node.get_group(); group && !group->m_mask) {
-      return std::all_of(node.m_children.begin(), node.m_children.end(),
+    } else if(auto group = rendered->get_group(); group && !group->m_mask) {
+      return std::all_of(parent->m_children.begin(), parent->m_children.end(),
         [&] (const auto& child) {
           return is_outlinable(document, document.get(child), outliner);
         });
@@ -126,9 +143,12 @@ namespace {
   bool is_combinable(const Document& document, const NodeId& id,
       const TextOutliner& outliner) {
     auto& node = document.get(id);
-    if(auto shape = node.get_shape(); shape && shape->m_video) {
+    auto rendered = resolve_rendered(document, node).first;
+    if(!rendered) {
       return false;
-    } else if(auto group = node.get_group();
+    } else if(auto shape = rendered->get_shape(); shape && shape->m_video) {
+      return false;
+    } else if(auto group = rendered->get_group();
         group && (group->m_component_instance || group->m_scroll_group)) {
       return false;
     }

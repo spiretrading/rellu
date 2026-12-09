@@ -751,5 +751,21 @@ TEST_SUITE("PathCommands") {
       "object.path.add", document, std::vector<NodeId>()));
     REQUIRE(registry.make("object.path.exclude", document,
       std::vector{board.m_bottom, board.m_loose}));
+    auto transaction = Transaction(document);
+    auto scroll = Group();
+    scroll.m_scroll_group = ScrollGroup();
+    auto scroller =
+      transaction.append(board.m_artboard, make_header("Scroller"), scroll);
+    transaction.append(
+      scroller, make_header("Item"), make_rectangle_shape(5, 5));
+    auto shown = transaction.append(
+      board.m_artboard, make_header(""), Reference(scroller));
+    auto copy = transaction.append(
+      board.m_artboard, make_header(""), Reference(board.m_top));
+    transaction.commit();
+    REQUIRE(!registry.make("object.path.intersect", document,
+      std::vector{shown, board.m_bottom}));
+    REQUIRE(registry.make("object.path.intersect", document,
+      std::vector{copy, board.m_bottom}));
   }
 }
