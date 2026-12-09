@@ -923,7 +923,7 @@ namespace {
 
   std::pair<std::shared_ptr<const QImage>, Point> get_wire_image(
       ImageCache& images, const std::array<Point, 4>& curve, double width,
-      const QColor& color, bool is_dashed, double scale) {
+      const QColor& color, bool is_dashed, double scale, Size view) {
     auto left = curve[0].m_x;
     auto top = curve[0].m_y;
     auto right = left;
@@ -935,8 +935,12 @@ namespace {
       bottom = std::max(bottom, point.m_y);
     }
     auto margin = width / 2 + 1;
-    auto origin = Point(std::floor((left - margin) * scale) / scale,
-      std::floor((top - margin) * scale) / scale);
+    left = std::max(left - margin, 0.0);
+    top = std::max(top - margin, 0.0);
+    right = std::min(right + margin, view.m_width);
+    bottom = std::min(bottom + margin, view.m_height);
+    auto origin = Point(
+      std::floor(left * scale) / scale, std::floor(top * scale) / scale);
     auto local = curve;
     for(auto& point : local) {
       point = point - origin;
@@ -947,10 +951,9 @@ namespace {
       scale});
     auto image = cache_image(images, key, [&] {
       auto image = QImage(
-        std::max(1, static_cast<int>(std::ceil((right - origin.m_x + margin) *
-          scale))),
-        std::max(1, static_cast<int>(std::ceil((bottom - origin.m_y + margin) *
-          scale))), QImage::Format_RGBA8888_Premultiplied);
+        std::max(1, static_cast<int>(std::ceil((right - origin.m_x) * scale))),
+        std::max(1, static_cast<int>(std::ceil((bottom - origin.m_y) * scale))),
+        QImage::Format_RGBA8888_Premultiplied);
       image.fill(Qt::transparent);
       auto painter = QPainter(&image);
       painter.setRenderHint(QPainter::Antialiasing);
@@ -1188,6 +1191,14 @@ namespace {
         image, Point(left, top), Size(right - left, bottom - top)));
       return;
     }
+    auto size = context.get_size();
+    left = std::max(left, 0.0);
+    top = std::max(top, 0.0);
+    right = std::min(right, size.m_width);
+    bottom = std::min(bottom, size.m_height);
+    if(!(right > left) || !(bottom > top)) {
+      return;
+    }
     auto origin = Point(std::floor(left * scale) / scale,
       std::floor(top * scale) / scale);
     auto key = make_key("rotated_tint", {corners[0].m_x - origin.m_x,
@@ -1268,7 +1279,7 @@ namespace {
         auto color =
           get_wire_color(wire.m_is_selected, wire.m_is_trigger_selected);
         auto image = get_wire_image(images, wire.m_curve, get_width(wire),
-          color, wire.m_is_overlay, scale);
+          color, wire.m_is_overlay, scale, context.get_size());
         overlay.m_images.push_back(OverlayImage(image.first, image.second));
         if(hover.m_is_shown && wire.m_owner == hover.m_owner &&
             wire.m_destination == hover.m_destination) {
@@ -2092,7 +2103,7 @@ void PrototypeTool::draw_drag(
   wire.m_is_selected = true;
   finish_wire(wire, context.get_zoom());
   auto image = get_wire_image(m_images, wire.m_curve, SELECTED_WIRE_WIDTH,
-    SELECTED_WIRE, is_overlay, scale);
+    SELECTED_WIRE, is_overlay, scale, context.get_size());
   overlay.m_images.push_back(OverlayImage(image.first, image.second));
   auto icon = KnobIcon::DIRECTION;
   if(m_wire_end->m_x < wire.m_trigger.m_bounds.m_x) {

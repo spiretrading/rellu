@@ -319,6 +319,45 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(editor.get_history().get_undo_label() == "Unmark as flow root");
   }
 
+  TEST_CASE("zoomed_images") {
+    auto setup = Setup();
+    auto& tools = *setup.m_tools;
+    auto& document = setup.m_document;
+    auto& button = setup.m_boards.m_button;
+    {
+      auto header = document.get(button).m_header;
+      header.m_transform =
+        make_translation(50, 50) * make_rotation(std::numbers::pi / 6);
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    setup.m_editor->get_selection().select(button);
+    tools.set_view(make_translation(-17580, -19265) * make_scale(100, 100), 1,
+      Size(1000, 800));
+    auto get_sizes = [&] {
+      auto sizes = std::vector<QSize>();
+      for(auto& image : tools.draw().m_images) {
+        if(!image.m_size) {
+          sizes.push_back(image.m_image->size());
+        }
+      }
+      return sizes;
+    };
+    auto is_within = [] (const auto& size) {
+      return size.width() <= 1000 && size.height() <= 800;
+    };
+    auto sizes = get_sizes();
+    REQUIRE(std::ranges::count(sizes, QSize(1000, 800)) == 1);
+    REQUIRE(std::ranges::all_of(sizes, is_within));
+    REQUIRE(setup.m_editor->execute(
+      std::make_unique<AddInteractionCommand>(Interaction(NodeId(), button,
+        TapTrigger(), ArtboardTransition(setup.m_boards.m_second,
+          make_default_animation())))));
+    REQUIRE(get_tool(tools).get_wires(tools.get_context()).size() == 1);
+    REQUIRE(std::ranges::all_of(get_sizes(), is_within));
+  }
+
   TEST_CASE("marker_sizes") {
     auto setup = Setup();
     auto& tools = *setup.m_tools;
