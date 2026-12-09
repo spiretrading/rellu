@@ -1699,7 +1699,9 @@ void SelectTool::draw_stack_preview(
   auto start = std::optional<double>();
   auto cross = std::optional<std::pair<double, double>>();
   for(auto& [item, bounds] : items) {
-    if(find_origin(item)) {
+    if(auto origin = find_origin(item)) {
+      auto value = is_vertical ? origin->m_y : origin->m_x;
+      start = start ? std::min(*start, value) : value;
       continue;
     }
     auto value = is_vertical ? bounds.m_y : bounds.m_x;
@@ -1709,7 +1711,7 @@ void SelectTool::draw_stack_preview(
     cross = cross ? std::pair(std::min(cross->first, low),
       std::max(cross->second, high)) : std::pair(low, high);
   }
-  if(!start) {
+  if(!start || !cross) {
     return;
   }
   auto matrix =

@@ -2183,4 +2183,44 @@ TEST_SUITE("SelectTool") {
     tools.release(make_event(Point(0, 250), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier));
   }
+  TEST_CASE("first_stack_item_preview") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(100, 100)), group);
+    add_rectangle(transaction, stack, Rect(0, 100, 100, 40));
+    add_rectangle(transaction, stack, Rect(0, 50, 100, 40));
+    auto first = add_rectangle(transaction, stack, Rect(0, 0, 100, 40));
+    auto payload = *document.get(stack).get_group();
+    for(auto& child : document.get(stack).m_children) {
+      payload.m_stack->m_spacing.emplace(child, 10);
+    }
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(stack));
+    editor.get_selection().select(first);
+    tools.press(make_event(Point(150, 120), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(150, 125), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(150, 130), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    auto overlay = tools.draw();
+    auto slots = std::vector<Point>();
+    for(auto& shape : overlay.m_shapes) {
+      if(shape.m_stroke == make_color(255, 0, 255, 0.6)) {
+        slots.push_back(shape.m_center);
+      }
+    }
+    REQUIRE(slots.size() == 1);
+    REQUIRE(slots.front().m_y == doctest::Approx(120));
+    tools.release(make_event(Point(150, 130), Qt::LeftButton, Qt::NoButton,
+      Qt::NoModifier));
+  }
 }
