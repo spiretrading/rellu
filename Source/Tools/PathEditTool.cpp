@@ -202,6 +202,12 @@ void PathEditTool::move(ToolContext& context, const PointerEvent& event) {
   m_is_over_segment = false;
   if(m_gesture == Gesture::NONE) {
     if(auto path = std::as_const(*this).load(context)) {
+      if(auto anchors = context.take_anchors(path->m_node);
+          !anchors.empty()) {
+        m_node = path->m_node;
+        m_selection = std::move(anchors);
+        m_selected_handle = std::nullopt;
+      }
       m_is_over_segment = static_cast<bool>(
         find_new_anchor(context, *path, event.m_position));
     }
@@ -458,6 +464,10 @@ std::optional<EditablePath> PathEditTool::load(ToolContext& context) {
   if(path->m_node != m_node) {
     m_node = path->m_node;
     m_selection.clear();
+    m_selected_handle = std::nullopt;
+  }
+  if(auto anchors = context.take_anchors(m_node); !anchors.empty()) {
+    m_selection = std::move(anchors);
     m_selected_handle = std::nullopt;
   }
   std::erase_if(m_selection, [&] (const auto& index) {

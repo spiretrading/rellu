@@ -394,6 +394,7 @@ ToolCursor PenTool::get_cursor() const {
 
 void PenTool::edit_closed(ToolContext& context) {
   auto node = m_node;
+  auto contour = m_contour;
   finish();
   auto& editor = context.get_editor();
   editor.get_history().seal();
@@ -401,6 +402,7 @@ void PenTool::edit_closed(ToolContext& context) {
     return;
   }
   editor.get_selection().select(node);
+  context.hand_anchors(node, std::vector{AnchorIndex(contour, 0)});
   context.request_tool("path_edit");
 }
 

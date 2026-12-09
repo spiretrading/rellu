@@ -175,6 +175,22 @@ std::optional<std::string> ToolContext::take_tool_request() {
   return std::exchange(m_tool_request, std::nullopt);
 }
 
+void ToolContext::hand_anchors(
+    const NodeId& node, std::vector<AnchorIndex> anchors) {
+  m_handed_path = node;
+  m_handed_anchors = std::move(anchors);
+}
+
+std::vector<AnchorIndex> ToolContext::take_anchors(const NodeId& node) {
+  auto anchors = std::vector<AnchorIndex>();
+  if(m_handed_path == node) {
+    anchors = std::move(m_handed_anchors);
+  }
+  m_handed_path = NodeId();
+  m_handed_anchors.clear();
+  return anchors;
+}
+
 bool ToolContext::cancel_editing() {
   auto& editor = get_editor();
   auto& edit = editor.get_context();

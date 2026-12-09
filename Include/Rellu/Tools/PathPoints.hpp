@@ -13,21 +13,10 @@
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Rendering/CanvasOverlay.hpp"
+#include "Rellu/Tools/AnchorIndex.hpp"
 #include "Rellu/Tools/ToolContext.hpp"
 
 namespace Rellu {
-
-  /** Identifies an anchor of a path by its contour and its place in it. */
-  struct AnchorIndex {
-
-    /** The index of the contour. */
-    std::size_t m_contour;
-
-    /** The index of the anchor in the contour. */
-    std::size_t m_anchor;
-
-    auto operator <=>(const AnchorIndex&) const = default;
-  };
 
   /** Lists the handles of an anchor. */
   enum class HandleSide : unsigned char {

@@ -15,6 +15,7 @@
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/Subscription.hpp"
+#include "Rellu/Tools/AnchorIndex.hpp"
 #include "Rellu/Tools/ArtboardTitles.hpp"
 #include "Rellu/Tools/GridSettings.hpp"
 #include "Rellu/Tools/GuideSettings.hpp"
@@ -214,6 +215,21 @@ namespace Rellu {
       std::optional<std::string> take_tool_request();
 
       /**
+       * Hands the anchors to select to the next tool editing a path's
+       * points.
+       * @param node The path.
+       * @param anchors The anchors to select.
+       */
+      void hand_anchors(const NodeId& node, std::vector<AnchorIndex> anchors);
+
+      /**
+       * Returns and clears the anchors handed for a path.
+       * @param node The path.
+       * @return The anchors handed for the path, or none.
+       */
+      std::vector<AnchorIndex> take_anchors(const NodeId& node);
+
+      /**
        * Steps out of editing as Adobe XD's Escape does: leaves the container
        * entered, and the repeat grid holding it, selecting what was left,
        * or else clears the selection and the active artboard, or else asks
@@ -301,6 +317,8 @@ namespace Rellu {
       Scheduler m_scheduler;
       std::vector<NodeId> m_floating;
       std::optional<std::string> m_tool_request;
+      NodeId m_handed_path;
+      std::vector<AnchorIndex> m_handed_anchors;
       std::uint64_t m_revision;
       GuideSettings m_guide_settings;
       GridSettings m_grid_settings;

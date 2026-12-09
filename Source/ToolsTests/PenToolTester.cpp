@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Geometry/Contour.hpp"
+#include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
@@ -237,6 +238,9 @@ TEST_SUITE("PenTool") {
     REQUIRE(contours.front().m_anchors.size() == 3);
     REQUIRE(tools.get_tool_name() == "path_edit");
     REQUIRE(setup.m_editor.get_selection().get_nodes() == std::vector{id});
+    tools.move(make_event(Point(400, 400), Qt::NoButton, Qt::NoButton));
+    REQUIRE(dynamic_cast<PathEditTool&>(tools.get_tool()).get_selection() ==
+      std::vector{AnchorIndex(0, 0)});
   }
 
   TEST_CASE("close_with_drag") {
