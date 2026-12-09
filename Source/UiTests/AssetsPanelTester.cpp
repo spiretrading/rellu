@@ -22,6 +22,7 @@
 #include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "TestDocument.hpp"
 
@@ -271,13 +272,81 @@ TEST_SUITE("AssetsPanel") {
         texts.push_back(action->text());
       }
     }
-    REQUIRE(texts == QStringList({"Copy #00FF00", "Edit",
-      "Highlight on canvas", "New group from element", "Move to...",
-      "Rename", "Delete"}));
+    REQUIRE(texts == QStringList({"Apply fill color", "Apply border color",
+      "Copy #00FF00", "Edit", "Highlight on canvas", "New group from element",
+      "Move to...", "Rename", "Delete"}));
     REQUIRE(panel.delete_swatch(swatch));
     REQUIRE(panel.get_swatches().empty());
     REQUIRE(document.get(ids.m_ellipse).get_shape()->m_style.m_fill ==
       Fill(SolidFill(make_color(0, 255, 0))));
+  }
+
+  TEST_CASE("swatch_application") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto add = [&] (ColorSwatch swatch) {
+      auto command = std::make_unique<AddSwatchCommand>(std::move(swatch));
+      auto id = command->get_id();
+      REQUIRE(editor.execute(std::move(command)));
+      return id;
+    };
+    auto green = add(ColorSwatch(SwatchId(), "", make_color(0, 255, 0)));
+    auto stops = std::vector({GradientStop(0, make_color(0, 0, 0)),
+      GradientStop(1, make_color(255, 255, 255))});
+    auto gradient = add(
+      ColorSwatch(SwatchId(), "", make_color(0, 0, 0), stops));
+    auto get_menu = [&] (const SwatchId& swatch) {
+      auto menu =
+        std::unique_ptr<QMenu>(panel.make_swatch_menu(swatch, nullptr));
+      auto texts = QStringList();
+      for(auto action : menu->actions()) {
+        if(!action->isSeparator()) {
+          texts.push_back(action->text());
+        }
+      }
+      return texts;
+    };
+    REQUIRE(get_menu(gradient).front() == "Edit");
+    auto& history = editor.get_history();
+    auto style = [&] (const NodeId& id) -> const Style& {
+      if(auto text = document.get(id).get_text()) {
+        return text->m_style;
+      }
+      return document.get(id).get_shape()->m_style;
+    };
+    editor.get_selection().select(ids.m_card);
+    REQUIRE(panel.apply_swatch(green, false));
+    REQUIRE(history.get_undo_label() == "Apply Color");
+    REQUIRE(style(ids.m_background).m_fill ==
+      Fill(SolidFill(make_color(0, 255, 0), green)));
+    REQUIRE(get_menu(gradient).front() == "Apply gradient");
+    REQUIRE(panel.apply_swatch(gradient, true));
+    REQUIRE(history.get_undo_label() == "Apply Gradient");
+    auto& fill = std::get<GradientFill>(style(ids.m_background).m_fill);
+    REQUIRE(fill.m_stops == stops);
+    REQUIRE(fill.m_geometry ==
+      GradientGeometry(LinearGradient(Point(0.5, 0), Point(0.5, 1))));
+    REQUIRE(!std::holds_alternative<GradientFill>(style(ids.m_label).m_fill));
+    auto custom = fill;
+    custom.m_geometry = LinearGradient(Point(0, 0), Point(1, 1));
+    custom.m_stops.front().m_color = make_color(9, 9, 9);
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{ids.m_background}, custom)));
+    REQUIRE(panel.apply_swatch(gradient, false));
+    auto& kept = std::get<GradientFill>(style(ids.m_background).m_fill);
+    REQUIRE(kept.m_stops == stops);
+    REQUIRE(kept.m_geometry == custom.m_geometry);
+    REQUIRE(!panel.apply_swatch(green, true));
+    editor.get_selection().select(ids.m_artboard);
+    REQUIRE(get_menu(green).front() == "Apply fill color");
+    REQUIRE(get_menu(green)[1] == "Copy #00FF00");
+    REQUIRE(!panel.apply_swatch(green, true));
+    editor.get_selection().select(ids.m_label);
+    REQUIRE(get_menu(gradient).front() == "Edit");
+    REQUIRE(!panel.apply_swatch(gradient, false));
   }
 
   TEST_CASE("asset_groups") {

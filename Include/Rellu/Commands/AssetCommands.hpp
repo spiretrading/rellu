@@ -489,6 +489,38 @@ namespace Rellu {
   };
 
   /**
+   * Applies a color swatch to nodes as Adobe XD's Document Assets panel
+   * does, labelled Apply Color, or Apply Gradient for a gradient. As a
+   * fill, the swatch paints the nodes other than lines and the shapes and
+   * text within groups whose fill is on and not an image, a gradient
+   * skipping text and keeping the geometry of a linear gradient it
+   * replaces. As a border, its color
+   * turns on the border of the nodes other than artboards and of the shapes
+   * and text within groups whose border is on.
+   */
+  class ApplySwatchCommand : public Command {
+    public:
+
+      /**
+       * Constructs an ApplySwatchCommand.
+       * @param nodes The nodes to paint.
+       * @param swatch The swatch.
+       * @param is_border Whether the swatch's color is applied to borders
+       *        rather than fills.
+       */
+      ApplySwatchCommand(std::vector<NodeId> nodes, ColorSwatch swatch,
+        bool is_border) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+
+    private:
+      std::vector<NodeId> m_nodes;
+      ColorSwatch m_swatch;
+      bool m_is_border;
+  };
+
+  /**
    * Makes the command adding the distinct fill and border colors of nodes
    * to the document's assets, labelled Add Color to Assets or Add Colors to
    * Assets, skipping colors already there and ordering the last color
@@ -520,7 +552,7 @@ namespace Rellu {
 
   /**
    * Returns the fill painting a color swatch: a solid fill linked to it, or
-   * a left to right linear gradient of its stops.
+   * a top to bottom linear gradient of its stops.
    * @param swatch The swatch.
    */
   Fill make_swatch_fill(const ColorSwatch& swatch);

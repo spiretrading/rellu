@@ -548,7 +548,11 @@ namespace Rellu {
       bool add_character_styles();
 
       /**
-       * Applies a color swatch to the selection, as clicking it does.
+       * Applies a color swatch to the selection, as clicking it does,
+       * through an ApplySwatchCommand: as a fill unless the first node
+       * selected is a line, a gradient only while a node selected is
+       * neither a line nor text, and as a border unless the first node
+       * selected is an artboard, a gradient always applying as a fill.
        * @param swatch The swatch's id.
        * @param is_border Whether the color is applied to the border rather
        *        than the fill.
@@ -623,9 +627,11 @@ namespace Rellu {
       void edit_character_style(const CharacterStyleId& style);
 
       /**
-       * Makes the menu of a color swatch: Copy with its hex value, Edit |
-       * Highlight on canvas | New group from element | Move to... | Rename,
-       * Delete.
+       * Makes the menu of a color swatch: Apply fill color and Apply border
+       * color while the selection takes them, Copy with its hex value, Edit
+       * | Highlight on canvas | New group from element | Move to... |
+       * Rename, Delete, a gradient offering Apply gradient instead of the
+       * apply and copy items.
        * @param swatch The swatch's id.
        * @param parent The menu's parent.
        * @return The menu.

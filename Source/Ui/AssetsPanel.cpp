@@ -53,6 +53,36 @@
 using namespace Rellu;
 
 namespace {
+  struct SwatchModes {
+    bool m_is_fill = false;
+    bool m_is_border = false;
+  };
+
+  bool is_line(const Node& node) {
+    auto shape = node.get_shape();
+    return shape && std::holds_alternative<LineShape>(shape->m_geometry);
+  }
+
+  SwatchModes get_swatch_modes(const Document& document,
+      const std::vector<NodeId>& nodes, const ColorSwatch& swatch) {
+    auto modes = SwatchModes();
+    if(nodes.empty()) {
+      return modes;
+    }
+    if(!swatch.m_gradient.empty()) {
+      modes.m_is_fill = std::any_of(nodes.begin(), nodes.end(),
+        [&] (const auto& id) {
+          auto& node = document.get(id);
+          return !is_line(node) && !node.get_text();
+        });
+      return modes;
+    }
+    auto& first = document.get(nodes.front());
+    modes.m_is_fill = !is_line(first);
+    modes.m_is_border = !first.get_artboard();
+    return modes;
+  }
+
   constexpr auto THUMBNAIL_SIZE = 24;
   constexpr auto THUMBNAIL_RADIUS = 1.0;
   constexpr auto PANEL_BRIGHTNESS = 245.0;
@@ -3118,14 +3148,14 @@ bool AssetsPanel::apply_swatch(const SwatchId& swatch, bool is_border) {
   if(entry == swatches.end() || nodes.empty()) {
     return false;
   }
-  if(is_border) {
-    auto edit = StrokeEdit();
-    edit.m_color = entry->m_gradient.empty() ? entry->m_color :
-      entry->m_gradient.front().m_color;
-    edit.m_is_enabled = true;
-    return run(std::make_unique<SetStrokeCommand>(nodes, std::move(edit)));
+  auto modes = get_swatch_modes(document, nodes, *entry);
+  if(is_border && !entry->m_gradient.empty()) {
+    is_border = false;
   }
-  return run(std::make_unique<SetFillCommand>(nodes, make_swatch_fill(*entry)));
+  if(is_border ? !modes.m_is_border : !modes.m_is_fill) {
+    return false;
+  }
+  return run(std::make_unique<ApplySwatchCommand>(nodes, *entry, is_border));
 }
 
 bool AssetsPanel::apply_character_style(const CharacterStyleId& style) {
@@ -3254,21 +3284,44 @@ void AssetsPanel::edit_character_style(const CharacterStyleId& style) {
 
 QMenu* AssetsPanel::make_swatch_menu(const SwatchId& swatch, QWidget* parent) {
   auto menu = new QMenu(parent);
-  auto color = QString();
+  auto entry = static_cast<const ColorSwatch*>(nullptr);
   if(m_document) {
-    for(auto& entry : m_document->get_resources().m_swatches) {
-      if(entry.m_id == swatch) {
-        color = to_hex(entry.m_gradient.empty() ? entry.m_color :
-          entry.m_gradient.front().m_color);
+    for(auto& candidate : m_document->get_resources().m_swatches) {
+      if(candidate.m_id == swatch) {
+        entry = &candidate;
       }
     }
   }
-  auto copy = menu->addAction(translate("assets", "Copy %1").arg(color));
-  QObject::connect(copy, &QAction::triggered, this, [color] {
-    if(auto clipboard = QGuiApplication::clipboard()) {
-      clipboard->setText(color);
+  auto modes = SwatchModes();
+  if(m_editor && entry) {
+    auto& document = m_editor->get_document();
+    modes = get_swatch_modes(document,
+      get_editable(document, m_editor->get_selection().get_nodes()), *entry);
+  }
+  auto add_apply = [&] (const char* label, bool is_border) {
+    auto apply = menu->addAction(translate("assets", label));
+    QObject::connect(apply, &QAction::triggered, this,
+      [this, swatch, is_border] {
+        apply_swatch(swatch, is_border);
+      });
+  };
+  if(!entry || entry->m_gradient.empty()) {
+    if(modes.m_is_fill) {
+      add_apply("Apply fill color", false);
     }
-  });
+    if(modes.m_is_border) {
+      add_apply("Apply border color", true);
+    }
+    auto color = entry ? to_hex(entry->m_color) : QString();
+    auto copy = menu->addAction(translate("assets", "Copy %1").arg(color));
+    QObject::connect(copy, &QAction::triggered, this, [color] {
+      if(auto clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(color);
+      }
+    });
+  } else if(modes.m_is_fill) {
+    add_apply("Apply gradient", false);
+  }
   auto edit = menu->addAction(translate("assets", "Edit"));
   edit->setEnabled(static_cast<bool>(m_editor));
   QObject::connect(edit, &QAction::triggered, this, [this, swatch] {

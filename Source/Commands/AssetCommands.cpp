@@ -8,6 +8,7 @@
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 
 using namespace Rellu;
@@ -686,6 +687,76 @@ void ApplyCharacterStyleCommand::apply(
   }
 }
 
+ApplySwatchCommand::ApplySwatchCommand(
+  std::vector<NodeId> nodes, ColorSwatch swatch, bool is_border) noexcept
+  : m_nodes(std::move(nodes)),
+    m_swatch(std::move(swatch)),
+    m_is_border(is_border) {}
+
+std::string ApplySwatchCommand::get_label() const {
+  if(m_swatch.m_gradient.empty()) {
+    return "Apply Color";
+  }
+  return "Apply Gradient";
+}
+
+void ApplySwatchCommand::apply(
+    const Document& document, Transaction& transaction) {
+  auto visited = std::unordered_set<NodeId>();
+  auto paint = [&] (const NodeId& id, bool is_selected, auto& self) -> void {
+    auto node = document.find(id);
+    if(!node || !visited.insert(id).second) {
+      return;
+    }
+    if(node->get_group()) {
+      for(auto& child : node->m_children) {
+        self(child, false, self);
+      }
+      return;
+    }
+    auto shape = node->get_shape();
+    auto text = node->get_text();
+    auto style = shape ? &shape->m_style : text ? &text->m_style : nullptr;
+    if(m_is_border) {
+      if(!style || !is_selected &&
+          !(style->m_stroke && style->m_stroke->m_is_enabled)) {
+        return;
+      }
+      auto edit = StrokeEdit();
+      edit.m_color = m_swatch.m_color;
+      edit.m_is_enabled = true;
+      SetStrokeCommand(std::vector{id}, std::move(edit)).apply(
+        document, transaction);
+      return;
+    }
+    auto fill = style ? &style->m_fill :
+      node->get_artboard() ? &node->get_artboard()->m_background : nullptr;
+    if(!fill || shape &&
+        std::holds_alternative<LineShape>(shape->m_geometry) ||
+        text && !m_swatch.m_gradient.empty() || !is_selected &&
+        (std::holds_alternative<NoFill>(*fill) ||
+          std::holds_alternative<ImageFill>(*fill))) {
+      return;
+    }
+    auto painted = make_swatch_fill(m_swatch);
+    if(auto gradient = std::get_if<GradientFill>(&painted)) {
+      auto enabled = enable_fill(*fill);
+      auto current = std::get_if<GradientFill>(&enabled);
+      if(current &&
+          std::holds_alternative<LinearGradient>(current->m_geometry)) {
+        auto stops = std::move(gradient->m_stops);
+        *gradient = *current;
+        gradient->m_stops = std::move(stops);
+      }
+    }
+    SetFillCommand(std::vector{id}, std::move(painted)).apply(
+      document, transaction);
+  };
+  for(auto& id : m_nodes) {
+    paint(id, true, paint);
+  }
+}
+
 std::unique_ptr<Command> Rellu::make_add_colors_command(
     const Document& document, const std::vector<NodeId>& nodes) {
   auto leaves = std::vector<const Node*>();
@@ -1263,7 +1334,7 @@ Fill Rellu::make_swatch_fill(const ColorSwatch& swatch) {
     return SolidFill(swatch.m_color, swatch.m_id);
   }
   auto gradient = GradientFill();
-  gradient.m_geometry = LinearGradient(Point(0, 0.5), Point(1, 0.5));
+  gradient.m_geometry = LinearGradient(Point(0.5, 0), Point(0.5, 1));
   gradient.m_stops = swatch.m_gradient;
   return gradient;
 }
