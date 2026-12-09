@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <utility>
+#include <variant>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -25,6 +26,20 @@ namespace {
   QString get_permission_link() {
     return translate("export", "If you continue to have problems, please "
       "report them to us in [our forums|http://www.adobe.com/go/xd_forums].");
+  }
+
+  bool is_isolated(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    while(node) {
+      if(auto group = node->get_group(); group && group->m_mask) {
+        return true;
+      } else if(auto shape = node->get_shape(); shape &&
+          std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+        return true;
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
   }
 
   int to_choice(const QJsonObject& data, const QString& key, int count) {
@@ -100,6 +115,7 @@ ExportActions::ExportActions(ActionRegistry& actions, QWidget& window)
   if(actions.find(BATCH)) {
     actions.set_handler(BATCH, [this] {
       if(m_editor) {
+        prepare();
         export_assets(
           get_batch_export_assets(m_editor->get_document()), false);
       }
@@ -108,6 +124,7 @@ ExportActions::ExportActions(ActionRegistry& actions, QWidget& window)
   if(actions.find(SELECTED)) {
     actions.set_handler(SELECTED, [this] {
       if(m_editor) {
+        prepare();
         export_nodes(m_editor->get_selection().get_nodes(), false);
       }
     });
@@ -115,6 +132,7 @@ ExportActions::ExportActions(ActionRegistry& actions, QWidget& window)
   if(actions.find(ALL_ARTBOARDS)) {
     actions.set_handler(ALL_ARTBOARDS, [this] {
       if(m_editor) {
+        prepare();
         export_nodes(get_export_artboards(m_editor->get_document()), true);
       }
     });
@@ -149,6 +167,10 @@ void ExportActions::set_text_measurer(TextMeasurer measurer) {
 
 void ExportActions::set_path_provider(PathProvider provider) {
   m_path_provider = std::move(provider);
+}
+
+void ExportActions::set_edit_end_handler(EditEndHandler handler) {
+  m_edit_end_handler = std::move(handler);
 }
 
 void ExportActions::set_dialog_handler(DialogHandler handler) {
@@ -260,6 +282,17 @@ void ExportActions::run(
   }
   dialog.accept();
   report(result);
+}
+
+void ExportActions::prepare() {
+  if(m_edit_end_handler) {
+    m_edit_end_handler();
+  }
+  auto& context = m_editor->get_context();
+  while(!context.get_container().is_nil() &&
+      is_isolated(m_editor->get_document(), context.get_container())) {
+    context.exit();
+  }
 }
 
 void ExportActions::report(const ExportResult& result) {

@@ -145,6 +145,44 @@ TEST_SUITE("ExportActions") {
     REQUIRE(QFileInfo(directory.filePath("Icon.jpg")).exists());
   }
 
+  TEST_CASE("prepared_export") {
+    auto fixture = Fixture();
+    auto ids = build_test_document(fixture.m_document);
+    auto groups = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(fixture.m_document);
+      auto outer = transaction.append(
+        ids.m_artboard, make_header("Outer"), Group());
+      auto masked = Group();
+      masked.m_mask = Mask();
+      auto mask = transaction.append(outer, make_header("Masked"), masked);
+      auto inner = transaction.append(mask, make_header("Inner"), Group());
+      transaction.append(
+        inner, make_header("Child"), make_rectangle_shape(10, 10));
+      transaction.commit();
+      groups = {outer, mask, inner};
+    }
+    fixture.m_exports->set_editor(&fixture.m_editor);
+    auto& context = fixture.m_editor.get_context();
+    REQUIRE(context.enter(groups[2]));
+    auto ends = 0;
+    fixture.m_exports->set_edit_end_handler([&] {
+      ++ends;
+    });
+    auto container = NodeId();
+    fixture.m_exports->set_dialog_handler([&] (auto& dialog) {
+      container = context.get_container();
+      dialog.reject();
+    });
+    fixture.m_actions.get("file.export.all").trigger();
+    REQUIRE(ends == 1);
+    REQUIRE(container == groups[0]);
+    REQUIRE(context.enter(groups[0]));
+    fixture.m_actions.get("file.export.all").trigger();
+    REQUIRE(ends == 2);
+    REQUIRE(container == groups[0]);
+  }
+
   TEST_CASE("failed_export") {
     auto directory = QTemporaryDir();
     auto fixture = Fixture();

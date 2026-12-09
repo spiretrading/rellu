@@ -354,11 +354,12 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
     }
   };
   m_inspector->set_release_handler(release);
-  m_inspector->set_edit_end_handler([this] {
+  auto end_editing = [this] {
     if(auto tools = m_view->get_tools()) {
       tools->cancel();
     }
-  });
+  };
+  m_inspector->set_edit_end_handler(end_editing);
   m_prototype_inspector->set_release_handler(release);
   auto bar = make_layout();
   add_xd_menus(m_actions);
@@ -387,6 +388,7 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   m_export_actions = std::make_unique<ExportActions>(m_actions, *this);
   m_export_actions->set_text_measurer(
     make_painted_text_measurer(get_default_font_library()));
+  m_export_actions->set_edit_end_handler(end_editing);
   m_export_actions->set_path_provider([this] {
     return m_session ? m_session->get_path() : QString();
   });

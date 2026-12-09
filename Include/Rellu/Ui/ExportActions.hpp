@@ -89,6 +89,9 @@ namespace Rellu {
       /** Returns the path of the document's file, empty if untitled. */
       using PathProvider = std::function<QString ()>;
 
+      /** The type of function ending the editing of text in place. */
+      using EditEndHandler = std::function<void ()>;
+
       /**
        * Constructs ExportActions without an editor.
        * @param actions The registry holding the actions.
@@ -118,6 +121,13 @@ namespace Rellu {
        * @param provider The function.
        */
       void set_path_provider(PathProvider provider);
+
+      /**
+       * Sets the function ending the editing of text in place, called before
+       * an export action shows the Export Assets dialog, as Adobe XD ends it.
+       * @param handler The function to call.
+       */
+      void set_edit_end_handler(EditEndHandler handler);
 
       /**
        * Sets the function showing the Export Assets dialog, by default its
@@ -185,6 +195,7 @@ namespace Rellu {
       Editor* m_editor;
       TextMeasurer m_measurer;
       PathProvider m_path_provider;
+      EditEndHandler m_edit_end_handler;
       DialogHandler m_dialog_handler;
       AlertHandler m_alert_handler;
       std::function<void ()> m_settings_handler;
@@ -196,6 +207,7 @@ namespace Rellu {
 
       ExportActions(const ExportActions&) = delete;
       ExportActions& operator =(const ExportActions&) = delete;
+      void prepare();
       void run(ExportDialog& dialog, const std::vector<ExportAsset>& assets);
       void report(const ExportResult& result);
   };
