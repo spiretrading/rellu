@@ -354,6 +354,11 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
     }
   };
   m_inspector->set_release_handler(release);
+  m_inspector->set_edit_end_handler([this] {
+    if(auto tools = m_view->get_tools()) {
+      tools->cancel();
+    }
+  });
   m_prototype_inspector->set_release_handler(release);
   auto bar = make_layout();
   add_xd_menus(m_actions);

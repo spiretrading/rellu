@@ -464,8 +464,8 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
         return nullptr;
       }
       if(nodes.size() == 1) {
-        if(auto text = document.get(nodes.front()).get_text();
-            text && text->m_content->empty()) {
+        auto node = document.find(nodes.front());
+        if(!node || node->get_text() && node->get_text()->m_content->empty()) {
           return nullptr;
         }
       }

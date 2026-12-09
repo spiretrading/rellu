@@ -652,6 +652,39 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(history.get_undo_count() == 4);
   }
 
+  TEST_CASE("frame_ends_editing") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector =
+      std::unique_ptr<PropertyInspector>(make_focused_inspector(editor));
+    auto ends = 0;
+    inspector->set_edit_end_handler([&] {
+      ++ends;
+      editor.get_text_selection().clear();
+    });
+    editor.get_selection().select(ids.m_label);
+    editor.get_text_selection().set(ids.m_label, 0, 0);
+    QCoreApplication::processEvents();
+    auto click = [&] (int index) {
+      auto frame = inspector->find_field("text.frame");
+      REQUIRE(frame);
+      auto buttons = frame->findChildren<QToolButton*>();
+      REQUIRE(buttons.size() == 3);
+      buttons[index]->click();
+      QCoreApplication::processEvents();
+    };
+    click(1);
+    REQUIRE(ends == 1);
+    REQUIRE(!editor.get_text_selection().is_editing());
+    REQUIRE(std::holds_alternative<AutoHeightFrame>(
+      document.get(ids.m_label).get_text()->m_frame));
+    click(2);
+    REQUIRE(ends == 1);
+    REQUIRE(std::holds_alternative<AreaFrame>(
+      document.get(ids.m_label).get_text()->m_frame));
+  }
+
   TEST_CASE("multiple_selection") {
     auto document = Document();
     auto ids = build_test_document(document);

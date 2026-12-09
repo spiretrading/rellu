@@ -57,6 +57,9 @@ namespace Rellu {
        */
       using ReleaseHandler = std::function<void ()>;
 
+      /** The type of function ending the editing of text in place. */
+      using EditEndHandler = std::function<void ()>;
+
       /** The width of the inspector in device independent pixels. */
       static constexpr auto WIDTH = 290;
 
@@ -235,6 +238,14 @@ namespace Rellu {
        */
       void set_release_handler(ReleaseHandler handler);
 
+      /**
+       * Sets the function ending the editing of text in place, called before
+       * the text's frame changes from Auto Width, Auto Height or Fixed Size,
+       * as Adobe XD ends it.
+       * @param handler The function to call.
+       */
+      void set_edit_end_handler(EditEndHandler handler);
+
     private:
       struct Field;
       struct Extraction {
@@ -279,6 +290,7 @@ namespace Rellu {
       std::string m_preview_path;
       std::vector<Node> m_preview_nodes;
       ReleaseHandler m_release_handler;
+      EditEndHandler m_edit_end_handler;
       std::string m_picked_path;
       int m_generation;
       int m_last_generation;

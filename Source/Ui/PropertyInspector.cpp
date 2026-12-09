@@ -2960,6 +2960,10 @@ void PropertyInspector::apply(
   if(!editor) {
     return;
   }
+  if(path == "text.frame" && m_edit_end_handler &&
+      m_editor->get_text_selection().is_editing()) {
+    m_edit_end_handler();
+  }
   auto& history = m_editor->get_history();
   if(path != m_edited_path) {
     history.seal();
@@ -3053,6 +3057,10 @@ void PropertyInspector::discard_preview() {
     transaction.commit_unrecorded();
   } catch(const std::exception&) {}
   m_is_committing = is_committing;
+}
+
+void PropertyInspector::set_edit_end_handler(EditEndHandler handler) {
+  m_edit_end_handler = std::move(handler);
 }
 
 void PropertyInspector::release() {
