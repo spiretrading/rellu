@@ -176,6 +176,39 @@ TEST_SUITE("Components") {
     REQUIRE(!copy_properties(copied, node, {"visible"}));
   }
 
+  TEST_CASE("fill_enabled_and_rotation") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto source = document.get(nested.m_frame);
+    auto node = source;
+    auto shape = *node.get_shape();
+    shape.m_style.m_fill = disable_fill(shape.m_style.m_fill);
+    node.m_payload = shape;
+    REQUIRE(copy_properties(source, node, {"fill"}) == false);
+    REQUIRE(copy_properties(source, node, {"fillEnabled"}));
+    REQUIRE(source.get_shape()->m_style.m_fill == shape.m_style.m_fill);
+    source = document.get(nested.m_frame);
+    auto master = source;
+    auto master_shape = *master.get_shape();
+    master_shape.m_style.m_fill = SolidFill(make_color(0, 0, 255));
+    master.m_payload = master_shape;
+    auto instance = node;
+    REQUIRE(update_properties(instance, master, false, {"fillEnabled"}));
+    REQUIRE(instance.get_shape()->m_style.m_fill ==
+      disable_fill(SolidFill(make_color(0, 0, 255))));
+    auto enabled = node;
+    REQUIRE(update_properties(enabled, master, false, {"fill"}));
+    REQUIRE(enabled.get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(255, 0, 0))));
+    auto turned = source;
+    turned.m_header.m_rotation = 90;
+    turned.m_header.m_aspect_lock = Size(2, 1);
+    auto copied = source;
+    REQUIRE(copy_properties(copied, turned, {"rotation", "aspectLock"}));
+    REQUIRE(copied.m_header.m_rotation == 90);
+    REQUIRE(copied.m_header.m_aspect_lock == Size(2, 1));
+  }
+
   TEST_CASE("instance_edit") {
     auto document = Document();
     auto nested = build_nested(document);

@@ -158,6 +158,19 @@ namespace {
     Assignment m_assign;
   };
 
+  std::optional<FillPaint> get_paint(const Fill& fill) {
+    if(auto none = std::get_if<NoFill>(&fill)) {
+      return none->m_paint;
+    }
+    return std::visit([] (const auto& paint) -> std::optional<FillPaint> {
+      if constexpr(std::is_same_v<std::decay_t<decltype(paint)>, NoFill>) {
+        return std::nullopt;
+      } else {
+        return FillPaint(paint);
+      }
+    }, fill);
+  }
+
   Field make_header_field(ChangeMask mask, std::string_view name,
       auto member) {
     return Field(mask, {name},
@@ -357,6 +370,10 @@ namespace {
         node.m_header.m_transform = source.m_header.m_transform;
         node.m_header.m_transform_3d = source.m_header.m_transform_3d;
       }));
+    fields.push_back(make_header_field(ChangeMask::TRANSFORM, "rotation",
+      [] (auto& header) -> auto& { return header.m_rotation; }));
+    fields.push_back(make_header_field(ChangeMask::CONSTRAINTS, "aspectLock",
+      [] (auto& header) -> auto& { return header.m_aspect_lock; }));
     fields.push_back(make_header_field(ChangeMask::OPACITY, "opacity",
       [] (auto& header) -> auto& { return header.m_opacity; }));
     fields.push_back(Field(ChangeMask::BLEND_MODE | ChangeMask::ISOLATION,
@@ -389,11 +406,40 @@ namespace {
       make_constraint_field("constraintHeight", &Constraints::m_height));
     fields.push_back(make_header_field(ChangeMask::EXPORT, "markedForExport",
       [] (auto& header) -> auto& { return header.m_is_marked_for_export; }));
+    fields.push_back(Field(ChangeMask::STYLE, {"fillEnabled"},
+      [] (const Node& node, const Node& source, Names& names) {
+        auto style = get_style(node);
+        auto source_style = get_style(source);
+        if(style && source_style && get_paint(style->m_fill) &&
+            get_paint(source_style->m_fill) &&
+            std::holds_alternative<NoFill>(style->m_fill) !=
+              std::holds_alternative<NoFill>(source_style->m_fill)) {
+          add_name(names, "fillEnabled");
+        }
+      },
+      [] (Node& node, const Node& source, const Names&) {
+        auto source_style = get_style(source);
+        auto style = get_style(node);
+        if(!source_style || !style) {
+          return;
+        }
+        auto is_on = !std::holds_alternative<NoFill>(source_style->m_fill);
+        if(is_on == !std::holds_alternative<NoFill>(style->m_fill)) {
+          return;
+        }
+        auto fill = is_on ? enable_fill(style->m_fill) :
+          disable_fill(style->m_fill);
+        if(is_on && std::holds_alternative<NoFill>(fill)) {
+          fill = source_style->m_fill;
+        }
+        edit_style(node)->m_fill = std::move(fill);
+      }));
     fields.push_back(Field(ChangeMask::STYLE, {"fill"},
       [] (const Node& node, const Node& source, Names& names) {
         auto style = get_style(node);
         auto source_style = get_style(source);
-        if(style && source_style && style->m_fill != source_style->m_fill) {
+        if(style && source_style &&
+            get_paint(style->m_fill) != get_paint(source_style->m_fill)) {
           add_name(names, "fill");
         }
       },
@@ -402,8 +448,11 @@ namespace {
         if(!source_style || !get_style(node)) {
           return;
         }
-        edit_style(node)->m_fill = source_style->m_fill;
-        if(auto solid = std::get_if<SolidFill>(&source_style->m_fill)) {
+        auto is_on = !std::holds_alternative<NoFill>(get_style(node)->m_fill);
+        auto fill = is_on ? enable_fill(source_style->m_fill) :
+          disable_fill(source_style->m_fill);
+        edit_style(node)->m_fill = fill;
+        if(auto solid = std::get_if<SolidFill>(&fill)) {
           if(auto text = edit_text(node)) {
             text->m_base_style.m_color = solid->m_color;
             for(auto& run : text->m_runs) {
