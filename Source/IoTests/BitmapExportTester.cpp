@@ -43,6 +43,26 @@ TEST_SUITE("BitmapExport") {
     REQUIRE(bytes.contains("sBIT"));
   }
 
+  TEST_CASE("png_encoding") {
+    auto generator = QRandomGenerator(11);
+    for(auto size : {QSize(700, 900), QSize(1, 300), QSize(300, 1),
+        QSize(1, 1)}) {
+      auto image = QImage(size, QImage::Format_RGBA8888);
+      for(auto y = 0; y != image.height(); ++y) {
+        for(auto x = 0; x != image.width(); ++x) {
+          auto value = generator.generate();
+          if(x % 7 < 4) {
+            value = static_cast<unsigned int>(x * 3 + y * 5) * 0x01010101u;
+          }
+          image.setPixel(x, y, value);
+        }
+      }
+      auto decoded = QImage::fromData(encode_png(image));
+      REQUIRE(decoded.size() == size);
+      REQUIRE(decoded.convertToFormat(QImage::Format_RGBA8888) == image);
+    }
+  }
+
   TEST_CASE("jpg_export") {
     auto directory = QTemporaryDir();
     auto image = QImage(64, 64, QImage::Format_RGBA8888_Premultiplied);
