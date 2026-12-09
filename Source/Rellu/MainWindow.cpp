@@ -1243,9 +1243,9 @@ void MainWindow::add_component_actions() {
   m_component_actions->set_reveal_handler([this] (const auto& id) {
     reveal(id);
   });
-  m_component_actions->set_component_handler([this] (const auto& id) {
+  m_component_actions->set_component_handler([this] (const auto& ids) {
     show_panel("assets");
-    m_assets->reveal(id);
+    m_assets->reveal(ids);
   });
   m_assets->set_thumbnailer([this] (const auto& document,
       const auto& component, int size) {

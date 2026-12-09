@@ -28,12 +28,13 @@ namespace {
       m_component_actions->set_reveal_handler([this] (const auto& id) {
         m_revealed.push_back(id);
       });
-      m_component_actions->set_component_handler([this] (const auto& id) {
-        m_components.push_back(id);
+      m_component_actions->set_component_handler([this] (const auto& ids) {
+        m_components = ids;
       });
     }
 
     bool is_enabled(const std::string& name) const {
+      m_actions.validate();
       return m_actions.get(name).isEnabled();
     }
   };
@@ -49,7 +50,7 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(!fixture.is_enabled("object.edit_main_component"));
     editor.get_selection().select(ids.m_reference);
     REQUIRE(fixture.is_enabled("object.edit_main_component"));
-    REQUIRE(fixture.is_enabled("object.reveal_component"));
+    REQUIRE(!fixture.is_enabled("object.reveal_component"));
     REQUIRE(!fixture.is_enabled("object.previous_instance"));
     REQUIRE(!fixture.is_enabled("component.add_state"));
     REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
@@ -69,6 +70,12 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
     REQUIRE(fixture.m_actions.trigger("object.reveal_component"));
     REQUIRE(fixture.m_components == std::vector{ids.m_component});
+    REQUIRE(fixture.m_actions.get("object.reveal_component").text() ==
+      "Reveal Component in Assets");
+    editor.get_selection().select(std::vector{main, ids.m_instance});
+    REQUIRE(fixture.is_enabled("object.reveal_component"));
+    REQUIRE(fixture.m_actions.get("object.reveal_component").text() ==
+      "Reveal Components in Assets");
     fixture.m_component_actions->set_editor(nullptr);
     REQUIRE(!fixture.is_enabled("object.reveal_component"));
   }

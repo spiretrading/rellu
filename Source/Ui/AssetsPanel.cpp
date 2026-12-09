@@ -2226,12 +2226,20 @@ bool AssetsPanel::rename_component(
 }
 
 void AssetsPanel::reveal(const ComponentId& component) {
+  reveal(std::vector{component});
+}
+
+void AssetsPanel::reveal(const std::vector<ComponentId>& components) {
   for(auto& row : m_component_rows) {
     if(row.second) {
-      set_highlighted(*row.second, row.first == component);
+      set_highlighted(
+        *row.second, std::ranges::contains(components, row.first));
     }
   }
-  auto row = m_component_rows.find(component);
+  if(components.empty()) {
+    return;
+  }
+  auto row = m_component_rows.find(components.front());
   if(row == m_component_rows.end() || !row->second) {
     return;
   }

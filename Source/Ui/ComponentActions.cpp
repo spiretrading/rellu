@@ -76,10 +76,23 @@ ComponentActions::ComponentActions(ActionRegistry& actions)
     return_to_instance();
   });
   actions.set_handler(REVEAL_COMPONENT, [this] {
-    auto component = get_selected_component();
-    if(!component.is_nil() && m_component_handler) {
-      m_component_handler(component);
+    auto components = std::vector<ComponentId>();
+    for(auto& instance : find_revealed_instances()) {
+      auto& component = get_instance_role(
+        m_editor->get_document().get(instance))->m_component;
+      if(!std::ranges::contains(components, component)) {
+        components.push_back(component);
+      }
     }
+    if(!components.empty() && m_component_handler) {
+      m_component_handler(components);
+    }
+  });
+  actions.set_validator(REVEAL_COMPONENT, [this] {
+    auto count = find_revealed_instances().size();
+    m_actions->set_enabled(REVEAL_COMPONENT, count != 0);
+    m_actions->get(REVEAL_COMPONENT).setText(translate("menu", count > 1 ?
+      "Reveal Components in Assets" : "Reveal Component in Assets"));
   });
   actions.set_handler(ADD_STATE, [this] { add_state(StateKind::NEW); });
   actions.set_handler(ADD_HOVER_STATE, [this] {
@@ -92,7 +105,9 @@ ComponentActions::ComponentActions(ActionRegistry& actions)
   update();
 }
 
-ComponentActions::~ComponentActions() = default;
+ComponentActions::~ComponentActions() {
+  m_actions->set_validator(REVEAL_COMPONENT, {});
+}
 
 Editor* ComponentActions::get_editor() const {
   return m_editor;
@@ -200,7 +215,6 @@ void ComponentActions::update() {
   auto is_editable = !component.is_nil() && m_editor &&
     !is_linked(m_editor->get_document(), component);
   m_actions->set_enabled(EDIT_MAIN, is_editable && main.is_nil());
-  m_actions->set_enabled(REVEAL_COMPONENT, !component.is_nil());
   m_actions->set_enabled(PREVIOUS_INSTANCE, m_editor && std::any_of(
     m_instances.begin(), m_instances.end(), [&] (const auto& instance) {
       return m_editor->get_document().find(instance) != nullptr;
@@ -212,6 +226,29 @@ void ComponentActions::update() {
   auto has_state = is_main_editable && !get_instance_role(
     m_editor->get_document().get(main))->m_state.is_nil();
   m_actions->set_enabled(DELETE_STATE, has_state);
+}
+
+std::vector<NodeId> ComponentActions::find_revealed_instances() const {
+  auto instances = std::vector<NodeId>();
+  if(!m_editor) {
+    return instances;
+  }
+  auto& document = m_editor->get_document();
+  auto pending = m_editor->get_selection().get_nodes();
+  while(!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    auto node = document.find(id);
+    if(!node) {
+      continue;
+    }
+    if(get_instance_role(*node)) {
+      instances.push_back(id);
+    }
+    pending.insert(
+      pending.end(), node->m_children.begin(), node->m_children.end());
+  }
+  return instances;
 }
 
 ComponentId ComponentActions::get_selected_component() const {

@@ -301,6 +301,12 @@ namespace Rellu {
       void reveal(const ComponentId& component);
 
       /**
+       * Highlights components, scrolling the first into view.
+       * @param components The components.
+       */
+      void reveal(const std::vector<ComponentId>& components);
+
+      /**
        * Returns <code>true</code> iff the panel shows the invitation to add
        * assets that an empty document shows.
        */

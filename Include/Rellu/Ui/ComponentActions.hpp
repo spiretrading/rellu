@@ -17,6 +17,9 @@ namespace Rellu {
    * object.previous_instance, object.reveal_component, component.add_state,
    * component.add_hover_state, component.add_toggle_state and
    * component.delete_state, enabling each while it applies to the selection.
+   * Reveal Component in Assets, Reveal Components in Assets when several
+   * instances are selected, shows the components of the instances among
+   * the selection and its descendants, as Adobe XD does.
    */
   class ComponentActions {
     public:
@@ -24,8 +27,9 @@ namespace Rellu {
       /** Shows a node to the user. */
       using NodeHandler = std::function<void (const NodeId& id)>;
 
-      /** Shows a component to the user. */
-      using ComponentHandler = std::function<void (const ComponentId& id)>;
+      /** Shows components to the user. */
+      using ComponentHandler =
+        std::function<void (const std::vector<ComponentId>& ids)>;
 
       /**
        * Constructs ComponentActions without an editor.
@@ -52,7 +56,7 @@ namespace Rellu {
       void set_reveal_handler(NodeHandler handler);
 
       /**
-       * Sets the function showing a component in the assets panel.
+       * Sets the function showing components in the assets panel.
        * @param handler The function.
        */
       void set_component_handler(ComponentHandler handler);
@@ -86,6 +90,7 @@ namespace Rellu {
 
       ComponentActions(const ComponentActions&) = delete;
       ComponentActions& operator =(const ComponentActions&) = delete;
+      std::vector<NodeId> find_revealed_instances() const;
       ComponentId get_selected_component() const;
       NodeId get_selected_main() const;
       void add_state(StateKind kind);
