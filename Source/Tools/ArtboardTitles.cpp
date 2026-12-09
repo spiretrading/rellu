@@ -7,8 +7,30 @@
 using namespace Rellu;
 
 namespace {
-  constexpr auto MINIMUM_WIDTH = 12.0;
   constexpr auto MAXIMUM_WIDTHS = std::size_t(1 << 14);
+  const auto SUFFIX = QStringLiteral("...");
+
+  QString truncate(
+      const QString& text, const QFontMetricsF& metrics, double width) {
+    auto low = 0;
+    auto high = static_cast<int>(text.size()) - 1;
+    while(low < high) {
+      auto middle = (low + high + 1) / 2;
+      auto length = middle;
+      if(text[length - 1].isHighSurrogate()) {
+        --length;
+      }
+      if(metrics.horizontalAdvance(text.left(length) + SUFFIX) <= width) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if(low > 0 && text[low - 1].isHighSurrogate()) {
+      --low;
+    }
+    return text.left(low) + SUFFIX;
+  }
   const auto TEXT_COLOR = QColor(112, 112, 112);
   const auto HIGHLIGHT_COLOR = QColor(38, 128, 235);
 }
@@ -23,6 +45,9 @@ void ArtboardTitles::lay_out(
   m_titles.clear();
   auto screen = Rect(0, 0, size.m_width, size.m_height);
   auto metrics = QFontMetricsF(m_font);
+  auto bold = m_font;
+  bold.setBold(true);
+  auto is_far = std::hypot(view.m_a, view.m_b) < MINIMUM_ZOOM;
   if(m_widths.size() > MAXIMUM_WIDTHS) {
     m_widths.clear();
   }
@@ -36,11 +61,15 @@ void ArtboardTitles::lay_out(
       continue;
     }
     auto frame = view.map(artboard->m_frame);
-    if(frame.m_width < MINIMUM_WIDTH) {
-      continue;
-    }
     auto bounds = Rect(frame.m_x, frame.m_y - GAP - HEIGHT, frame.m_width,
       HEIGHT);
+    if(is_far) {
+      bounds.m_width = QFontMetricsF(bold).horizontalAdvance(SUFFIX);
+      if(bounds.intersects(screen)) {
+        m_titles.push_back(Title(id, SUFFIX, bounds, true));
+      }
+      continue;
+    }
     if(!bounds.intersects(screen)) {
       continue;
     }
@@ -52,11 +81,8 @@ void ArtboardTitles::lay_out(
     }
     auto text = QString::fromStdString(name);
     if(width->second > frame.m_width) {
-      text = metrics.elidedText(text, Qt::ElideRight, frame.m_width);
-      if(text.isEmpty()) {
-        continue;
-      }
-      bounds.m_width = std::min(frame.m_width, metrics.horizontalAdvance(text));
+      text = truncate(text, metrics, frame.m_width);
+      bounds.m_width = metrics.horizontalAdvance(text);
     } else {
       bounds.m_width = width->second;
     }
@@ -95,8 +121,8 @@ void ArtboardTitles::draw(CanvasOverlay& overlay, double scale,
       continue;
     }
     auto is_highlighted = highlights.contains(title.m_artboard);
-    auto key = QString("%1|%2|%3").arg(title.m_text).arg(
-      is_highlighted).arg(scale);
+    auto key = QString("%1|%2|%3|%4").arg(title.m_text).arg(
+      is_highlighted).arg(scale).arg(title.m_is_bold);
     auto& image = m_images[key];
     if(!image.m_image) {
       auto width = static_cast<int>(std::ceil(title.m_bounds.m_width * scale));
@@ -106,6 +132,7 @@ void ArtboardTitles::draw(CanvasOverlay& overlay, double scale,
       raster->fill(Qt::transparent);
       auto painter = QPainter(raster.get());
       auto font = m_font;
+      font.setBold(title.m_is_bold);
       font.setPixelSize(std::max(1, static_cast<int>(
         std::lround(FONT_SIZE * scale))));
       painter.setFont(font);

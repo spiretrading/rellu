@@ -21,8 +21,9 @@ namespace Rellu {
 
   /**
    * The names drawn above the artboards in view, at a fixed size on screen
-   * and cut short to their artboard's width, which select their artboard
-   * when clicked.
+   * and cut short to their artboard's width with three periods, or only
+   * three periods in bold below MINIMUM_ZOOM, as Adobe XD draws them,
+   * which select their artboard when clicked.
    */
   class ArtboardTitles {
     public:
@@ -43,6 +44,12 @@ namespace Rellu {
       /** The size of a title's font in logical units. */
       static constexpr auto FONT_SIZE = 11.0;
 
+      /**
+       * The zoom below which a title shows only an ellipsis, in bold, as
+       * Adobe XD's do.
+       */
+      static constexpr auto MINIMUM_ZOOM = 0.16;
+
       /** A title laid out in a view. */
       struct Title {
 
@@ -54,6 +61,9 @@ namespace Rellu {
 
         /** The region the title covers, in logical units. */
         Rect m_bounds;
+
+        /** Whether the text is bold, as it is zoomed far out. */
+        bool m_is_bold = false;
       };
 
       /** Constructs ArtboardTitles with nothing laid out. */
