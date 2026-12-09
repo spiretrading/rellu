@@ -229,7 +229,7 @@ namespace {
 
 std::unique_ptr<GlyphRenderer> Details::make_direct_write_renderer() {
   auto factory = static_cast<IDWriteFactory2*>(nullptr);
-  if(FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+  if(FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED,
       __uuidof(IDWriteFactory2), reinterpret_cast<IUnknown**>(&factory))) ||
       !factory) {
     return nullptr;
