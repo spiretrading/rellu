@@ -374,7 +374,10 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(history.get_undo_count() == 2);
     REQUIRE(history.get_undo_label() == "Move");
     enter(inspector, "transform.width", "-5");
-    REQUIRE(get_text(inspector, "transform.width") == "100");
+    REQUIRE(get_text(inspector, "transform.width") == "0.5");
+    REQUIRE(get_line(inspector, "transform.width").text() == "0.5");
+    REQUIRE(history.get_undo_count() == 3);
+    REQUIRE(editor.undo());
     REQUIRE(get_line(inspector, "transform.width").text() == "100");
     enter(inspector, "transform.width", "wide");
     REQUIRE(get_line(inspector, "transform.width").text() == "100");
@@ -396,6 +399,76 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(get_line(inspector, "transform.x").text() == "10");
     REQUIRE(editor.undo());
     REQUIRE(document.get(ids.m_background).m_header.m_opacity == 1);
+  }
+
+  TEST_CASE("number_expressions") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    enter(inspector, "transform.width", "100+20*2");
+    REQUIRE(get_text(inspector, "transform.width") == "140");
+    enter(inspector, "transform.height", " (10 + 5) / 3 ");
+    REQUIRE(get_text(inspector, "transform.height") == "5");
+    enter(inspector, "transform.x", "12,5");
+    REQUIRE(get_text(inspector, "transform.x") == "12.5");
+    REQUIRE(get_line(inspector, "transform.x").text() == "12.5");
+    enter(inspector, "appearance.opacity", "100%/4");
+    REQUIRE(document.get(ids.m_background).m_header.m_opacity == 0.25);
+    auto count = editor.get_history().get_undo_count();
+    enter(inspector, "transform.width", "10/0");
+    REQUIRE(get_line(inspector, "transform.width").text() == "140");
+    enter(inspector, "transform.width", "5+");
+    REQUIRE(get_line(inspector, "transform.width").text() == "140");
+    REQUIRE(editor.get_history().get_undo_count() == count);
+  }
+
+  TEST_CASE("number_ranges") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    enter(inspector, "transform.width", "0");
+    REQUIRE(get_text(inspector, "transform.width") == "0.5");
+    enter(inspector, "transform.height", "2000000");
+    REQUIRE(get_text(inspector, "transform.height") == "999999");
+    enter(inspector, "geometry.radii.all", "20000");
+    REQUIRE(get_line(inspector, "geometry.radii.all").text() == "9999");
+    enter(inspector, "appearance.opacity", "55.5");
+    REQUIRE(document.get(ids.m_background).m_header.m_opacity ==
+      doctest::Approx(0.555));
+    REQUIRE(get_line(inspector, "appearance.opacity").text() == "56%");
+    auto editors = make_standard_property_editors(estimate_text_bounds);
+    auto columns = editors.find("grid.columns");
+    REQUIRE(columns);
+    REQUIRE(columns->m_maximum == 9999);
+    REQUIRE(columns->m_decimals == 0);
+  }
+
+  TEST_CASE("corner_count_fractions") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto polygon = add_shape(
+      document, ids.m_artboard, PolygonShape(5, Size(40, 40)));
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(polygon);
+    auto corners = [&] {
+      return std::get<PolygonShape>(
+        document.get(polygon).get_shape()->m_geometry).m_corner_count;
+    };
+    enter(inspector, "geometry.corners", "6.5");
+    REQUIRE(corners() == 5);
+    REQUIRE(get_line(inspector, "geometry.corners").text() == "5");
+    enter(inspector, "geometry.corners", "3*3");
+    REQUIRE(corners() == 9);
+    enter(inspector, "geometry.corners", "500");
+    REQUIRE(corners() == 100);
   }
 
   TEST_CASE("position_clamp") {

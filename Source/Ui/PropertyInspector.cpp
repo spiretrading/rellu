@@ -42,6 +42,7 @@
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
 #include "Rellu/Ui/FeatureCards.hpp"
+#include "Rellu/Ui/NumberFields.hpp"
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
@@ -386,6 +387,7 @@ namespace {
   struct Display {
     double m_scale;
     QString m_suffix;
+    int m_decimals = 2;
   };
 
   Display get_default_display(const std::string& path) {
@@ -405,6 +407,7 @@ namespace {
     auto display = get_default_display(path);
     if(editor) {
       display.m_scale = editor->m_scale;
+      display.m_decimals = editor->m_decimals;
       if(!editor->m_suffix.isEmpty()) {
         display.m_suffix = editor->m_suffix;
       }
@@ -741,17 +744,14 @@ namespace {
     auto suffix = display.m_suffix;
     auto minimum = editor ? editor->m_minimum : std::nullopt;
     auto maximum = editor ? editor->m_maximum : std::nullopt;
-    auto parse = [=] (QString text) -> std::optional<double> {
-      text = text.trimmed();
-      if(!suffix.isEmpty() && text.endsWith(suffix)) {
-        text.chop(suffix.size());
-      }
-      auto is_valid = false;
-      auto number = text.trimmed().toDouble(&is_valid);
-      if(!is_valid || !std::isfinite(number)) {
+    auto decimals = display.m_decimals;
+    auto is_whole = editor && editor->m_is_whole;
+    auto parse = [=] (const QString& text) -> std::optional<double> {
+      auto value = evaluate_number(text, suffix);
+      if(!value || (is_whole && *value != std::floor(*value))) {
         return std::nullopt;
       }
-      number /= scale;
+      auto number = *value / scale;
       if(minimum) {
         number = std::max(number, *minimum);
       }
@@ -809,7 +809,7 @@ namespace {
           line->setPlaceholderText(EM_DASH);
         } else if(auto number = std::get_if<double>(&property.m_value)) {
           line->setPlaceholderText(QString());
-          text = to_text(*number * scale) + suffix;
+          text = format_field_number(*number * scale, decimals) + suffix;
         } else if(auto number = std::get_if<int>(&property.m_value)) {
           line->setPlaceholderText(QString());
           text = to_text(*number) + suffix;

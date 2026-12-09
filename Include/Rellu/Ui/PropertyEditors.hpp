@@ -42,6 +42,12 @@ namespace Rellu {
     /** The unit shown after a numeric value, such as %. */
     QString m_suffix;
 
+    /** The most decimals a numeric value shows. */
+    int m_decimals = 2;
+
+    /** Whether a numeric value that is not a whole number is rejected. */
+    bool m_is_whole = false;
+
     /**
      * Whether the value shows as it is typed, before it is entered, which
      * requires the setter to change only the nodes it is given and their

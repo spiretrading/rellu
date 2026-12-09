@@ -24,7 +24,13 @@ using namespace Rellu;
 namespace {
   constexpr auto MAXIMUM_BLUR = 50.0;
   constexpr auto MAXIMUM_BRIGHTNESS = 50.0;
-  constexpr auto MAXIMUM_COLUMNS = 100.0;
+  constexpr auto MAXIMUM_GRID_SIZE = 9999.0;
+  constexpr auto MAXIMUM_MARGIN = 999.0;
+  constexpr auto MAXIMUM_COORDINATE = 25000.0;
+  constexpr auto MAXIMUM_LENGTH = 999999.0;
+  constexpr auto MAXIMUM_RADIUS = 9999.0;
+  constexpr auto MAXIMUM_SHADOW_BLUR = 99.0;
+  constexpr auto MINIMUM_SIZE = 0.5;
 
   std::optional<double> get_number(const PropertyValue& value) {
     if(auto number = std::get_if<double>(&value); number &&
@@ -104,9 +110,17 @@ namespace {
       std::move(label), std::move(commands));
   }
 
+  bool is_line(const Node& node) {
+    auto shape = node.get_shape();
+    return shape && std::holds_alternative<LineShape>(shape->m_geometry);
+  }
+
   std::unique_ptr<Command> make_size_command(const Document& document,
       const NodeId& id, bool is_width, double size,
       const TextMeasurer& measurer) {
+    if(!is_line(document.get(id))) {
+      size = std::max(size, MINIMUM_SIZE);
+    }
     auto lock = document.get(id).m_header.m_aspect_lock;
     if(lock && !(lock->m_width > 0 && lock->m_height > 0)) {
       lock = std::nullopt;
@@ -140,7 +154,7 @@ namespace {
     return [=] (const Document& document, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
       auto number = get_number(value);
-      if(!number || !(*number > 0)) {
+      if(!number || *number < 0) {
         return nullptr;
       }
       auto commands = std::vector<std::unique_ptr<Command>>();
@@ -523,17 +537,17 @@ namespace {
         [] (EffectEdit& edit, const PropertyValue& value) {
           edit.m_x = get_number(value);
           return static_cast<bool>(edit.m_x);
-        }), std::nullopt, std::nullopt));
+        }), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
       editors.add(path + ".y", make_number_editor(make_effect_setter(kind,
         [] (EffectEdit& edit, const PropertyValue& value) {
           edit.m_y = get_number(value);
           return static_cast<bool>(edit.m_y);
-        }), std::nullopt, std::nullopt));
+        }), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
       auto blur = make_number_editor(make_effect_setter(kind,
         [] (EffectEdit& edit, const PropertyValue& value) {
           edit.m_blur = get_number(value);
           return static_cast<bool>(edit.m_blur);
-        }), 0.0, std::nullopt);
+        }), 0.0, MAXIMUM_SHADOW_BLUR / 2);
       blur.m_scale = 2;
       editors.add(path + ".blur", std::move(blur));
       return;
@@ -547,16 +561,20 @@ namespace {
         edit.m_is_background = choice->m_index == 0;
         return true;
       })));
-    editors.add(path + ".amount", make_number_editor(make_effect_setter(kind,
+    auto amount = make_number_editor(make_effect_setter(kind,
       [] (EffectEdit& edit, const PropertyValue& value) {
         edit.m_blur = get_number(value);
         return static_cast<bool>(edit.m_blur);
-      }), 0.0, MAXIMUM_BLUR));
-    editors.add(path + ".brightness", make_number_editor(make_effect_setter(
+      }), 0.0, MAXIMUM_BLUR);
+    amount.m_decimals = 0;
+    editors.add(path + ".amount", std::move(amount));
+    auto brightness = make_number_editor(make_effect_setter(
       kind, [] (EffectEdit& edit, const PropertyValue& value) {
         edit.m_brightness = get_number(value);
         return static_cast<bool>(edit.m_brightness);
-      }), -MAXIMUM_BRIGHTNESS, MAXIMUM_BRIGHTNESS));
+      }), -MAXIMUM_BRIGHTNESS, MAXIMUM_BRIGHTNESS);
+    brightness.m_decimals = 0;
+    editors.add(path + ".brightness", std::move(brightness));
     auto opacity = make_number_editor(make_effect_setter(kind,
       [] (EffectEdit& edit, const PropertyValue& value) {
         edit.m_fill_opacity = get_number(value);
@@ -564,6 +582,7 @@ namespace {
       }), 0.0, 1.0);
     opacity.m_scale = 100;
     opacity.m_suffix = "%";
+    opacity.m_decimals = 0;
     editors.add(path + ".opacity", std::move(opacity));
   }
 
@@ -604,8 +623,18 @@ namespace {
     return std::nullopt;
   }
 
+  PropertyEditor make_whole(PropertyEditor editor) {
+    editor.m_decimals = 0;
+    return editor;
+  }
+
+  PropertyEditor make_whole_only(PropertyEditor editor) {
+    editor.m_is_whole = true;
+    return editor;
+  }
+
   void add_grid_editors(PropertyEditors& editors) {
-    editors.add("grid.columns", make_number_editor(make_grid_setter(
+    editors.add("grid.columns", make_whole(make_number_editor(make_grid_setter(
       [] (const Document&, const std::vector<NodeId>&, GridEdit& edit,
           const PropertyValue& value) {
         auto number = get_numeric(value);
@@ -614,11 +643,12 @@ namespace {
         }
         edit.m_column_count = static_cast<int>(std::lround(*number));
         return true;
-      }), 1.0, MAXIMUM_COLUMNS));
-    editors.add("grid.gutter", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_gutter), 0.0, std::nullopt));
-    editors.add("grid.column_width", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_column_width), 1.0, std::nullopt));
+      }), 1.0, MAXIMUM_GRID_SIZE)));
+    editors.add("grid.gutter", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_gutter), 0.0, MAXIMUM_GRID_SIZE)));
+    editors.add("grid.column_width", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_column_width), 1.0,
+      MAXIMUM_GRID_SIZE)));
     editors.add("grid.linked_margins", make_editor(make_grid_setter(
       [] (const Document& document, const std::vector<NodeId>& nodes,
           GridEdit& edit, const PropertyValue& value) {
@@ -635,7 +665,8 @@ namespace {
         }
         return true;
       })));
-    editors.add("grid.margin_linked", make_number_editor(make_grid_setter(
+    editors.add("grid.margin_linked", make_whole(make_number_editor(
+        make_grid_setter(
       [] (const Document&, const std::vector<NodeId>&, GridEdit& edit,
           const PropertyValue& value) {
         auto number = get_numeric(value);
@@ -645,15 +676,15 @@ namespace {
         edit.m_left = *number;
         edit.m_right = *number;
         return true;
-      }), 0.0, std::nullopt));
-    editors.add("grid.margin_top", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_top), 0.0, std::nullopt));
-    editors.add("grid.margin_right", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_right), 0.0, std::nullopt));
-    editors.add("grid.margin_bottom", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_bottom), 0.0, std::nullopt));
-    editors.add("grid.margin_left", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_left), 0.0, std::nullopt));
+      }), 0.0, MAXIMUM_MARGIN)));
+    editors.add("grid.margin_top", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_top), 0.0, MAXIMUM_MARGIN)));
+    editors.add("grid.margin_right", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_right), 0.0, MAXIMUM_MARGIN)));
+    editors.add("grid.margin_bottom", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_bottom), 0.0, MAXIMUM_MARGIN)));
+    editors.add("grid.margin_left", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_left), 0.0, MAXIMUM_MARGIN)));
     editors.add("grid.column_color", make_editor(make_grid_setter(
       [] (const Document&, const std::vector<NodeId>&, GridEdit& edit,
           const PropertyValue& value) {
@@ -679,8 +710,9 @@ namespace {
         }
         return nullptr;
       }));
-    editors.add("grid.size", make_number_editor(
-      make_grid_number_setter(&GridEdit::m_square_size), 1.0, std::nullopt));
+    editors.add("grid.size", make_whole(make_number_editor(
+      make_grid_number_setter(&GridEdit::m_square_size), 1.0,
+      MAXIMUM_GRID_SIZE)));
     editors.add("grid.color", make_editor(make_grid_setter(
       [] (const Document&, const std::vector<NodeId>&, GridEdit& edit,
           const PropertyValue& value) {
@@ -753,13 +785,15 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
   editors.add("layer.visible", make_editor(set_visibility));
   editors.add("layer.locked", make_editor(set_lock));
   editors.add("transform.x", make_number_editor(
-    make_position_setter(true, measurer), std::nullopt, std::nullopt));
+    make_position_setter(true, measurer), -MAXIMUM_COORDINATE,
+    MAXIMUM_COORDINATE));
   editors.add("transform.y", make_number_editor(
-    make_position_setter(false, measurer), std::nullopt, std::nullopt));
+    make_position_setter(false, measurer), -MAXIMUM_COORDINATE,
+    MAXIMUM_COORDINATE));
   editors.add("transform.width", make_number_editor(
-    make_size_setter(true, measurer), 0.0, std::nullopt));
+    make_size_setter(true, measurer), 0.0, MAXIMUM_LENGTH));
   editors.add("transform.height", make_number_editor(
-    make_size_setter(false, measurer), 0.0, std::nullopt));
+    make_size_setter(false, measurer), 0.0, MAXIMUM_LENGTH));
   auto rotation = make_number_editor(
     make_rotation_setter(measurer), std::nullopt, std::nullopt);
   rotation.m_is_live = true;
@@ -768,21 +802,22 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
   auto opacity = make_number_editor(set_opacity, 0.0, 1.0);
   opacity.m_scale = 100;
   opacity.m_suffix = "%";
+  opacity.m_decimals = 0;
   editors.add("appearance.opacity", std::move(opacity));
   editors.add("appearance.blend_mode", make_editor(set_blend_mode));
   editors.add("geometry.radii", make_editor(set_corner_mode));
   editors.add("geometry.radii.all", make_number_editor(
-    make_corner_setter(std::nullopt), 0.0, std::nullopt));
+    make_corner_setter(std::nullopt), 0.0, MAXIMUM_RADIUS));
   editors.add("geometry.radii.top_left", make_number_editor(
-    make_corner_setter(Corner::TOP_LEFT), 0.0, std::nullopt));
+    make_corner_setter(Corner::TOP_LEFT), 0.0, MAXIMUM_RADIUS));
   editors.add("geometry.radii.top_right", make_number_editor(
-    make_corner_setter(Corner::TOP_RIGHT), 0.0, std::nullopt));
+    make_corner_setter(Corner::TOP_RIGHT), 0.0, MAXIMUM_RADIUS));
   editors.add("geometry.radii.bottom_right", make_number_editor(
-    make_corner_setter(Corner::BOTTOM_RIGHT), 0.0, std::nullopt));
+    make_corner_setter(Corner::BOTTOM_RIGHT), 0.0, MAXIMUM_RADIUS));
   editors.add("geometry.radii.bottom_left", make_number_editor(
-    make_corner_setter(Corner::BOTTOM_LEFT), 0.0, std::nullopt));
+    make_corner_setter(Corner::BOTTOM_LEFT), 0.0, MAXIMUM_RADIUS));
   editors.add("geometry.corner_radius", make_number_editor(
-    make_corner_setter(std::nullopt), 0.0, std::nullopt));
+    make_corner_setter(std::nullopt), 0.0, MAXIMUM_RADIUS));
   editors.add("fill", make_editor(set_fill_type));
   editors.add("fill.enabled", make_editor(set_fill_enabled));
   editors.add("fill.color", make_editor(set_fill_color));
@@ -809,7 +844,7 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
         return true;
       }
       return false;
-    }), 0.0, std::nullopt));
+    }), 0.0, MAXIMUM_LENGTH));
   editors.add("stroke.alignment", make_editor(make_stroke_setter(
     [] (StrokeEdit& edit, const PropertyValue& value) {
       auto choice = std::get_if<Choice>(&value);
@@ -841,11 +876,11 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
       return true;
     })));
   editors.add("stroke.dash",
-    make_number_editor(make_dash_setter(true), 0.0, std::nullopt));
+    make_number_editor(make_dash_setter(true), 0.0, MAXIMUM_LENGTH));
   editors.add("stroke.gap",
-    make_number_editor(make_dash_setter(false), 0.0, std::nullopt));
+    make_number_editor(make_dash_setter(false), 0.0, MAXIMUM_LENGTH));
   editors.add("fill.paint", make_editor(set_fill));
-  editors.add("geometry.corners", make_number_editor(
+  editors.add("geometry.corners", make_whole_only(make_number_editor(
     [] (const Document&, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
       auto count = get_numeric(value);
@@ -855,7 +890,7 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
       return std::make_unique<SetCornerCountCommand>(
         nodes, static_cast<int>(std::lround(*count)));
     }, SetCornerCountCommand::MINIMUM_CORNERS,
-    SetCornerCountCommand::MAXIMUM_CORNERS));
+    SetCornerCountCommand::MAXIMUM_CORNERS)));
   auto star_ratio = make_number_editor(
     [] (const Document&, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
@@ -868,6 +903,7 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
     SetStarRatioCommand::MAXIMUM_RATIO / 100);
   star_ratio.m_scale = 100;
   star_ratio.m_suffix = "%";
+  star_ratio.m_decimals = 0;
   editors.add("geometry.star_ratio", std::move(star_ratio));
   editors.add("transform.lock_aspect", make_editor(make_bool_setter(
     [=] (const Document&, const std::vector<NodeId>& nodes, bool flag) {
@@ -896,7 +932,7 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
     make_editor(make_constraint_setter(&ConstraintsEdit::m_height, measurer)));
   editors.add("scrolling.type", make_editor(set_scrolling));
   editors.add("scrolling.viewport_height",
-    make_number_editor(set_viewport_height, 1.0, std::nullopt));
+    make_number_editor(set_viewport_height, 1.0, MAXIMUM_LENGTH));
   add_effect_editors(editors, "effects.inner_shadow", EffectKind::INNER_SHADOW);
   add_effect_editors(editors, "effects.drop_shadow", EffectKind::DROP_SHADOW);
   add_effect_editors(editors, "effects.blur", EffectKind::BLUR);

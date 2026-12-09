@@ -17,6 +17,7 @@ namespace {
   constexpr auto MAXIMUM_SIZE = 1000.0;
   constexpr auto MINIMUM_LETTER_SPACING = -299.0;
   constexpr auto MAXIMUM_LETTER_SPACING = 9999.0;
+  constexpr auto MAXIMUM_SPACING = 999999.0;
   constexpr auto MINIMUM_BOLD_WEIGHT = 600.0;
   constexpr auto REGULAR_WEIGHT = 400.0;
   constexpr auto BOLD_WEIGHT = 700.0;
@@ -424,7 +425,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
         edit.m_line_height = std::optional<double>();
       }
       return edit;
-    }), 0.0));
+    }), 0.0, MAXIMUM_SPACING));
   editors.add("text.paragraph_spacing", make_editor(make_paragraph_setter(
     selection, layouter,
     [] (const PropertyValue& value) -> std::optional<ParagraphStyleEdit> {
@@ -435,7 +436,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       auto edit = ParagraphStyleEdit();
       edit.m_paragraph_spacing = *spacing;
       return edit;
-    }), 0.0));
+    }), 0.0, MAXIMUM_SPACING));
   editors.add("text.frame", make_editor(
     [measurer = make_frame_measurer(library, std::move(measurer)),
         library = &library] (const Document& document,
