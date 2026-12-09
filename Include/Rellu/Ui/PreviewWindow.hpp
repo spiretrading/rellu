@@ -98,7 +98,15 @@ namespace Rellu {
        */
       void set_close_handler(std::function<void ()> handler);
 
+      /**
+       * Sets the function called when the window becomes active or
+       * inactive.
+       * @param handler The function, given whether the window is active.
+       */
+      void set_activation_handler(std::function<void (bool is_active)> handler);
+
     protected:
+      void changeEvent(QEvent* event) override;
       void resizeEvent(QResizeEvent* event) override;
       void closeEvent(QCloseEvent* event) override;
 
@@ -113,6 +121,7 @@ namespace Rellu {
       QTimer m_changes;
       QElapsedTimer m_clock;
       std::function<void ()> m_close_handler;
+      std::function<void (bool is_active)> m_activation_handler;
       NodeId m_shown;
       double m_zoom;
       Point m_offset;

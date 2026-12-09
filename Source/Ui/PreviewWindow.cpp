@@ -272,6 +272,18 @@ void PreviewWindow::set_close_handler(std::function<void ()> handler) {
   m_close_handler = std::move(handler);
 }
 
+void PreviewWindow::set_activation_handler(
+    std::function<void (bool is_active)> handler) {
+  m_activation_handler = std::move(handler);
+}
+
+void PreviewWindow::changeEvent(QEvent* event) {
+  QWidget::changeEvent(event);
+  if(event->type() == QEvent::ActivationChange && m_activation_handler) {
+    m_activation_handler(isActiveWindow());
+  }
+}
+
 void PreviewWindow::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   update_frame();

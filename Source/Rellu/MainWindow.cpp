@@ -1373,8 +1373,8 @@ void MainWindow::toggle_preview() {
   }
   auto start = NodeId();
   if(m_session) {
-    start = find_preview_start(m_session->get_document(),
-      m_session->get_editor().get_selection().get_nodes());
+    start =
+      find_preview_start(m_session->get_document(), get_preview_focus());
   }
   if(start.is_nil()) {
     action.setChecked(false);
@@ -1386,6 +1386,9 @@ void MainWindow::toggle_preview() {
     m_preview->set_close_handler([this] {
       m_actions.get("window.preview").setChecked(false);
     });
+    m_preview->set_activation_handler([this] (bool is_active) {
+      handle_preview_activation(is_active);
+    });
   }
   m_preview->setWindowTitle(
     translate("preview", "Preview : ") + m_session->get_name());
@@ -1394,6 +1397,39 @@ void MainWindow::toggle_preview() {
   m_preview->raise();
   m_preview->activateWindow();
   action.setChecked(true);
+}
+
+std::vector<NodeId> MainWindow::get_preview_focus() const {
+  if(!m_session) {
+    return {};
+  }
+  auto& editor = m_session->get_editor();
+  auto focus = editor.get_selection().get_nodes();
+  if(auto& artboard = editor.get_context().get_artboard();
+      !artboard.is_nil()) {
+    focus.push_back(artboard);
+  }
+  return focus;
+}
+
+void MainWindow::handle_preview_activation(bool is_active) {
+  if(!m_session || !m_preview || !m_preview->isVisible()) {
+    m_preview_focus.reset();
+    return;
+  }
+  auto& document = m_session->get_document();
+  auto artboard = m_session->get_editor().get_context().get_artboard();
+  if(!is_active) {
+    m_preview_focus = artboard;
+    return;
+  }
+  auto previous = std::exchange(m_preview_focus, std::nullopt);
+  if(previous && *previous != artboard) {
+    auto start = find_preview_start(document, get_preview_focus());
+    if(!start.is_nil()) {
+      m_preview->play(document, start);
+    }
+  }
 }
 
 void MainWindow::restore_settings() {

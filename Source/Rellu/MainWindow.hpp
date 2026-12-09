@@ -171,6 +171,7 @@ namespace Rellu {
       PrototypeInspector* m_prototype_inspector;
       ArtboardPresetsPanel* m_presets;
       PreviewWindow* m_preview;
+      std::optional<NodeId> m_preview_focus;
       QWidget* m_inspector_frame;
       int m_recent_count;
       int m_window_count;
@@ -206,6 +207,8 @@ namespace Rellu {
       void show_panel(const std::string& name);
       void set_workspace(Workspace workspace);
       void toggle_preview();
+      std::vector<NodeId> get_preview_focus() const;
+      void handle_preview_activation(bool is_active);
       void restore_settings();
       void apply_normal_bounds(QRect bounds, double ratio);
       void update_launch();

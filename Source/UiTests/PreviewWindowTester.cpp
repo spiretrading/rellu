@@ -74,6 +74,17 @@ TEST_SUITE("PreviewWindow") {
     REQUIRE(!window.get_view().get_renderer().get_draw_list());
   }
 
+  TEST_CASE("activation") {
+    auto window = PreviewWindow();
+    auto calls = std::vector<bool>();
+    window.set_activation_handler([&] (bool is_active) {
+      calls.push_back(is_active);
+    });
+    auto event = QEvent(QEvent::ActivationChange);
+    QApplication::sendEvent(&window, &event);
+    REQUIRE(calls == std::vector{false});
+  }
+
   TEST_CASE("input") {
     auto document = Document();
     auto scene = build_prototype_scene(document);
