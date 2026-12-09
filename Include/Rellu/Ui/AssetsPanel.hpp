@@ -52,6 +52,19 @@ namespace Rellu {
     VIDEOS
   };
 
+  /** The orders of the Document Assets panel's Sort menu. */
+  enum class AssetSort : unsigned char {
+
+    /** By name, assets before groups. */
+    NAME,
+
+    /** In the order the assets were arranged in. */
+    CUSTOM,
+
+    /** By date modified, which lists the assets as CUSTOM does. */
+    MODIFIED
+  };
+
   /** The filters of the Document Assets panel's Filter menu. */
   struct AssetFilter {
 
@@ -350,6 +363,37 @@ namespace Rellu {
 
       /** Returns the Filter button. */
       QToolButton& get_filter_button();
+
+      /** Returns the order chosen in the Sort menu. */
+      AssetSort get_sort() const;
+
+      /**
+       * Chooses the order of the Sort menu, listing the assets and groups
+       * of each group by name or in their arranged order.
+       * @param sort The order.
+       */
+      void set_sort(AssetSort sort);
+
+      /** Returns whether the Sort menu's Reverse order is chosen. */
+      bool is_sort_reversed() const;
+
+      /**
+       * Sets the Sort menu's Reverse order, which, as in Adobe XD, leaves
+       * the assets listed by group unchanged.
+       * @param is_reversed Whether the order is reversed.
+       */
+      void set_sort_reversed(bool is_reversed);
+
+      /**
+       * Sets the function called when the Sort menu's choices change.
+       * @param handler The function, given the order and whether it is
+       *        reversed.
+       */
+      void set_sort_handler(
+        std::function<void (AssetSort sort, bool is_reversed)> handler);
+
+      /** Returns the Sort button. */
+      QToolButton& get_sort_button();
 
       /**
        * Returns the lines of the tooltip Adobe XD shows over an asset: a
@@ -752,6 +796,10 @@ namespace Rellu {
       bool m_is_no_result_shown;
       QToolButton* m_filter_button;
       QFrame* m_filter_popup;
+      QFrame* m_sort_popup;
+      AssetSort m_sort_order;
+      bool m_is_sort_reversed;
+      std::function<void (AssetSort, bool)> m_sort_handler;
       AssetFilter m_filter;
       QStringList m_recent_searches;
       std::function<void (const QStringList&)> m_recent_search_handler;
@@ -772,6 +820,8 @@ namespace Rellu {
       void add_search_result_header(int count);
       void add_no_result();
       void update_search_controls();
+      void show_sort_popup();
+      void fill_sort_popup();
       bool is_listed(AssetSection section) const;
       bool has_assets(AssetSection section) const;
       void update_filter_button();

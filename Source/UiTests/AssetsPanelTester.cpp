@@ -510,6 +510,58 @@ TEST_SUITE("AssetsPanel") {
       QStringList({"Button", "1 instance"}));
   }
 
+  TEST_CASE("sort") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto changes = std::vector<std::pair<AssetSort, bool>>();
+    panel.set_sort_handler([&] (AssetSort sort, bool is_reversed) {
+      changes.emplace_back(sort, is_reversed);
+    });
+    for(auto name : {"B", "A", "C"}) {
+      REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+        ColorSwatch(SwatchId(), name, make_color(1, 2, 3)))));
+    }
+    REQUIRE(panel.get_sort() == AssetSort::CUSTOM);
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"C", "A", "B"}));
+    auto options = [&] {
+      auto popup = panel.findChild<QFrame*>("assets_sort_popup");
+      REQUIRE(popup);
+      auto texts = QStringList();
+      for(auto option : popup->findChildren<QPushButton*>("filter_option")) {
+        if(!option->isHidden()) {
+          texts.push_back(option->text() + (option->isChecked() ? "*" : ""));
+        }
+      }
+      return std::pair(popup, texts);
+    };
+    panel.get_sort_button().click();
+    REQUIRE(options().second ==
+      QStringList({"Name", "Custom order*", "Date modified"}));
+    for(auto option :
+        options().first->findChildren<QPushButton*>("filter_option")) {
+      if(option->text() == "Name") {
+        option->click();
+      }
+    }
+    REQUIRE(panel.get_sort() == AssetSort::NAME);
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"A", "B", "C"}));
+    panel.get_sort_button().click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    REQUIRE(options().second ==
+      QStringList({"Name*", "Custom order", "Date modified", "Reverse order"}));
+    panel.set_sort_reversed(true);
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"A", "B", "C"}));
+    REQUIRE(changes == std::vector({std::pair(AssetSort::NAME, false),
+      std::pair(AssetSort::NAME, true)}));
+    options().first->hide();
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

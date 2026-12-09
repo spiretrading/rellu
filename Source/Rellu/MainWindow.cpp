@@ -92,6 +92,18 @@ namespace {
   const auto GROUP_DELETION_KEY =
     QString("assets/delete_nested_group_contents_dismissed");
   const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
+  const auto SORT_KEY = QString("assets/sort");
+  const auto SORT_REVERSED_KEY = QString("assets/sort_reversed");
+
+  void load_asset_settings(AssetsPanel& panel) {
+    auto settings = QSettings();
+    auto sort = settings.value(SORT_KEY, static_cast<int>(AssetSort::CUSTOM));
+    if(auto index = sort.toInt(); index >= 0 &&
+        index <= static_cast<int>(AssetSort::MODIFIED)) {
+      panel.set_sort(static_cast<AssetSort>(index));
+    }
+    panel.set_sort_reversed(settings.value(SORT_REVERSED_KEY, false).toBool());
+  }
   const auto GUIDE_SETTINGS_KEY = QString("guides/documents");
   const auto GRID_SETTINGS_KEY = QString("grids/documents");
   const auto EXPORT_SETTINGS_KEY = QString("exports/documents");
@@ -570,6 +582,7 @@ void MainWindow::changeEvent(QEvent* event) {
       !QSettings().value(GROUP_DELETION_KEY, false).toBool());
     m_assets->set_recent_searches(
       QSettings().value(RECENT_SEARCHES_KEY).toStringList());
+    load_asset_settings(*m_assets);
   }
   if(event->type() == QEvent::WindowStateChange) {
     update_launch();
@@ -1254,6 +1267,12 @@ void MainWindow::add_component_actions() {
     QSettings().value(RECENT_SEARCHES_KEY).toStringList());
   m_assets->set_recent_search_handler([] (const QStringList& searches) {
     QSettings().setValue(RECENT_SEARCHES_KEY, searches);
+  });
+  load_asset_settings(*m_assets);
+  m_assets->set_sort_handler([] (AssetSort sort, bool is_reversed) {
+    auto settings = QSettings();
+    settings.setValue(SORT_KEY, static_cast<int>(sort));
+    settings.setValue(SORT_REVERSED_KEY, is_reversed);
   });
   m_assets->set_confirmation_handler([this] (const QString& title,
       const QString& message, const QString& ok, const QString& cancel,

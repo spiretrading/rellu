@@ -732,6 +732,25 @@ namespace {
       }
   };
 
+  std::string get_asset_name(const Resources& resources, const NodeId& asset) {
+    for(auto& swatch : resources.m_swatches) {
+      if(swatch.m_id == asset) {
+        return swatch.m_name;
+      }
+    }
+    for(auto& style : resources.m_character_styles) {
+      if(style.m_id == asset) {
+        return style.m_name;
+      }
+    }
+    for(auto& component : resources.m_components) {
+      if(component.second.m_master == asset) {
+        return component.second.m_name;
+      }
+    }
+    return std::string();
+  }
+
   int count_canvas_instances(
       const Document& document, const ComponentId& component) {
     auto count = 0;
@@ -1907,6 +1926,9 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_is_no_result_shown(false),
       m_filter_button(nullptr),
       m_filter_popup(nullptr),
+      m_sort_popup(nullptr),
+      m_sort_order(AssetSort::CUSTOM),
+      m_is_sort_reversed(false),
       m_recent(nullptr),
       m_is_missing_fonts_collapsed(true) {
   setObjectName("assets_panel");
@@ -2041,11 +2063,16 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   m_filter_button = filter;
   controls_layout->addWidget(filter);
   controls_layout->addSpacing(CONTROLS_GAP);
-  m_sort = make_tool_button(Glyph::SORT, "Sort");
-  m_sort->setIcon(
-    make_inert_icon(Glyph::SORT, DARK_ICON, CONTROL_ICON_SIZE));
+  m_sort = make_tool_button(Glyph::SORT, "Sort options");
+  m_sort->setIcon(get_icon(Glyph::SORT));
   m_sort->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
-  m_sort->setEnabled(false);
+  m_sort->setFixedSize(24, 24);
+  m_sort_popup = new FilterPopup(this);
+  m_sort_popup->setObjectName("assets_sort_popup");
+  m_sort_popup->setFixedWidth(FILTER_POPUP_WIDTH);
+  QObject::connect(m_sort, &QToolButton::clicked, this, [this] {
+    show_sort_popup();
+  });
   controls_layout->addWidget(m_sort);
   controls_layout->addStretch(1);
   for(auto [glyph, tip] : {std::pair(Glyph::LIST_VIEW, "List View"),
@@ -2471,6 +2498,110 @@ void AssetsPanel::show_filter_popup() {
   m_filter_popup->adjustSize();
   m_filter_popup->move(bottom.x(), bottom.y() + 1);
   m_filter_popup->show();
+}
+
+AssetSort AssetsPanel::get_sort() const {
+  return m_sort_order;
+}
+
+void AssetsPanel::set_sort(AssetSort sort) {
+  if(sort == m_sort_order) {
+    return;
+  }
+  m_sort_order = sort;
+  if(m_sort_handler) {
+    m_sort_handler(m_sort_order, m_is_sort_reversed);
+  }
+  rebuild();
+}
+
+bool AssetsPanel::is_sort_reversed() const {
+  return m_is_sort_reversed;
+}
+
+void AssetsPanel::set_sort_reversed(bool is_reversed) {
+  if(is_reversed == m_is_sort_reversed) {
+    return;
+  }
+  m_is_sort_reversed = is_reversed;
+  if(m_sort_handler) {
+    m_sort_handler(m_sort_order, m_is_sort_reversed);
+  }
+}
+
+void AssetsPanel::set_sort_handler(
+    std::function<void (AssetSort sort, bool is_reversed)> handler) {
+  m_sort_handler = std::move(handler);
+}
+
+QToolButton& AssetsPanel::get_sort_button() {
+  return *m_sort;
+}
+
+void AssetsPanel::show_sort_popup() {
+  fill_sort_popup();
+  auto bottom = m_sort->mapToGlobal(QPoint(0, m_sort->height()));
+  m_sort_popup->adjustSize();
+  m_sort_popup->move(bottom.x(), bottom.y() + 1);
+  m_sort_popup->show();
+}
+
+void AssetsPanel::fill_sort_popup() {
+  if(auto layout = m_sort_popup->layout()) {
+    while(auto item = layout->takeAt(0)) {
+      if(auto widget = item->widget()) {
+        widget->hide();
+        widget->deleteLater();
+      }
+      delete item;
+    }
+    delete layout;
+  }
+  auto layout = new QVBoxLayout(m_sort_popup);
+  layout->setContentsMargins(1, 8, 1, 8);
+  layout->setSpacing(0);
+  auto title = new QLabel(translate("assets", "Sort by").toUpper());
+  title->setObjectName("filter_title");
+  title->setFixedHeight(FILTER_ROW_HEIGHT);
+  layout->addWidget(title);
+  auto add_option = [&] (const QString& text, bool is_chosen,
+      std::function<void ()> choose) {
+    auto option = new FilterOption();
+    option->setObjectName("filter_option");
+    option->setText(text);
+    option->setCheckable(true);
+    option->setChecked(is_chosen);
+    option->setFocusPolicy(Qt::NoFocus);
+    option->setFixedHeight(FILTER_ROW_HEIGHT);
+    option->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    QObject::connect(option, &QPushButton::clicked, this,
+      [this, choose = std::move(choose)] {
+        m_sort_popup->hide();
+        choose();
+      });
+    layout->addWidget(option);
+  };
+  for(auto [sort, label] : {std::pair(AssetSort::NAME, "Name"),
+      std::pair(AssetSort::CUSTOM, "Custom order"),
+      std::pair(AssetSort::MODIFIED, "Date modified")}) {
+    add_option(translate("assets", label), m_sort_order == sort,
+      [this, sort] {
+        set_sort(sort);
+      });
+  }
+  if(m_sort_order == AssetSort::NAME) {
+    auto divider = new QWidget();
+    auto divider_layout = new QVBoxLayout(divider);
+    divider_layout->setContentsMargins(10, 4, 10, 4);
+    auto rule = new QFrame();
+    rule->setObjectName("filter_divider");
+    rule->setFixedHeight(1);
+    divider_layout->addWidget(rule);
+    layout->addWidget(divider);
+    add_option(translate("assets", "Reverse order"), false, [this] {
+      set_sort_reversed(!m_is_sort_reversed);
+    });
+  }
 }
 
 void AssetsPanel::fill_filter_popup() {
@@ -4047,6 +4178,26 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
     [] (const auto& entry) {
       return entry.m_group.empty();
     });
+  if(m_sort_order == AssetSort::NAME) {
+    auto get_name = [&] (const AssetEntry& entry) {
+      if(!entry.m_group.empty()) {
+        for(auto& candidate : resources.m_asset_groups) {
+          if(candidate.m_id == entry.m_group) {
+            return QString::fromStdString(candidate.m_name);
+          }
+        }
+      }
+      return QString::fromStdString(get_asset_name(resources, entry.m_asset));
+    };
+    std::stable_sort(entries.begin(), entries.end(),
+      [&] (const auto& left, const auto& right) {
+        if(left.m_group.empty() != right.m_group.empty()) {
+          return left.m_group.empty();
+        }
+        return QString::localeAwareCompare(
+          get_name(left), get_name(right)) < 0;
+      });
+  }
   for(auto& entry : entries) {
     if(!entry.m_group.empty() && m_found) {
       add_entries(section, entry.m_group, layout, depth);
