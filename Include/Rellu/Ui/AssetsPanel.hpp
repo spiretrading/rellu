@@ -554,6 +554,8 @@ namespace Rellu {
        * selected is a line, a gradient only while a node selected is
        * neither a line nor text, and as a border unless the first node
        * selected is an artboard, a gradient always applying as a fill.
+       * While text is edited in place, only a plain color applies, as a
+       * fill of the range selected or of the text typed at the caret.
        * @param swatch The swatch's id.
        * @param is_border Whether the color is applied to the border rather
        *        than the fill.
@@ -562,7 +564,9 @@ namespace Rellu {
       bool apply_swatch(const SwatchId& swatch, bool is_border);
 
       /**
-       * Applies a character style to the selected text, as clicking it does.
+       * Applies a character style to the selected text, as clicking it does:
+       * while text is edited in place, to the range selected, or to the text
+       * typed at the caret.
        * @param style The style's id.
        * @return <code>true</code> iff the selection changed.
        */

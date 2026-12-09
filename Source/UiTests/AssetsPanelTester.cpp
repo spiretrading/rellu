@@ -385,6 +385,42 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(history.get_undo_count() == count);
   }
 
+  TEST_CASE("text_edit_application") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto swatch = std::make_unique<AddSwatchCommand>(
+      ColorSwatch(SwatchId(), "", make_color(0, 0, 255)));
+    auto blue = swatch->get_id();
+    REQUIRE(editor.execute(std::move(swatch)));
+    auto style = CharacterStyle();
+    style.m_name = "Title";
+    style.m_style = document.get(ids.m_label).get_text()->m_base_style;
+    style.m_style.m_font.m_size = 30;
+    auto add = std::make_unique<AddCharacterStyleCommand>(style);
+    auto title = add->get_id();
+    REQUIRE(editor.execute(std::move(add)));
+    editor.get_selection().select(ids.m_label);
+    auto& selection = editor.get_text_selection();
+    selection.set(ids.m_label, 0, 5);
+    REQUIRE(!panel.apply_swatch(blue, true));
+    REQUIRE(panel.apply_swatch(blue, false));
+    REQUIRE(editor.get_history().get_undo_label() == "Apply Color");
+    auto runs = [&] {
+      return document.get(ids.m_label).get_text()->m_runs;
+    };
+    REQUIRE(runs().front().m_length == 5);
+    REQUIRE(runs().front().m_style.m_color == make_color(0, 0, 255));
+    REQUIRE(runs().back().m_style.m_color != make_color(0, 0, 255));
+    REQUIRE(panel.apply_character_style(title));
+    REQUIRE(runs().front().m_style.m_font.m_size == 30);
+    REQUIRE(runs().front().m_character_style == title);
+    REQUIRE(runs().back().m_style.m_font.m_size != 30);
+    REQUIRE(runs().back().m_character_style.is_nil());
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

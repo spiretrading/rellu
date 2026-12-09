@@ -372,9 +372,11 @@ namespace {
     return edit;
   }
 
-  Text restyle(const Text& text, const CharacterStyle& style) {
-    auto payload = edit_text_style(text,
-      TextRange(0, text.m_content->size()), make_edit(style.m_style));
+  Text restyle(const Text& text, const CharacterStyle& style,
+      std::optional<TextRange> range = std::nullopt) {
+    auto whole = TextRange(0, text.m_content->size());
+    auto styled = range.value_or(whole);
+    auto payload = edit_text_style(text, styled, make_edit(style.m_style));
     auto paragraph = ParagraphStyleEdit();
     paragraph.m_line_height = style.m_line_height;
     paragraph.m_paragraph_spacing = style.m_paragraph_spacing;
@@ -382,10 +384,15 @@ namespace {
     if(payload.m_runs.empty()) {
       payload.m_runs = get_runs(payload);
     }
+    auto start = std::size_t(0);
     for(auto& run : payload.m_runs) {
-      run.m_character_style = style.m_id;
+      if(start >= styled.m_start && start + run.m_length <= styled.m_end) {
+        run.m_character_style = style.m_id;
+      }
+      start += run.m_length;
     }
-    if(auto solid = std::get_if<SolidFill>(&payload.m_style.m_fill)) {
+    if(auto solid = std::get_if<SolidFill>(&payload.m_style.m_fill);
+        solid && !range) {
       solid->m_color = style.m_style.m_color;
     }
     return payload;
@@ -708,9 +715,11 @@ void RemoveCharacterStyleCommand::apply(
 }
 
 ApplyCharacterStyleCommand::ApplyCharacterStyleCommand(
-  std::vector<NodeId> nodes, const CharacterStyleId& style) noexcept
+  std::vector<NodeId> nodes, const CharacterStyleId& style,
+  std::optional<TextRange> range) noexcept
   : m_nodes(std::move(nodes)),
-    m_style(style) {}
+    m_style(style),
+    m_range(range) {}
 
 std::string ApplyCharacterStyleCommand::get_label() const {
   return "Apply Character Style";
@@ -729,7 +738,7 @@ void ApplyCharacterStyleCommand::apply(
       continue;
     }
     if(auto text = node->get_text()) {
-      auto payload = restyle(*text, *style);
+      auto payload = restyle(*text, *style, m_range);
       if(payload != *text) {
         transaction.replace_payload(id, std::move(payload));
       }

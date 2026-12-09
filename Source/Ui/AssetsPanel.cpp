@@ -46,6 +46,7 @@
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Ui/AssetMoveDialog.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
+#include "Rellu/Ui/TextPropertyEditors.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "Colors.hpp"
 #include "FontChoices.hpp"
@@ -65,7 +66,8 @@ namespace {
   }
 
   SwatchModes get_swatch_modes(const Document& document,
-      const std::vector<NodeId>& nodes, const ColorSwatch& swatch) {
+      const std::vector<NodeId>& nodes, const ColorSwatch& swatch,
+      bool is_editing_text) {
     auto modes = SwatchModes();
     if(nodes.empty()) {
       return modes;
@@ -80,7 +82,7 @@ namespace {
     }
     auto& first = document.get(nodes.front());
     modes.m_is_fill = !is_line(first);
-    modes.m_is_border = !first.get_artboard();
+    modes.m_is_border = !is_editing_text && !first.get_artboard();
     return modes;
   }
 
@@ -3146,11 +3148,25 @@ bool AssetsPanel::apply_swatch(const SwatchId& swatch, bool is_border) {
     [&] (const auto& candidate) {
       return candidate.m_id == swatch;
     });
-  auto nodes = get_editable(document, m_editor->get_selection().get_nodes());
-  if(entry == swatches.end() || nodes.empty()) {
+  if(entry == swatches.end()) {
     return false;
   }
-  auto modes = get_swatch_modes(document, nodes, *entry);
+  auto& selection = m_editor->get_text_selection();
+  if(selection.is_editing() && document.find(selection.get_node())) {
+    if(is_border || !entry->m_gradient.empty()) {
+      return false;
+    }
+    auto edit = TextStyleEdit();
+    edit.m_color = entry->m_color;
+    return run(make_text_style_command(document,
+      std::vector{selection.get_node()}, &selection, std::move(edit),
+      TextLayouter(), "Apply Color"));
+  }
+  auto nodes = get_editable(document, m_editor->get_selection().get_nodes());
+  if(nodes.empty()) {
+    return false;
+  }
+  auto modes = get_swatch_modes(document, nodes, *entry, false);
   if(is_border && !entry->m_gradient.empty()) {
     is_border = false;
   }
@@ -3164,8 +3180,26 @@ bool AssetsPanel::apply_character_style(const CharacterStyleId& style) {
   if(!m_editor) {
     return false;
   }
-  auto nodes = get_editable(
-    m_editor->get_document(), m_editor->get_selection().get_nodes());
+  auto& document = m_editor->get_document();
+  auto& selection = m_editor->get_text_selection();
+  if(selection.is_editing() && document.find(selection.get_node())) {
+    auto range = selection.get_range();
+    if(range.m_start == range.m_end) {
+      auto& styles = document.get_resources().m_character_styles;
+      auto entry = std::find_if(styles.begin(), styles.end(),
+        [&] (const auto& candidate) {
+          return candidate.m_id == style;
+        });
+      if(entry == styles.end()) {
+        return false;
+      }
+      selection.set_pending_style(entry->m_style);
+      return true;
+    }
+    return run(std::make_unique<ApplyCharacterStyleCommand>(
+      std::vector{selection.get_node()}, style, range));
+  }
+  auto nodes = get_editable(document, m_editor->get_selection().get_nodes());
   if(nodes.empty()) {
     return false;
   }
@@ -3298,7 +3332,8 @@ QMenu* AssetsPanel::make_swatch_menu(const SwatchId& swatch, QWidget* parent) {
   if(m_editor && entry) {
     auto& document = m_editor->get_document();
     modes = get_swatch_modes(document,
-      get_editable(document, m_editor->get_selection().get_nodes()), *entry);
+      get_editable(document, m_editor->get_selection().get_nodes()), *entry,
+      m_editor->get_text_selection().is_editing());
   }
   auto add_apply = [&] (const char* label, bool is_border) {
     auto apply = menu->addAction(translate("assets", label));

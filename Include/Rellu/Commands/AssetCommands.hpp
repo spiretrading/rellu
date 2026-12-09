@@ -5,6 +5,7 @@
 #include <vector>
 #include "Rellu/Commands/Command.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Model/Resources.hpp"
 
 namespace Rellu {
@@ -465,8 +466,8 @@ namespace Rellu {
   };
 
   /**
-   * Styles the whole of text nodes with a character style and links them to
-   * it, labelled Apply Character Style.
+   * Styles the whole of text nodes, or a range of them, with a character
+   * style and links the text styled to it, labelled Apply Character Style.
    */
   class ApplyCharacterStyleCommand : public Command {
     public:
@@ -476,9 +477,12 @@ namespace Rellu {
        * @param nodes The nodes to style; those that are not text are left
        *        unchanged.
        * @param style The style's id.
+       * @param range The range of the text to style, or none for the whole
+       *        of it.
        */
-      ApplyCharacterStyleCommand(
-        std::vector<NodeId> nodes, const CharacterStyleId& style) noexcept;
+      ApplyCharacterStyleCommand(std::vector<NodeId> nodes,
+        const CharacterStyleId& style,
+        std::optional<TextRange> range = std::nullopt) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -486,6 +490,7 @@ namespace Rellu {
     private:
       std::vector<NodeId> m_nodes;
       CharacterStyleId m_style;
+      std::optional<TextRange> m_range;
   };
 
   /**
