@@ -250,6 +250,44 @@ TEST_SUITE("TileCache") {
     }
   }
 
+  TEST_CASE("subpath_damage") {
+    auto make_list = [] (double width) {
+      auto path = Path();
+      for(auto& rect : {Rect(20, 20, 50, 12), Rect(20, 60, width, 12),
+          Rect(20, 100, 50, 12)}) {
+        path.move_to(rect.get_top_left());
+        path.line_to(Point(rect.get_right(), rect.get_top()));
+        path.line_to(rect.get_bottom_right());
+        path.line_to(Point(rect.get_left(), rect.get_bottom()));
+        path.close();
+      }
+      auto layer = BeginLayerCommand();
+      layer.m_opacity = 0.8;
+      layer.m_drop_shadows.push_back(
+        Shadow(Point(6, 9), 3, make_color(0, 0, 0, 0.6)));
+      layer.m_inner_shadows.push_back(
+        Shadow(Point(2, 3), 2, make_color(0, 0, 80, 0.7)));
+      auto list = std::make_shared<DrawList>();
+      list->push_back(layer);
+      list->push_back(
+        make_fill(make_rectangle(Rect(100, 20, 30, 30)), make_color(0, 90, 0)));
+      list->push_back(FillCommand(
+        share(std::move(path)), Matrix(), SolidPaint(make_color(20, 20, 20))));
+      list->push_back(EndLayerCommand());
+      return list;
+    };
+    auto view = make_translation(3.4, 7.6) * make_scale(1.5, 1.5);
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({make_background(), make_list(50)});
+    auto tiled = Harness(drawing, 16, view);
+    REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+    for(auto width : {70.0, 20.0, 50.0}) {
+      tiled.m_renderer.invalidate(drawing->set_lists(
+        {drawing->get_lists()[0], make_list(width)}));
+      REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+    }
+  }
+
   TEST_CASE("shared_images") {
     auto drawing = make_drawing();
     auto view = make_translation(2, 1) * make_scale(1.25, 1.25);

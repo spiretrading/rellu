@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <execution>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -234,6 +235,84 @@ namespace {
       });
   }
 
+  bool is_subpath_start(const std::vector<Segment>& segments, std::size_t i) {
+    return i == segments.size() || segments[i].m_type == SegmentType::MOVE;
+  }
+
+  void add_points(const std::vector<Segment>& segments, std::size_t first,
+      std::size_t end, const Matrix& transform, double& left, double& top,
+      double& right, double& bottom) {
+    for(auto i = first; i != end; ++i) {
+      auto& segment = segments[i];
+      auto count = 1;
+      if(segment.m_type == SegmentType::QUADRATIC) {
+        count = 2;
+      } else if(segment.m_type == SegmentType::CUBIC) {
+        count = 3;
+      } else if(segment.m_type == SegmentType::CLOSE) {
+        count = 0;
+      }
+      for(auto j = 0; j != count; ++j) {
+        auto point = transform.map(segment.m_points[j]);
+        left = std::min(left, point.m_x);
+        top = std::min(top, point.m_y);
+        right = std::max(right, point.m_x);
+        bottom = std::max(bottom, point.m_y);
+      }
+    }
+  }
+
+  std::optional<Rect> get_fill_damage(
+      const FillCommand* previous, const FillCommand* fill) {
+    if(!previous || !fill || !previous->m_path || !fill->m_path ||
+        !std::holds_alternative<SolidPaint>(fill->m_paint) ||
+        !std::holds_alternative<SolidPaint>(previous->m_paint) ||
+        std::get<SolidPaint>(fill->m_paint).m_color !=
+          std::get<SolidPaint>(previous->m_paint).m_color ||
+        fill->m_transform != previous->m_transform ||
+        fill->m_clip != previous->m_clip ||
+        fill->m_path->get_fill_rule() !=
+          previous->m_path->get_fill_rule()) {
+      return std::nullopt;
+    }
+    auto& before = previous->m_path->get_segments();
+    auto& after = fill->m_path->get_segments();
+    auto limit = std::min(before.size(), after.size());
+    auto prefix = std::size_t(0);
+    while(prefix != limit && before[prefix] == after[prefix]) {
+      ++prefix;
+    }
+    while(prefix != 0 && !(is_subpath_start(before, prefix) &&
+        is_subpath_start(after, prefix))) {
+      --prefix;
+    }
+    auto suffix = std::size_t(0);
+    while(suffix != limit - prefix && before[before.size() - 1 - suffix] ==
+        after[after.size() - 1 - suffix]) {
+      ++suffix;
+    }
+    while(suffix != 0 &&
+        !is_subpath_start(before, before.size() - suffix)) {
+      --suffix;
+    }
+    auto left = std::numeric_limits<double>::infinity();
+    auto top = left;
+    auto right = -left;
+    auto bottom = -left;
+    add_points(before, prefix, before.size() - suffix, fill->m_transform,
+      left, top, right, bottom);
+    add_points(after, prefix, after.size() - suffix, fill->m_transform, left,
+      top, right, bottom);
+    if(!(left <= right) || !(top <= bottom)) {
+      return Rect(0, 0, 0, 0);
+    }
+    auto bounds = Rect(left, top, right - left, bottom - top);
+    if(fill->m_clip) {
+      bounds = intersect(bounds, *fill->m_clip);
+    }
+    return bounds;
+  }
+
   bool is_same(const DrawCommand& left, const DrawCommand& right) {
     if(left.index() != right.index()) {
       return false;
@@ -263,6 +342,49 @@ namespace {
         blur->m_clip == other.m_clip;
     }
     return true;
+  }
+
+  std::optional<std::vector<DrawRegion>> get_item_damage(
+      const DrawList& previous_list, const Item& previous_item,
+      const DrawList& list, const Item& item) {
+    auto count = item.m_end - item.m_first;
+    if(previous_item.m_end - previous_item.m_first != count ||
+        previous_item.m_margin != item.m_margin || item.m_is_reading ||
+        previous_item.m_is_reading || item.m_is_blurring) {
+      return std::nullopt;
+    }
+    auto regions = std::vector<DrawRegion>();
+    auto layers = std::vector<const BeginLayerCommand*>();
+    for(auto i = std::uint32_t(0); i != count; ++i) {
+      auto& previous = previous_list[previous_item.m_first + i];
+      auto& command = list[item.m_first + i];
+      if(!is_same(previous, command)) {
+        auto bounds = get_fill_damage(std::get_if<FillCommand>(&previous),
+          std::get_if<FillCommand>(&command));
+        if(!bounds) {
+          return std::nullopt;
+        }
+        if(!bounds->is_empty()) {
+          auto extent = Extent(*bounds, MARGIN);
+          for(auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+            for(auto& shadow : (*layer)->m_inner_shadows) {
+              extent.m_bounds = grow(extent.m_bounds,
+                std::abs(shadow.m_offset.m_x) + std::abs(shadow.m_offset.m_y) +
+                  3 * std::abs(shadow.m_radius));
+            }
+            extent = apply(**layer, extent);
+          }
+          regions.push_back(DrawRegion(extent.m_bounds, extent.m_margin));
+        }
+      }
+      if(auto layer = std::get_if<BeginLayerCommand>(&command)) {
+        layers.push_back(layer);
+      } else if(std::holds_alternative<EndLayerCommand>(command) &&
+          !layers.empty()) {
+        layers.pop_back();
+      }
+    }
+    return regions;
   }
 
   class Index {
@@ -624,8 +746,25 @@ std::vector<DrawRegion> Drawing::set_lists(
         }
       }
     };
-    add(old);
-    add(entry);
+    auto changed = old.m_items.size() - back - front;
+    if(changed == entry.m_items.size() - back - front &&
+        changed <= MAXIMUM_DAMAGE) {
+      for(auto j = front; j != front + changed; ++j) {
+        if(auto regions = get_item_damage(
+            *old.m_list, old.m_items[j], *entry.m_list, entry.m_items[j])) {
+          damage.insert(damage.end(), regions->begin(), regions->end());
+          continue;
+        }
+        for(auto& item : {old.m_items[j], entry.m_items[j]}) {
+          if(!item.m_bounds.is_empty()) {
+            damage.push_back(DrawRegion(item.m_bounds, item.m_margin));
+          }
+        }
+      }
+    } else {
+      add(old);
+      add(entry);
+    }
     previous[pairs[i]].reset();
   }
   for(auto& entry : previous) {

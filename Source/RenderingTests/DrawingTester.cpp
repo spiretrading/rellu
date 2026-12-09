@@ -138,6 +138,56 @@ TEST_SUITE("Drawing") {
     REQUIRE(is_touching(damage, Rect(0, 200, 10, 10)));
   }
 
+  TEST_CASE("subpath_damage") {
+    auto make_rows = [] (double width) {
+      auto path = Path();
+      for(auto& rect : {Rect(0, 0, 40, 10), Rect(0, 100, width, 10),
+          Rect(0, 200, 40, 10)}) {
+        path.move_to(rect.get_top_left());
+        path.line_to(Point(rect.get_right(), rect.get_top()));
+        path.line_to(rect.get_bottom_right());
+        path.line_to(Point(rect.get_left(), rect.get_bottom()));
+        path.close();
+      }
+      return make_list({FillCommand(share(std::move(path)), Matrix(),
+        SolidPaint(make_color(0, 0, 0)))});
+    };
+    auto drawing = Drawing();
+    drawing.set_lists({make_rows(40)});
+    auto damage = drawing.set_lists({make_rows(60)});
+    REQUIRE(is_touching(damage, Rect(0, 100, 60, 10)));
+    REQUIRE(!is_touching(damage, Rect(0, 0, 40, 10)));
+    REQUIRE(!is_touching(damage, Rect(0, 200, 40, 10)));
+    REQUIRE(drawing.set_lists({make_rows(60)}).empty());
+    damage = drawing.set_lists({make_list({FillCommand(
+      share(make_rectangle(Rect(0, 0, 40, 210))), Matrix(),
+      SolidPaint(make_color(0, 0, 0)))})});
+    REQUIRE(is_touching(damage, Rect(0, 0, 40, 10)));
+    REQUIRE(is_touching(damage, Rect(0, 200, 40, 10)));
+    auto make_layer = [&] (double width, double shadow) {
+      auto layer = BeginLayerCommand();
+      layer.m_opacity = 0.5;
+      if(shadow != 0) {
+        layer.m_drop_shadows.push_back(
+          Shadow(Point(0, shadow), 2, make_color(0, 0, 0, 0.5)));
+      }
+      auto rows = make_rows(width);
+      return make_list({layer, make_fill(Rect(300, 0, 10, 10)),
+        rows->front(), EndLayerCommand()});
+    };
+    drawing.set_lists({make_layer(40, 0)});
+    damage = drawing.set_lists({make_layer(60, 0)});
+    REQUIRE(is_touching(damage, Rect(0, 100, 60, 10)));
+    REQUIRE(!is_touching(damage, Rect(0, 0, 40, 10)));
+    REQUIRE(!is_touching(damage, Rect(300, 0, 10, 10)));
+    drawing.set_lists({make_layer(40, 50)});
+    damage = drawing.set_lists({make_layer(60, 50)});
+    REQUIRE(is_touching(damage, Rect(0, 100, 60, 10)));
+    REQUIRE(is_touching(damage, Rect(0, 150, 60, 10)));
+    REQUIRE(!is_touching(damage, Rect(0, 0, 40, 10)));
+    REQUIRE(!is_touching(damage, Rect(300, 0, 10, 10)));
+  }
+
   TEST_CASE("bounds") {
     auto drawing = Drawing();
     REQUIRE(drawing.get_bounds().is_empty());
