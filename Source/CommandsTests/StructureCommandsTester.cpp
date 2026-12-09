@@ -121,6 +121,10 @@ TEST_SUITE("StructureCommands") {
       std::make_unique<ReparentCommand>(std::vector{loose}, NodeId(), 0));
     REQUIRE(document.get_canvas() ==
       std::vector{scene.m_artboard, loose, scene.m_loose});
+    require_undoable(history, std::make_unique<ReparentCommand>(
+      std::vector{scene.m_loose, scene.m_artboard}, NodeId(), 0));
+    REQUIRE(document.get_canvas() ==
+      std::vector{scene.m_artboard, scene.m_loose, loose});
   }
 
   TEST_CASE("group") {

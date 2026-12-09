@@ -372,6 +372,21 @@ void ReparentCommand::apply(
       index = std::min(index, artboards);
     } else if(std::none_of(nodes.begin(), nodes.end(), is_artboard)) {
       index = std::max(index, artboards);
+    } else {
+      auto boards = std::vector<NodeId>();
+      auto layers = std::vector<NodeId>();
+      for(auto& id : nodes) {
+        if(is_artboard(id)) {
+          boards.push_back(id);
+        } else {
+          layers.push_back(id);
+        }
+      }
+      reparent(document, transaction, boards, m_parent,
+        std::min(index, artboards), true);
+      reparent(document, transaction, layers, m_parent,
+        std::max(index, artboards) + boards.size(), true);
+      return;
     }
   }
   reparent(document, transaction, nodes, m_parent, index, true);
