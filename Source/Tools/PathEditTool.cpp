@@ -6,7 +6,8 @@ using namespace Rellu;
 
 namespace {
   constexpr auto SELECTION_COLOR = make_color(38, 128, 235);
-  constexpr auto MARQUEE_FILL = make_color(38, 128, 235, 0.08);
+  constexpr auto MARQUEE_FILL = make_color(38, 128, 235, 0.2);
+  constexpr auto MARQUEE_STROKE = make_color(255, 255, 255);
   constexpr auto HIT_TOLERANCE = 3.0;
 
   bool is_shift(Qt::KeyboardModifiers modifiers) {
@@ -331,7 +332,7 @@ void PathEditTool::draw(
     auto rect = make_rect(start, end);
     overlay.m_shapes.push_back(OverlayShape(
       Point(rect.m_x + rect.m_width / 2, rect.m_y + rect.m_height / 2),
-      Size(rect.m_width, rect.m_height), 0, 0, MARQUEE_FILL, SELECTION_COLOR,
+      Size(rect.m_width, rect.m_height), 0, 0, MARQUEE_FILL, MARQUEE_STROKE,
       1));
   }
 }

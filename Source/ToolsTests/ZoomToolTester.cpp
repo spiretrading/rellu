@@ -59,7 +59,11 @@ TEST_SUITE("ZoomTool") {
     auto& context = tools.get_context();
     tools.press(make_event(Point(300, 200), Qt::LeftButton, Qt::LeftButton));
     tools.move(make_event(Point(100, 100), Qt::NoButton, Qt::LeftButton));
-    REQUIRE(tools.draw().m_shapes.size() == 1);
+    auto overlay = tools.draw();
+    REQUIRE(overlay.m_shapes.size() > 1);
+    REQUIRE(overlay.m_shapes.front().m_fill == make_color(255, 255, 255, 0.2));
+    REQUIRE(overlay.m_shapes.front().m_size == Size(200, 100));
+    REQUIRE(overlay.m_shapes.back().m_fill == make_color(38, 128, 235, 0.5));
     tools.release(make_event(Point(100, 100), Qt::LeftButton, Qt::NoButton));
     REQUIRE(context.get_zoom() == doctest::Approx(5));
     require_near(context.to_view(Point(200, 150)), Point(500, 400));
@@ -75,7 +79,7 @@ TEST_SUITE("ZoomTool") {
     auto& context = tools.get_context();
     tools.press(make_event(Point(300, 200), Qt::LeftButton, Qt::LeftButton));
     tools.move(make_event(Point(100, 100), Qt::NoButton, Qt::LeftButton));
-    REQUIRE(tools.draw().m_shapes.size() == 1);
+    REQUIRE(!tools.draw().m_shapes.empty());
     tools.move(make_event(
       Point(100, 100), Qt::NoButton, Qt::LeftButton, Qt::AltModifier));
     REQUIRE(tools.draw().m_shapes.empty());

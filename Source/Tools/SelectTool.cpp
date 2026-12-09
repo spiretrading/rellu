@@ -31,7 +31,8 @@ namespace {
   constexpr auto LOCKED_CONTEXT_COLOR = make_color(162, 162, 162, 0.3);
   constexpr auto CONTEXT_WIDTH = 4.0;
   constexpr auto MINIMUM_NUDGED_SIZE = 0.5;
-  constexpr auto MARQUEE_FILL = make_color(38, 128, 235, 0.08);
+  constexpr auto MARQUEE_FILL = make_color(38, 128, 235, 0.2);
+  constexpr auto MARQUEE_STROKE = make_color(255, 255, 255);
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto OUTLINE_FLATNESS = 0.2;
   constexpr auto MAXIMUM_OUTLINE_SEGMENTS = std::size_t(4096);
@@ -1024,7 +1025,7 @@ void SelectTool::draw(
     shape.m_center = rect.get_center();
     shape.m_size = rect.get_size();
     shape.m_fill = MARQUEE_FILL;
-    shape.m_stroke = SELECTION_COLOR;
+    shape.m_stroke = MARQUEE_STROKE;
     shape.m_stroke_width = LINE_WIDTH;
     overlay.m_shapes.push_back(shape);
   }
