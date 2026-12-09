@@ -1101,6 +1101,10 @@ namespace {
     if(!source_node || !target_node || depth > MAXIMUM_DEPTH) {
       return;
     }
+    if(auto group = source_node->get_group();
+        group && group->m_component_instance) {
+      return;
+    }
     auto children = source_node->m_children;
     auto previous = children;
     auto mask = analysis.m_masks.find(source);
@@ -1208,6 +1212,7 @@ namespace {
       auto child = id;
       auto parent_id = node->m_parent;
       auto is_inside_arrival = is_arrived;
+      auto is_inside_component = false;
       for(auto depth = 0; !parent_id.is_nil() && depth != MAXIMUM_DEPTH;
           ++depth) {
         auto parent = document.find(parent_id);
@@ -1223,7 +1228,7 @@ namespace {
           }
           auto is_cell_changed = child == id ? !is_arrived &&
             is_set(mask, CONTENT_CHANGES) : !is_inside_arrival;
-          if(group.m_repeat_grid && is_cell_changed &&
+          if(group.m_repeat_grid && is_cell_changed && !is_inside_component &&
               std::find(entry.m_cells.begin(), entry.m_cells.end(), child) ==
                 entry.m_cells.end()) {
             entry.m_cells.push_back(child);
@@ -1245,6 +1250,10 @@ namespace {
         parent_id = parent->m_parent;
         is_inside_arrival =
           is_inside_arrival || analysis.m_arrived.contains(child);
+        if(auto group = parent->get_group();
+            group && group->m_component_instance) {
+          is_inside_component = true;
+        }
       }
     }
     for(auto& entry : analysis.m_entries) {

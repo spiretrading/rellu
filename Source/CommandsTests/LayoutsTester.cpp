@@ -1,4 +1,6 @@
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/History.hpp"
@@ -8,6 +10,7 @@
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 #include "Fixture.hpp"
 
 using namespace Rellu;
@@ -700,6 +703,49 @@ TEST_SUITE("Layouts") {
       document.get(scene.m_rectangles[1]).get_shape()->m_style.m_fill));
     REQUIRE(std::holds_alternative<SolidFill>(
       document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill));
+  }
+
+  TEST_CASE("cell_component_content") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto label = transaction.append(NodeId(),
+      make_header("Label", make_translation(300, 0)), make_cell_text(u"A"));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto made = history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{label}));
+    auto component =
+      static_cast<const MakeComponentCommand&>(*made).get_component();
+    history.execute(std::make_unique<InsertInstanceCommand>(
+      component, scene.m_cells[0], make_translation(0, 30)));
+    auto get_caption = [&] (std::size_t index) {
+      auto& instance = document.get(document.get(scene.m_cells[index]).
+        m_children.back());
+      REQUIRE(instance.get_group()->m_component_instance);
+      return instance.m_children.front();
+    };
+    auto get_size = [&] (std::size_t index) {
+      auto id = get_caption(index);
+      if(auto resolution = resolve_reference(document.get_nodes(), id)) {
+        id = resolution->m_source;
+      }
+      return get_runs(*document.get(id).get_text()).front().
+        m_style.m_font.m_size;
+    };
+    auto size = get_size(2);
+    history.execute(make_instance_edit(document, std::vector{get_caption(2)},
+      std::make_unique<SetFillCommand>(std::vector{get_caption(2)},
+        SolidFill(make_color(0, 0, 255)))));
+    auto edit = TextStyleEdit();
+    edit.m_size = size + 8;
+    history.execute(make_instance_edit(document, std::vector{get_caption(1)},
+      std::make_unique<SetTextStyleCommand>(
+        std::vector{get_caption(1)}, edit)));
+    REQUIRE(get_size(1) == size + 8);
+    REQUIRE(get_size(0) == size);
+    REQUIRE(get_size(2) == size);
   }
 
   TEST_CASE("cell_structure") {
