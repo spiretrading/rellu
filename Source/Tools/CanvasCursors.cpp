@@ -230,6 +230,25 @@ namespace {
     return glyph;
   }
 
+  Glyph make_trash() {
+    auto glyph = Glyph();
+    auto body = make_polygon({QPointF(-4.5, -4), QPointF(4.5, -4),
+      QPointF(3.7, 7.5), QPointF(-3.7, 7.5)});
+    glyph.m_paper = body;
+    glyph.m_ink.push_back(stroke(body, LINE_WIDTH));
+    glyph.m_ink.push_back(make_rect(-6, -6.2, 6, -5));
+    auto handle = QPainterPath(QPointF(-2, -6.2));
+    handle.lineTo(-2, -8);
+    handle.lineTo(2, -8);
+    handle.lineTo(2, -6.2);
+    glyph.m_ink.push_back(stroke(handle, LINE_WIDTH));
+    for(auto x : {-1.6, 0.0, 1.6}) {
+      glyph.m_ink.push_back(
+        make_line(QPointF(x, -1.8), QPointF(0.85 * x, 5.5), 0.9));
+    }
+    return glyph;
+  }
+
   Glyph make_glyph(const ToolCursor& cursor) {
     if(cursor.m_kind == CursorKind::RESIZE) {
       return make_resize();
@@ -255,6 +274,8 @@ namespace {
     } else if(cursor.m_kind == CursorKind::HORIZONTAL_GUIDE ||
         cursor.m_kind == CursorKind::VERTICAL_GUIDE) {
       return make_guide();
+    } else if(cursor.m_kind == CursorKind::TRASH) {
+      return make_trash();
     }
     return make_arrow();
   }
@@ -307,7 +328,8 @@ QPoint Rellu::get_hot_spot(const ToolCursor& cursor) {
     return QPoint(7, 7);
   } else if(cursor.m_kind == CursorKind::ARTBOARD ||
       cursor.m_kind == CursorKind::ZOOM_IN ||
-      cursor.m_kind == CursorKind::ZOOM_OUT) {
+      cursor.m_kind == CursorKind::ZOOM_OUT ||
+      cursor.m_kind == CursorKind::TRASH) {
     return QPoint(8, 8);
   } else if(cursor.m_kind == CursorKind::TEXT) {
     return QPoint(4, 10);

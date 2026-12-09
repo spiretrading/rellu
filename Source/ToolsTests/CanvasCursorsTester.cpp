@@ -99,6 +99,11 @@ TEST_SUITE("CanvasCursors") {
     auto guide = draw_cursor(ToolCursor(CursorKind::HORIZONTAL_GUIDE), 1);
     REQUIRE(get_alpha(guide, QPointF(7.5, 1)) > 0);
     REQUIRE(get_alpha(guide, QPointF(1, 8.5)) > 0);
+    auto trash = draw_cursor(ToolCursor(CursorKind::TRASH), 1);
+    REQUIRE(get_hot_spot(ToolCursor(CursorKind::TRASH)) == QPoint(8, 8));
+    REQUIRE(get_alpha(trash, QPointF(8.5, 2.5)) > 0);
+    REQUIRE(get_alpha(trash, QPointF(8.5, 15.5)) > 0);
+    REQUIRE(get_alpha(trash, QPointF(1, 15.5)) == 0);
   }
 
   TEST_CASE("tool_cursor") {

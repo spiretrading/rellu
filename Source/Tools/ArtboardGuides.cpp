@@ -155,7 +155,8 @@ namespace {
 
 void Rellu::draw_artboard_guides(
     const ToolContext& context, CanvasOverlay& overlay) {
-  if(!context.get_guide_settings().m_is_visible) {
+  if(!context.get_guide_settings().m_is_visible ||
+      context.get_zoom() < MINIMUM_GUIDE_ZOOM) {
     return;
   }
   auto& document = context.get_document();
@@ -358,7 +359,7 @@ std::optional<ToolCursor> ArtboardGuides::hover(
       return std::nullopt;
     }
   } else if(m_is_shown_once && !is_visible(context)) {
-    return ToolCursor();
+    return ToolCursor(CursorKind::TRASH);
   }
   if(grip->m_orientation == Orientation::VERTICAL) {
     return ToolCursor(CursorKind::VERTICAL_GUIDE);
@@ -537,7 +538,7 @@ void ArtboardGuides::draw(
 std::optional<ArtboardGuides::Grip> ArtboardGuides::find(
     const ToolContext& context, Point position) const {
   auto& settings = context.get_guide_settings();
-  if(!settings.m_is_visible ||
+  if(!settings.m_is_visible || context.get_zoom() < MINIMUM_GUIDE_ZOOM ||
       !context.get_titles().find(position).is_nil()) {
     return std::nullopt;
   }

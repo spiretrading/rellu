@@ -18,10 +18,13 @@ namespace Rellu {
   /** The color of the artboard guide being dragged. */
   constexpr auto ACTIVE_GUIDE_COLOR = make_color(0, 217, 217);
 
+  /** The zoom below which artboard guides are hidden, as in Adobe XD. */
+  constexpr auto MINIMUM_GUIDE_ZOOM = 0.16;
+
   /**
    * Draws the guides of the visible artboards, except the one being
    * dragged, as one pixel lines across their artboards, when guides are
-   * visible.
+   * visible and the zoom is at least MINIMUM_GUIDE_ZOOM.
    * @param context The context drawn in.
    * @param overlay The overlay to draw into.
    */
@@ -40,7 +43,9 @@ namespace Rellu {
    * artboard or onto another is deleted, and a new one is then discarded.
    * While a guide is dragged, its artboard is selected in place of the
    * selection, which is restored once the drag ends. The changes are
-   * labelled Add Guide, Move Guide and Delete Guide.
+   * labelled Add Guide, Move Guide and Delete Guide. A guide dragged out of
+   * its artboard shows the trash pointer, and no guide is grabbed or
+   * created while the zoom is below MINIMUM_GUIDE_ZOOM.
    */
   class ArtboardGuides {
     public:

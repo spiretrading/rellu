@@ -168,6 +168,25 @@ TEST_SUITE("ArtboardGuides") {
     REQUIRE(hover(Point(250, 180)) == CursorKind::HORIZONTAL_GUIDE);
     drag(tools, Point(99, 300), Point(230, 300));
     REQUIRE(hover(Point(230, 250)) == CursorKind::VERTICAL_GUIDE);
+    tools.press(
+      make_event(Point(230, 250), Qt::LeftButton, Qt::LeftButton, {}));
+    tools.move(make_event(Point(60, 250), Qt::NoButton, Qt::LeftButton, {}));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::TRASH);
+    tools.release(
+      make_event(Point(60, 250), Qt::LeftButton, Qt::NoButton, {}));
+  }
+
+  TEST_CASE("minimum_zoom") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    drag(tools, Point(99, 300), Point(230, 300));
+    REQUIRE(count_guides(tools.draw()) == 1);
+    tools.set_view(make_scale(0.15, 0.15), 0.15, Size(1000, 800));
+    REQUIRE(count_guides(tools.draw()) == 0);
+    drag(tools, Point(14, 40), Point(40, 40));
+    REQUIRE(setup.get_guides().size() == 1);
+    tools.set_view(make_scale(0.16, 0.16), 0.16, Size(1000, 800));
+    REQUIRE(count_guides(tools.draw()) == 1);
   }
 
   TEST_CASE("delete") {

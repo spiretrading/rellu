@@ -90,7 +90,10 @@ namespace Rellu {
     HORIZONTAL_GUIDE,
 
     /** Arrows split by a vertical line, moving a vertical guide. */
-    VERTICAL_GUIDE
+    VERTICAL_GUIDE,
+
+    /** A trash can, deleting what is dropped. */
+    TRASH
   };
 
   /** The pointer a tool shows over the canvas. */
