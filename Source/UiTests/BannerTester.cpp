@@ -2,21 +2,15 @@
 #include <vector>
 #include <doctest/doctest.h>
 #include <QCoreApplication>
-#include <QEventLoop>
 #include <QMouseEvent>
-#include <QTimer>
 #include <QWidget>
 #include "Rellu/Ui/Banner.hpp"
+#include "ManualClock.hpp"
 
 using namespace Rellu;
+using namespace Rellu::Tests;
 
 namespace {
-  void wait(std::chrono::milliseconds duration) {
-    auto loop = QEventLoop();
-    QTimer::singleShot(duration, &loop, &QEventLoop::quit);
-    loop.exec();
-  }
-
   void click(QWidget& widget, QPointF position) {
     auto release = QMouseEvent(QEvent::MouseButtonRelease, position,
       widget.mapToGlobal(position), Qt::LeftButton, Qt::NoButton,
@@ -68,11 +62,13 @@ TEST_SUITE("Banner") {
   TEST_CASE("banner_host") {
     auto host = QWidget();
     host.resize(1090, 700);
-    auto banners = BannerHost(host, std::chrono::milliseconds(20),
-      std::chrono::milliseconds(200));
+    auto clock = ManualClock();
+    auto banners = BannerHost(host, clock.get_timer_factory());
     banners.show("First");
     REQUIRE(!banners.get_banner());
-    wait(std::chrono::milliseconds(60));
+    clock.advance(BannerHost::DELAY - std::chrono::milliseconds(1));
+    REQUIRE(!banners.get_banner());
+    clock.advance(std::chrono::milliseconds(1));
     auto banner = banners.get_banner();
     REQUIRE(banner);
     REQUIRE(banner->get_message() == "First");
@@ -80,14 +76,17 @@ TEST_SUITE("Banner") {
     host.resize(3000, 700);
     banners.place();
     REQUIRE(banner->geometry() == QRect(500, 652, 2000, Banner::HEIGHT));
-    wait(std::chrono::milliseconds(120));
+    clock.advance(BannerHost::DURATION / 2);
     banners.show("Second");
-    wait(std::chrono::milliseconds(60));
+    clock.advance(BannerHost::DELAY - std::chrono::milliseconds(1));
+    REQUIRE(banners.get_banner() == banner);
+    REQUIRE(banner->get_message() == "First");
+    clock.advance(std::chrono::milliseconds(1));
     REQUIRE(banners.get_banner() == banner);
     REQUIRE(banner->get_message() == "Second");
-    wait(std::chrono::milliseconds(120));
+    clock.advance(BannerHost::DURATION - std::chrono::milliseconds(1));
     REQUIRE(banners.get_banner() == banner);
-    wait(std::chrono::milliseconds(200));
+    clock.advance(std::chrono::milliseconds(1));
     REQUIRE(!banners.get_banner());
   }
 }

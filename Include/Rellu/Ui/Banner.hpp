@@ -6,8 +6,8 @@
 #include <QPointer>
 #include <QRectF>
 #include <QString>
-#include <QTimer>
 #include <QWidget>
+#include "Rellu/Ui/Timer.hpp"
 
 namespace Rellu {
 
@@ -121,14 +121,12 @@ namespace Rellu {
       explicit BannerHost(QWidget& host);
 
       /**
-       * Constructs a BannerHost.
+       * Constructs a BannerHost with Adobe XD's delay and duration.
        * @param host The widget banners are shown over, which must outlive
        *        this object.
-       * @param delay How long after being shown a message appears.
-       * @param duration How long a message stays once it appears.
+       * @param timers Makes the timers of the delay and the duration.
        */
-      BannerHost(QWidget& host, std::chrono::milliseconds delay,
-        std::chrono::milliseconds duration);
+      BannerHost(QWidget& host, TimerFactory timers);
 
       ~BannerHost();
 
@@ -146,11 +144,10 @@ namespace Rellu {
 
     private:
       QWidget* m_host;
-      std::chrono::milliseconds m_duration;
       QPointer<Banner> m_banner;
       QString m_pending;
-      QTimer m_delay;
-      QTimer m_timer;
+      std::unique_ptr<Timer> m_delay;
+      std::unique_ptr<Timer> m_timer;
       std::unique_ptr<QObject> m_filter;
 
       BannerHost(const BannerHost&) = delete;

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -582,21 +583,18 @@ QPointF Rellu::get_card_position(
 }
 
 FeatureCardFilter::FeatureCardFilter(QObject* parent)
+  : FeatureCardFilter(make_event_loop_timer_factory(), parent) {}
+
+FeatureCardFilter::FeatureCardFilter(TimerFactory timers, QObject* parent)
     : QObject(parent),
       m_window(nullptr) {
-  for(auto [timer, delay] : {std::pair(&m_show_timer, SHOW_DELAY),
-      std::pair(&m_close_timer, CLOSE_DELAY),
-      std::pair(&m_lifetime_timer, LIFETIME)}) {
-    timer->setSingleShot(true);
-    timer->setInterval(delay);
-  }
-  connect(&m_show_timer, &QTimer::timeout, this, [this] {
+  m_show_timer = timers(std::chrono::milliseconds(SHOW_DELAY), [this] {
     show_card();
   });
-  connect(&m_close_timer, &QTimer::timeout, this, [this] {
+  m_close_timer = timers(std::chrono::milliseconds(CLOSE_DELAY), [this] {
     close();
   });
-  connect(&m_lifetime_timer, &QTimer::timeout, this, [this] {
+  m_lifetime_timer = timers(std::chrono::milliseconds(LIFETIME), [this] {
     close();
   });
 }
@@ -616,36 +614,36 @@ bool FeatureCardFilter::eventFilter(QObject* watched, QEvent* event) {
   auto type = event->type();
   if(type == QEvent::Enter) {
     if(is_card(watched)) {
-      m_close_timer.stop();
+      m_close_timer->stop();
     } else if(watched->isWidgetType() &&
         get_feature(static_cast<QWidget&>(*watched))) {
       auto widget = static_cast<QWidget*>(watched);
       if(get_card() && m_anchor == widget) {
-        m_close_timer.stop();
+        m_close_timer->stop();
       } else {
         m_pending = widget;
-        m_show_timer.start();
+        m_show_timer->start();
       }
     }
   } else if(type == QEvent::Leave) {
     if(is_card(watched)) {
-      m_close_timer.start();
-    } else if(watched == m_pending && m_show_timer.isActive()) {
-      m_show_timer.stop();
+      m_close_timer->start();
+    } else if(watched == m_pending && m_show_timer->is_active()) {
+      m_show_timer->stop();
       m_pending = nullptr;
     } else if(watched == m_anchor && get_card()) {
-      m_close_timer.start();
+      m_close_timer->start();
     }
   } else if(type == QEvent::KeyPress) {
-    m_show_timer.stop();
+    m_show_timer->stop();
     m_pending = nullptr;
     close();
   } else if(type == QEvent::MouseButtonPress && watched->isWidgetType()) {
     if(!is_card(watched)) {
-      if(watched == m_pending && m_show_timer.isActive()) {
+      if(watched == m_pending && m_show_timer->is_active()) {
         auto feature = get_feature(*m_pending);
         if(!feature || !get_feature_card(*feature).m_is_click_ignored) {
-          m_show_timer.stop();
+          m_show_timer->stop();
           m_pending = nullptr;
         }
       }
@@ -667,18 +665,18 @@ void FeatureCardFilter::show_card() {
   if(!m_window) {
     m_window = new CardWindow();
   }
-  m_close_timer.stop();
+  m_close_timer->stop();
   m_anchor = m_pending;
   m_pending = nullptr;
   static_cast<CardWindow*>(m_window)->place(*feature, *m_anchor);
   m_window->show();
   m_window->raise();
-  m_lifetime_timer.start();
+  m_lifetime_timer->start();
 }
 
 void FeatureCardFilter::close() {
-  m_close_timer.stop();
-  m_lifetime_timer.stop();
+  m_close_timer->stop();
+  m_lifetime_timer->stop();
   m_anchor = nullptr;
   if(m_window) {
     m_window->hide();

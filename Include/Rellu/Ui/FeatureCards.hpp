@@ -1,5 +1,6 @@
 #ifndef RELLU_UI_FEATURE_CARDS_HPP
 #define RELLU_UI_FEATURE_CARDS_HPP
+#include <memory>
 #include <optional>
 #include <QObject>
 #include <QPointF>
@@ -7,8 +8,8 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
-#include <QTimer>
 #include <QWidget>
+#include "Rellu/Ui/Timer.hpp"
 
 namespace Rellu {
 
@@ -146,6 +147,14 @@ namespace Rellu {
        */
       explicit FeatureCardFilter(QObject* parent = nullptr);
 
+      /**
+       * Constructs a FeatureCardFilter.
+       * @param timers Makes the timers of the delays and the lifetime.
+       * @param parent The filter's parent.
+       */
+      explicit FeatureCardFilter(
+        TimerFactory timers, QObject* parent = nullptr);
+
       ~FeatureCardFilter() override;
 
       /** Returns the open card's window, or <code>nullptr</code>. */
@@ -157,9 +166,9 @@ namespace Rellu {
       QPointer<QWidget> m_anchor;
       QPointer<QWidget> m_pending;
       QWidget* m_window;
-      QTimer m_show_timer;
-      QTimer m_close_timer;
-      QTimer m_lifetime_timer;
+      std::unique_ptr<Timer> m_show_timer;
+      std::unique_ptr<Timer> m_close_timer;
+      std::unique_ptr<Timer> m_lifetime_timer;
 
       void show_card();
       void close();

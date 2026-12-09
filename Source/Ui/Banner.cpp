@@ -234,21 +234,15 @@ int Banner::find_target(QPointF position) const {
 }
 
 BannerHost::BannerHost(QWidget& host)
-  : BannerHost(host, DELAY, DURATION) {}
+  : BannerHost(host, make_event_loop_timer_factory()) {}
 
-BannerHost::BannerHost(QWidget& host, std::chrono::milliseconds delay,
-    std::chrono::milliseconds duration)
+BannerHost::BannerHost(QWidget& host, TimerFactory timers)
     : m_host(&host),
-      m_duration(duration),
       m_filter(std::make_unique<ResizeFilter>(*this)) {
-  m_delay.setSingleShot(true);
-  m_delay.setInterval(delay);
-  QObject::connect(&m_delay, &QTimer::timeout, [this] {
+  m_delay = timers(DELAY, [this] {
     reveal();
   });
-  m_timer.setSingleShot(true);
-  m_timer.setInterval(m_duration);
-  QObject::connect(&m_timer, &QTimer::timeout, [this] {
+  m_timer = timers(DURATION, [this] {
     if(m_banner) {
       m_banner->dismiss();
     }
@@ -265,7 +259,7 @@ BannerHost::~BannerHost() {
 
 void BannerHost::show(const QString& message) {
   m_pending = message;
-  m_delay.start();
+  m_delay->start();
 }
 
 Banner* BannerHost::get_banner() const {
@@ -294,5 +288,5 @@ void BannerHost::reveal() {
   place();
   m_banner->show();
   m_banner->raise();
-  m_timer.start();
+  m_timer->start();
 }

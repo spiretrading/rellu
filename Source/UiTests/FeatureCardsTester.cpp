@@ -1,28 +1,23 @@
+#include <chrono>
 #include <cmath>
 #include <doctest/doctest.h>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEnterEvent>
-#include <QEventLoop>
 #include <QHelpEvent>
 #include <QKeyEvent>
-#include <QTimer>
 #include <QToolButton>
 #include <QWidget>
 #include "Rellu/Ui/AppBar.hpp"
 #include "Rellu/Ui/FeatureCards.hpp"
 #include "Rellu/Ui/ToolTips.hpp"
 #include "Rellu/Ui/Toolbar.hpp"
+#include "ManualClock.hpp"
 
 using namespace Rellu;
+using namespace Rellu::Tests;
 
 namespace {
-  void wait(int milliseconds) {
-    auto loop = QEventLoop();
-    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
-    loop.exec();
-  }
-
   void enter(QWidget& widget) {
     auto event = QEnterEvent(QPointF(1, 1), QPointF(1, 1),
       QPointF(widget.mapToGlobal(QPoint(1, 1))));
@@ -117,7 +112,11 @@ TEST_SUITE("FeatureCards") {
 
   TEST_CASE("feature_card_filter") {
     auto tips = ToolTipFilter();
-    auto filter = FeatureCardFilter();
+    auto clock = ManualClock();
+    auto wait = [&] (int milliseconds) {
+      clock.advance(std::chrono::milliseconds(milliseconds));
+    };
+    auto filter = FeatureCardFilter(clock.get_timer_factory());
     QCoreApplication::instance()->installEventFilter(&tips);
     QCoreApplication::instance()->installEventFilter(&filter);
     auto window = QWidget();
@@ -136,25 +135,35 @@ TEST_SUITE("FeatureCards") {
         widget->isVisible()));
     }
     enter(*anchor);
-    wait(FeatureCardFilter::SHOW_DELAY / 2);
+    wait(FeatureCardFilter::SHOW_DELAY - 1);
     REQUIRE(!filter.get_card());
     leave(*anchor);
     wait(FeatureCardFilter::SHOW_DELAY);
     REQUIRE(!filter.get_card());
     enter(*anchor);
-    wait(FeatureCardFilter::SHOW_DELAY + 100);
+    wait(FeatureCardFilter::SHOW_DELAY);
     auto card = filter.get_card();
     REQUIRE(card);
     REQUIRE(card->width() > 280);
     leave(*anchor);
     enter(*card);
-    wait(FeatureCardFilter::CLOSE_DELAY + 100);
+    wait(FeatureCardFilter::CLOSE_DELAY);
     REQUIRE(filter.get_card());
     leave(*card);
-    wait(FeatureCardFilter::CLOSE_DELAY + 100);
+    wait(FeatureCardFilter::CLOSE_DELAY - 1);
+    REQUIRE(filter.get_card());
+    wait(1);
     REQUIRE(!filter.get_card());
     enter(*anchor);
-    wait(FeatureCardFilter::SHOW_DELAY + 100);
+    wait(FeatureCardFilter::SHOW_DELAY);
+    REQUIRE(filter.get_card());
+    wait(FeatureCardFilter::LIFETIME - 1);
+    REQUIRE(filter.get_card());
+    wait(1);
+    REQUIRE(!filter.get_card());
+    leave(*anchor);
+    enter(*anchor);
+    wait(FeatureCardFilter::SHOW_DELAY);
     REQUIRE(filter.get_card());
     auto key = QKeyEvent(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &key);
