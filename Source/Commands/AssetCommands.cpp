@@ -1319,3 +1319,49 @@ const CharacterStyle* Rellu::find_character_style(
   }
   return nullptr;
 }
+
+std::vector<SwatchId> Rellu::find_used_swatches(
+    const Document& document, const std::vector<NodeId>& nodes) {
+  auto leaves = std::vector<const Node*>();
+  collect_styled(document, nodes, leaves);
+  auto& resources = document.get_resources();
+  auto swatches = std::vector<SwatchId>();
+  auto add = [&] (const Fill& fill) {
+    if(auto swatch = find_swatch(resources, fill);
+        swatch && !std::ranges::contains(swatches, swatch->m_id)) {
+      swatches.push_back(swatch->m_id);
+    }
+  };
+  for(auto leaf : leaves) {
+    if(auto artboard = leaf->get_artboard()) {
+      add(artboard->m_background);
+    }
+    auto style = leaf->get_shape() ? &leaf->get_shape()->m_style :
+      leaf->get_text() ? &leaf->get_text()->m_style : nullptr;
+    if(!style) {
+      continue;
+    }
+    add(style->m_fill);
+    if(style->m_stroke && style->m_stroke->m_is_enabled) {
+      add(SolidFill(style->m_stroke->m_color));
+    }
+  }
+  return swatches;
+}
+
+std::vector<CharacterStyleId> Rellu::find_used_character_styles(
+    const Document& document, const std::vector<NodeId>& nodes) {
+  auto leaves = std::vector<const Node*>();
+  collect_styled(document, nodes, leaves);
+  auto& resources = document.get_resources();
+  auto styles = std::vector<CharacterStyleId>();
+  for(auto leaf : leaves) {
+    if(auto text = leaf->get_text()) {
+      if(auto style = find_character_style(resources, *text);
+          style && !std::ranges::contains(styles, style->m_id)) {
+        styles.push_back(style->m_id);
+      }
+    }
+  }
+  return styles;
+}

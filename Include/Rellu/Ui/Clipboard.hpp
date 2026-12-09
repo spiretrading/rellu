@@ -318,6 +318,16 @@ namespace Rellu {
       std::unique_ptr<Command> make_paste_appearance_command(
         std::vector<NodeId> nodes) const;
 
+      /**
+       * Makes a command labelled Replace Image... filling a node with the
+       * single image held, scaled to cover it, as Adobe XD's Replace Image...
+       * does.
+       * @param node The node to fill.
+       * @return The command, or <code>nullptr</code> unless an image is held.
+       */
+      std::unique_ptr<Command> make_replace_image_command(
+        const NodeId& node) const;
+
     private:
       struct Content;
       class PasteCommand;

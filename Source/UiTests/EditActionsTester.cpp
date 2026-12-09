@@ -394,6 +394,47 @@ TEST_SUITE("EditActions") {
     REQUIRE(actions.get("edit.color_profile.srgb").isChecked());
   }
 
+  TEST_CASE("replace_image") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto temporary = QTemporaryDir();
+    REQUIRE(temporary.isValid());
+    auto photo = QDir(temporary.path()).filePath("Photo.png");
+    auto image = QImage(20, 10, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    REQUIRE(image.save(photo, "PNG"));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(ids.m_background).get_shape();
+      auto fill = ImageFill();
+      fill.m_size = Size(40, 40);
+      shape.m_style.m_fill = fill;
+      transaction.replace_payload(ids.m_background, shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_editor(&editor);
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(!fixture.is_enabled("object.replace_image"));
+    fixture.m_edit_actions->set_image_chooser([&] {
+      return std::vector{std::filesystem::path(photo.toStdU16String())};
+    });
+    REQUIRE(fixture.is_enabled("object.replace_image"));
+    editor.get_selection().select(ids.m_ellipse);
+    REQUIRE(!fixture.is_enabled("object.replace_image"));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(actions.trigger("object.replace_image"));
+    REQUIRE(editor.get_history().get_undo_label() == "Replace Image...");
+    auto& fill = document.get(ids.m_background).get_shape()->m_style.m_fill;
+    auto replaced = std::get_if<ImageFill>(&fill);
+    REQUIRE(replaced);
+    REQUIRE(replaced->m_size == Size(20, 10));
+    REQUIRE(replaced->m_scale_behavior == ScaleBehavior::COVER);
+    REQUIRE(document.get_resources().m_images.contains(replaced->m_image));
+  }
+
   TEST_CASE("import") {
     auto fixture = Fixture();
     auto& actions = fixture.m_actions;
@@ -709,7 +750,8 @@ TEST_SUITE("EditActions") {
     fixture.m_edit_actions->set_editor(&editor);
     fixture.m_edit_actions->set_workspace(Workspace::PROTOTYPE);
     auto& paste = actions.get("edit.paste_appearance");
-    REQUIRE(paste.text() == "Paste Interaction");
+    REQUIRE(paste.text() == "Paste Appearance");
+    REQUIRE(paste.property("context_text").toString() == "Paste Interaction");
     editor.get_selection().select(ids.m_ellipse);
     REQUIRE(!paste.isEnabled());
     REQUIRE(actions.trigger("edit.copy"));
@@ -722,7 +764,7 @@ TEST_SUITE("EditActions") {
         return interaction.m_owner == ids.m_background;
       }) == 1);
     fixture.m_edit_actions->set_workspace(Workspace::DESIGN);
-    REQUIRE(paste.text() == "Paste Appearance");
+    REQUIRE(paste.property("context_text").toString().isEmpty());
   }
 
   TEST_CASE("canvas_keys") {

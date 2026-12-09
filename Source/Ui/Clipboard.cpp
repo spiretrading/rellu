@@ -30,6 +30,7 @@
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
@@ -2442,4 +2443,28 @@ std::unique_ptr<Command> Clipboard::make_paste_appearance_command(
   }
   return std::make_unique<AppearanceCommand>(
     std::move(*appearance), std::move(nodes));
+}
+
+std::unique_ptr<Command> Clipboard::make_replace_image_command(
+    const NodeId& node) const {
+  if(!m_content || m_content->m_is_text || m_content->m_trees.size() != 1) {
+    return nullptr;
+  }
+  auto& root = m_content->m_trees.front().m_nodes.front();
+  auto fill = find_fill(root.m_payload);
+  if(!fill || !std::holds_alternative<ImageFill>(*fill)) {
+    return nullptr;
+  }
+  auto appearance = Appearance();
+  appearance.m_kind = get_appearance_kind(root.m_payload);
+  appearance.m_images = m_content->m_images;
+  appearance.m_is_image = true;
+  auto image = std::get<ImageFill>(*fill);
+  image.m_scale_behavior = ScaleBehavior::COVER;
+  appearance.m_fill = Fill(std::move(image));
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  commands.push_back(std::make_unique<AppearanceCommand>(
+    std::move(appearance), std::vector{node}));
+  return std::make_unique<CompositeCommand>(
+    "Replace Image...", std::move(commands));
 }

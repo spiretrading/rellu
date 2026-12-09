@@ -3346,11 +3346,15 @@ QMenu* AssetsPanel::make_character_style_menu(
 }
 
 void AssetsPanel::reveal_swatch(const SwatchId& swatch) {
-  highlight(swatch);
+  highlight({swatch});
 }
 
 void AssetsPanel::reveal_character_style(const CharacterStyleId& style) {
-  highlight(style);
+  highlight({style});
+}
+
+void AssetsPanel::reveal_assets(const std::vector<NodeId>& assets) {
+  highlight(assets);
 }
 
 QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
@@ -3429,15 +3433,18 @@ void AssetsPanel::start_rename(
     });
 }
 
-void AssetsPanel::highlight(const NodeId& id) {
-  m_selected = {id};
+void AssetsPanel::highlight(const std::vector<NodeId>& ids) {
+  m_selected = ids;
   update_selection();
   for(auto& row : m_component_rows) {
     if(row.second) {
-      set_highlighted(*row.second, row.first == id);
+      set_highlighted(*row.second, std::ranges::contains(ids, row.first));
     }
   }
-  auto row = m_asset_rows.find(id);
+  if(ids.empty()) {
+    return;
+  }
+  auto row = m_asset_rows.find(ids.front());
   if(row == m_asset_rows.end() || !row->second) {
     return;
   }

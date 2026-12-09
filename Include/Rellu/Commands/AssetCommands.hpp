@@ -549,6 +549,26 @@ namespace Rellu {
    */
   const CharacterStyle* find_character_style(
     const Resources& resources, const Text& text);
+
+  /**
+   * Finds the swatches showing the fill and border colors of nodes, as
+   * Adobe XD's Reveal Color in Assets does.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes, the shapes and text within groups included.
+   * @return The distinct swatches in the order found.
+   */
+  std::vector<SwatchId> find_used_swatches(
+    const Document& document, const std::vector<NodeId>& nodes);
+
+  /**
+   * Finds the character styles shown by the text of nodes, as Adobe XD's
+   * Reveal Character Style in Assets does.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes, the text within groups included.
+   * @return The distinct styles in the order found.
+   */
+  std::vector<CharacterStyleId> find_used_character_styles(
+    const Document& document, const std::vector<NodeId>& nodes);
 }
 
 #endif

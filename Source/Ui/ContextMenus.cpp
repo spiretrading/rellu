@@ -43,6 +43,7 @@ namespace {
     if(is_layers) {
       entries.push_back(Entry("edit.rename", "Rename", false, true, true));
     }
+    entries.push_back(Entry("object.replace_image", nullptr, false, false));
     entries.insert(entries.end(), {SEPARATOR,
       Entry("object.transform.reset_3d", nullptr, false, false), SEPARATOR,
       Entry("object.toggle_lock", nullptr, false, true),
@@ -95,11 +96,14 @@ namespace {
 
   void add_entry(
       QMenu& menu, QAction& action, const char* text, bool is_enabled) {
-    if(!text) {
+    auto label = action.property("context_text").toString();
+    if(text) {
+      label = translate("menu", QString::fromUtf8(text));
+    } else if(label.isEmpty()) {
       menu.addAction(&action);
       return;
     }
-    auto entry = menu.addAction(translate("menu", QString::fromUtf8(text)));
+    auto entry = menu.addAction(label);
     entry->setEnabled(is_enabled);
     QObject::connect(entry, &QAction::triggered, &action, [&action] {
       action.trigger();

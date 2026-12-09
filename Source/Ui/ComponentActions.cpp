@@ -91,8 +91,9 @@ ComponentActions::ComponentActions(ActionRegistry& actions)
   actions.set_validator(REVEAL_COMPONENT, [this] {
     auto count = find_revealed_instances().size();
     m_actions->set_enabled(REVEAL_COMPONENT, count != 0);
-    m_actions->get(REVEAL_COMPONENT).setText(translate("menu", count > 1 ?
-      "Reveal Components in Assets" : "Reveal Component in Assets"));
+    m_actions->get(REVEAL_COMPONENT).setProperty("context_text",
+      translate("menu", count > 1 ? "Reveal Components in Assets" :
+        "Reveal Component in Assets"));
   });
   actions.set_handler(ADD_STATE, [this] { add_state(StateKind::NEW); });
   actions.set_handler(ADD_HOVER_STATE, [this] {

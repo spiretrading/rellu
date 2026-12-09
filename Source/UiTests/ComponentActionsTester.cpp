@@ -70,12 +70,14 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
     REQUIRE(fixture.m_actions.trigger("object.reveal_component"));
     REQUIRE(fixture.m_components == std::vector{ids.m_component});
-    REQUIRE(fixture.m_actions.get("object.reveal_component").text() ==
-      "Reveal Component in Assets");
+    REQUIRE(fixture.m_actions.get("object.reveal_component").property(
+      "context_text").toString() == "Reveal Component in Assets");
     editor.get_selection().select(std::vector{main, ids.m_instance});
     REQUIRE(fixture.is_enabled("object.reveal_component"));
+    REQUIRE(fixture.m_actions.get("object.reveal_component").property(
+      "context_text").toString() == "Reveal Components in Assets");
     REQUIRE(fixture.m_actions.get("object.reveal_component").text() ==
-      "Reveal Components in Assets");
+      "Reveal Component in Assets");
     fixture.m_component_actions->set_editor(nullptr);
     REQUIRE(!fixture.is_enabled("object.reveal_component"));
   }

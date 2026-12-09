@@ -55,6 +55,21 @@ namespace Rellu {
   QStringList make_import_filters();
 
   /**
+   * Returns the file dialog filters of Adobe XD's Replace Image...: one per
+   * image type, then one for every type, which the dialog chooses by
+   * default.
+   */
+  QStringList make_image_filters();
+
+  /**
+   * Shows the file dialog of Adobe XD's Replace Image..., opening in the
+   * Documents folder, and waits for an image to be chosen.
+   * @param parent The widget the dialog belongs to.
+   * @return The image chosen, empty if none.
+   */
+  std::vector<std::filesystem::path> choose_image_file(QWidget* parent);
+
+  /**
    * Shows the file dialog of Adobe XD's Import, opening in the Documents
    * folder, and waits for files to be chosen.
    * @param parent The widget the dialog belongs to.
@@ -71,9 +86,10 @@ namespace Rellu {
    * text is edited in place, as in Adobe XD. The Color Profile menu checks
    * the document's profile, Unmanaged when it records none, and its items
    * switch the profile with a SetColorProfileCommand. In the Prototype
-   * workspace Paste Appearance becomes Adobe XD's Paste Interaction, pasting
-   * the interactions of a single node copied in that workspace. It also adds
-   * Adobe
+   * workspace Paste Appearance acts as Adobe XD's Paste Interaction, pasting
+   * the interactions of a single node copied in that workspace, and its
+   * context menu entry reads Paste Interaction or Paste Interactions. It
+   * also adds Adobe
    * XD's canvas keys outside the menus: the digits, named
    * <code>edit.opacity.</code> followed by the digit, set the opacity of
    * the selection, and Shift+Alt+Plus and Shift+Alt+Minus, named
@@ -247,6 +263,14 @@ namespace Rellu {
       void set_file_chooser(FileChooser chooser);
 
       /**
+       * Sets the function choosing the image Adobe XD's Replace Image...,
+       * named <code>object.replace_image</code>, fills the selected image
+       * with, none disabling it.
+       * @param chooser The function.
+       */
+      void set_image_chooser(FileChooser chooser);
+
+      /**
        * Sets the function showing the alert for files that failed to
        * import.
        * @param handler The function.
@@ -273,6 +297,7 @@ namespace Rellu {
       PasteHandler m_paste_handler;
       NoticeHandler m_notice_handler;
       FileChooser m_file_chooser;
+      FileChooser m_image_chooser;
       AlertHandler m_alert_handler;
       ViewProvider m_view_provider;
       RevealHandler m_reveal_handler;
@@ -313,6 +338,8 @@ namespace Rellu {
       void type_opacity(int digit);
       void step_blend_mode(bool is_forward);
       void import_files();
+      NodeId find_replaced_image() const;
+      void replace_image();
       PasteTarget make_target() const;
       std::optional<Rect> get_view() const;
       void reveal_artboards();

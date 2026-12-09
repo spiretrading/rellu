@@ -192,6 +192,33 @@ QStringList Rellu::make_import_filters() {
   return filters;
 }
 
+QStringList Rellu::make_image_filters() {
+  auto patterns = QStringList({"*.gif", "*.jpg", "*.jpeg", "*.png", "*.tiff",
+    "*.tif", "*.bmp"});
+  auto filters = patterns;
+  filters.append(QStringLiteral("All files (%1)").arg(patterns.join(u';')));
+  return filters;
+}
+
+std::vector<std::filesystem::path> Rellu::choose_image_file(QWidget* parent) {
+  auto dialog = QFileDialog(parent);
+  dialog.setFileMode(QFileDialog::ExistingFile);
+  dialog.setDirectory(
+    QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+  auto filters = make_image_filters();
+  dialog.setNameFilters(filters);
+  dialog.selectNameFilter(filters.back());
+  dialog.setLabelText(QFileDialog::Accept, translate("import", "Import"));
+  auto paths = std::vector<std::filesystem::path>();
+  if(dialog.exec() != QDialog::Accepted) {
+    return paths;
+  }
+  for(auto& file : dialog.selectedFiles()) {
+    paths.push_back(std::filesystem::path(file.toStdU16String()));
+  }
+  return paths;
+}
+
 std::vector<std::filesystem::path> Rellu::choose_import_files(
     QWidget* parent) {
   auto dialog = QFileDialog(parent);
@@ -243,6 +270,9 @@ EditActions::EditActions(
     });
   });
   set_action("file.import", [this] { import_files(); });
+  m_actions->add(ActionDefinition("object.replace_image",
+    translate("menu", "Replace Image..."), QKeySequence(), "", "canvas"));
+  set_action("object.replace_image", [this] { replace_image(); });
   for(auto digit = 0; digit != 10; ++digit) {
     auto name = "edit.opacity." + std::to_string(digit);
     auto key = static_cast<Qt::Key>(Qt::Key_0 + digit);
@@ -405,6 +435,11 @@ void EditActions::set_file_chooser(FileChooser chooser) {
   update();
 }
 
+void EditActions::set_image_chooser(FileChooser chooser) {
+  m_image_chooser = std::move(chooser);
+  update();
+}
+
 void EditActions::set_alert_handler(AlertHandler handler) {
   m_alert_handler = std::move(handler);
 }
@@ -464,13 +499,13 @@ void EditActions::update() {
   auto editable = get_editable(*document, nodes);
   auto& paste_appearance = m_actions->get("edit.paste_appearance");
   if(m_workspace == Workspace::PROTOTYPE) {
-    paste_appearance.setText(translate("menu",
+    paste_appearance.setProperty("context_text", translate("menu",
       m_copied_interactions.size() > 1 ? "Paste Interactions" :
         "Paste Interaction"));
     m_actions->set_enabled("edit.paste_appearance",
       !m_copied_interactions.empty() && !editable.empty());
   } else {
-    paste_appearance.setText(translate("menu", "Paste Appearance"));
+    paste_appearance.setProperty("context_text", QString());
     auto has_appearance = data ? Clipboard::is_appearance_loadable(*data) :
       !m_clipboard.is_empty();
     m_actions->set_enabled("edit.paste_appearance", has_appearance &&
@@ -486,6 +521,8 @@ void EditActions::update() {
   m_actions->set_enabled("file.import",
     m_file_chooser && m_workspace != Workspace::SHARE);
   m_actions->set_enabled("edit.deselect_all", true);
+  m_actions->set_enabled("object.replace_image",
+    m_image_chooser && !find_replaced_image().is_nil());
   auto has_artwork = std::any_of(editable.begin(), editable.end(),
     [&] (const auto& id) {
       auto node = document->find(id);
@@ -804,6 +841,52 @@ void EditActions::step_blend_mode(bool is_forward) {
     if(auto command = make_blend_mode_step(document,
         get_editable(document, m_editor->get_selection().get_nodes()),
         is_forward)) {
+      m_editor->execute(std::move(command));
+    }
+  });
+}
+
+NodeId EditActions::find_replaced_image() const {
+  auto& document = m_editor->get_document();
+  auto nodes = get_editable(document, m_editor->get_selection().get_nodes());
+  if(nodes.size() != 1) {
+    return NodeId();
+  }
+  auto is_image = [&] (const NodeId& id) {
+    auto node = document.find(id);
+    auto shape = node ? node->get_shape() : nullptr;
+    return shape && !shape->m_video &&
+      std::holds_alternative<ImageFill>(shape->m_style.m_fill);
+  };
+  auto& id = nodes.front();
+  if(is_image(id)) {
+    return id;
+  }
+  auto group = document.get(id).get_group();
+  if(group && group->m_mask && document.get(id).m_children.size() == 1 &&
+      is_image(document.get(id).m_children.front())) {
+    return document.get(id).m_children.front();
+  }
+  return NodeId();
+}
+
+void EditActions::replace_image() {
+  run([&] {
+    auto target = find_replaced_image();
+    if(target.is_nil() || !m_image_chooser) {
+      return;
+    }
+    auto paths = m_image_chooser();
+    if(paths.empty()) {
+      return;
+    }
+    auto clipboard = Clipboard(std::filesystem::path());
+    auto failures = clipboard.load_files({paths.front()}, m_measurer);
+    if(!failures.empty() && m_alert_handler) {
+      m_alert_handler(make_import_alert(failures));
+      return;
+    }
+    if(auto command = clipboard.make_replace_image_command(target)) {
       m_editor->execute(std::move(command));
     }
   });

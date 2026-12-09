@@ -243,7 +243,6 @@ namespace Rellu {
       double get_zoom() const;
       void update_zoom();
       void add_asset_actions();
-      void update_asset_actions();
       bool is_caption(QPoint position) const;
       bool select_for_context_menu(QPoint position);
       void set_highlights(std::vector<NodeId> nodes);

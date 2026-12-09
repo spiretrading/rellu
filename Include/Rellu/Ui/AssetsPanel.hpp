@@ -671,6 +671,13 @@ namespace Rellu {
        */
       void reveal_character_style(const CharacterStyleId& style);
 
+      /**
+       * Highlights color swatches or character styles, scrolling the first
+       * into view.
+       * @param assets The ids of the swatches or styles.
+       */
+      void reveal_assets(const std::vector<NodeId>& assets);
+
     protected:
       void resizeEvent(QResizeEvent* event) override;
 
@@ -764,7 +771,7 @@ namespace Rellu {
       void start_rename(const NodeId& id, std::function<void (QString)> done);
       void start_group_rename(const std::string& group);
       void update_selection();
-      void highlight(const NodeId& id);
+      void highlight(const std::vector<NodeId>& ids);
       bool run(std::unique_ptr<Command> command, bool is_merged = false);
       bool confirm_removal(std::size_t count);
       void invalidate_thumbnails(const ChangeSet& changes);

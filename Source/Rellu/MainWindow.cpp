@@ -968,58 +968,49 @@ void MainWindow::add_asset_actions() {
     if(!m_session) {
       return;
     }
-    auto& document = m_session->get_document();
-    auto node = document.find(
-      m_session->get_editor().get_selection().get_primary());
-    auto style = node ? (node->get_shape() ? &node->get_shape()->m_style :
-      node->get_text() ? &node->get_text()->m_style : nullptr) : nullptr;
-    if(!style) {
-      return;
-    }
-    if(auto swatch = find_swatch(document.get_resources(), style->m_fill)) {
+    auto swatches = find_used_swatches(m_session->get_document(),
+      m_session->get_editor().get_selection().get_nodes());
+    if(!swatches.empty()) {
       show_panel("assets");
-      m_assets->reveal_swatch(swatch->m_id);
+      m_assets->reveal_assets(swatches);
     }
   });
   m_actions.set_handler("object.reveal_character_style", [this] {
     if(!m_session) {
       return;
     }
-    auto& document = m_session->get_document();
-    auto node = document.find(
-      m_session->get_editor().get_selection().get_primary());
-    auto text = node ? node->get_text() : nullptr;
-    if(!text) {
-      return;
-    }
-    if(auto style = find_character_style(document.get_resources(), *text)) {
+    auto styles = find_used_character_styles(m_session->get_document(),
+      m_session->get_editor().get_selection().get_nodes());
+    if(!styles.empty()) {
       show_panel("assets");
-      m_assets->reveal_character_style(style->m_id);
+      m_assets->reveal_assets(styles);
     }
   });
-}
-
-void MainWindow::update_asset_actions() {
-  auto is_color = false;
-  auto is_style = false;
-  if(m_session) {
-    auto& document = m_session->get_document();
-    if(auto node = document.find(
-        m_session->get_editor().get_selection().get_primary())) {
-      auto& resources = document.get_resources();
-      if(auto shape = node->get_shape()) {
-        is_color =
-          static_cast<bool>(find_swatch(resources, shape->m_style.m_fill));
-      } else if(auto text = node->get_text()) {
-        is_color =
-          static_cast<bool>(find_swatch(resources, text->m_style.m_fill));
-        is_style =
-          static_cast<bool>(find_character_style(resources, *text));
-      }
+  m_actions.set_validator("object.reveal_color", [this] {
+    auto count = std::size_t(0);
+    if(m_session) {
+      count = find_used_swatches(m_session->get_document(),
+        m_session->get_editor().get_selection().get_nodes()).size();
     }
-  }
-  m_actions.set_enabled("object.reveal_color", is_color);
-  m_actions.set_enabled("object.reveal_character_style", is_style);
+    auto& action = m_actions.get("object.reveal_color");
+    m_actions.set_enabled("object.reveal_color",
+      count != 0 && m_toolbar->get_panel() == "assets");
+    action.setProperty("context_text", translate("menu",
+      count > 1 ? "Reveal Colors in Assets" : "Reveal Color in Assets"));
+  });
+  m_actions.set_validator("object.reveal_character_style", [this] {
+    auto count = std::size_t(0);
+    if(m_session) {
+      count = find_used_character_styles(m_session->get_document(),
+        m_session->get_editor().get_selection().get_nodes()).size();
+    }
+    auto& action = m_actions.get("object.reveal_character_style");
+    m_actions.set_enabled("object.reveal_character_style",
+      count != 0 && m_toolbar->get_panel() == "assets");
+    action.setProperty("context_text", translate("menu",
+      count > 1 ? "Reveal Character Styles in Assets" :
+        "Reveal Character Style in Assets"));
+  });
 }
 
 QMenuBar* MainWindow::make_layout() {
@@ -1154,6 +1145,9 @@ void MainWindow::add_actions() {
   });
   m_edit_actions->set_file_chooser([this] {
     return choose_import_files(this);
+  });
+  m_edit_actions->set_image_chooser([this] {
+    return choose_image_file(this);
   });
   m_edit_actions->set_alert_handler([this] (const auto& content) {
     return show_xd_alert(content, this);
@@ -1772,7 +1766,6 @@ void MainWindow::install(
   m_component_drop->set_editor(&editor);
   m_history_subscription = editor.get_history().subscribe([this] {
     update_title();
-    update_asset_actions();
     update_canvas_color();
   });
   m_selection_subscription = editor.get_selection().subscribe([this] {
@@ -1881,7 +1874,6 @@ void MainWindow::update_selection_actions() {
   m_actions.set_enabled("view.zoom_selection", has_selection || (m_session &&
     !m_session->get_editor().get_context().get_artboard().is_nil()));
   m_actions.set_enabled("edit.rename", has_selection);
-  update_asset_actions();
   update_presets();
 }
 

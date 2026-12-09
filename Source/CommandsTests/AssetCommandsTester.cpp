@@ -307,6 +307,25 @@ TEST_SUITE("AssetCommands") {
       document, std::vector{scene.m_text}));
   }
 
+  TEST_CASE("used_assets") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto nodes = std::vector{scene.m_rectangle, scene.m_group};
+    REQUIRE(find_used_swatches(document, nodes).empty());
+    REQUIRE(find_used_character_styles(document, nodes).empty());
+    auto red = add_swatch(history, make_color(255, 0, 0));
+    REQUIRE(find_used_swatches(document, std::vector{scene.m_rectangle}) ==
+      std::vector{red});
+    auto black = add_swatch(history, make_color(0, 0, 0));
+    REQUIRE(find_used_swatches(document, std::vector{scene.m_rectangle}) ==
+      std::vector{red, black});
+    history.execute(make_add_character_styles_command(
+      document, std::vector{scene.m_text}));
+    REQUIRE(find_used_character_styles(document, nodes) == std::vector{
+      document.get_resources().m_character_styles.front().m_id});
+  }
+
   TEST_CASE("apply_character_style") {
     auto document = Document();
     auto scene = build_scene(document);

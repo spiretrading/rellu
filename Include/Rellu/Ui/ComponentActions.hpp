@@ -17,9 +17,9 @@ namespace Rellu {
    * object.previous_instance, object.reveal_component, component.add_state,
    * component.add_hover_state, component.add_toggle_state and
    * component.delete_state, enabling each while it applies to the selection.
-   * Reveal Component in Assets, Reveal Components in Assets when several
-   * instances are selected, shows the components of the instances among
-   * the selection and its descendants, as Adobe XD does.
+   * Reveal Component in Assets shows the components of the instances among
+   * the selection and its descendants, as Adobe XD does, its context menu
+   * entry reading Reveal Components in Assets for several instances.
    */
   class ComponentActions {
     public:

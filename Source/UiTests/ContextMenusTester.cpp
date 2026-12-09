@@ -57,6 +57,18 @@ TEST_SUITE("ContextMenus") {
     REQUIRE(!get_texts(*multiple).contains("Rename"));
   }
 
+  TEST_CASE("context_text") {
+    auto window = QWidget();
+    auto actions = ActionRegistry(window);
+    add_xd_menus(actions);
+    actions.set_handler("object.reveal_component", [] {});
+    actions.get("object.reveal_component").setProperty(
+      "context_text", "Reveal Components in Assets");
+    auto menu = std::unique_ptr<QMenu>(
+      make_context_menu(actions, ContextMenuKind::CANVAS, 2, nullptr));
+    REQUIRE(get_texts(*menu).contains("Reveal Components in Assets"));
+  }
+
   TEST_CASE("paste_only") {
     auto window = QWidget();
     auto actions = ActionRegistry(window);
