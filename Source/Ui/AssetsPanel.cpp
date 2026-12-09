@@ -3766,7 +3766,7 @@ QStringList AssetsPanel::get_tooltip(const NodeId& asset) const {
     add(group);
     add(QString("R%1 G%2 B%3").arg(to_byte(swatch.m_color.m_red)).arg(
       to_byte(swatch.m_color.m_green)).arg(to_byte(swatch.m_color.m_blue)));
-    add(translate("assets", "Opacity: %1%").arg(
+    add(translate("assets", "Opacity:") + QString(" %1%").arg(
       std::lround(swatch.m_color.m_alpha * 100)));
     return lines;
   }
