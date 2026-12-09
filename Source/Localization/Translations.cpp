@@ -802,6 +802,21 @@ namespace {
         "\x86\xD1\x8B",
         "\xE6\x89\x80\xE6\x9C\x89\xE9\xA1\xB9\xE7\x9B\xAE"}),
     Translation("",
+      "All Padding Values",
+      "app:EDIT_PADDING_ALL", {
+        "Alle Abstandswerte",
+        "Todos los valores de relleno",
+        "Toutes les valeurs de remplissage",
+        "Tutti i valori di riempimento",
+        "\xE3\x81\x99\xE3\x81\xB9\xE3\x81\xA6\xE3\x81\xAE\xE3\x83\x91\xE3\x83"
+        "\x87\xE3\x82\xA3\xE3\x83\xB3\xE3\x82\xB0\xE5\x80\xA4",
+        "\xEB\xAA\xA8\xEB\x93\xA0 \xED\x8C\xA8\xEB\x94\xA9 \xEA\xB0\x92",
+        "Todos os valores de preenchimento",
+        "\xD0\x92\xD1\x81\xD0\xB5 \xD0\xB7\xD0\xBD\xD0\xB0\xD1\x87\xD0\xB5\xD0"
+        "\xBD\xD0\xB8\xD1\x8F \xD0\xB7\xD0\xB0\xD0\xBF\xD0\xBE\xD0\xBB\xD0\xBD"
+        "\xD0\xB5\xD0\xBD\xD0\xB8\xD1\x8F",
+        "\xE6\x89\x80\xE6\x9C\x89\xE5\xA1\xAB\xE5\x85\x85\xE5\x80\xBC"}),
+    Translation("",
       "All Spacings Value",
       "app:EDIT_SPACING_ALL", {
         "Wert f\xC3\xBCr alle Abst\xC3\xA4nde",
@@ -9758,6 +9773,19 @@ namespace {
         "Web 1920",
         "Web 1920"}),
     Translation("",
+      "Welcome to Rellu",
+      "start:SPRK_default_welcome_message_stage1", {
+        "Willkommen bei Rellu",
+        "Bienvenido a Rellu",
+        "Bienvenue dans Rellu",
+        "Ti diamo il benvenuto in Rellu",
+        "Rellu \xE3\x81\xB8\xE3\x82\x88\xE3\x81\x86\xE3\x81\x93\xE3\x81\x9D",
+        "Rellu \xEC\x8B\x9C\xEC\x9E\x91",
+        "Bem-vindo ao Rellu",
+        "\xD0\x94\xD0\xBE\xD0\xB1\xD1\x80\xD0\xBE \xD0\xBF\xD0\xBE\xD0\xB6\xD0"
+        "\xB0\xD0\xBB\xD0\xBE\xD0\xB2\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB2 Rellu",
+        "\xE6\xAC\xA2\xE8\xBF\x8E\xE4\xBD\xBF\xE7\x94\xA8 Rellu"}),
+    Translation("",
       "What's New...",
       "native:HelpMenu/WhatsNew/Text", {
         "Neue Funktionen...",
@@ -13946,6 +13974,19 @@ namespace {
         "Publica\xC3\xA7\xC3\xA3o no Twitter",
         "\xD0\x9F\xD0\xBE\xD1\x81\xD1\x82 \xD0\xB2 Twitter",
         "Twitter \xE5\xB8\x96\xE5\xAD\x90"}),
+    Translation("home",
+      "Welcome to Rellu",
+      "start:SPRK_default_welcome_message_stage1", {
+        "Willkommen bei Rellu",
+        "Bienvenido a Rellu",
+        "Bienvenue dans Rellu",
+        "Ti diamo il benvenuto in Rellu",
+        "Rellu \xE3\x81\xB8\xE3\x82\x88\xE3\x81\x86\xE3\x81\x93\xE3\x81\x9D",
+        "Rellu \xEC\x8B\x9C\xEC\x9E\x91",
+        "Bem-vindo ao Rellu",
+        "\xD0\x94\xD0\xBE\xD0\xB1\xD1\x80\xD0\xBE \xD0\xBF\xD0\xBE\xD0\xB6\xD0"
+        "\xB0\xD0\xBB\xD0\xBE\xD0\xB2\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB2 Rellu",
+        "\xE6\xAC\xA2\xE8\xBF\x8E\xE4\xBD\xBF\xE7\x94\xA8 Rellu"}),
     Translation("home",
       "iPhone 14 Plus, 13 Pro Max, 12 Pro Max",
       "start:SPRK_default_preset_name_iphone_14_plus_13_pro_max_12_pro_max", {
