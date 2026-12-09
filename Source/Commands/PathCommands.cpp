@@ -351,8 +351,18 @@ void SetPathCommand::apply(
   if(shape.m_geometry == geometry) {
     return;
   }
+  auto is_converted = !std::holds_alternative<PathShape>(shape.m_geometry);
   shape.m_geometry = std::move(geometry);
   transaction.replace_payload(m_node, std::move(shape));
+  auto header = node->m_header;
+  if(is_converted && !header.m_has_custom_name && !header.m_name.empty()) {
+    auto name =
+      localize_default_name(header.m_name, "SHAPE_PATH", get_language());
+    if(name != header.m_name) {
+      header.m_name = std::move(name);
+      transaction.replace_header(std::move(header));
+    }
+  }
 }
 
 bool SetPathCommand::merge(const Command& command) {

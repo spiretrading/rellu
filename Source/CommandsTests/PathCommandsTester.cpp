@@ -139,6 +139,18 @@ TEST_SUITE("PathCommands") {
     REQUIRE_THROWS_AS(history.execute(std::make_unique<SetPathCommand>(
       "Edit Path", board.m_text, PathShape(Shared(outline)))),
       std::invalid_argument);
+    {
+      auto header = document.get(board.m_line).m_header;
+      header.m_name = "Line 3";
+      header.m_has_custom_name = false;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPathCommand>("Edit Path",
+      board.m_line, PathShape(Shared(outline))));
+    REQUIRE(document.get(board.m_line).m_header.m_name == "Path 3");
+    REQUIRE(document.get(board.m_bottom).m_header.m_name == "Bottom");
   }
 
   TEST_CASE("convert") {
