@@ -440,6 +440,31 @@ TEST_SUITE("AssetCommands") {
     REQUIRE(removed.m_runs.front().m_style.m_font.m_size == 32);
   }
 
+  TEST_CASE("apply_character_style_range") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto style = CharacterStyle();
+    style.m_name = "Body";
+    style.m_style = document.get(scene.m_text).get_text()->m_base_style;
+    auto add = std::make_unique<AddCharacterStyleCommand>(style);
+    auto id = add->get_id();
+    REQUIRE(history.execute(std::move(add)));
+    REQUIRE(history.execute(std::make_unique<ApplyCharacterStyleCommand>(
+      std::vector{scene.m_text}, id, TextRange(2, 5))));
+    auto& text = *document.get(scene.m_text).get_text();
+    auto start = std::size_t(0);
+    for(auto& run : text.m_runs) {
+      if(start < 5 && start + run.m_length > 2) {
+        REQUIRE(run.m_character_style == id);
+      } else {
+        REQUIRE(run.m_character_style.is_nil());
+      }
+      start += run.m_length;
+    }
+    REQUIRE(start == 5);
+  }
+
   TEST_CASE("swatch_fill") {
     auto solid = ColorSwatch(generate_node_id(), "", make_color(1, 2, 3));
     REQUIRE(make_swatch_fill(solid) ==

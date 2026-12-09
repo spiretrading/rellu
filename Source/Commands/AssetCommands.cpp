@@ -377,7 +377,9 @@ namespace {
       std::optional<TextRange> range = std::nullopt) {
     auto whole = TextRange(0, text.m_content->size());
     auto styled = range.value_or(whole);
-    auto payload = edit_text_style(text, styled, make_edit(style.m_style));
+    auto edit = make_edit(style.m_style);
+    edit.m_character_style = style.m_id;
+    auto payload = edit_text_style(text, styled, edit);
     auto paragraph = ParagraphStyleEdit();
     paragraph.m_line_height = style.m_line_height;
     paragraph.m_paragraph_spacing = style.m_paragraph_spacing;
