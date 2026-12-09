@@ -1387,6 +1387,26 @@ void RemoveStateCommand::apply(
     if(get_instance_role(document.get(id))->m_state == m_state) {
       rebuild(document, transaction, id, StateId(), true);
     }
+    auto group = *document.get(id).get_group();
+    auto& owned = group.m_component_instance->m_states;
+    auto trees = std::vector<NodeId>();
+    for(auto& candidate : owned) {
+      if(candidate.m_id == m_state) {
+        trees.push_back(candidate.m_tree);
+      }
+    }
+    if(trees.empty()) {
+      continue;
+    }
+    std::erase_if(owned, [&] (const auto& candidate) {
+      return candidate.m_id == m_state;
+    });
+    transaction.replace_payload(id, std::move(group));
+    for(auto& owned_tree : trees) {
+      if(document.find(owned_tree)) {
+        transaction.remove(owned_tree);
+      }
+    }
   }
   auto interactions = document.get_prototype().m_interactions;
   for(auto& interaction : interactions) {

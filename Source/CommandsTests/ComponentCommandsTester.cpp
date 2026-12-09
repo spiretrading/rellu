@@ -704,6 +704,42 @@ TEST_SUITE("ComponentCommands") {
       front().m_overrides.m_properties.contains(state_rectangle));
   }
 
+  TEST_CASE("remove_state_of_instances") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto own = NodeId();
+    {
+      auto transaction = Transaction(document);
+      own = transaction.append(NodeId(), make_header("Hover State"), Group());
+      transaction.append(own, make_header(""),
+        Reference(document.get(tree).m_children.front()));
+      auto group = *document.get(instance).get_group();
+      auto copy = ComponentState();
+      copy.m_id = state;
+      copy.m_name = "Hover State";
+      copy.m_tree = own;
+      group.m_component_instance->m_states.push_back(copy);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<RemoveStateCommand>(component, state));
+    REQUIRE(get_role(document, instance).m_states.empty());
+    REQUIRE(!document.find(own));
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto reference = node.get_reference()) {
+        REQUIRE(document.find(reference->m_source));
+      }
+    });
+  }
+
   TEST_CASE("state_copies_shown_state") {
     auto document = Document();
     auto parts = build_parts(document);
