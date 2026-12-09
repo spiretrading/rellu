@@ -1,6 +1,7 @@
 #ifndef RELLU_UI_GRADIENT_HANDLES_HPP
 #define RELLU_UI_GRADIENT_HANDLES_HPP
 #include <optional>
+#include <string>
 #include <QPainter>
 #include <Qt>
 #include "Rellu/Geometry/Matrix.hpp"
@@ -31,6 +32,9 @@ namespace Rellu {
 
     /** The stop to select, or none to keep the selection. */
     std::optional<int> m_stop;
+
+    /** The label of the change to the fill, empty for none. */
+    std::string m_label;
   };
 
   /**
@@ -148,7 +152,8 @@ namespace Rellu {
         const GradientFrame& frame, int stop) const;
 
       /**
-       * Handles a press.
+       * Handles a press, a press on the track adding a stop labelled Add
+       * Gradient Stop.
        * @param fill The fill.
        * @param frame Where the fill lies.
        * @param position The pointer's position in the view.
@@ -158,7 +163,7 @@ namespace Rellu {
         const GradientFill& fill, const GradientFrame& frame, Point position);
 
       /**
-       * Handles a move while pressed.
+       * Handles a move while pressed, its changes labelled Drag Handle.
        * @param fill The fill.
        * @param frame Where the fill lies.
        * @param position The pointer's position in the view.

@@ -829,6 +829,9 @@ bool MainWindow::handle_gradient_event(
     ColorPicker::CanvasEvent event, QPointF position) {
   if(event == ColorPicker::CanvasEvent::RELEASE) {
     m_gradient_handles.release();
+    if(m_session) {
+      m_session->get_editor().get_history().seal();
+    }
     return true;
   }
   auto target = find_gradient_target();
@@ -838,8 +841,10 @@ bool MainWindow::handle_gradient_event(
   auto local = QPointF(m_view->mapFromGlobal(position.toPoint()));
   auto point = Point(local.x(), local.y());
   auto edit = GradientEdit();
+  auto& editor = m_session->get_editor();
   if(event == ColorPicker::CanvasEvent::PRESS) {
     edit = m_gradient_handles.press(target->m_fill, target->m_frame, point);
+    editor.get_history().seal();
   } else {
     edit = m_gradient_handles.move(target->m_fill, target->m_frame, point,
       QGuiApplication::keyboardModifiers());
@@ -847,7 +852,12 @@ bool MainWindow::handle_gradient_event(
   }
   auto& picker = m_inspector->get_color_picker();
   if(edit.m_fill) {
-    picker.apply_fill(*edit.m_fill);
+    editor.merge(std::make_unique<SetFillCommand>(
+      m_inspector->get_nodes(), Fill(*edit.m_fill), edit.m_label));
+    if(event == ColorPicker::CanvasEvent::PRESS) {
+      editor.get_history().seal();
+    }
+    picker.set_fill(*edit.m_fill);
   }
   if(edit.m_stop) {
     picker.set_stop(*edit.m_stop);

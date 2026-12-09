@@ -616,6 +616,7 @@ GradientEdit GradientHandles::press(
     m_stop = index;
     edit.m_fill = std::move(added);
     edit.m_stop = index;
+    edit.m_label = "Add Gradient Stop";
     return edit;
   }
   auto track = get_track(fill, frame);
@@ -674,6 +675,7 @@ GradientEdit GradientHandles::press(
   m_stop = index;
   edit.m_fill = std::move(added);
   edit.m_stop = index;
+  edit.m_label = "Add Gradient Stop";
   return edit;
 }
 
@@ -685,6 +687,7 @@ GradientEdit GradientHandles::move(const GradientFill& fill,
     return edit;
   }
   edit.m_is_handled = true;
+  edit.m_label = "Drag Handle";
   auto changed = fill;
   auto unit = to_unit(frame, position);
   if(auto angular = std::get_if<AngularGradient>(&changed.m_geometry)) {

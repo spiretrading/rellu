@@ -77,6 +77,7 @@ TEST_SUITE("GradientHandles") {
     REQUIRE(edit.m_stop == 0);
     REQUIRE(!edit.m_fill);
     edit = handles.move(fill, frame, Point(30, 20), {});
+    REQUIRE(edit.m_label == "Drag Handle");
     auto& linear = std::get<LinearGradient>(edit.m_fill->m_geometry);
     require_near(linear.m_start, Point(0.2, 0.2));
     require_near(linear.m_end, Point(1, 0.5));
@@ -86,6 +87,7 @@ TEST_SUITE("GradientHandles") {
     handles.release();
     edit = handles.press(fill, frame, Point(60, 36));
     REQUIRE(edit.m_stop == 1);
+    REQUIRE(edit.m_label == "Add Gradient Stop");
     auto added = *edit.m_fill;
     REQUIRE(added.m_stops.size() == 3);
     REQUIRE(added.m_stops[1].m_offset == doctest::Approx(0.5));
