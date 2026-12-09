@@ -349,6 +349,42 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(!panel.apply_swatch(gradient, false));
   }
 
+  TEST_CASE("click_application") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    for(auto color : {make_color(0, 255, 0), make_color(0, 0, 255)}) {
+      REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+        ColorSwatch(SwatchId(), "", color))));
+    }
+    editor.get_selection().select(ids.m_background);
+    auto press = [&] (const QString& hex, Qt::KeyboardModifiers modifiers) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      auto found = static_cast<QWidget*>(nullptr);
+      for(auto row : panel.findChildren<QWidget*>("asset_row")) {
+        if(row->toolTip() == hex && row->isVisibleTo(&panel)) {
+          found = row;
+        }
+      }
+      REQUIRE(found);
+      auto event = QMouseEvent(QEvent::MouseButtonPress, QPointF(5, 5),
+        QPointF(5, 5), Qt::LeftButton, Qt::LeftButton, modifiers);
+      QApplication::sendEvent(found, &event);
+    };
+    auto& history = editor.get_history();
+    auto count = history.get_undo_count();
+    press("#00FF00", Qt::ShiftModifier);
+    REQUIRE(history.get_undo_count() == count);
+    press("#0000FF", Qt::NoModifier);
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Apply Color");
+    REQUIRE(editor.undo());
+    press("#0000FF", Qt::NoModifier);
+    REQUIRE(history.get_undo_count() == count);
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

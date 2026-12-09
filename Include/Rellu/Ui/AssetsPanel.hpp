@@ -153,7 +153,8 @@ namespace Rellu {
    * and components, kept up to date as the document changes, each in their
    * groups in Adobe XD's order. With an editor,
    * colors and character styles are added from the selection, applied to it
-   * by a click (a color to the border with Alt), selected with Ctrl or
+   * by a click (a color to the border with Alt) unless Shift is held or the
+   * asset was clicked less than half a second before, selected with Ctrl or
    * Shift, renamed by a double-click, edited, grouped, highlighted on the
    * canvas and deleted, and components can be dragged onto the canvas,
    * renamed, grouped, moved to groups, deleted, swapped for the selected
@@ -696,6 +697,8 @@ namespace Rellu {
       std::vector<SwatchId> m_swatches;
       std::vector<CharacterStyleId> m_character_styles;
       std::unordered_map<NodeId, QPointer<QWidget>> m_asset_rows;
+      std::unordered_map<NodeId, std::chrono::steady_clock::time_point>
+        m_click_times;
       std::unordered_map<std::string, QPointer<QWidget>> m_group_rows;
       std::vector<std::vector<QString>> m_group_names;
       std::vector<NodeId> m_selected;

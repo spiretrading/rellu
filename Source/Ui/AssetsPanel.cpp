@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <memory>
@@ -84,6 +85,7 @@ namespace {
   }
 
   constexpr auto THUMBNAIL_SIZE = 24;
+  constexpr auto REPEAT_CLICK_INTERVAL = std::chrono::milliseconds(500);
   constexpr auto THUMBNAIL_RADIUS = 1.0;
   constexpr auto PANEL_BRIGHTNESS = 245.0;
   constexpr auto CONTRAST_THRESHOLD = 10.0;
@@ -3412,6 +3414,7 @@ void AssetsPanel::reveal_assets(const std::vector<NodeId>& assets) {
 
 QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   auto row = new AssetRow();
+  row->setObjectName("asset_row");
   fill_row(*row, make_swatch_thumbnail(swatch), QString(),
     get_swatch_label(swatch));
   row->layout()->setSpacing(COLOR_LABEL_GAP);
@@ -3434,6 +3437,7 @@ QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
 
 QWidget* AssetsPanel::make_character_style_row(const CharacterStyle& style) {
   auto row = new AssetRow();
+  row->setObjectName("asset_row");
   fill_row(*row, QPixmap(), "Ag", get_character_style_label(style));
   if(auto preview = row->findChild<QLabel*>("character_style_preview")) {
     auto font = preview->font();
@@ -3930,6 +3934,11 @@ QWidget* AssetsPanel::make_group_row(
 
 void AssetsPanel::click_asset(
     const NodeId& id, Qt::KeyboardModifiers modifiers) {
+  auto now = std::chrono::steady_clock::now();
+  auto last = m_click_times.find(id);
+  auto is_repeated =
+    last != m_click_times.end() && now - last->second < REPEAT_CLICK_INTERVAL;
+  m_click_times.insert_or_assign(id, now);
   if(modifiers & Qt::ControlModifier) {
     if(auto i = std::find(m_selected.begin(), m_selected.end(), id);
         i != m_selected.end()) {
@@ -3958,6 +3967,9 @@ void AssetsPanel::click_asset(
   }
   m_selected = {id};
   update_selection();
+  if(is_repeated || modifiers & Qt::ShiftModifier) {
+    return;
+  }
   if(m_document && find_section(m_document->get_resources(), id) ==
       COLOR_SECTION) {
     apply_swatch(id, static_cast<bool>(modifiers & Qt::AltModifier));
