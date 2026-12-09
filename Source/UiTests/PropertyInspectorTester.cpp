@@ -297,6 +297,26 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(inspector.get_properties().empty());
   }
 
+  TEST_CASE("deferred_updates") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_reference);
+    REQUIRE(get_text(inspector, "fill.color") == "#0000FF");
+    inspector.set_refresh_deferred(true);
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(ids.m_master_shape).get_shape();
+      shape.m_style.m_fill = SolidFill(make_color(0, 255, 0));
+      transaction.replace_payload(ids.m_master_shape, shape);
+      transaction.commit();
+    }
+    REQUIRE(get_text(inspector, "fill.color") == "#0000FF");
+    inspector.set_refresh_deferred(false);
+    REQUIRE(get_text(inspector, "fill.color") == "#00FF00");
+  }
+
   TEST_CASE("ancestor_updates") {
     auto document = Document();
     auto ids = build_test_document(document);

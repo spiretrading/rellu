@@ -177,6 +177,14 @@ namespace Rellu {
        */
       void set_nodes(std::vector<NodeId> nodes);
 
+      /**
+       * Sets whether showing the changes made to the inspected nodes waits
+       * until it is set false again, as it does during a gesture on the
+       * canvas.
+       * @param is_deferred <code>true</code> iff showing changes waits.
+       */
+      void set_refresh_deferred(bool is_deferred);
+
       /** Returns the properties of the inspected nodes. */
       const std::vector<PropertyDescriptor>& get_properties() const;
 
@@ -315,6 +323,8 @@ namespace Rellu {
       int m_last_generation;
       bool m_is_committing;
       bool m_is_rebuild_pending;
+      bool m_is_refresh_deferred;
+      bool m_is_refresh_pending;
       bool m_is_locked;
       bool m_is_corner_split;
       bool m_is_padding_split;

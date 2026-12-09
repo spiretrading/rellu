@@ -1887,6 +1887,9 @@ void MainWindow::install(
     m_tool_subscription = tools->subscribe_tool([this] {
       update_tool();
     });
+    m_gesture_subscription = tools->subscribe([this, tools] {
+      m_inspector->set_refresh_deferred(tools->is_busy());
+    });
   }
   update_title();
   update_tool();
@@ -1911,6 +1914,8 @@ void MainWindow::detach() {
   store_properties();
   set_highlights({});
   m_tool_subscription.release();
+  m_gesture_subscription.release();
+  m_inspector->set_refresh_deferred(false);
   m_history_subscription.release();
   m_selection_subscription.release();
   m_edit_actions->set_editor(nullptr);

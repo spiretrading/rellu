@@ -190,6 +190,7 @@ namespace Rellu {
       Subscription m_history_subscription;
       Subscription m_selection_subscription;
       Subscription m_tool_subscription;
+      Subscription m_gesture_subscription;
       Subscription m_windows_subscription;
       bool m_is_launching;
       bool m_is_restored_expanded;

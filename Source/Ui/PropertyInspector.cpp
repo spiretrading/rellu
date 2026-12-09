@@ -2295,6 +2295,8 @@ PropertyInspector::PropertyInspector(QWidget* parent)
       m_last_generation(0),
       m_is_committing(false),
       m_is_rebuild_pending(false),
+      m_is_refresh_deferred(false),
+      m_is_refresh_pending(false),
       m_is_locked(false),
       m_is_corner_split(false),
       m_is_padding_split(false),
@@ -2490,6 +2492,14 @@ void PropertyInspector::set_nodes(std::vector<NodeId> nodes) {
   m_current = m_nodes.empty() ? NodeId() : m_nodes.back();
   m_edited_path.clear();
   refresh();
+}
+
+void PropertyInspector::set_refresh_deferred(bool is_deferred) {
+  m_is_refresh_deferred = is_deferred;
+  if(!m_is_refresh_deferred && m_is_refresh_pending) {
+    m_is_refresh_pending = false;
+    refresh();
+  }
 }
 
 const std::vector<PropertyDescriptor>&
@@ -3279,6 +3289,10 @@ void PropertyInspector::on_change(const ChangeSet& changes) {
     });
   if(is_removed || is_affected(changes) || !changes.m_components.empty() ||
       changes.m_is_asset_group_changed) {
-    refresh();
+    if(m_is_refresh_deferred) {
+      m_is_refresh_pending = true;
+    } else {
+      refresh();
+    }
   }
 }
