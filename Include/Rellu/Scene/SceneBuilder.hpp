@@ -61,6 +61,12 @@ namespace Rellu {
      * transforms to device pixels.
      */
     bool m_is_device_mixed = false;
+
+    /**
+     * The bounds of the text the conversion drew as outlines for lying
+     * outside the text region, none if there is none.
+     */
+    std::optional<Rect> m_outlined;
   };
 
   /** A region of a text node's drawing that a conversion fills as outlines. */

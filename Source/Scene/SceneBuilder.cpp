@@ -51,6 +51,16 @@ namespace {
     }
     target.m_is_device_mixed |= source.m_is_device_mixed;
     target.m_is_rasterized |= source.m_is_rasterized;
+    if(source.m_outlined) {
+      target.m_outlined = target.m_outlined ?
+        unite(*target.m_outlined, *source.m_outlined) : *source.m_outlined;
+    }
+  }
+
+  Rect shift_bounds(Rect bounds, Point offset) {
+    bounds.m_x += offset.m_x;
+    bounds.m_y += offset.m_y;
+    return bounds;
   }
 
   bool is_within(
@@ -719,6 +729,7 @@ DrawList SceneBuilder::build(
   dependencies.m_device_transform = std::nullopt;
   dependencies.m_is_rasterized = false;
   dependencies.m_is_device_mixed = false;
+  dependencies.m_outlined = std::nullopt;
   m_dependencies = &dependencies;
   m_roots.clear();
   auto list = DrawList();
@@ -1191,18 +1202,14 @@ bool SceneBuilder::replace(
   if(!is_mapped) {
     return false;
   }
+  if(m_text_region && tree.m_total.m_outlined &&
+      shift_bounds(*tree.m_total.m_outlined, offset).intersects(
+        *m_text_region)) {
+    return false;
+  }
   auto outlined = std::vector<std::unordered_map<NodeId, Rect>::iterator>();
-  if(m_text_region) {
-    for(auto entry = m_outlined.begin(); entry != m_outlined.end(); ++entry) {
-      if(entry->first != id && !is_within(*m_document, entry->first, id)) {
-        continue;
-      }
-      auto bounds = entry->second;
-      bounds.m_x += offset.m_x;
-      bounds.m_y += offset.m_y;
-      if(bounds.intersects(*m_text_region)) {
-        return false;
-      }
+  for(auto entry = m_outlined.begin(); entry != m_outlined.end(); ++entry) {
+    if(entry->first == id || is_within(*m_document, entry->first, id)) {
       outlined.push_back(entry);
     }
   }
@@ -1246,8 +1253,19 @@ bool SceneBuilder::replace(
     apply(segment.m_lists);
   }
   for(auto& entry : outlined) {
-    entry->second.m_x += offset.m_x;
-    entry->second.m_y += offset.m_y;
+    entry->second = shift_bounds(entry->second, offset);
+  }
+  for(auto dependencies : {&tree.m_dependencies, &tree.m_total}) {
+    if(dependencies->m_outlined) {
+      dependencies->m_outlined =
+        shift_bounds(*dependencies->m_outlined, offset);
+    }
+  }
+  for(auto& segment : tree.m_segments) {
+    if(segment.m_dependencies.m_outlined) {
+      segment.m_dependencies.m_outlined =
+        shift_bounds(*segment.m_dependencies.m_outlined, offset);
+    }
   }
   tree.m_placement = current;
   tree.m_is_moved = false;

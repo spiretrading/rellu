@@ -1428,6 +1428,40 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), flatten(fresh)));
   }
 
+  TEST_CASE("retained_referenced_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto master = transaction.insert_root(make_header(), Group());
+    transaction.append(
+      master, make_header(make_translation(0, 0)), make_text(u"Text"));
+    auto artboard = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 2000, 2000)));
+    auto content = transaction.append(artboard, make_header(), Group());
+    auto near = transaction.append(
+      content, make_header(make_translation(10, 10)), Group());
+    add_cells(transaction, near, CELL_COUNT);
+    auto far = transaction.append(
+      content, make_header(make_translation(1200, 10)), Group());
+    add_cells(transaction, far, CELL_COUNT);
+    transaction.append(
+      far, make_header(make_translation(5, 30)), Reference(master));
+    transaction.commit();
+    auto device = make_scale(2, 2);
+    auto region = Rect(0, 0, 600, 600);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(device);
+    scene.set_text_region(region);
+    scene.update();
+    displace(document, far, Point(-1100, 0));
+    scene.update();
+    REQUIRE(scene.is_current());
+    auto fresh = Scene(document, TOLERANCE);
+    fresh.set_text_transform(device);
+    fresh.set_text_region(region);
+    fresh.update();
+    REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+  }
+
   TEST_CASE("retained_images") {
     auto document = Document();
     auto sample = make_sample(document);

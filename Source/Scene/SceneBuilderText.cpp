@@ -297,6 +297,10 @@ void SceneBuilder::add_text(
       }
       is_rasterized = false;
       is_outlined = true;
+      if(m_dependencies) {
+        m_dependencies->m_outlined = m_dependencies->m_outlined ?
+          unite(*m_dependencies->m_outlined, bounds) : bounds;
+      }
     } else if(!placement.m_is_referenced) {
       m_outlined.erase(node.get_id());
     }
