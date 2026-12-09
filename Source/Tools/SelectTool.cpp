@@ -209,7 +209,9 @@ namespace {
     }
     auto sign = get_sign(step.m_x + step.m_y);
     auto magnitude = std::abs(step.m_x + step.m_y);
-    auto& lock = node->m_header.m_aspect_lock;
+    auto rendered = find_rendered_header(document, id);
+    auto& lock =
+      (rendered ? *rendered : node->m_header).m_aspect_lock;
     auto is_locked = lock && lock->m_width > 0 && lock->m_height > 0;
     auto angle = std::atan2(world.m_b, world.m_a);
     auto diff = Point(0, 0);

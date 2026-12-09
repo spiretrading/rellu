@@ -597,6 +597,47 @@ TEST_SUITE("SelectTool") {
     REQUIRE(get_bounds(document, rectangle) == Rect(100, 100, 80, 40));
   }
 
+  TEST_CASE("instance_locked_resize") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto instance = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Tag"), Group());
+      auto header = make_header("Box");
+      header.m_aspect_lock = Size(40, 20);
+      transaction.append(master, header, make_rectangle_shape(40, 20));
+      auto component = Component();
+      component.m_name = "Tag";
+      component.m_master = master;
+      auto id = transaction.add_component(component);
+      instance = insert_instance(document, transaction, id, board.m_artboard,
+        document.get_children(board.m_artboard).size(),
+        make_translation(50, 200));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto snap = SnapService();
+    tools.get_context().set_snap_service(snap);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto reference = document.get(instance).m_children.front();
+    editor.get_selection().select(reference);
+    editor.get_context().enclose(std::vector{reference});
+    drag(tools, Point(190, 320), Point(270, 330));
+    auto gradual = get_bounds(document, reference);
+    REQUIRE(gradual.m_width == doctest::Approx(2 * gradual.m_height));
+    REQUIRE(editor.undo());
+    tools.press(make_event(
+      Point(190, 320), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(
+      Point(270, 330), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+    tools.release(make_event(
+      Point(270, 330), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, reference) == gradual);
+  }
+
   TEST_CASE("clipped_click") {
     auto document = Document();
     auto board = build_board(document);

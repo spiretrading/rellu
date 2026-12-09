@@ -148,10 +148,18 @@ namespace {
     }
   }
 
+  const NodeHeader& get_displayed_header(
+      const Document& document, const NodeId& id) {
+    if(auto header = find_rendered_header(document, id)) {
+      return *header;
+    }
+    return document.get(id).m_header;
+  }
+
   bool is_responsive(
       const Document& document, const std::vector<NodeId>& nodes) {
     if(std::none_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
-        return document.get(id).m_header.m_constraints.m_is_enabled;
+        return get_displayed_header(document, id).m_constraints.m_is_enabled;
       })) {
       return false;
     } else if(nodes.size() != 1) {
@@ -1475,7 +1483,7 @@ void SelectionHandles::update_resize(
     });
   auto is_shift_held = is_shift(event.m_modifiers);
   auto is_locked = m_nodes.size() == 1 &&
-    document.get(m_nodes.front()).m_header.m_aspect_lock;
+    get_displayed_header(document, m_nodes.front()).m_aspect_lock;
   auto is_proportional = is_shift_held || is_locked;
   if(is_responsive(document, m_nodes)) {
     is_proportional = (is_shift_held && is_corner(m_handle)) || is_locked;
@@ -1495,7 +1503,7 @@ void SelectionHandles::update_resize(
   auto rule = ResizeRule::RESPONSIVE;
   if(is_shift_held && !std::all_of(m_nodes.begin(), m_nodes.end(),
       [&] (const auto& id) {
-        return document.get(id).m_header.m_constraints.m_is_enabled &&
+        return get_displayed_header(document, id).m_constraints.m_is_enabled &&
           !find_instance(document, id).is_nil();
       })) {
     rule = ResizeRule::SUPPRESSED;
@@ -1504,7 +1512,8 @@ void SelectionHandles::update_resize(
   if(is_proportional) {
     aspect = m_box.m_rect.get_size();
     if(m_nodes.size() == 1) {
-      auto& lock = document.get(m_nodes.front()).m_header.m_aspect_lock;
+      auto& lock =
+        get_displayed_header(document, m_nodes.front()).m_aspect_lock;
       if(lock && lock->m_width > 0 && lock->m_height > 0) {
         aspect = *lock;
       }
