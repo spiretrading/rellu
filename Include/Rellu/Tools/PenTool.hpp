@@ -89,11 +89,13 @@ namespace Rellu {
       Point m_press;
       std::optional<Point> m_hover;
       Qt::KeyboardModifiers m_modifiers;
+      bool m_is_over_end;
 
       std::optional<EditablePath> load_drawing(
         const ToolContext& context) const;
       std::optional<EditablePath> load_selected(
         const ToolContext& context) const;
+      bool is_over_end(const ToolContext& context, Point position) const;
       void apply(ToolContext& context, const EditablePath& path,
         const std::string& label);
       void extend(ToolContext& context, const EditablePath& path,

@@ -164,6 +164,30 @@ namespace {
     return glyph;
   }
 
+  Glyph make_pen_extend() {
+    auto glyph = make_pen();
+    auto slant = QTransform().rotate(PEN_SLANT);
+    for(auto& ink : glyph.m_ink) {
+      ink = slant.map(ink);
+    }
+    glyph.m_ink.push_back(make_line(QPointF(15.5, 17.5), QPointF(20.5, 11.5),
+      BADGE_WIDTH, Qt::RoundCap));
+    return glyph;
+  }
+
+  Glyph make_area_text() {
+    auto glyph = make_crosshair(CursorKind::ARTBOARD);
+    glyph.m_ink.pop_back();
+    auto beam = QPainterPath(QPointF(7.6, 7.2));
+    beam.lineTo(12.4, 7.2);
+    beam.moveTo(10, 7.2);
+    beam.lineTo(10, 13.8);
+    beam.moveTo(7.6, 13.8);
+    beam.lineTo(12.4, 13.8);
+    glyph.m_ink.push_back(stroke(beam, LINE_WIDTH));
+    return glyph;
+  }
+
   Glyph make_text() {
     auto beam = QPainterPath(QPointF(-3.3, -8.5));
     beam.quadTo(-0.3, -8.5, 0, -6.5);
@@ -232,19 +256,33 @@ namespace {
 
   Glyph make_trash() {
     auto glyph = Glyph();
+    glyph.m_ink.push_back(make_polygon(
+      {QPointF(0, 0), QPointF(0, 12.5), QPointF(9, 9)}));
+    auto can = QTransform::fromTranslate(16.5, 17.5).scale(0.8, 0.8);
     auto body = make_polygon({QPointF(-4.5, -4), QPointF(4.5, -4),
       QPointF(3.7, 7.5), QPointF(-3.7, 7.5)});
-    glyph.m_paper = body;
-    glyph.m_ink.push_back(stroke(body, LINE_WIDTH));
-    glyph.m_ink.push_back(make_rect(-6, -6.2, 6, -5));
+    glyph.m_paper = can.map(body);
+    glyph.m_ink.push_back(can.map(stroke(body, LINE_WIDTH / 0.8)));
+    glyph.m_ink.push_back(can.map(make_rect(-6, -6.2, 6, -5)));
     auto handle = QPainterPath(QPointF(-2, -6.2));
     handle.lineTo(-2, -8);
     handle.lineTo(2, -8);
     handle.lineTo(2, -6.2);
-    glyph.m_ink.push_back(stroke(handle, LINE_WIDTH));
+    glyph.m_ink.push_back(can.map(stroke(handle, LINE_WIDTH / 0.8)));
     for(auto x : {-1.6, 0.0, 1.6}) {
       glyph.m_ink.push_back(
-        make_line(QPointF(x, -1.8), QPointF(0.85 * x, 5.5), 0.9));
+        can.map(make_line(QPointF(x, -1.8), QPointF(0.85 * x, 5.5), 1.1)));
+    }
+    return glyph;
+  }
+
+  Glyph make_wiring() {
+    auto glyph = make_arrow();
+    auto wire = QPainterPath(QPointF(4.5, 0.5));
+    wire.quadTo(QPointF(21.5, -0.5), QPointF(20, 5.5));
+    for(auto i = 0; i <= 9; ++i) {
+      auto center = wire.pointAtPercent(i / 9.0);
+      glyph.m_ink.push_back(make_circle(center, 0.7));
     }
     return glyph;
   }
@@ -263,8 +301,12 @@ namespace {
       return make_artboard();
     } else if(cursor.m_kind == CursorKind::PEN) {
       return make_pen();
+    } else if(cursor.m_kind == CursorKind::PEN_EXTEND) {
+      return make_pen_extend();
     } else if(cursor.m_kind == CursorKind::TEXT) {
       return make_text();
+    } else if(cursor.m_kind == CursorKind::AREA_TEXT) {
+      return make_area_text();
     } else if(cursor.m_kind == CursorKind::ZOOM_IN ||
         cursor.m_kind == CursorKind::ZOOM_OUT) {
       return make_zoom(cursor.m_kind == CursorKind::ZOOM_OUT);
@@ -276,13 +318,18 @@ namespace {
       return make_guide();
     } else if(cursor.m_kind == CursorKind::TRASH) {
       return make_trash();
+    } else if(cursor.m_kind == CursorKind::WIRING) {
+      return make_wiring();
     }
     return make_arrow();
   }
 
   QTransform get_placement(const ToolCursor& cursor) {
     auto hot_spot = QPointF(get_hot_spot(cursor));
-    if(cursor.m_kind == CursorKind::ARROW) {
+    if(cursor.m_kind == CursorKind::ARROW ||
+        cursor.m_kind == CursorKind::PEN_EXTEND ||
+        cursor.m_kind == CursorKind::TRASH ||
+        cursor.m_kind == CursorKind::WIRING) {
       return QTransform::fromTranslate(hot_spot.x(), hot_spot.y());
     } else if(cursor.m_kind == CursorKind::PEN) {
       return QTransform::fromTranslate(hot_spot.x(), hot_spot.y()).rotate(
@@ -322,14 +369,14 @@ QPoint Rellu::get_hot_spot(const ToolCursor& cursor) {
       cursor.m_kind == CursorKind::RECTANGLE ||
       cursor.m_kind == CursorKind::ELLIPSE ||
       cursor.m_kind == CursorKind::POLYGON ||
-      cursor.m_kind == CursorKind::LINE) {
+      cursor.m_kind == CursorKind::LINE ||
+      cursor.m_kind == CursorKind::AREA_TEXT) {
     return QPoint(9, 9);
   } else if(cursor.m_kind == CursorKind::ROTATE) {
     return QPoint(7, 7);
   } else if(cursor.m_kind == CursorKind::ARTBOARD ||
       cursor.m_kind == CursorKind::ZOOM_IN ||
-      cursor.m_kind == CursorKind::ZOOM_OUT ||
-      cursor.m_kind == CursorKind::TRASH) {
+      cursor.m_kind == CursorKind::ZOOM_OUT) {
     return QPoint(8, 8);
   } else if(cursor.m_kind == CursorKind::TEXT) {
     return QPoint(4, 10);

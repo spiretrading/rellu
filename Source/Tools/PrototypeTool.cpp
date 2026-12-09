@@ -1304,6 +1304,7 @@ PrototypeTool::PrototypeTool()
     m_offset_start(0),
     m_is_offset_applied(false),
     m_is_over_offset(false),
+    m_is_over_handle(false),
     m_hover_point(0, 0),
     m_pointer(0, 0),
     m_is_wire_hovered(false),
@@ -1645,6 +1646,11 @@ void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   m_pointer = event.m_position;
+  m_is_over_handle = false;
+  if(auto handle = get_handle(context)) {
+    m_is_over_handle = std::hypot(event.m_position.m_x - handle->m_x,
+      event.m_position.m_y - handle->m_y) <= HANDLE_RADIUS + 2;
+  }
   m_hover_marker = find_marker(context, event.m_position);
   auto& edit = context.get_editor().get_context();
   auto hit = std::optional<WireHit>();
@@ -1782,6 +1788,7 @@ void PrototypeTool::double_click(
 
 void PrototypeTool::leave(ToolContext& context) {
   m_is_over_offset = false;
+  m_is_over_handle = false;
   m_hover_marker = NodeId();
   m_is_wire_hovered = false;
   m_is_knob_shown = false;
@@ -1837,6 +1844,8 @@ bool PrototypeTool::is_busy() const {
 ToolCursor PrototypeTool::get_cursor() const {
   if(!m_offset_interaction.is_nil() || m_is_over_offset) {
     return ToolCursor(CursorKind::RESIZE, std::numbers::pi / 2);
+  } else if(!m_source.is_nil() || m_is_over_handle) {
+    return ToolCursor(CursorKind::WIRING);
   }
   return ToolCursor();
 }

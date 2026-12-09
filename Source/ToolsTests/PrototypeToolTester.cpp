@@ -135,7 +135,15 @@ TEST_SUITE("PrototypeTool") {
     auto& document = setup.m_document;
     auto& boards = setup.m_boards;
     click(tools, Point(200, 175));
-    drag(tools, Point(251, 176), Point(700, 200));
+    tools.move(make_event(Point(251, 176), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor() == ToolCursor(CursorKind::WIRING));
+    tools.move(make_event(Point(300, 300), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor() == ToolCursor());
+    tools.press(make_event(Point(251, 176), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(700, 200), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(tools.get_cursor() == ToolCursor(CursorKind::WIRING));
+    tools.release(make_event(Point(700, 200), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor() == ToolCursor());
     REQUIRE(!tools.is_busy());
     auto interactions = get_interactions(document, boards.m_button);
     REQUIRE(interactions.size() == 1);

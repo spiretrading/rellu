@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <utility>
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 
@@ -91,7 +92,8 @@ PathEditTool::PathEditTool() noexcept
     m_is_applied(false),
     m_is_marquee_pending(false),
     m_marquee(0, 0, 0, 0),
-    m_nudge_key(0) {}
+    m_nudge_key(0),
+    m_is_over_segment(false) {}
 
 NodeId PathEditTool::get_node(const ToolContext& context) const {
   if(auto path = load(context)) {
@@ -197,7 +199,12 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
 
 void PathEditTool::move(ToolContext& context, const PointerEvent& event) {
   m_hover = event.m_position;
+  m_is_over_segment = false;
   if(m_gesture == Gesture::NONE) {
+    if(auto path = std::as_const(*this).load(context)) {
+      m_is_over_segment = static_cast<bool>(
+        find_new_anchor(context, *path, event.m_position));
+    }
     return;
   }
   if(!event.m_buttons.testFlag(Qt::LeftButton)) {
@@ -381,12 +388,8 @@ void PathEditTool::draw(
   }
   draw_path(context, *path, selection, anchors, hover, ANCHOR_REACH,
     get_selected_handle(), overlay);
-  if(hover &&
-      !find_handle(context, *path, anchors, *hover, ANCHOR_REACH) &&
-      !find_anchor(context, *path, *hover, ANCHOR_REACH)) {
-    if(auto position = find_segment(context, *path, *hover, SEGMENT_REACH);
-        position && position->m_position.m_t > 0 &&
-          position->m_position.m_t < 1) {
+  if(hover) {
+    if(auto position = find_new_anchor(context, *path, *hover)) {
       auto width = 0.0;
       if(auto shape = context.get_document().get(path->m_node).get_shape();
           shape && shape->m_style.m_stroke &&
@@ -410,6 +413,29 @@ void PathEditTool::draw(
 
 void PathEditTool::leave(ToolContext& context) {
   m_hover = std::nullopt;
+  m_is_over_segment = false;
+}
+
+ToolCursor PathEditTool::get_cursor() const {
+  if(m_is_over_segment && m_gesture == Gesture::NONE) {
+    return ToolCursor(CursorKind::PEN);
+  }
+  return ToolCursor();
+}
+
+std::optional<SegmentPosition> PathEditTool::find_new_anchor(
+    const ToolContext& context, const EditablePath& path,
+    Point position) const {
+  if(find_handle(context, path, get_handle_anchors(), position,
+      ANCHOR_REACH) || find_anchor(context, path, position, ANCHOR_REACH)) {
+    return std::nullopt;
+  }
+  auto segment = find_segment(context, path, position, SEGMENT_REACH);
+  if(segment && segment->m_position.m_t > 0 &&
+      segment->m_position.m_t < 1) {
+    return segment;
+  }
+  return std::nullopt;
 }
 
 std::vector<AnchorIndex> PathEditTool::get_handle_anchors() const {

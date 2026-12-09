@@ -261,6 +261,7 @@ namespace Rellu {
       double m_offset_start;
       bool m_is_offset_applied;
       bool m_is_over_offset;
+      bool m_is_over_handle;
       NodeId m_hover_owner;
       NodeId m_hover_destination;
       Point m_hover_point;

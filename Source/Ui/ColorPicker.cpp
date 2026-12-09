@@ -4,14 +4,17 @@
 #include <optional>
 #include <utility>
 #include <QApplication>
+#include <QCursor>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QPointer>
 #include <QScreen>
 #include <QToolButton>
@@ -38,6 +41,38 @@ namespace {
   constexpr auto LIGHT_SWATCH = 0.95;
   constexpr auto REMOVE_DISTANCE = 30;
   constexpr auto CHECKER = 4;
+  constexpr auto DROPPER_SIZE = 32;
+  constexpr auto DROPPER_RATIO = 2.0;
+
+  QCursor make_eyedropper_cursor() {
+    auto image = QImage(static_cast<int>(DROPPER_SIZE * DROPPER_RATIO),
+      static_cast<int>(DROPPER_SIZE * DROPPER_RATIO),
+      QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(DROPPER_RATIO);
+    image.fill(Qt::transparent);
+    auto painter = QPainter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto barrel = QPainterPath(QPointF(2.5, 16.5));
+    barrel.lineTo(10.5, 8.5);
+    auto bulb = QPainterPath(QPointF(11.5, 7.5));
+    bulb.lineTo(15.5, 3.5);
+    auto collar = QPainterPath(QPointF(8.2, 6.2));
+    collar.lineTo(12.8, 10.8);
+    auto draw = [&] (const QPainterPath& path, double width,
+        const QColor& color) {
+      painter.strokePath(path,
+        QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    };
+    draw(barrel, 5.6, Qt::white);
+    draw(bulb, 6.4, Qt::white);
+    draw(collar, 3.6, Qt::white);
+    draw(barrel, 3.6, Qt::black);
+    draw(barrel, 1.6, Qt::white);
+    draw(bulb, 4.4, Qt::black);
+    draw(collar, 1.6, Qt::black);
+    painter.end();
+    return QCursor(QPixmap::fromImage(image), 2, 17);
+  }
   const auto WHITE = QColor(0xFF, 0xFF, 0xFF);
   const auto ADD_BORDER = QColor(0xEA, 0xEA, 0xEA);
   const auto ADD_HOVER_BORDER = QColor(0xD3, 0xD3, 0xD3);
@@ -298,7 +333,7 @@ namespace {
             m_session(std::move(session)),
             m_image(screen.grabWindow(0).toImage()) {
         setAttribute(Qt::WA_DeleteOnClose);
-        setCursor(Qt::CrossCursor);
+        setCursor(make_eyedropper_cursor());
         setMouseTracking(true);
         setGeometry(screen.geometry());
       }

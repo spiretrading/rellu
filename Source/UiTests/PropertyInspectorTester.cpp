@@ -1397,7 +1397,8 @@ TEST_SUITE("PropertyInspector") {
       auto count = 0;
       for(auto widget : QApplication::topLevelWidgets()) {
         if(widget->isVisible() &&
-            widget->cursor().shape() == Qt::CrossCursor) {
+            widget->cursor().shape() == Qt::BitmapCursor &&
+            widget->cursor().hotSpot() == QPoint(2, 17)) {
           auto key =
             QKeyEvent(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
           QCoreApplication::sendEvent(widget, &key);

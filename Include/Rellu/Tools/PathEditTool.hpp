@@ -75,6 +75,7 @@ namespace Rellu {
       bool key_release(ToolContext& context, const KeyEvent& event) override;
       void cancel(ToolContext& context) override;
       bool is_busy() const override;
+      ToolCursor get_cursor() const override;
       void draw(
         const ToolContext& context, CanvasOverlay& overlay) const override;
 
@@ -102,6 +103,7 @@ namespace Rellu {
       int m_nudge_key;
       std::optional<Point> m_hover;
       std::optional<HandleIndex> m_selected_handle;
+      bool m_is_over_segment;
 
       std::optional<EditablePath> load(ToolContext& context);
       std::optional<EditablePath> load(const ToolContext& context) const;
@@ -113,6 +115,9 @@ namespace Rellu {
       void remove_selection(ToolContext& context);
       void finish(ToolContext& context);
       std::vector<AnchorIndex> get_handle_anchors() const;
+      std::optional<SegmentPosition> find_new_anchor(
+        const ToolContext& context, const EditablePath& path,
+        Point position) const;
   };
 }
 

@@ -145,7 +145,8 @@ PenTool::PenTool() noexcept
     m_is_dragged(false),
     m_is_closing(false),
     m_anchor(0),
-    m_press(0, 0) {}
+    m_press(0, 0),
+    m_is_over_end(false) {}
 
 NodeId PenTool::get_path(const ToolContext& context) const {
   if(load_drawing(context)) {
@@ -158,6 +159,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
   if(event.m_button != Qt::LeftButton) {
     return;
   }
+  m_is_over_end = false;
   auto& editor = context.get_editor();
   editor.get_history().seal();
   m_is_dragging = false;
@@ -243,6 +245,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
 void PenTool::move(ToolContext& context, const PointerEvent& event) {
   m_hover = event.m_position;
   m_modifiers = event.m_modifiers;
+  m_is_over_end = false;
   if(!m_is_dragging) {
     auto& snap = context.get_snap_service();
     if(m_is_drawing) {
@@ -251,6 +254,7 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
       auto point = context.to_document(event.m_position);
       snap.begin(find_drawing_parent(context, point), std::vector<NodeId>());
       snap.snap_point(point, SnapAxes::BOTH, event.m_modifiers);
+      m_is_over_end = is_over_end(context, event.m_position);
     }
     return;
   }
@@ -308,6 +312,7 @@ void PenTool::double_click(ToolContext& context, const PointerEvent& event) {
 
 void PenTool::leave(ToolContext& context) {
   m_hover = std::nullopt;
+  m_is_over_end = false;
   if(!m_is_dragging) {
     context.get_snap_service().end();
   }
@@ -375,7 +380,23 @@ bool PenTool::is_busy() const {
 }
 
 ToolCursor PenTool::get_cursor() const {
+  if(m_is_over_end) {
+    return ToolCursor(CursorKind::PEN_EXTEND);
+  }
   return ToolCursor(CursorKind::PEN);
+}
+
+bool PenTool::is_over_end(const ToolContext& context, Point position) const {
+  if(auto selected = load_selected(context)) {
+    if(auto index =
+        find_anchor(context, *selected, position, ANCHOR_REACH)) {
+      auto& contour = selected->m_contours[index->m_contour];
+      return !contour.m_is_closed && (index->m_anchor == 0 ||
+        index->m_anchor + 1 == contour.m_anchors.size());
+    }
+  }
+  return static_cast<bool>(find_end(get_ends(context,
+    context.to_document(position)), position, ANCHOR_REACH));
 }
 
 void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {

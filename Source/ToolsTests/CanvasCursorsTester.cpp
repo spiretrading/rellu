@@ -39,7 +39,11 @@ TEST_SUITE("CanvasCursors") {
       Expectation(CursorKind::LINE, QPoint(9, 9), QPoint(14, 14)),
       Expectation(CursorKind::ARTBOARD, QPoint(8, 8), QPoint(12, 12)),
       Expectation(CursorKind::PEN, QPoint(1, 1), QPoint(1, 1)),
+      Expectation(CursorKind::PEN_EXTEND, QPoint(1, 1), QPoint(1, 1)),
       Expectation(CursorKind::TEXT, QPoint(4, 10), QPoint(6, 15)),
+      Expectation(CursorKind::AREA_TEXT, QPoint(9, 9), QPoint(14, 14)),
+      Expectation(CursorKind::TRASH, QPoint(1, 1), QPoint(1, 1)),
+      Expectation(CursorKind::WIRING, QPoint(1, 1), QPoint(1, 1)),
       Expectation(CursorKind::ZOOM_IN, QPoint(8, 8), QPoint(12, 12)),
       Expectation(CursorKind::ZOOM_OUT, QPoint(8, 8), QPoint(12, 12)),
       Expectation(CursorKind::OPEN_HAND, QPoint(11, 11), QPoint(17, 17)),
@@ -100,10 +104,18 @@ TEST_SUITE("CanvasCursors") {
     REQUIRE(get_alpha(guide, QPointF(7.5, 1)) > 0);
     REQUIRE(get_alpha(guide, QPointF(1, 8.5)) > 0);
     auto trash = draw_cursor(ToolCursor(CursorKind::TRASH), 1);
-    REQUIRE(get_hot_spot(ToolCursor(CursorKind::TRASH)) == QPoint(8, 8));
-    REQUIRE(get_alpha(trash, QPointF(8.5, 2.5)) > 0);
-    REQUIRE(get_alpha(trash, QPointF(8.5, 15.5)) > 0);
-    REQUIRE(get_alpha(trash, QPointF(1, 15.5)) == 0);
+    REQUIRE(get_alpha(trash, QPointF(1.5, 1.5)) > 0);
+    REQUIRE(get_alpha(trash, QPointF(17.5, 19.5)) > 0);
+    REQUIRE(get_alpha(trash, QPointF(24, 4)) == 0);
+    auto wiring = draw_cursor(ToolCursor(CursorKind::WIRING), 1);
+    REQUIRE(get_alpha(wiring, QPointF(1.5, 1.5)) > 0);
+    REQUIRE(get_alpha(wiring, QPointF(20.5, 4)) > 0);
+    auto extend = draw_cursor(ToolCursor(CursorKind::PEN_EXTEND), 1);
+    REQUIRE(extend != draw_cursor(ToolCursor(CursorKind::PEN), 1));
+    REQUIRE(get_alpha(extend, QPointF(19, 15)) > 0);
+    auto area = draw_cursor(ToolCursor(CursorKind::AREA_TEXT), 1);
+    REQUIRE(get_alpha(area, QPointF(19.5, 20.5)) > 0);
+    REQUIRE(get_alpha(area, QPointF(1, 1)) == 0);
   }
 
   TEST_CASE("tool_cursor") {
@@ -150,5 +162,22 @@ TEST_SUITE("CanvasCursors") {
     REQUIRE(hover(Point(600, 600)).m_kind == CursorKind::PEN);
     tools.set_tool("artboard");
     REQUIRE(hover(Point(600, 600)).m_kind == CursorKind::ARTBOARD);
+    tools.set_tool("pen");
+    for(auto point : {Point(600, 600), Point(700, 600)}) {
+      tools.press(make_event(point, Qt::LeftButton, Qt::LeftButton));
+      tools.release(make_event(point, Qt::LeftButton, Qt::NoButton));
+    }
+    tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier));
+    REQUIRE(hover(Point(701, 600)).m_kind == CursorKind::PEN_EXTEND);
+    REQUIRE(hover(Point(650, 650)).m_kind == CursorKind::PEN);
+    tools.set_tool("path_edit");
+    REQUIRE(hover(Point(650, 601)).m_kind == CursorKind::PEN);
+    REQUIRE(hover(Point(600, 600)) == ToolCursor());
+    REQUIRE(hover(Point(650, 650)) == ToolCursor());
+    tools.set_tool("text");
+    REQUIRE(hover(Point(800, 300)).m_kind == CursorKind::TEXT);
+    tools.press(make_event(Point(800, 300), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(900, 400), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::AREA_TEXT);
   }
 }

@@ -71,8 +71,14 @@ namespace Rellu {
     /** A pen nib placing the points of a path. */
     PEN,
 
+    /** A pen nib with a slanted line, extending an open path. */
+    PEN_EXTEND,
+
     /** An I-beam placing a text caret. */
     TEXT,
+
+    /** A crosshair with an I-beam, drawing an area text's box. */
+    AREA_TEXT,
 
     /** A magnifier with a plus sign, zooming in. */
     ZOOM_IN,
@@ -92,8 +98,11 @@ namespace Rellu {
     /** Arrows split by a vertical line, moving a vertical guide. */
     VERTICAL_GUIDE,
 
-    /** A trash can, deleting what is dropped. */
-    TRASH
+    /** An arrow with a trash can, deleting what is dropped. */
+    TRASH,
+
+    /** An arrow with a dotted wire, linking a layer to a destination. */
+    WIRING
   };
 
   /** The pointer a tool shows over the canvas. */

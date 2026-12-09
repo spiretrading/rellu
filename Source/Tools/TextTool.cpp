@@ -597,6 +597,9 @@ bool TextTool::is_busy() const {
 }
 
 ToolCursor TextTool::get_cursor() const {
+  if(m_gesture == Gesture::FRAME) {
+    return ToolCursor(CursorKind::AREA_TEXT);
+  }
   return ToolCursor(CursorKind::TEXT, 0);
 }
 
