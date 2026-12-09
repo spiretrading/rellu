@@ -125,7 +125,8 @@ namespace {
       mask |= ChangeMask::LOCK;
     }
     if(previous.m_transform != current.m_transform ||
-        previous.m_transform_3d != current.m_transform_3d) {
+        previous.m_transform_3d != current.m_transform_3d ||
+        !equals(previous.m_rotation, current.m_rotation)) {
       mask |= ChangeMask::TRANSFORM;
     }
     if(!equals(previous.m_opacity, current.m_opacity)) {
@@ -176,7 +177,8 @@ namespace {
     if(previous.m_geometry != current.m_geometry) {
       mask |= ChangeMask::GEOMETRY;
     }
-    if(previous.m_style != current.m_style) {
+    if(previous.m_style != current.m_style ||
+        previous.m_video != current.m_video) {
       mask |= ChangeMask::STYLE;
     }
     return mask;
@@ -184,7 +186,8 @@ namespace {
 
   ChangeMask diff(const Text& previous, const Text& current) {
     auto mask = ChangeMask::NONE;
-    if(previous.m_frame != current.m_frame) {
+    if(previous.m_frame != current.m_frame ||
+        previous.m_is_flipped_vertically != current.m_is_flipped_vertically) {
       mask |= ChangeMask::GEOMETRY;
     }
     if(previous.m_style != current.m_style) {
@@ -194,7 +197,8 @@ namespace {
         previous.m_base_style != current.m_base_style ||
         previous.m_runs != current.m_runs ||
         previous.m_paragraph_style != current.m_paragraph_style ||
-        previous.m_layout != current.m_layout) {
+        previous.m_layout != current.m_layout ||
+        previous.m_repeat_data != current.m_repeat_data) {
       mask |= ChangeMask::TEXT;
     }
     return mask;

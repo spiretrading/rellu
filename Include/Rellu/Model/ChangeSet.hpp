@@ -22,8 +22,8 @@ namespace Rellu {
     LOCK = 1 << 2,
 
     /**
-     * The header's transform or 3D transform, or a reference's transform
-     * override.
+     * The header's transform, 3D transform or rotation, or a reference's
+     * transform override.
      */
     TRANSFORM = 1 << 3,
 
@@ -42,13 +42,22 @@ namespace Rellu {
     /** The header's export mark. */
     EXPORT = 1 << 8,
 
-    /** A shape's geometry, a text's frame or an artboard's frame. */
+    /**
+     * A shape's geometry, a text's frame or vertical flip or an artboard's
+     * frame.
+     */
     GEOMETRY = 1 << 9,
 
-    /** A shape's or text's style, or an artboard's background. */
+    /**
+     * A shape's or text's style, a shape's video or an artboard's
+     * background.
+     */
     STYLE = 1 << 10,
 
-    /** A text's content, character and paragraph styles or layout. */
+    /**
+     * A text's content, character and paragraph styles, layout or repeat
+     * grid data.
+     */
     TEXT = 1 << 11,
 
     /** The children or their order. */

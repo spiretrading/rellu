@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
@@ -132,6 +133,34 @@ TEST_SUITE("Layouts") {
     auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
     REQUIRE(get_stack_margin(document, stack, scene.m_c) == 10);
     REQUIRE(get_stack_margin(document, stack, scene.m_a) == 0);
+  }
+
+  TEST_CASE("stack_flip") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto text = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = make_text(u"Flip");
+      payload.m_frame = AreaFrame(Size(60, 20));
+      text = transaction.append(scene.m_stack,
+        make_header("Text", make_translation(0, 140)), payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto registry = CommandRegistry();
+    add_header_commands(registry, estimate_text_bounds);
+    auto history = History(document);
+    auto changes = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const auto& change) {
+      changes.push_back(change);
+    });
+    REQUIRE(history.execute(registry.make(
+      "object.transform.flip_vertically", document, std::vector{text})));
+    REQUIRE(document.get(text).get_text()->m_is_flipped_vertically);
+    REQUIRE(!changes.empty());
+    REQUIRE(history.undo());
+    REQUIRE(!document.get(text).get_text()->m_is_flipped_vertically);
   }
 
   TEST_CASE("stack_resize") {
