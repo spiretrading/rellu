@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/RichText.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
@@ -179,6 +180,16 @@ namespace Rellu {
        */
       void schedule(int milliseconds, std::function<void ()> task) const;
 
+      /** Returns the nodes the canvas draws floating. */
+      const std::vector<NodeId>& get_floating() const;
+
+      /**
+       * Sets the nodes the canvas draws floating over it, translucent, as
+       * Adobe XD draws the stack items dragged.
+       * @param ids The nodes.
+       */
+      void set_floating(std::vector<NodeId> ids);
+
       /**
        * Zooms the view by a factor about a point.
        * @param factor The factor multiplying the zoom.
@@ -288,6 +299,7 @@ namespace Rellu {
       Size m_size;
       ViewNavigator m_navigator;
       Scheduler m_scheduler;
+      std::vector<NodeId> m_floating;
       std::optional<std::string> m_tool_request;
       std::uint64_t m_revision;
       GuideSettings m_guide_settings;

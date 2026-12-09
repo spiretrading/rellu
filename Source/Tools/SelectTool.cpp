@@ -1513,6 +1513,8 @@ void SelectTool::finish(ToolContext& context) {
     context.get_editor().get_history().release_layout();
     context.get_editor().get_history().seal();
     context.get_snap_service().end();
+    m_stack_origins.clear();
+    context.set_floating({});
   }
   m_gesture = Gesture::NONE;
   m_is_marquee_pending = false;
@@ -1633,7 +1635,7 @@ void SelectTool::draw_hover(const ToolContext& context, const NodeId& hover,
       overlay, inset_outline(to_view(view, box->get_corners())), color);
   }
 }
-void SelectTool::record_stack_origins(const ToolContext& context) {
+void SelectTool::record_stack_origins(ToolContext& context) {
   m_stack_origins.clear();
   auto& document = context.get_document();
   for(auto& id : m_nodes) {
@@ -1644,11 +1646,21 @@ void SelectTool::record_stack_origins(const ToolContext& context) {
     if(!group || !group->m_stack) {
       continue;
     }
+    auto items = get_stack_items(document, parent->get_id());
+    if(std::find(items.begin(), items.end(), id) == items.end()) {
+      m_stack_origins.clear();
+      break;
+    }
     if(auto bounds = get_bounds(document, id, get_transform(document, id),
         BoundsType::GEOMETRY, context.get_text_measurer())) {
       m_stack_origins.emplace_back(id, *bounds);
     }
   }
+  auto floating = std::vector<NodeId>();
+  for(auto& origin : m_stack_origins) {
+    floating.push_back(origin.first);
+  }
+  context.set_floating(std::move(floating));
 }
 
 void SelectTool::draw_stack_preview(

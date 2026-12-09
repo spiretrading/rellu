@@ -243,6 +243,24 @@ namespace Rellu {
        */
       DrawList build_unclipped(const NodeId& id);
 
+      /** Returns the nodes drawn only by build_floating. */
+      const std::unordered_set<NodeId>& get_floating() const;
+
+      /**
+       * Sets the nodes drawn only by build_floating, left out of every other
+       * conversion.
+       * @param ids The nodes.
+       */
+      void set_floating(std::unordered_set<NodeId> ids);
+
+      /**
+       * Converts a node and its descendants as build_unclipped does, even
+       * when the node is floating.
+       * @param id The node's id.
+       * @return The node's drawing, empty if there is no such node.
+       */
+      DrawList build_floating(const NodeId& id);
+
       /**
        * Converts the parts of a scroll group's content lying outside its
        * viewport, drawn at an opacity and clipped neither to its artboard
@@ -422,6 +440,8 @@ namespace Rellu {
       std::unordered_map<NodeId, Matrix> m_latest;
       NodeId m_edited_text;
       NodeId m_unclipped;
+      std::unordered_set<NodeId> m_floating;
+      NodeId m_floated;
       std::uint64_t m_generation;
       std::unordered_map<NodeId, Outline> m_outlines;
       std::unordered_map<NodeId, Background> m_backgrounds;

@@ -128,6 +128,14 @@ void ToolContext::schedule(
   }
 }
 
+const std::vector<NodeId>& ToolContext::get_floating() const {
+  return m_floating;
+}
+
+void ToolContext::set_floating(std::vector<NodeId> ids) {
+  m_floating = std::move(ids);
+}
+
 void ToolContext::set_navigator(ViewNavigator navigator) {
   m_navigator = std::move(navigator);
 }

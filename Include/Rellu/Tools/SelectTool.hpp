@@ -186,7 +186,7 @@ namespace Rellu {
       void begin_drag(ToolContext& context, const PointerEvent& event);
       void copy(ToolContext& context);
       void uncopy(ToolContext& context);
-      void record_stack_origins(const ToolContext& context);
+      void record_stack_origins(ToolContext& context);
       void draw_stack_preview(
         const ToolContext& context, CanvasOverlay& overlay) const;
       void update_move(ToolContext& context, const PointerEvent& event);

@@ -110,6 +110,7 @@ namespace {
       auto frame_start = Clock::now();
       tools.move(make_event(start + Point(3 * i, 2 * i), Qt::NoButton,
         Qt::LeftButton, Qt::NoModifier));
+      scene.set_floating(tools.get_context().get_floating());
       auto moved = Clock::now();
       renderer.invalidate(scene.update(region, SCENE_BUDGET));
       auto updated = Clock::now();
@@ -124,6 +125,7 @@ namespace {
     auto release_start = Clock::now();
     tools.release(make_event(start + Point(3 * DRAG_FRAMES, 2 * DRAG_FRAMES),
       Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    scene.set_floating(tools.get_context().get_floating());
     auto release = to_milliseconds(Clock::now() - release_start);
     scene.set_ghosts({});
     auto tool = get_statistics(tool_times);

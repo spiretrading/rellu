@@ -633,6 +633,39 @@ DrawList SceneBuilder::build_unclipped(const NodeId& id) {
   return list;
 }
 
+const std::unordered_set<NodeId>& SceneBuilder::get_floating() const {
+  return m_floating;
+}
+
+void SceneBuilder::set_floating(std::unordered_set<NodeId> ids) {
+  if(ids == m_floating) {
+    return;
+  }
+  auto previous = std::exchange(m_floating, std::move(ids));
+  for(auto& id : previous) {
+    if(!m_floating.contains(id)) {
+      invalidate(id);
+    }
+  }
+  for(auto& id : m_floating) {
+    if(!previous.contains(id)) {
+      invalidate(id);
+    }
+  }
+}
+
+DrawList SceneBuilder::build_floating(const NodeId& id) {
+  auto floated = std::exchange(m_floated, id);
+  try {
+    auto list = build_unclipped(id);
+    m_floated = floated;
+    return list;
+  } catch(...) {
+    m_floated = floated;
+    throw;
+  }
+}
+
 DrawList SceneBuilder::build_scroll_content(
     const NodeId& id, double opacity) {
   constexpr auto EXTENT = 1e6;
@@ -809,6 +842,10 @@ std::optional<SceneBuilder::Entry> SceneBuilder::enter(
   }
   auto& header = source->m_header;
   if(!header.m_is_visible || !(header.m_opacity > 0)) {
+    return std::nullopt;
+  }
+  if(!m_floating.empty() && node.get_id() != m_floated &&
+      m_floating.contains(node.get_id())) {
     return std::nullopt;
   }
   auto placement = Placement(parent.m_transform * transform,

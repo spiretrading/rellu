@@ -152,6 +152,7 @@ void Scene::set_tolerance(double tolerance) {
   }
   m_builder.set_tolerance(tolerance);
   m_ghost_contents.clear();
+  m_floating_contents.clear();
   for(auto& entry : m_fragments) {
     auto& dependencies = entry.second.m_dependencies;
     if(tolerance < dependencies.m_minimum_tolerance ||
@@ -172,6 +173,7 @@ void Scene::set_text_transform(const std::optional<Matrix>& transform) {
   }
   m_text_transform = transform;
   m_ghost_contents.clear();
+  m_floating_contents.clear();
   mark_text();
 }
 
@@ -185,6 +187,7 @@ void Scene::set_text_region(const std::optional<Rect>& region) {
   }
   m_text_region = region;
   m_ghost_contents.clear();
+  m_floating_contents.clear();
   for(auto& id : m_builder.set_text_region(region)) {
     mark(id, false);
     m_is_changed = true;
@@ -219,6 +222,28 @@ void Scene::set_ghosts(std::vector<NodeId> ids) {
   m_is_changed = true;
 }
 
+const std::vector<NodeId>& Scene::get_floating() const {
+  return m_floating;
+}
+
+void Scene::set_floating(std::vector<NodeId> ids) {
+  if(ids == m_floating) {
+    return;
+  }
+  auto previous = std::exchange(m_floating, std::move(ids));
+  m_builder.set_floating(
+    std::unordered_set<NodeId>(m_floating.begin(), m_floating.end()));
+  m_floating_contents.clear();
+  for(auto& id : previous) {
+    mark(id, false);
+  }
+  for(auto& id : m_floating) {
+    mark(id, false);
+  }
+  m_is_ghost_dirty = true;
+  m_is_changed = true;
+}
+
 const NodeId& Scene::get_revealed() const {
   return m_revealed;
 }
@@ -245,7 +270,17 @@ void Scene::build_ghosts() {
       m_reveal_list = std::make_shared<const DrawList>(std::move(list));
     }
   }
+  m_floating_lists.clear();
+  for(auto& id : m_floating) {
+    if(auto list = make_floating(id)) {
+      m_floating_lists.push_back(std::move(list));
+    }
+  }
   for(auto& id : m_ghosts) {
+    if(std::find(m_floating.begin(), m_floating.end(), id) !=
+        m_floating.end()) {
+      continue;
+    }
     auto ghost = m_ghost_drawings.find(id);
     if(ghost == m_ghost_drawings.end()) {
       ghost = m_ghost_drawings.emplace(id, make_ghost(id)).first;
@@ -362,6 +397,66 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
   return ghost;
 }
 
+std::shared_ptr<const DrawList> Scene::make_floating(const NodeId& id) {
+  auto node = m_document->find(id);
+  if(!node) {
+    return nullptr;
+  }
+  auto world = get_world(*m_document, *node);
+  if(auto cached = m_floating_contents.find(id); world &&
+      cached != m_floating_contents.end() && m_builder.is_text_deferred()) {
+    auto& previous = cached->second.m_world;
+    if(world->m_a == previous.m_a && world->m_b == previous.m_b &&
+        world->m_c == previous.m_c && world->m_d == previous.m_d) {
+      auto offset =
+        Point(world->m_tx - previous.m_tx, world->m_ty - previous.m_ty);
+      if(offset == Point(0, 0)) {
+        return cached->second.m_list;
+      }
+      if(auto list = translate_content(*cached->second.m_list, offset)) {
+        m_is_ghost_estimated = true;
+        return list;
+      }
+    }
+  }
+  m_floating_contents.erase(id);
+  if(auto fragment = m_fragments.find(find_root(*m_document, id));
+      fragment != m_fragments.end()) {
+    m_builder.set_text_transform(get_text_transform(fragment->second));
+  }
+  auto content = m_builder.build_floating(id);
+  if(content.empty()) {
+    return nullptr;
+  }
+  auto layer = BeginLayerCommand();
+  layer.m_opacity = FLOATING_OPACITY;
+  auto list = DrawList();
+  list.reserve(content.size() + 2);
+  list.push_back(std::move(layer));
+  for(auto& command : content) {
+    list.push_back(std::move(command));
+  }
+  list.push_back(EndLayerCommand());
+  auto floating = std::make_shared<const DrawList>(std::move(list));
+  if(world) {
+    m_floating_contents.insert_or_assign(
+      id, FloatingContent(*world, floating));
+  }
+  return floating;
+}
+
+bool Scene::is_floated(const NodeId& id) const {
+  auto node = m_document->find(id);
+  for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+    if(std::find(m_floating.begin(), m_floating.end(), node->get_id()) !=
+        m_floating.end()) {
+      return true;
+    }
+    node = m_document->find(node->m_parent);
+  }
+  return false;
+}
+
 const std::shared_ptr<const Drawing>& Scene::get_drawing() const {
   return m_view;
 }
@@ -451,6 +546,18 @@ void Scene::on_change(const ChangeSet& changes) {
             m_ghost_records.contains(change.m_id);
         }))) {
     m_ghost_records.clear();
+  }
+  if(!m_floating_contents.empty() && (!changes.m_inserted.empty() ||
+      !changes.m_removed.empty() || !changes.m_moved.empty() ||
+      !changes.m_images.empty() || !changes.m_components.empty() ||
+      !std::all_of(changes.m_modified.begin(), changes.m_modified.end(),
+        [&] (const auto& change) {
+          if(m_floating_contents.contains(change.m_id)) {
+            return change.m_mask == ChangeMask::TRANSFORM;
+          }
+          return !is_floated(change.m_id);
+        }))) {
+    m_floating_contents.clear();
   }
   for(auto& id : changes.m_inserted) {
     mark(id, false);
@@ -664,7 +771,7 @@ std::vector<DrawRegion> Scene::update(
   m_is_changed = count != dirty.size();
   if(count != 0) {
     m_ghost_drawings.clear();
-    if(!m_ghosts.empty() || !m_revealed.is_nil()) {
+    if(!m_ghosts.empty() || !m_revealed.is_nil() || !m_floating.empty()) {
       m_is_ghost_dirty = true;
     }
   }
@@ -696,6 +803,7 @@ std::vector<DrawRegion> Scene::update(
   if(m_reveal_list) {
     lists.push_back(m_reveal_list);
   }
+  lists.insert(lists.end(), m_floating_lists.begin(), m_floating_lists.end());
   m_canvas = canvas;
   auto indexing = std::chrono::steady_clock::now();
   auto regions = m_drawing->set_lists(std::move(lists));
@@ -733,6 +841,7 @@ void Scene::settle_ghosts() {
   m_is_ghost_estimated = false;
   m_ghost_records.clear();
   m_ghost_contents.clear();
+  m_floating_contents.clear();
   m_ghost_drawings.clear();
   m_is_ghost_dirty = true;
   m_is_changed = true;

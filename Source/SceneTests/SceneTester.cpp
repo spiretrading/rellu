@@ -461,6 +461,69 @@ TEST_SUITE("Scene") {
     REQUIRE(scene.get_drawing()->get_lists()[1] == drawn);
   }
 
+  TEST_CASE("floating") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto shape = transaction.append(board,
+      make_header(make_translation(90, 10)),
+      make_shape(Rect(0, 0, 20, 20), make_color(255, 0, 0)));
+    transaction.append(board, make_header(make_translation(10, 10)),
+      make_shape(Rect(0, 0, 20, 20), make_color(0, 255, 0)));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    scene.update();
+    scene.set_ghosts({shape});
+    scene.set_floating({shape});
+    scene.update();
+    auto& floated = scene.get_drawing()->get_lists();
+    REQUIRE(floated.size() == 2);
+    auto& floating = *floated.back();
+    auto& layer = std::get<BeginLayerCommand>(floating.front());
+    REQUIRE(layer.m_opacity == Scene::FLOATING_OPACITY);
+    REQUIRE(!layer.m_mask);
+    REQUIRE(std::holds_alternative<EndLayerCommand>(floating.back()));
+    auto renderer = CanvasRenderer();
+    renderer.set_background(QColor(228, 228, 228));
+    renderer.set_drawing(scene.get_drawing());
+    auto offscreen = OffscreenRenderer(renderer);
+    auto require_floating = [&] (int x) {
+      auto image = offscreen.render(QSize(200, 100), 1);
+      auto inside = image.pixelColor(x, 20);
+      REQUIRE(inside.red() == 255);
+      REQUIRE(std::abs(inside.green() - 26) <= 1);
+      auto outside = image.pixelColor(x + 10, 20);
+      REQUIRE(std::abs(outside.red() - 252) <= 1);
+      REQUIRE(std::abs(outside.green() - 23) <= 1);
+      REQUIRE(image.pixelColor(20, 20) == QColor(0, 255, 0));
+    };
+    require_floating(95);
+    {
+      auto moved = Transaction(document);
+      auto header = document.get(shape).m_header;
+      header.m_transform = make_translation(8, 0) * header.m_transform;
+      moved.replace_header(header);
+      moved.commit();
+    }
+    scene.update();
+    renderer.set_drawing(scene.get_drawing());
+    require_floating(99);
+    {
+      auto moved = Transaction(document);
+      auto header = document.get(shape).m_header;
+      header.m_transform = make_translation(-8, 0) * header.m_transform;
+      moved.replace_header(header);
+      moved.commit();
+    }
+    scene.set_floating({});
+    scene.set_ghosts({});
+    scene.update();
+    auto fresh = Scene(document, TOLERANCE);
+    fresh.update();
+    REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+  }
+
   TEST_CASE("ghost_text") {
     auto document = Document();
     auto transaction = Transaction(document);

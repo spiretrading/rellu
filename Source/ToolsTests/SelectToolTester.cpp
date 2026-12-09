@@ -1218,8 +1218,10 @@ TEST_SUITE("SelectTool") {
     drag_to(tools, Point(150, 120), Point(150, 190));
     REQUIRE(get_bounds(document, middle).m_y == 100);
     REQUIRE(get_bounds(document, first).m_y == 170);
+    REQUIRE(tools.get_context().get_floating() == std::vector{first});
     tools.release(make_event(
       Point(150, 190), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    REQUIRE(tools.get_context().get_floating().empty());
     REQUIRE(document.get(stack).m_children ==
       std::vector{last, first, middle});
     REQUIRE(get_bounds(document, first).m_y == 140);

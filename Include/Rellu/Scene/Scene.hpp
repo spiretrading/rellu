@@ -33,6 +33,9 @@ namespace Rellu {
       /** The opacity of the parts of ghosts outside their artboards. */
       static constexpr auto GHOST_OPACITY = 0.5;
 
+      /** The opacity floating nodes are drawn at. */
+      static constexpr auto FLOATING_OPACITY = 0.9;
+
       /**
        * Constructs a Scene, which converts the canvas on its first update.
        * @param document The document drawn and observed, which must outlive
@@ -106,6 +109,18 @@ namespace Rellu {
        * @param ids The nodes.
        */
       void set_ghosts(std::vector<NodeId> ids);
+
+      /** Returns the nodes drawn floating. */
+      const std::vector<NodeId>& get_floating() const;
+
+      /**
+       * Sets the nodes drawn over the whole canvas at FLOATING_OPACITY,
+       * clipped neither to their artboards nor to the scroll groups holding
+       * them, rather than among the nodes around them, as Adobe XD draws
+       * the stack items dragged, taking effect on the following updates.
+       * @param ids The nodes.
+       */
+      void set_floating(std::vector<NodeId> ids);
 
       /** Returns the scroll group whose hidden content is drawn. */
       const NodeId& get_revealed() const;
@@ -201,6 +216,10 @@ namespace Rellu {
         Rect m_frame;
         Ghost m_ghost;
       };
+      struct FloatingContent {
+        Matrix m_world;
+        std::shared_ptr<const DrawList> m_list;
+      };
       const Document* m_document;
       SceneBuilder m_builder;
       std::optional<Matrix> m_text_transform;
@@ -220,6 +239,9 @@ namespace Rellu {
       std::unordered_map<NodeId, Ghost> m_ghost_drawings;
       std::unordered_map<NodeId, GhostRecord> m_ghost_records;
       std::unordered_map<NodeId, GhostContent> m_ghost_contents;
+      std::vector<NodeId> m_floating;
+      std::vector<std::shared_ptr<const DrawList>> m_floating_lists;
+      std::unordered_map<NodeId, FloatingContent> m_floating_contents;
       bool m_is_ghost_dirty;
       bool m_is_ghost_estimated;
       bool m_is_changed;
@@ -231,6 +253,8 @@ namespace Rellu {
       void on_change(const ChangeSet& changes);
       void build_ghosts();
       Ghost make_ghost(const NodeId& id);
+      std::shared_ptr<const DrawList> make_floating(const NodeId& id);
+      bool is_floated(const NodeId& id) const;
       void mark(const NodeId& id, bool is_moved);
       void mark_dependents(const NodeId& key);
       void forget(const NodeId& id, Fragment& fragment);

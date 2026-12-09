@@ -749,6 +749,9 @@ void DocumentView::attach_tools() {
   m_selection_subscription.release();
   m_tool_subscription.release();
   m_tools.reset();
+  if(m_scene) {
+    m_scene->set_floating({});
+  }
   m_editor = editor;
   update_revealed();
   get_renderer().set_overlay(CanvasOverlay());
@@ -771,6 +774,9 @@ void DocumentView::attach_tools() {
     *editor, make_text_measurer(get_default_font_library()));
   m_tool_subscription = m_tools->subscribe([this] {
     update_revealed();
+    if(m_scene) {
+      m_scene->set_floating(m_tools->get_context().get_floating());
+    }
     update();
     update_cursor();
   });
