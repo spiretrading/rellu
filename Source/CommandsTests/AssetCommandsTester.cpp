@@ -232,11 +232,72 @@ TEST_SUITE("AssetCommands") {
     REQUIRE(document.get(scene.m_text).get_text()->m_runs.front().m_style.
       m_color == make_color(0, 0, 255));
     REQUIRE(document.get(scene.m_loose).get_shape()->m_style.m_fill ==
-      Fill(SolidFill(make_color(255, 0, 0))));
+      Fill(SolidFill(make_color(0, 0, 255))));
+    REQUIRE(document.get(scene.m_background).get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(0, 0, 255))));
     require_undoable(
       history, std::make_unique<RenameSwatchCommand>(id, "Blue"));
     REQUIRE(history.get_undo_label() == "Rename Color");
     REQUIRE(document.get_resources().m_swatches.front().m_name == "Blue");
+  }
+
+  TEST_CASE("replace_swatch_by_value") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto id = add_swatch(history, make_color(0, 0, 0));
+    REQUIRE(history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_ellipse},
+      NoFill(FillPaint(SolidFill(make_color(0, 0, 0)))))));
+    auto other = add_swatch(history, make_color(0, 255, 0));
+    REQUIRE(history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_loose}, SolidFill(make_color(0, 255, 0), other))));
+    auto swatch = *std::find_if(document.get_resources().m_swatches.begin(),
+      document.get_resources().m_swatches.end(), [&] (const auto& swatch) {
+        return swatch.m_id == id;
+      });
+    swatch.m_color = make_color(0, 255, 0);
+    require_undoable(
+      history, std::make_unique<ReplaceSwatchCommand>(swatch));
+    REQUIRE(document.get(scene.m_rectangle).get_shape()->m_style.m_stroke->
+      m_color == make_color(0, 255, 0));
+    REQUIRE(document.get(scene.m_ellipse).get_shape()->m_style.m_fill ==
+      Fill(NoFill(FillPaint(SolidFill(make_color(0, 255, 0))))));
+    REQUIRE(document.get(scene.m_text).get_text()->m_runs.front().m_style.
+      m_color == make_color(0, 255, 0));
+    REQUIRE(document.get(scene.m_rectangle).get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(255, 0, 0))));
+    REQUIRE(document.get_resources().m_swatches.size() == 1);
+    REQUIRE(document.get_resources().m_swatches.front().m_id == id);
+    REQUIRE(document.get(scene.m_loose).get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(0, 255, 0))));
+  }
+
+  TEST_CASE("replace_gradient_swatch") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto stops = std::vector{GradientStop(0, make_color(255, 0, 0)),
+      GradientStop(1, make_color(0, 0, 255))};
+    auto command = std::make_unique<AddSwatchCommand>(
+      ColorSwatch(SwatchId(), std::string(), make_color(0, 0, 0), stops));
+    auto id = command->get_id();
+    REQUIRE(history.execute(std::move(command)));
+    auto gradient = GradientFill();
+    gradient.m_geometry = LinearGradient(Point(0, 0), Point(1, 1));
+    gradient.m_stops = stops;
+    REQUIRE(history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_rectangle}, gradient)));
+    auto swatch = document.get_resources().m_swatches.front();
+    swatch.m_gradient.back().m_color = make_color(0, 255, 0);
+    require_undoable(
+      history, std::make_unique<ReplaceSwatchCommand>(swatch));
+    gradient.m_stops = swatch.m_gradient;
+    REQUIRE(document.get(scene.m_rectangle).get_shape()->m_style.m_fill ==
+      Fill(gradient));
+    REQUIRE(document.get(scene.m_loose).get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(255, 0, 0))));
+    REQUIRE(document.get_resources().m_swatches.front().m_id == id);
   }
 
   TEST_CASE("remove_swatch") {

@@ -312,43 +312,154 @@ namespace {
     return &*style;
   }
 
-  bool relink(Fill& fill, const SwatchId& id, const ColorSwatch* swatch) {
+  bool unlink(Fill& fill, const SwatchId& id) {
     auto solid = std::get_if<SolidFill>(&fill);
     if(!solid || solid->m_swatch != id) {
       return false;
     }
-    if(swatch) {
-      solid->m_color = swatch->m_color;
-    } else {
-      solid->m_swatch = SwatchId();
-    }
+    solid->m_swatch = SwatchId();
     return true;
   }
 
-  void relink_fills(const Document& document, Transaction& transaction,
-      const SwatchId& id, const ColorSwatch* swatch) {
+  void unlink_fills(
+      const Document& document, Transaction& transaction, const SwatchId& id) {
     auto changes = std::vector<std::pair<NodeId, Payload>>();
     document.get_nodes().for_each([&] (const Node& node) {
       if(auto shape = node.get_shape()) {
         auto payload = *shape;
-        if(relink(payload.m_style.m_fill, id, swatch) && payload != *shape) {
+        if(unlink(payload.m_style.m_fill, id)) {
           changes.emplace_back(node.get_id(), std::move(payload));
         }
       } else if(auto text = node.get_text()) {
         auto payload = *text;
-        if(relink(payload.m_style.m_fill, id, swatch)) {
-          auto& color = std::get<SolidFill>(payload.m_style.m_fill).m_color;
-          payload.m_base_style.m_color = color;
-          for(auto& run : payload.m_runs) {
-            run.m_style.m_color = color;
-          }
-          if(payload != *text) {
-            changes.emplace_back(node.get_id(), std::move(payload));
-          }
+        if(unlink(payload.m_style.m_fill, id)) {
+          changes.emplace_back(node.get_id(), std::move(payload));
         }
       } else if(auto artboard = node.get_artboard()) {
         auto payload = *artboard;
-        if(relink(payload.m_background, id, swatch) && payload != *artboard) {
+        if(unlink(payload.m_background, id)) {
+          changes.emplace_back(node.get_id(), std::move(payload));
+        }
+      }
+    });
+    for(auto& change : changes) {
+      transaction.replace_payload(change.first, std::move(change.second));
+    }
+  }
+
+  bool is_same_value(const ColorSwatch& left, const ColorSwatch& right) {
+    if(left.m_gradient.empty() || right.m_gradient.empty()) {
+      return left.m_gradient.empty() && right.m_gradient.empty() &&
+        left.m_color == right.m_color;
+    }
+    return left.m_gradient == right.m_gradient &&
+      left.m_gradient_kind == right.m_gradient_kind;
+  }
+
+  bool is_recolored(const Fill& fill, const ColorSwatch& previous) {
+    if(auto solid = std::get_if<SolidFill>(&fill)) {
+      return solid->m_swatch == previous.m_id || solid->m_swatch.is_nil() &&
+        previous.m_gradient.empty() && solid->m_color == previous.m_color;
+    } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
+      return !previous.m_gradient.empty() &&
+        gradient->m_stops == previous.m_gradient &&
+        get_swatch_gradient(gradient->m_geometry) == previous.m_gradient_kind;
+    }
+    return false;
+  }
+
+  bool recolor(Fill& fill, const ColorSwatch& previous,
+      const ColorSwatch& swatch, bool is_solid_only) {
+    if(std::holds_alternative<NoFill>(fill)) {
+      auto paint = enable_fill(fill);
+      if(std::holds_alternative<NoFill>(paint) ||
+          !recolor(paint, previous, swatch, is_solid_only)) {
+        return false;
+      }
+      fill = disable_fill(paint);
+      return true;
+    }
+    if(!is_recolored(fill, previous)) {
+      return false;
+    }
+    if(swatch.m_gradient.empty()) {
+      auto link = SwatchId();
+      if(auto solid = std::get_if<SolidFill>(&fill)) {
+        link = solid->m_swatch;
+      }
+      fill = SolidFill(swatch.m_color, link);
+      return true;
+    } else if(is_solid_only) {
+      return false;
+    }
+    auto painted = make_swatch_fill(swatch);
+    auto& gradient = std::get<GradientFill>(painted);
+    if(auto current = std::get_if<GradientFill>(&fill); current &&
+        get_swatch_gradient(current->m_geometry) == swatch.m_gradient_kind) {
+      auto stops = std::move(gradient.m_stops);
+      gradient = *current;
+      gradient.m_stops = std::move(stops);
+    }
+    fill = std::move(painted);
+    return true;
+  }
+
+  bool recolor(std::optional<Stroke>& stroke, const ColorSwatch& previous,
+      const ColorSwatch& swatch) {
+    if(!stroke || !previous.m_gradient.empty() ||
+        !swatch.m_gradient.empty() || stroke->m_color != previous.m_color) {
+      return false;
+    }
+    stroke->m_color = swatch.m_color;
+    return true;
+  }
+
+  bool recolor(
+      Text& text, const ColorSwatch& previous, const ColorSwatch& swatch) {
+    auto solid = std::get_if<SolidFill>(&text.m_style.m_fill);
+    auto is_linked = solid && solid->m_swatch == previous.m_id;
+    auto is_changed = recolor(text.m_style.m_fill, previous, swatch, true);
+    is_changed |= recolor(text.m_style.m_stroke, previous, swatch);
+    if(!swatch.m_gradient.empty()) {
+      return is_changed;
+    }
+    auto paint = [&] (Color& color) {
+      if(is_linked || previous.m_gradient.empty() &&
+          color == previous.m_color) {
+        is_changed |= color != swatch.m_color;
+        color = swatch.m_color;
+      }
+    };
+    paint(text.m_base_style.m_color);
+    for(auto& run : text.m_runs) {
+      paint(run.m_style.m_color);
+    }
+    return is_changed;
+  }
+
+  void recolor_nodes(const Document& document, Transaction& transaction,
+      const ColorSwatch& previous, const ColorSwatch& swatch) {
+    auto changes = std::vector<std::pair<NodeId, Payload>>();
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto shape = node.get_shape()) {
+        auto payload = *shape;
+        auto is_changed = recolor(payload.m_style.m_stroke, previous, swatch);
+        if(!std::holds_alternative<LineShape>(payload.m_geometry)) {
+          is_changed |=
+            recolor(payload.m_style.m_fill, previous, swatch, false);
+        }
+        if(is_changed && payload != *shape) {
+          changes.emplace_back(node.get_id(), std::move(payload));
+        }
+      } else if(auto text = node.get_text()) {
+        auto payload = *text;
+        if(recolor(payload, previous, swatch) && payload != *text) {
+          changes.emplace_back(node.get_id(), std::move(payload));
+        }
+      } else if(auto artboard = node.get_artboard()) {
+        auto payload = *artboard;
+        if(recolor(payload.m_background, previous, swatch, false) &&
+            payload != *artboard) {
           changes.emplace_back(node.get_id(), std::move(payload));
         }
       }
@@ -571,8 +682,26 @@ void ReplaceSwatchCommand::apply(
   if(*current == m_swatch) {
     return;
   }
+  auto previous = *current;
   transaction.replace_swatch(m_swatch);
-  relink_fills(document, transaction, m_swatch.m_id, &m_swatch);
+  if(is_same_value(previous, m_swatch)) {
+    return;
+  }
+  recolor_nodes(document, transaction, previous, m_swatch);
+  auto duplicates = std::vector<SwatchId>();
+  for(auto& swatch : document.get_resources().m_swatches) {
+    if(swatch.m_id != m_swatch.m_id && is_same_value(swatch, m_swatch)) {
+      duplicates.push_back(swatch.m_id);
+    }
+  }
+  if(duplicates.empty()) {
+    return;
+  }
+  remove_from_groups(document, transaction, duplicates);
+  for(auto& duplicate : duplicates) {
+    unlink_fills(document, transaction, duplicate);
+    transaction.remove_swatch(duplicate);
+  }
 }
 
 bool ReplaceSwatchCommand::merge(const Command& command) {
@@ -619,7 +748,7 @@ void RemoveSwatchCommand::apply(
   if(!find_swatch_by_id(document, m_id)) {
     throw std::invalid_argument("Unknown swatch.");
   }
-  relink_fills(document, transaction, m_id, nullptr);
+  unlink_fills(document, transaction, m_id);
   remove_from_groups(document, transaction, {m_id});
   transaction.remove_swatch(m_id);
 }
@@ -1417,7 +1546,7 @@ void RemoveAssetGroupCommand::apply(
           is_component_deleted = true;
         }
       } else if(section == COLOR_SECTION) {
-        relink_fills(document, transaction, asset, nullptr);
+        unlink_fills(document, transaction, asset);
         transaction.remove_swatch(asset);
       } else {
         relink_text(document, transaction, asset, nullptr);

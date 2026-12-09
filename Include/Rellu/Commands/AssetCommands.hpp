@@ -360,8 +360,10 @@ namespace Rellu {
   };
 
   /**
-   * Replaces a color swatch, recoloring the solid fills linked to it,
-   * labelled Edit Color.
+   * Replaces a color swatch as Adobe XD's Edit Color does, labelled Edit
+   * Color: the fills, borders and text painted with its previous color or
+   * gradient, or linked to it, take the new one, and the other swatches of
+   * the new color or gradient are removed.
    */
   class ReplaceSwatchCommand : public Command {
     public:
