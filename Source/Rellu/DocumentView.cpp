@@ -16,6 +16,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QStyleHints>
+#include <QTimer>
 #include <QWheelEvent>
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
@@ -779,6 +780,12 @@ void DocumentView::attach_tools() {
     }, [this] (const auto& region) {
       zoom_to(region);
     }));
+  m_tools->get_context().set_scheduler([this] (auto milliseconds, auto task) {
+    QTimer::singleShot(milliseconds, this, [this, task = std::move(task)] {
+      task();
+      update();
+    });
+  });
   m_tools->set_view(get_renderer().get_view(), devicePixelRatio(),
     get_view_region().get_size());
   m_preparation.start();

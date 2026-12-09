@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <numbers>
 #include <tuple>
 #include <utility>
@@ -6,6 +7,7 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Tools/LayoutHandles.hpp"
+#include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
 
@@ -512,5 +514,22 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(count_pale(overlay) == 2);
     REQUIRE(overlay.m_images.size() >= 2);
     tools.release(make_event(Point(130, 140), Qt::LeftButton, Qt::NoButton));
+    editor.undo();
+    auto tasks = std::vector<std::pair<int, std::function<void ()>>>();
+    context.set_scheduler([&] (auto milliseconds, auto task) {
+      tasks.emplace_back(milliseconds, std::move(task));
+    });
+    REQUIRE(count_pale(tools.draw()) == 0);
+    tools.key_press(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    tools.key_release(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    REQUIRE(count_pale(tools.draw()) == 2);
+    tools.key_press(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    tools.key_release(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    REQUIRE(tasks.size() == 2);
+    REQUIRE(tasks.front().first == SelectTool::NUDGE_DISPLAY_DELAY);
+    tasks.front().second();
+    REQUIRE(count_pale(tools.draw()) == 2);
+    tasks.back().second();
+    REQUIRE(count_pale(tools.draw()) == 0);
   }
 }

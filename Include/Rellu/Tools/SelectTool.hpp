@@ -2,6 +2,7 @@
 #define RELLU_TOOLS_SELECT_TOOL_HPP
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -99,6 +100,12 @@ namespace Rellu {
        */
       static constexpr auto LARGE_NUDGE = 10.0;
 
+      /**
+       * The milliseconds after the last nudge that the moved layers' layout
+       * visuals stay shown.
+       */
+      static constexpr auto NUDGE_DISPLAY_DELAY = 800;
+
       /** Constructs a SelectTool. */
       SelectTool();
 
@@ -168,6 +175,9 @@ namespace Rellu {
       mutable std::array<CachedBox, 4> m_context_boxes;
       mutable CachedBox m_content_box;
       std::vector<std::pair<NodeId, Rect>> m_stack_origins;
+      bool m_is_nudging;
+      int m_nudge_count;
+      std::shared_ptr<int> m_token;
 
       const std::optional<SelectionBox>& get_box(const ToolContext& context,
         const NodeId& id, CachedBox& cache) const;

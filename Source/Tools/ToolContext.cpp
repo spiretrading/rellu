@@ -117,6 +117,17 @@ Point ToolContext::to_view(Point point) const {
   return m_view.map(point);
 }
 
+void ToolContext::set_scheduler(Scheduler scheduler) {
+  m_scheduler = std::move(scheduler);
+}
+
+void ToolContext::schedule(
+    int milliseconds, std::function<void ()> task) const {
+  if(m_scheduler) {
+    m_scheduler(milliseconds, std::move(task));
+  }
+}
+
 void ToolContext::set_navigator(ViewNavigator navigator) {
   m_navigator = std::move(navigator);
 }

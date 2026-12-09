@@ -640,7 +640,10 @@ SelectTool::SelectTool()
     m_delta(0, 0),
     m_is_applied(false),
     m_is_copied(false),
-    m_marquee(0, 0, 0, 0) {}
+    m_marquee(0, 0, 0, 0),
+    m_is_nudging(false),
+    m_nudge_count(0),
+    m_token(std::make_shared<int>(0)) {}
 
 void SelectTool::press(ToolContext& context, const PointerEvent& event) {
   if(event.m_button != Qt::LeftButton) {
@@ -649,6 +652,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
   if(m_gesture != Gesture::NONE) {
     finish(context);
   }
+  m_is_nudging = false;
   auto& editor = context.get_editor();
   auto& selection = editor.get_selection();
   auto& edit = editor.get_context();
@@ -1015,8 +1019,19 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
   if(!editor.get_history().is_dirty()) {
     editor.get_history().seal();
   }
+  if(!m_is_nudging) {
+    m_is_nudging = true;
+    m_layout_handles.begin_move(context);
+  }
   editor.merge(std::make_unique<TranslateCommand>(
     std::move(nodes), step, get_nudge_label(delta)));
+  auto count = ++m_nudge_count;
+  context.schedule(NUDGE_DISPLAY_DELAY,
+    [this, token = std::weak_ptr<int>(m_token), count] {
+      if(token.lock() && count == m_nudge_count) {
+        m_is_nudging = false;
+      }
+    });
   return true;
 }
 
@@ -1166,6 +1181,9 @@ void SelectTool::draw(
   } else if(m_gesture == Gesture::MOVE) {
     m_layout_handles.draw_moved(context, overlay, m_nodes);
     draw_stack_preview(context, overlay);
+  }
+  if(m_is_nudging && m_gesture == Gesture::NONE) {
+    m_layout_handles.draw_moved(context, overlay, selection.get_nodes());
   } else if(m_gesture == Gesture::HANDLE && m_handles.is_resizing()) {
     m_layout_handles.draw_resized(context, overlay);
   }

@@ -158,6 +158,28 @@ namespace Rellu {
       void set_navigator(ViewNavigator navigator);
 
       /**
+       * The type of function running a task later and then redrawing.
+       * @param milliseconds The delay in milliseconds.
+       * @param task The task.
+       */
+      using Scheduler =
+        std::function<void (int milliseconds, std::function<void ()> task)>;
+
+      /**
+       * Sets the function running tasks later, without which they never
+       * run.
+       * @param scheduler The function.
+       */
+      void set_scheduler(Scheduler scheduler);
+
+      /**
+       * Runs a task later through the scheduler, if any.
+       * @param milliseconds The delay in milliseconds.
+       * @param task The task.
+       */
+      void schedule(int milliseconds, std::function<void ()> task) const;
+
+      /**
        * Zooms the view by a factor about a point.
        * @param factor The factor multiplying the zoom.
        * @param center The point in logical units that stays in place.
@@ -265,6 +287,7 @@ namespace Rellu {
       double m_scale;
       Size m_size;
       ViewNavigator m_navigator;
+      Scheduler m_scheduler;
       std::optional<std::string> m_tool_request;
       std::uint64_t m_revision;
       GuideSettings m_guide_settings;
