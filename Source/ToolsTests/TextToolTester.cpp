@@ -353,6 +353,23 @@ TEST_SUITE("TextTool") {
     REQUIRE(get_selection(editor).get_range() == TextRange(3, 3));
   }
 
+  TEST_CASE("select_tool_enter") {
+    auto document = Document();
+    auto board = build_board(document, u"Hello world");
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto& tool = get_text_tool(tools);
+    REQUIRE(!press_key(tools, Qt::Key_Return));
+    editor.get_selection().select(
+      std::vector<NodeId>({board.m_artboard, board.m_text}));
+    REQUIRE(press_key(tools, Qt::Key_Return));
+    REQUIRE(tools.get_tool_name() == "text");
+    REQUIRE(tool.is_editing(tools.get_context()));
+    REQUIRE(get_selection(editor).get_node() == board.m_text);
+    REQUIRE(get_selection(editor).get_range() == TextRange(0, 11));
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{board.m_text});
+  }
+
   TEST_CASE("click_on_text") {
     auto document = Document();
     auto board = build_board(document, u"Hello world");
