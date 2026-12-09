@@ -392,15 +392,32 @@ namespace {
     }
     auto& nodes = document.get_nodes();
     auto inserted = std::unordered_set<NodeId>();
+    auto originals = std::unordered_map<NodeId, const Node*>();
     for(auto& entry : revision.m_nodes) {
-      if(!entry.second && nodes.contains(entry.first)) {
+      if(entry.second) {
+        originals.emplace(entry.first, entry.second.get());
+      } else if(nodes.contains(entry.first)) {
         inserted.insert(entry.first);
       }
     }
+    auto is_moved = [&] (const NodeId& id) {
+      auto& parent = nodes.get(id).m_parent;
+      if(auto original = originals.find(id); original != originals.end() &&
+          original->second->m_parent != parent) {
+        return true;
+      }
+      if(parent.is_nil()) {
+        return revision.m_canvas &&
+          *revision.m_canvas != document.get_canvas();
+      }
+      auto original = originals.find(parent);
+      return original != originals.end() &&
+        original->second->m_children != document.get_children(parent);
+    };
     auto listed = std::unordered_set<NodeId>();
     for(auto& id : moved) {
       if(nodes.contains(id) && !inserted.contains(id) &&
-          listed.insert(id).second) {
+          listed.insert(id).second && is_moved(id)) {
         moves.push_back(id);
       }
     }
@@ -459,17 +476,7 @@ namespace {
       }
       sort_by_depth(changes.m_inserted, parents);
     }
-    if(!moved.empty()) {
-      auto inserted = std::unordered_set<NodeId>(
-        changes.m_inserted.begin(), changes.m_inserted.end());
-      auto listed = std::unordered_set<NodeId>();
-      for(auto& id : moved) {
-        if(nodes.contains(id) && !inserted.contains(id) &&
-            listed.insert(id).second) {
-          changes.m_moved.push_back(id);
-        }
-      }
-    }
+    changes.m_moved = filter_moves(document, revision, moved);
     append_resource_changes(document, revision, changes);
     return changes;
   }

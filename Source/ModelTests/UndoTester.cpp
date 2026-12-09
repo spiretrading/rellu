@@ -484,6 +484,52 @@ TEST_SUITE("Undo") {
     REQUIRE(!document.can_redo());
   }
 
+  TEST_CASE("reverted_move") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto reorder = [&] (std::size_t index, bool is_amended) {
+      auto transaction = Transaction(document);
+      transaction.move(sample.m_rectangle, sample.m_stack, index);
+      return is_amended ? transaction.amend() : transaction.commit();
+    };
+    auto rename = [&] (const std::string& name, bool is_amended) {
+      auto transaction = Transaction(document);
+      auto header = document.get(sample.m_text).m_header;
+      header.m_name = name;
+      transaction.replace_header(header);
+      return is_amended ? transaction.amend() : transaction.commit();
+    };
+    REQUIRE(!reorder(0, false));
+    REQUIRE(rename("Renamed", false));
+    auto renamed = take_snapshot(document);
+    REQUIRE(document.undo());
+    auto before = take_snapshot(document);
+    auto count = document.get_undo_count();
+    REQUIRE(reorder(1, false));
+    REQUIRE(!document.can_redo());
+    REQUIRE(reorder(1, true));
+    REQUIRE(!reorder(0, true));
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.get_undo_count() == count);
+    REQUIRE(document.can_redo());
+    REQUIRE(document.redo());
+    REQUIRE(take_snapshot(document) == renamed);
+    REQUIRE(document.undo());
+    REQUIRE(reorder(1, false));
+    REQUIRE(rename("Moved", true));
+    REQUIRE(rename("Text", true));
+    REQUIRE(!reorder(0, true));
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.get_undo_count() == count);
+    REQUIRE(!document.can_redo());
+    REQUIRE(reorder(1, false));
+    REQUIRE(document.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.redo());
+    REQUIRE(document.get(sample.m_stack).m_children.front() ==
+      sample.m_ellipse);
+  }
+
   TEST_CASE("published") {
     auto document = Document();
     auto sample = build_sample(document);
