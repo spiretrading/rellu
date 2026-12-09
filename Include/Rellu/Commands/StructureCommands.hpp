@@ -33,8 +33,8 @@ namespace Rellu {
   /**
    * Changes the stacking order of nodes among their siblings, keeping their
    * relative order, labelled Bring Forward, Send Backward, Bring to Front or
-   * Send to Back. As in Adobe XD, the nodes move among the artboards when
-   * any of them is an artboard and otherwise among the other siblings.
+   * Send to Back. Artboards move among the artboards and other nodes among
+   * the siblings that are not artboards.
    */
   class ArrangeCommand : public Command {
     public:

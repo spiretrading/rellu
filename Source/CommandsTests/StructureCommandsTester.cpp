@@ -85,6 +85,16 @@ TEST_SUITE("StructureCommands") {
       std::vector{scene.m_ellipse, scene.m_text});
     REQUIRE(!history.execute(std::make_unique<ArrangeCommand>(
       std::vector{scene.m_artboard}, Arrangement::BRING_TO_FRONT)));
+    auto board_transaction = Transaction(document);
+    auto board = Artboard();
+    board.m_frame = Rect(500, 0, 100, 100);
+    auto second = board_transaction.insert(
+      NodeId(), 1, make_header("Second"), board);
+    board_transaction.commit();
+    require_undoable(history, std::make_unique<ArrangeCommand>(
+      std::vector{second, scene.m_loose}, Arrangement::SEND_TO_BACK));
+    REQUIRE(document.get_canvas() ==
+      std::vector{second, scene.m_artboard, scene.m_loose, loose});
   }
 
   TEST_CASE("reparent") {

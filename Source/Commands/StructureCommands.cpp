@@ -120,18 +120,15 @@ namespace {
     }
   }
 
-  std::vector<NodeId> arrange(const Document& document,
-      const std::vector<NodeId>& children,
+  std::vector<NodeId> arrange(const std::vector<NodeId>& children,
       const std::unordered_set<NodeId>& selection, Arrangement arrangement,
-      bool has_artboards) {
+      auto is_member) {
     auto positions = std::vector<std::size_t>();
     auto order = std::vector<NodeId>();
     for(auto i = std::size_t(0); i != children.size(); ++i) {
-      auto& id = children[i];
-      if(selection.contains(id) ||
-          (document.get(id).get_artboard() != nullptr) == has_artboards) {
+      if(is_member(children[i])) {
         positions.push_back(i);
-        order.push_back(id);
+        order.push_back(children[i]);
       }
     }
     auto is_selected = [&] (const auto& id) {
@@ -158,6 +155,19 @@ namespace {
     auto arranged = children;
     for(auto i = std::size_t(0); i != positions.size(); ++i) {
       arranged[positions[i]] = order[i];
+    }
+    return arranged;
+  }
+
+  std::vector<NodeId> arrange(const Document& document,
+      const std::vector<NodeId>& children,
+      const std::unordered_set<NodeId>& selection, Arrangement arrangement) {
+    auto arranged = children;
+    for(auto is_artboard : {true, false}) {
+      arranged = arrange(arranged, selection, arrangement,
+        [&] (const auto& id) {
+          return (document.get(id).get_artboard() != nullptr) == is_artboard;
+        });
     }
     return arranged;
   }
@@ -315,18 +325,16 @@ std::string ArrangeCommand::get_label() const {
 
 void ArrangeCommand::apply(const Document& document, Transaction& transaction) {
   auto selections = std::map<NodeId, std::unordered_set<NodeId>>();
-  auto has_artboards = false;
   for(auto& id : m_nodes) {
     if(document.find(id) && !is_tree_root(document, id)) {
       selections[document.get(id).m_parent].insert(id);
-      has_artboards |= document.get(id).get_artboard() != nullptr;
     }
   }
   for(auto& selection : selections) {
     auto& parent = selection.first;
     auto children = document.get_children(parent);
-    auto order = arrange(
-      document, children, selection.second, m_arrangement, has_artboards);
+    auto order =
+      arrange(document, children, selection.second, m_arrangement);
     if(order == children) {
       continue;
     }
