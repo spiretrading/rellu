@@ -247,8 +247,9 @@ namespace Rellu {
   };
 
   /**
-   * Adds a state copying the master to a component and shows it on the
-   * main component, labelled Add State.
+   * Adds a state copying the state the main component shows, or the master
+   * without a main component, to a component and shows it on the main
+   * component, labelled Add State.
    */
   class AddStateCommand : public Command {
     public:

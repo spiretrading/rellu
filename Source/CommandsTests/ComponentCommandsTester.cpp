@@ -614,6 +614,39 @@ TEST_SUITE("ComponentCommands") {
       }));
   }
 
+  TEST_CASE("state_copies_shown_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto hover = static_cast<const AddStateCommand&>(*command).get_state();
+    auto hover_tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto hover_rectangle = document.get(hover_tree).m_children.front();
+    auto main_rectangle = find_copy(document, parts.m_group, hover_rectangle);
+    edit(history, main_rectangle,
+      make_fill(main_rectangle, make_color(0, 0, 255)));
+    REQUIRE(get_role(document, parts.m_group).m_state == hover);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "State 3", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto& definition = document.get_resources().m_components.at(component);
+    REQUIRE(definition.m_states.size() == 2);
+    auto& copy = definition.m_states.back();
+    REQUIRE(copy.m_id == state);
+    auto copy_rectangle = document.get(copy.m_tree).m_children.front();
+    REQUIRE(get_fill(document, copy_rectangle) == make_color(0, 0, 255));
+    REQUIRE(copy.m_sync_map.at(copy_rectangle) ==
+      definition.m_states.front().m_sync_map.at(hover_rectangle));
+    REQUIRE(copy.m_overrides.m_properties.at(copy_rectangle) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_role(document, parts.m_group).m_state == state);
+    REQUIRE(get_fill(document, find_copy(document, parts.m_group,
+      copy_rectangle)) == make_color(0, 0, 255));
+  }
+
   TEST_CASE("state_override_carry") {
     auto document = Document();
     auto parts = build_parts(document);

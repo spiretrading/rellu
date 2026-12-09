@@ -835,6 +835,38 @@ namespace {
     }
   }
 
+  Overrides remap_overrides(Overrides overrides,
+      const std::unordered_map<NodeId, NodeId>& mapping) {
+    auto remap = [&] (const NodeId& id) {
+      if(auto entry = mapping.find(id); entry != mapping.end()) {
+        return entry->second;
+      }
+      return id;
+    };
+    for(auto& id : overrides.m_added) {
+      id = remap(id);
+    }
+    for(auto& id : overrides.m_removed) {
+      id = remap(id);
+    }
+    auto reordered = std::map<NodeId, NodeId>();
+    for(auto& entry : overrides.m_reordered) {
+      reordered.emplace(remap(entry.first), remap(entry.second));
+    }
+    overrides.m_reordered = std::move(reordered);
+    auto properties = std::map<NodeId, std::vector<std::string>>();
+    for(auto& entry : overrides.m_properties) {
+      properties.emplace(remap(entry.first), entry.second);
+    }
+    overrides.m_properties = std::move(properties);
+    auto owners = std::map<NodeId, NodeId>();
+    for(auto& entry : overrides.m_owners) {
+      owners.emplace(remap(entry.first), remap(entry.second));
+    }
+    overrides.m_owners = std::move(owners);
+    return overrides;
+  }
+
   void add_state_interactions(Transaction& transaction,
       const Component& component, const ComponentState& state,
       StateKind kind) {
@@ -1280,8 +1312,18 @@ void AddStateCommand::apply(
     const Document& document, Transaction& transaction) {
   check_editable(document, m_component);
   auto component = get_component(document, m_component);
+  auto main = find_main_component(document, m_component);
+  auto shown = std::optional<ComponentState>();
+  if(!main.is_nil()) {
+    if(auto current = find_state(
+        component, get_instance_role(document.get(main))->m_state);
+        current && document.find(current->m_tree)) {
+      shown = *current;
+    }
+  }
+  auto source = shown ? shown->m_tree : component.m_master;
   auto mapping = std::unordered_map<NodeId, NodeId>();
-  auto tree = clone_tree(document, transaction, component.m_master, mapping);
+  auto tree = clone_tree(document, transaction, source, mapping);
   auto header = document.get(tree).m_header;
   header.m_name = m_name;
   header.m_has_custom_name = true;
@@ -1291,11 +1333,20 @@ void AddStateCommand::apply(
   state.m_id = tree;
   state.m_name = m_name;
   state.m_tree = tree;
-  state.m_size = component.m_size;
+  state.m_size = shown ? shown->m_size : component.m_size;
   for(auto& entry : mapping) {
-    if(entry.first != component.m_master) {
-      state.m_sync_map.emplace(entry.second, entry.first);
+    if(entry.first == source) {
+      continue;
     }
+    if(!shown) {
+      state.m_sync_map.emplace(entry.second, entry.first);
+    } else if(auto master = shown->m_sync_map.find(entry.first);
+        master != shown->m_sync_map.end()) {
+      state.m_sync_map.emplace(entry.second, master->second);
+    }
+  }
+  if(shown) {
+    state.m_overrides = remap_overrides(shown->m_overrides, mapping);
   }
   if(component.m_default_state.is_nil()) {
     component.m_default_state = component.m_id;
@@ -1304,7 +1355,6 @@ void AddStateCommand::apply(
   transaction.replace_component(component);
   m_state = state.m_id;
   add_state_interactions(transaction, component, state, m_kind);
-  auto main = find_main_component(document, m_component);
   if(!main.is_nil()) {
     rebuild(document, transaction, main, m_state, false);
   }
