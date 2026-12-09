@@ -458,6 +458,7 @@ TEST_SUITE("PathCommands") {
     auto& group = document.get(selection.front());
     REQUIRE(group.get_group());
     REQUIRE(group.m_header.m_name == "Bottom");
+    REQUIRE(group.m_header.m_has_custom_name);
     REQUIRE(group.m_header.m_opacity == 0.5);
     REQUIRE(group.m_parent == board.m_artboard);
     REQUIRE(group.m_children.size() == 2);

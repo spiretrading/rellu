@@ -618,6 +618,7 @@ void OutlineStrokeCommand::outline(const Document& document,
   }
   auto group = NodeHeader();
   group.m_name = header.m_name;
+  group.m_has_custom_name = true;
   group.m_opacity = header.m_opacity;
   group.m_blend_mode = header.m_blend_mode;
   auto group_id = transaction.insert(parent, index, std::move(group), Group());
