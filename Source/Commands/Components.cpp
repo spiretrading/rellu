@@ -298,8 +298,10 @@ namespace {
       std::holds_alternative<LineShape>(geometry);
   }
 
-  Field make_text_style_field(std::string_view name, auto member) {
-    return Field(ChangeMask::TEXT, {name},
+  Field make_text_style_field(std::string_view name, auto member,
+      std::vector<std::string_view> names = {}) {
+    names.insert(names.begin(), name);
+    return Field(ChangeMask::TEXT, std::move(names),
       [=] (const Node& node, const Node& source, Names& names) {
         auto text = node.get_text();
         auto source_text = source.get_text();
@@ -610,7 +612,8 @@ namespace {
     fields.push_back(make_text_style_field("fontStyle",
       [] (auto& style) -> auto& { return style.m_font.m_style; }));
     fields.push_back(make_text_style_field("postscriptName",
-      [] (auto& style) -> auto& { return style.m_font.m_postscript_name; }));
+      [] (auto& style) -> auto& { return style.m_font.m_postscript_name; },
+      {"fontFamily", "fontStyle"}));
     fields.push_back(make_text_style_field("fontSize",
       [] (auto& style) -> auto& { return style.m_font.m_size; }));
     fields.push_back(make_text_style_field("charSpacing",

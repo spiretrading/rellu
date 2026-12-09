@@ -209,6 +209,26 @@ TEST_SUITE("Components") {
     REQUIRE(copied.m_header.m_aspect_lock == Size(2, 1));
   }
 
+  TEST_CASE("overridden_font_style") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto master = document.get(nested.m_frame);
+    auto master_text = make_text(u"27");
+    master_text.m_base_style.m_font =
+      Font("Roboto", "Regular", "Roboto-Regular", 12);
+    master.m_payload = master_text;
+    auto instance = master;
+    auto instance_text = master_text;
+    instance_text.m_base_style.m_font =
+      Font("Roboto", "Medium", "Roboto-Medium", 12);
+    instance.m_payload = instance_text;
+    master_text.m_base_style.m_font.m_size = 14;
+    master.m_payload = master_text;
+    REQUIRE(update_properties(instance, master, false, {"fontStyle"}));
+    REQUIRE(instance.get_text()->m_base_style.m_font ==
+      Font("Roboto", "Medium", "Roboto-Medium", 14));
+  }
+
   TEST_CASE("instance_edit") {
     auto document = Document();
     auto nested = build_nested(document);
