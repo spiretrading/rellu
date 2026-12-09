@@ -572,6 +572,58 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(!is_read_only(cell, "layout.responsive.height"));
     auto label = extract_properties(document, ids.m_label);
     REQUIRE(is_read_only(label, "layout.responsive.height"));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_stack->m_has_background = true;
+      transaction.replace_payload(ids.m_card, group);
+      transaction.commit();
+    }
+    auto items = extract_common_properties(
+      document, {ids.m_background, ids.m_label});
+    REQUIRE(!is_read_only(items, "layout.responsive.left"));
+    REQUIRE(!is_read_only(items, "layout.responsive.width"));
+    auto item = extract_properties(document, ids.m_label);
+    REQUIRE(is_read_only(item, "layout.responsive.left"));
+    REQUIRE(is_read_only(item, "layout.responsive.width"));
+  }
+
+  TEST_CASE("main_component_state_constraints") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto mirrored = NodeId();
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto tree = transaction.insert_root(make_header("Button"), Group());
+      auto fill = transaction.append(
+        tree, make_header("Fill"), make_rectangle_shape(80, 30));
+      auto component =
+        document.get_resources().m_components.at(ids.m_component);
+      auto state = ComponentState();
+      state.m_id = generate_node_id();
+      state.m_name = "State 2";
+      state.m_tree = tree;
+      state.m_sync_map.emplace(fill, ids.m_master_shape);
+      component.m_states.push_back(state);
+      transaction.replace_component(component);
+      mirrored = transaction.append(
+        ids.m_instance, make_header("Fill"), make_rectangle_shape(80, 30));
+      added = transaction.append(
+        ids.m_instance, make_header("Added"), make_rectangle_shape(5, 5));
+      auto group = *document.get(ids.m_instance).get_group();
+      group.m_component_instance->m_is_main = true;
+      group.m_component_instance->m_state = state.m_id;
+      group.m_component_instance->m_sync_map.emplace(mirrored, fill);
+      transaction.replace_payload(ids.m_instance, group);
+      transaction.commit();
+    }
+    REQUIRE(!is_read_only(
+      extract_properties(document, ids.m_instance), "layout.responsive"));
+    REQUIRE(!is_read_only(
+      extract_properties(document, mirrored), "layout.responsive"));
+    REQUIRE(is_read_only(
+      extract_properties(document, added), "layout.responsive"));
   }
 
   TEST_CASE("header_properties") {

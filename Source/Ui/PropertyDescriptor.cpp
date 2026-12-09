@@ -351,10 +351,54 @@ namespace {
     return section;
   }
 
-  bool is_layout_locked(const Document& document, const Node& node) {
+  const Node* find_default_state_node(const Document& document,
+      const ComponentInstance& main, const NodeId& id) {
+    auto& components = document.get_resources().m_components;
+    auto component = components.find(main.m_component);
+    if(component == components.end()) {
+      return nullptr;
+    }
+    auto source = main.m_sync_map.find(id);
+    if(source == main.m_sync_map.end()) {
+      return nullptr;
+    }
+    for(auto& state : component->second.m_states) {
+      if(state.m_id == main.m_state) {
+        auto master = state.m_sync_map.find(source->second);
+        if(master == state.m_sync_map.end()) {
+          return nullptr;
+        }
+        return document.find(master->second);
+      }
+    }
+    return nullptr;
+  }
+
+  bool is_default_state(
+      const Document& document, const ComponentInstance& instance) {
+    if(instance.m_state.is_nil()) {
+      return true;
+    }
+    auto& components = document.get_resources().m_components;
+    auto component = components.find(instance.m_component);
+    return component == components.end() ||
+      component->second.m_default_state == instance.m_state;
+  }
+
+  bool is_layout_locked(
+      const Document& document, const Node& node, int depth = 0) {
+    if(depth > MAXIMUM_DEPTH) {
+      return false;
+    }
     auto current = &node;
-    for(auto depth = 0; current && depth != MAXIMUM_DEPTH; ++depth) {
+    for(auto level = 0; current && level != MAXIMUM_DEPTH; ++level) {
       if(auto role = get_instance_role(*current)) {
+        if(role->m_is_main && !is_default_state(document, *role) &&
+            current != &node) {
+          auto source =
+            find_default_state_node(document, *role, node.get_id());
+          return !source || is_layout_locked(document, *source, depth + 1);
+        }
         return !role->m_is_main;
       }
       auto parent = current->m_parent.is_nil() ? nullptr :
@@ -430,22 +474,20 @@ namespace {
         auto stack = get_stack_direction(document, node.get_id());
         auto is_row = stack == Orientation::HORIZONTAL;
         auto is_column = stack == Orientation::VERTICAL;
-        for(auto [name, label, value, is_read_only] : {
-            std::tuple("top", "Pin Top Edge",
-              constraints.m_top && !is_column, is_column),
+        for(auto [name, label, value] : {
+            std::tuple("top", "Pin Top Edge", constraints.m_top && !is_column),
             std::tuple("right", "Pin Right Edge",
-              constraints.m_right && !is_row, is_row),
+              constraints.m_right && !is_row),
             std::tuple("bottom", "Pin Bottom Edge",
-              constraints.m_bottom && !is_column, is_column),
+              constraints.m_bottom && !is_column),
             std::tuple("left", "Pin Left Edge",
-              constraints.m_left && !is_row, is_row),
-            std::tuple("width", "Fix Width", constraints.m_width || is_row,
-              is_width_fixed || is_row),
-            std::tuple("height", "Fix Height",
-              constraints.m_height || is_column,
-              is_height_fixed || is_column)}) {
-          add(responsive, name, label, value).m_is_read_only = is_read_only;
+              constraints.m_left && !is_row)}) {
+          add(responsive, name, label, value);
         }
+        add(responsive, "width", "Fix Width",
+          constraints.m_width || is_row).m_is_read_only = is_width_fixed;
+        add(responsive, "height", "Fix Height",
+          constraints.m_height || is_column).m_is_read_only = is_height_fixed;
       }
     }
     add_layout_properties(displayed, section);
@@ -998,6 +1040,59 @@ namespace {
     }
   }
 
+  bool is_content_background(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    auto parent = node && !node->m_parent.is_nil() ?
+      document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
+    if(!group || parent->m_children.empty() ||
+        parent->m_children.front() != id) {
+      return false;
+    }
+    if(group->m_stack) {
+      return group->m_stack->m_has_background;
+    }
+    return group->m_padding && group->m_padding->m_has_background;
+  }
+
+  void limit_stack_pins(std::vector<PropertyDescriptor>& sections,
+      const Document& document, const std::vector<NodeId>& nodes) {
+    auto layout = std::find_if(sections.begin(), sections.end(),
+      [] (const auto& section) {
+        return section.m_path == "layout";
+      });
+    if(layout == sections.end() || std::any_of(nodes.begin(), nodes.end(),
+        [&] (const auto& id) {
+          return is_content_background(document, id);
+        })) {
+      return;
+    }
+    auto is_in_stack = [&] (Orientation orientation) {
+      return std::any_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
+        return get_stack_direction(document, id) == orientation;
+      });
+    };
+    auto limited = std::vector<std::string>();
+    if(is_in_stack(Orientation::HORIZONTAL)) {
+      limited = {"layout.responsive.width", "layout.responsive.left",
+        "layout.responsive.right"};
+    } else if(is_in_stack(Orientation::VERTICAL)) {
+      limited = {"layout.responsive.height", "layout.responsive.top",
+        "layout.responsive.bottom"};
+    }
+    for(auto& property : layout->m_children) {
+      if(property.m_path != "layout.responsive") {
+        continue;
+      }
+      for(auto& pin : property.m_children) {
+        if(std::find(limited.begin(), limited.end(), pin.m_path) !=
+            limited.end()) {
+          pin.m_is_read_only = true;
+        }
+      }
+    }
+  }
+
   void add_item_spacing(std::vector<PropertyDescriptor>& sections,
       const Document& document, const std::vector<NodeId>& nodes,
       const TextMeasurer& measurer) {
@@ -1086,6 +1181,7 @@ std::vector<PropertyDescriptor> Rellu::extract_common_properties(
     auto sections = extract_node_properties(
       document, nodes.front(), measurer, selection, styles);
     limit_size(sections, get_stack_limits(document, nodes));
+    limit_stack_pins(sections, document, nodes);
     add_item_spacing(sections, document, nodes, measurer);
     return sections;
   }
@@ -1107,6 +1203,7 @@ std::vector<PropertyDescriptor> Rellu::extract_common_properties(
     }
   }
   limit_size(sections, get_stack_limits(document, nodes));
+  limit_stack_pins(sections, document, nodes);
   add_item_spacing(sections, document, nodes, measurer);
   return sections;
 }
