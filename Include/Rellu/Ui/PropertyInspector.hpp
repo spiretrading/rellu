@@ -216,6 +216,13 @@ namespace Rellu {
       bool open_color_picker(std::string_view path);
 
       /**
+       * Starts picking a color from the screen as Adobe XD's I key does: for
+       * the color picker while it is open, otherwise for the fill.
+       * @return <code>true</code> iff picking started.
+       */
+      bool open_eyedropper();
+
+      /**
        * Returns <code>true</code> iff the fields are disabled because an
        * inspected node is locked.
        */

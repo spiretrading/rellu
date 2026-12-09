@@ -1181,6 +1181,11 @@ void MainWindow::add_actions() {
   m_actions.set_handler("view.zoom_selection", [this] {
     zoom_to_selection();
   });
+  m_actions.set_validator("view.zoom_selection", [this] {
+    m_actions.set_enabled("view.zoom_selection", m_session &&
+      (!m_session->get_editor().get_selection().is_empty() ||
+        !m_session->get_editor().get_context().get_artboard().is_nil()));
+  });
   m_actions.set_handler("view.zoom_fit", [this] { m_view->fit(); });
   for(auto panel : {"assets", "layers", "plugins"}) {
     auto name = std::string(panel);
@@ -1210,6 +1215,24 @@ void MainWindow::add_actions() {
   m_actions.set_handler("help.about", [this] {
     QMessageBox::about(this, translate("menu", "About Rellu"), "Rellu\n\n"
       "An editor for Adobe XD documents.");
+  });
+  for(auto& [name, shortcut, workspace] : std::to_array<
+      std::tuple<const char*, const char*, Workspace>>({
+        std::tuple("mode.design", "Alt+1", Workspace::DESIGN),
+        std::tuple("mode.prototype", "Alt+2", Workspace::PROTOTYPE),
+        std::tuple("mode.share", "Alt+3", Workspace::SHARE)})) {
+    m_actions.add(ActionDefinition(
+      name, QString(), QKeySequence(shortcut), "", "modes"));
+    m_actions.set_handler(name, [this, mode = workspace] {
+      set_workspace(mode);
+    });
+  }
+  m_actions.add(ActionDefinition(
+    "edit.eyedropper", QString(), QKeySequence(Qt::Key_I), "", "canvas"));
+  m_actions.set_handler("edit.eyedropper", [this] {
+    if(m_inspector->isVisible()) {
+      m_inspector->open_eyedropper();
+    }
   });
   add_tool_actions();
 }
@@ -1854,7 +1877,8 @@ void MainWindow::update_document_state() {
 void MainWindow::update_selection_actions() {
   auto has_selection = m_session &&
     !m_session->get_editor().get_selection().is_empty();
-  m_actions.set_enabled("view.zoom_selection", has_selection);
+  m_actions.set_enabled("view.zoom_selection", has_selection || (m_session &&
+    !m_session->get_editor().get_context().get_artboard().is_nil()));
   m_actions.set_enabled("edit.rename", has_selection);
   update_asset_actions();
   update_presets();
@@ -1929,7 +1953,11 @@ void MainWindow::zoom_to_selection() {
   if(!m_session) {
     return;
   }
-  auto& nodes = m_session->get_editor().get_selection().get_nodes();
+  auto& editor = m_session->get_editor();
+  auto nodes = editor.get_selection().get_nodes();
+  if(nodes.empty() && !editor.get_context().get_artboard().is_nil()) {
+    nodes.push_back(editor.get_context().get_artboard());
+  }
   if(auto bounds = get_world_bounds(m_session->get_document(), nodes,
       BoundsType::GEOMETRY, m_measurer)) {
     m_view->zoom_to(Rect(bounds->m_x, bounds->m_y,

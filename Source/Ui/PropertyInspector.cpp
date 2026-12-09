@@ -1243,6 +1243,7 @@ namespace {
     auto dropper =
       make_icon_button(Glyph::EYEDROPPER, "Pick color from screen");
     dropper->setObjectName("icon_toggle");
+    dropper->setProperty("color_path", QString::fromStdString(color_path));
     auto probe = PropertyDescriptor();
     probe.m_path = color_path;
     auto property = binding.m_find(color_path);
@@ -2888,6 +2889,21 @@ bool PropertyInspector::open_color_picker(std::string_view path) {
   open_picker(QRect(field->mapToGlobal(QPoint(0, 0)), field->size()),
     std::string(path));
   return true;
+}
+
+bool PropertyInspector::open_eyedropper() {
+  if(m_picker->isVisible()) {
+    m_picker->pick_from_screen();
+    return true;
+  }
+  for(auto button : findChildren<QToolButton*>()) {
+    if(button->property("color_path").toString() == "fill.color" &&
+        button->isVisibleTo(this) && button->isEnabled()) {
+      button->click();
+      return true;
+    }
+  }
+  return false;
 }
 
 bool PropertyInspector::is_locked() const {

@@ -1191,6 +1191,39 @@ TEST_SUITE("PropertyInspector") {
       Fill(SolidFill(make_color(255, 0, 0))));
   }
 
+  TEST_CASE("eyedropper") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    auto close_overlays = [] {
+      auto count = 0;
+      for(auto widget : QApplication::topLevelWidgets()) {
+        if(widget->isVisible() &&
+            widget->cursor().shape() == Qt::CrossCursor) {
+          auto key =
+            QKeyEvent(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+          QCoreApplication::sendEvent(widget, &key);
+          ++count;
+        }
+      }
+      return count;
+    };
+    REQUIRE(!inspector.open_eyedropper());
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(inspector.open_eyedropper());
+    REQUIRE(close_overlays() > 0);
+    REQUIRE(close_overlays() == 0);
+    REQUIRE(inspector.open_color_picker("stroke.color"));
+    auto& picker = inspector.get_color_picker();
+    REQUIRE(inspector.open_eyedropper());
+    REQUIRE(!picker.isVisible());
+    REQUIRE(close_overlays() > 0);
+    REQUIRE(picker.isVisible());
+    picker.hide();
+  }
+
   TEST_CASE("picker_swatches") {
     auto document = Document();
     auto ids = build_test_document(document);

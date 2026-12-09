@@ -21,9 +21,11 @@ namespace Rellu {
    * Adobe XD shows no editor without a document. While none is open, every
    * action but those making, opening and closing documents, opening recent
    * files, setting preferences and offering help is disabled. While one is
-   * open, the zoom, panel and preview actions and the actions of the
-   * workspace's canvas tools, named <code>tool.</code> followed by the
-   * tool's name, are enabled, the Prototype and Share workspaces having
+   * open, the zoom, panel and preview actions, the workspace actions
+   * <code>mode.design</code>, <code>mode.prototype</code> and
+   * <code>mode.share</code>, <code>edit.eyedropper</code> and the actions
+   * of the workspace's canvas tools, named <code>tool.</code> followed by
+   * the tool's name, are enabled, the Prototype and Share workspaces having
    * only the select and zoom tools.
    * @param actions The registry holding the actions.
    * @param workspace The current workspace.

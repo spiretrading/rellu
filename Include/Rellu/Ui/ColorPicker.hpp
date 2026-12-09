@@ -222,6 +222,9 @@ namespace Rellu {
        */
       void popup(const QRect& anchor);
 
+      /** Starts picking a color from the screen, as the eyedropper does. */
+      void pick_from_screen();
+
     protected:
       void hideEvent(QHideEvent* event) override;
       void mousePressEvent(QMouseEvent* event) override;
@@ -272,7 +275,6 @@ namespace Rellu {
       void rebuild_swatches();
       void report();
       void commit_fields();
-      void pick_from_screen();
       bool handle_key(QKeyEvent& event);
   };
 

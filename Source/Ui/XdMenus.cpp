@@ -299,7 +299,8 @@ namespace {
   constexpr auto VIEW_ACTIONS = std::to_array<std::string_view>({
     "view.zoom_in", "view.zoom_out", "view.zoom_actual", "view.zoom_double",
     "view.zoom_fit", "view.libraries", "view.layers", "view.plugins",
-    "window.preview"});
+    "window.preview", "mode.design", "mode.prototype", "mode.share",
+    "edit.eyedropper"});
 
   bool is_document_free(std::string_view name) {
     return name == "file.new" || name == "file.open" ||
