@@ -5,7 +5,6 @@
 #include <optional>
 #include <unordered_map>
 #include <vector>
-#include <QImage>
 #include <QSize>
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -14,6 +13,7 @@
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/Style.hpp"
 #include "Rellu/Rendering/DrawList.hpp"
+#include "Rellu/Rendering/ImageSource.hpp"
 
 namespace Rellu {
 
@@ -40,17 +40,17 @@ namespace Rellu {
       std::optional<Paint> convert(const Fill& fill, const Path& outline);
 
       /**
-       * Returns the decoded image of a resource.
+       * Returns the image of a resource.
        * @param id The resource's id.
-       * @return The image, or null if there is no such resource or it can
-       *         not be decoded.
+       * @return The image, or null if there is no such resource or its size
+       *         can not be read.
        */
-      std::shared_ptr<const QImage> get_image(const ImageId& id);
+      std::shared_ptr<const ImageSource> get_image(const ImageId& id);
 
     private:
       struct Entry {
         std::shared_ptr<const std::vector<std::byte>> m_data;
-        std::shared_ptr<const QImage> m_image;
+        std::shared_ptr<const ImageSource> m_image;
       };
       const Document* m_document;
       std::unordered_map<ImageId, Entry> m_images;

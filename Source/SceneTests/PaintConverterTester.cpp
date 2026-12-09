@@ -117,7 +117,8 @@ TEST_SUITE("PaintConverter") {
     fill.m_size = Size(4, 2);
     auto paint = std::get<ImagePaint>(
       *converter.convert(fill, make_rectangle(Rect(0, 0, 8, 8))));
-    REQUIRE(paint.m_image->size() == QSize(4, 2));
+    REQUIRE(paint.m_image->get_size() == QSize(4, 2));
+    REQUIRE(paint.m_image->get_image()->size() == QSize(4, 2));
     REQUIRE(paint.m_image == converter.get_image(id));
     REQUIRE(paint.m_opacity == 1);
     fill.m_image = generate_node_id();
@@ -140,7 +141,7 @@ TEST_SUITE("PaintConverter") {
     auto copy = PaintConverter(other).get_image(other_id);
     REQUIRE(copy);
     REQUIRE(copy != image);
-    REQUIRE(*copy == *image);
+    REQUIRE(*copy->get_image() == *image->get_image());
   }
 
   TEST_CASE("image_transform") {

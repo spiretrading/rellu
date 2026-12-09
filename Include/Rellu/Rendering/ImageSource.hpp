@@ -1,0 +1,45 @@
+#ifndef RELLU_RENDERING_IMAGE_SOURCE_HPP
+#define RELLU_RENDERING_IMAGE_SOURCE_HPP
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <QImage>
+#include <QSize>
+
+namespace Rellu {
+
+  /** An image whose pixels are decoded from its encoded data when needed. */
+  class ImageSource {
+    public:
+
+      /**
+       * Constructs an ImageSource holding decoded pixels.
+       * @param image The image.
+       */
+      explicit ImageSource(QImage image);
+
+      /**
+       * Constructs an ImageSource decoding encoded data.
+       * @param data The encoded data, which must remain unchanged.
+       */
+      explicit ImageSource(std::shared_ptr<const std::vector<std::byte>> data);
+
+      /** Returns the size in pixels of the decoded image. */
+      QSize get_size() const;
+
+      /** Returns the decoded image, null if the data can not be decoded. */
+      const std::shared_ptr<const QImage>& get_image() const;
+
+    private:
+      std::shared_ptr<const std::vector<std::byte>> m_data;
+      QSize m_size;
+      mutable std::once_flag m_decoding;
+      mutable std::shared_ptr<const QImage> m_image;
+
+      ImageSource(const ImageSource&) = delete;
+      ImageSource& operator =(const ImageSource&) = delete;
+  };
+}
+
+#endif

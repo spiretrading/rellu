@@ -13,6 +13,7 @@
 #include "Rellu/Geometry/Projection.hpp"
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Geometry/Stroke.hpp"
+#include "Rellu/Rendering/ImageSource.hpp"
 
 namespace Rellu {
 
@@ -52,7 +53,7 @@ namespace Rellu {
   struct ImagePaint {
 
     /** The image, which must remain unchanged while it is drawn. */
-    std::shared_ptr<const QImage> m_image;
+    std::shared_ptr<const ImageSource> m_image;
 
     /**
      * The transform from the image's pixel coordinates, spanning its width

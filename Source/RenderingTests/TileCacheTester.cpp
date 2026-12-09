@@ -80,7 +80,7 @@ namespace {
       }
     }
     list->push_back(FillCommand(share(make_rectangle(Rect(10, 110, 30, 30))),
-      Matrix(), ImagePaint(std::make_shared<const QImage>(image),
+      Matrix(), ImagePaint(std::make_shared<const ImageSource>(image),
         make_translation(10, 110) * make_scale(3.75, 3.75))));
     return list;
   }

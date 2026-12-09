@@ -791,7 +791,7 @@ TEST_SUITE("PathRenderer") {
     for(auto i = 0; i != 8; ++i) {
       source.setPixelColor(i % 4, i / 4, colors[i]);
     }
-    auto image = std::make_shared<const QImage>(source);
+    auto image = std::make_shared<const ImageSource>(source);
     auto renderer = TestRenderer();
     renderer.m_list.push_back(FillCommand(
       share(make_rectangle(Rect(0, 0, 36, 18))),
@@ -822,7 +822,8 @@ TEST_SUITE("PathRenderer") {
     auto renderer = TestRenderer();
     renderer.m_list.push_back(FillCommand(
       share(make_rectangle(Rect(0, 0, 4, 2))), Matrix(),
-      ImagePaint(std::make_shared<const QImage>(source), make_scale(2, 2))));
+      ImagePaint(std::make_shared<const ImageSource>(source),
+        make_scale(2, 2))));
     auto image = render(renderer, QSize(4, 2));
     require_pixel(image, 1, 0, Pixel({0.75, 0.25, 0, 1}), 2);
     require_pixel(image, 2, 0, Pixel({0.25, 0.75, 0, 1}), 2);
@@ -839,7 +840,7 @@ TEST_SUITE("PathRenderer") {
     auto renderer = TestRenderer();
     renderer.m_list.push_back(FillCommand(
       share(make_rectangle(Rect(0, 0, 10, 10))),
-      Matrix(), ImagePaint(std::make_shared<const QImage>(source),
+      Matrix(), ImagePaint(std::make_shared<const ImageSource>(source),
         make_scale(10.0 / 64, 10.0 / 64))));
     auto image = render(renderer, QSize(10, 10));
     for(auto y = 0; y != 10; ++y) {

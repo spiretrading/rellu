@@ -1002,8 +1002,11 @@ namespace {
           shader = get_gradient(
             device, *gradient, ctm, get_clip_bounds(device, clip));
         } else if(auto image = std::get_if<ImagePaint>(&fill.m_paint)) {
+          if(!image->m_image || !image->m_image->get_image()) {
+            return;
+          }
           alpha = image->m_opacity;
-          auto source = *image->m_image;
+          auto source = *image->m_image->get_image();
           auto transform = image->m_transform;
           if(m_run) {
             crop(source, transform, fill.m_transform, *m_run);

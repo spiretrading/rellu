@@ -15,7 +15,7 @@ namespace {
 
   struct Decoded {
     std::weak_ptr<const std::vector<std::byte>> m_data;
-    std::weak_ptr<const QImage> m_image;
+    std::weak_ptr<const ImageSource> m_image;
   };
 
   std::mutex& get_decoded_mutex() {
@@ -28,7 +28,7 @@ namespace {
     return decoded;
   }
 
-  std::shared_ptr<const QImage> find_decoded(
+  std::shared_ptr<const ImageSource> find_decoded(
       const std::shared_ptr<const std::vector<std::byte>>& data) {
     auto lock = std::lock_guard(get_decoded_mutex());
     auto& decoded = get_decoded();
@@ -40,7 +40,7 @@ namespace {
   }
 
   void add_decoded(const std::shared_ptr<const std::vector<std::byte>>& data,
-      const std::shared_ptr<const QImage>& image) {
+      const std::shared_ptr<const ImageSource>& image) {
     auto lock = std::lock_guard(get_decoded_mutex());
     auto& decoded = get_decoded();
     if(decoded.size() >= PRUNED_SIZE) {
@@ -88,12 +88,13 @@ std::optional<Paint> PaintConverter::convert(
       return std::nullopt;
     }
     return ImagePaint(image,
-      get_image_transform(*image_fill, get_bounds(outline), image->size()));
+      get_image_transform(*image_fill, get_bounds(outline), image->get_size()));
   }
   return std::nullopt;
 }
 
-std::shared_ptr<const QImage> PaintConverter::get_image(const ImageId& id) {
+std::shared_ptr<const ImageSource> PaintConverter::get_image(
+    const ImageId& id) {
   auto& images = m_document->get_resources().m_images;
   auto resource = images.find(id);
   if(resource == images.end()) {
@@ -106,11 +107,9 @@ std::shared_ptr<const QImage> PaintConverter::get_image(const ImageId& id) {
     entry.m_data = data;
     entry.m_image = find_decoded(data);
     if(!entry.m_image) {
-      auto image = QImage::fromData(
-        reinterpret_cast<const uchar*>(data->data()),
-        static_cast<int>(data->size()));
-      if(!image.isNull()) {
-        entry.m_image = std::make_shared<const QImage>(std::move(image));
+      auto image = std::make_shared<const ImageSource>(data);
+      if(!image->get_size().isEmpty()) {
+        entry.m_image = std::move(image);
         add_decoded(data, entry.m_image);
       }
     }

@@ -487,7 +487,11 @@ namespace {
   void Planner::add_image(int slot, const FillCommand& command,
       const ImagePaint& paint,
       std::unordered_map<const QImage*, int>& images) {
-    if(!paint.m_image || paint.m_image->isNull()) {
+    if(!paint.m_image) {
+      return;
+    }
+    auto& image = paint.m_image->get_image();
+    if(!image || image->isNull()) {
       return;
     }
     auto projection = get_projection(
@@ -496,15 +500,15 @@ namespace {
     if(!inverse) {
       return;
     }
-    auto entry = images.find(paint.m_image.get());
+    auto entry = images.find(image.get());
     if(entry == images.end()) {
-      entry = images.emplace(paint.m_image.get(),
-        static_cast<int>(m_plan->m_images.size())).first;
-      m_plan->m_images.push_back(paint.m_image);
+      entry = images.emplace(
+        image.get(), static_cast<int>(m_plan->m_images.size())).first;
+      m_plan->m_images.push_back(image);
     }
     m_slot_images[slot] = entry->second;
-    auto width = static_cast<double>(paint.m_image->width());
-    auto height = static_cast<double>(paint.m_image->height());
+    auto width = static_cast<double>(image->width());
+    auto height = static_cast<double>(image->height());
     auto& matrix = *inverse;
     auto record = PaintRecord();
     record[0] = Texel({static_cast<float>(matrix.m_a / width),

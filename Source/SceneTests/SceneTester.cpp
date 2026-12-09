@@ -65,7 +65,9 @@ namespace {
     auto& image = std::get<ImagePaint>(left);
     auto& other = std::get<ImagePaint>(right);
     return (image.m_image == other.m_image || (image.m_image &&
-      other.m_image && *image.m_image == *other.m_image)) &&
+      other.m_image && image.m_image->get_image() &&
+      other.m_image->get_image() &&
+      *image.m_image->get_image() == *other.m_image->get_image())) &&
       image.m_transform == other.m_transform &&
       image.m_opacity == other.m_opacity &&
       image.m_projection == other.m_projection;
