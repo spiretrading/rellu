@@ -19,6 +19,8 @@
 #include <QTransform>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/HeaderCommands.hpp"
+#include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
@@ -1438,6 +1440,13 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
   auto& document = context.get_document();
   auto& selection = editor.get_selection();
   auto& edit = editor.get_context();
+  for(auto& id : selection.get_nodes()) {
+    if(auto badge = get_fixed_badge(context, id); badge &&
+        distance(*badge, event.m_position) <= FIXED_BADGE_RADIUS) {
+      m_fixed_press = id;
+      return;
+    }
+  }
   if(auto handle = get_overlay_handle(context); handle && std::hypot(
       event.m_position.m_x - handle->m_x, event.m_position.m_y - handle->m_y) <=
         OVERLAY_HANDLE_RADIUS) {
@@ -1582,6 +1591,13 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
 }
 
 void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
+  if(!m_fixed_press.is_nil()) {
+    if(auto badge = get_fixed_badge(context, m_fixed_press); !badge ||
+        distance(*badge, event.m_position) > FIXED_BADGE_RADIUS) {
+      m_fixed_press = NodeId();
+    }
+    return;
+  }
   if(!m_overlay_interaction.is_nil()) {
     for(auto& layout : layout_overlays(context)) {
       if(layout.m_interaction->m_id == m_overlay_interaction) {
@@ -1674,6 +1690,19 @@ void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
 
 void PrototypeTool::release(
     ToolContext& context, const PointerEvent& event) {
+  if(!m_fixed_press.is_nil()) {
+    auto id = m_fixed_press;
+    m_fixed_press = NodeId();
+    if(auto badge = get_fixed_badge(context, id); badge &&
+        distance(*badge, event.m_position) <= FIXED_BADGE_RADIUS) {
+      auto& editor = context.get_editor();
+      editor.get_history().seal();
+      editor.execute(std::make_unique<LabeledCommand>("Fixed Position",
+        std::make_unique<SetFixedPositionCommand>(std::vector{id}, false)));
+      editor.get_history().seal();
+    }
+    return;
+  }
   if(!m_overlay_interaction.is_nil()) {
     auto position = m_overlay_position;
     auto id = m_overlay_interaction;
@@ -1782,6 +1811,7 @@ bool PrototypeTool::key_press(ToolContext& context, const KeyEvent& event) {
 }
 
 void PrototypeTool::cancel(ToolContext& context) {
+  m_fixed_press = NodeId();
   m_overlay_interaction = InteractionId();
   m_overlay_position.reset();
   if(!m_offset_interaction.is_nil()) {
@@ -1800,6 +1830,7 @@ void PrototypeTool::cancel(ToolContext& context) {
 
 bool PrototypeTool::is_busy() const {
   return !m_source.is_nil() || !m_dragged.empty() ||
+    !m_fixed_press.is_nil() ||
     !m_offset_interaction.is_nil() || !m_overlay_interaction.is_nil();
 }
 
@@ -1815,6 +1846,28 @@ std::string PrototypeTool::get_tool_tip() const {
     return std::string();
   }
   return m_tool_tip;
+}
+
+std::optional<Point> PrototypeTool::get_fixed_badge(
+    const ToolContext& context, const NodeId& id) const {
+  auto& document = context.get_document();
+  auto node = document.find(id);
+  if(!node || !node->m_header.m_is_fixed_position ||
+      node->m_header.m_is_locked || !node->m_header.m_is_visible ||
+      node->get_artboard()) {
+    return std::nullopt;
+  }
+  auto box = get_selection_box(
+    document, std::vector{id}, context.get_text_measurer());
+  if(!box) {
+    return std::nullopt;
+  }
+  auto corners = to_view(context, box->get_corners());
+  if(distance(corners[0], corners[1]) < FIXED_BADGE_SIDE &&
+      distance(corners[0], corners[3]) < FIXED_BADGE_SIDE) {
+    return std::nullopt;
+  }
+  return Point(std::round(corners[0].m_x), std::round(corners[0].m_y));
 }
 
 void PrototypeTool::draw(
@@ -1845,6 +1898,30 @@ void PrototypeTool::draw(
       add_outline(overlay, to_view(context, box->get_corners()),
         OUTLINE_WIDTH, WIRE_COLOR, dashes);
     }
+  }
+  for(auto& id : nodes) {
+    auto badge = get_fixed_badge(context, id);
+    if(!badge) {
+      continue;
+    }
+    auto origin = *badge - Point(FIXED_BADGE_RADIUS, FIXED_BADGE_RADIUS);
+    auto add = [&] (const Rect& rect, double radius, Color fill,
+        Color stroke) {
+      auto shape = OverlayShape();
+      shape.m_center = origin + rect.get_center();
+      shape.m_size = rect.get_size();
+      shape.m_radius = radius;
+      shape.m_fill = fill;
+      shape.m_stroke = stroke;
+      shape.m_stroke_width = stroke.m_alpha > 0 ? OUTLINE_WIDTH : 0;
+      overlay.m_shapes.push_back(shape);
+    };
+    add(Rect(0, 0, 2 * FIXED_BADGE_RADIUS, 2 * FIXED_BADGE_RADIUS),
+      FIXED_BADGE_RADIUS, HANDLE_COLOR, WHITE);
+    add(Rect(5.5, 3.5, 5, 2.5), 1, WHITE, Color(0, 0, 0, 0));
+    add(Rect(6.5, 6, 3, 3), 0, WHITE, Color(0, 0, 0, 0));
+    add(Rect(4.5, 9, 7, 1.2), 0, WHITE, Color(0, 0, 0, 0));
+    add(Rect(7.5, 10.2, 1, 2.8), 0, WHITE, Color(0, 0, 0, 0));
   }
   auto marked = get_marked_artboards(context);
   for(auto& title : context.get_titles().get_titles()) {

@@ -84,6 +84,15 @@ namespace Rellu {
       /** The radius in logical units of the wire handle. */
       static constexpr auto HANDLE_RADIUS = 10.0;
 
+      /** The radius in logical units of the pin badge of a fixed node. */
+      static constexpr auto FIXED_BADGE_RADIUS = 8.0;
+
+      /**
+       * The length in logical units the width or height of a fixed node
+       * must reach for its pin badge to show.
+       */
+      static constexpr auto FIXED_BADGE_SIDE = 20.0;
+
       /** The size in logical units of a home marker at a large zoom. */
       static constexpr auto LARGE_MARKER_SIZE = Size(20, 104.0 / 3);
 
@@ -211,6 +220,19 @@ namespace Rellu {
        */
       std::string get_tool_tip() const;
 
+      /**
+       * Returns the center in logical units of the pin badge a selected
+       * node fixed in place while scrolling shows on its top left corner,
+       * unless it is locked or hidden or its width and height fall short of
+       * FIXED_BADGE_SIDE. Clicking the badge stops the node being fixed,
+       * labelled Fixed Position.
+       * @param context The context worked in.
+       * @param id The node's id.
+       * @return The center, or <code>std::nullopt</code> if none is shown.
+       */
+      std::optional<Point> get_fixed_badge(
+        const ToolContext& context, const NodeId& id) const;
+
       void press(ToolContext& context, const PointerEvent& event) override;
       void move(ToolContext& context, const PointerEvent& event) override;
       void release(ToolContext& context, const PointerEvent& event) override;
@@ -249,6 +271,7 @@ namespace Rellu {
       std::string m_tool_tip;
       NodeId m_hover_marker;
       NodeId m_focused_flow;
+      NodeId m_fixed_press;
       std::vector<NodeId> m_flow_selection;
       mutable std::unordered_map<std::string, std::shared_ptr<const QImage>>
         m_images;

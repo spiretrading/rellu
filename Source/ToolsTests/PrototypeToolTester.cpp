@@ -774,4 +774,44 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(editor.get_selection().get_nodes() ==
       std::vector{boards.m_button});
   }
+
+  TEST_CASE("fixed_badge") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto& editor = *setup.m_editor;
+    auto& tools = *setup.m_tools;
+    auto& tool = get_tool(tools);
+    auto& context = tools.get_context();
+    auto button = setup.m_boards.m_button;
+    editor.get_selection().select(button);
+    REQUIRE(!tool.get_fixed_badge(context, button));
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(button).m_header;
+      header.m_is_fixed_position = true;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto badge = tool.get_fixed_badge(context, button);
+    REQUIRE(badge == Point(150, 150));
+    auto count = [&] {
+      auto overlay = tools.draw();
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_radius == PrototypeTool::FIXED_BADGE_RADIUS;
+        });
+    };
+    REQUIRE(count() == 1);
+    tools.press(make_event(Point(150, 150), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(170, 170), Qt::NoButton, Qt::LeftButton));
+    tools.release(make_event(Point(170, 170), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(document.get(button).m_header.m_is_fixed_position);
+    click(tools, Point(152, 148));
+    REQUIRE(!document.get(button).m_header.m_is_fixed_position);
+    REQUIRE(editor.get_history().get_undo_label() == "Fixed Position");
+    REQUIRE(count() == 0);
+    editor.undo();
+    tools.set_view(make_scale(0.1, 0.1), 1, Size(1000, 800));
+    REQUIRE(!tool.get_fixed_badge(context, button));
+  }
 }
