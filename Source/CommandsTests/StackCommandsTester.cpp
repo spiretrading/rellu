@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Fixture.hpp"
@@ -72,6 +73,28 @@ TEST_SUITE("StackCommands") {
     REQUIRE(!get_group(document, box.m_group).m_stack);
     REQUIRE(document.get(box.m_group).m_children ==
       std::vector{box.m_a, box.m_b, box.m_c});
+  }
+
+  TEST_CASE("arrange_labels") {
+    auto document = Document();
+    auto box = build_box(document);
+    auto history = History(document);
+    auto registry = CommandRegistry();
+    add_standard_commands(registry);
+    auto get_label = [&] (const char* name) {
+      return registry.make(name, document, std::vector{box.m_b})->get_label();
+    };
+    REQUIRE(get_label("arrange.bring_forward") == "Bring Forward");
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box.m_group}, Orientation::VERTICAL, estimate_text_bounds));
+    REQUIRE(get_label("arrange.bring_to_front") == "Move First");
+    REQUIRE(get_label("arrange.bring_forward") == "Move Up");
+    REQUIRE(get_label("arrange.send_backward") == "Move Down");
+    REQUIRE(get_label("arrange.send_to_back") == "Move Last");
+    history.execute(std::make_unique<SetStackCommand>(std::vector{box.m_group},
+      Orientation::HORIZONTAL, estimate_text_bounds));
+    REQUIRE(get_label("arrange.bring_forward") == "Move Left");
+    REQUIRE(get_label("arrange.send_backward") == "Move Right");
   }
 
   TEST_CASE("direction") {

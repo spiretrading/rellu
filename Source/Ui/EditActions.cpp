@@ -32,6 +32,22 @@ namespace {
     "object.add_color", "object.add_character_style",
     "object.align_to_pixel_grid"});
 
+  const auto ARRANGE_TEXTS =
+    std::to_array<std::pair<std::string_view, const char*>>({
+      std::pair("arrange.bring_to_front", "Bring to Front"),
+      std::pair("arrange.bring_forward", "Bring Forward"),
+      std::pair("arrange.send_backward", "Send Backward"),
+      std::pair("arrange.send_to_back", "Send to Back")});
+
+  const char* find_arrange_text(const std::string& name) {
+    for(auto& entry : ARRANGE_TEXTS) {
+      if(entry.first == name) {
+        return entry.second;
+      }
+    }
+    return nullptr;
+  }
+
   bool is_deferred(const std::string& name) {
     return std::find(DEFERRED_ACTIONS.begin(), DEFERRED_ACTIONS.end(), name) !=
       DEFERRED_ACTIONS.end();
@@ -476,11 +492,14 @@ void EditActions::update() {
       command = m_commands->make(name, *document, nodes);
     }
     m_actions->set_enabled(name, static_cast<bool>(command));
-    if(command && name == "object.ungroup") {
+    auto arrange = find_arrange_text(name);
+    if(command && (name == "object.ungroup" || arrange)) {
       m_actions->get(name).setText(escape(
         translate("menu", QString::fromStdString(command->get_label()))));
     } else if(!command && name == "object.ungroup") {
       m_actions->get(name).setText(translate("menu", "Ungroup"));
+    } else if(!command && arrange) {
+      m_actions->get(name).setText(translate("menu", arrange));
     }
   }
   if(m_workspace == Workspace::PROTOTYPE &&

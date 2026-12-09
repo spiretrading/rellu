@@ -264,10 +264,26 @@ namespace {
 
 ArrangeCommand::ArrangeCommand(
   std::vector<NodeId> nodes, Arrangement arrangement) noexcept
+  : ArrangeCommand(std::move(nodes), arrangement, std::nullopt) {}
+
+ArrangeCommand::ArrangeCommand(std::vector<NodeId> nodes,
+  Arrangement arrangement, std::optional<Orientation> stack) noexcept
   : m_nodes(std::move(nodes)),
-    m_arrangement(arrangement) {}
+    m_arrangement(arrangement),
+    m_stack(stack) {}
 
 std::string ArrangeCommand::get_label() const {
+  if(m_stack) {
+    auto is_horizontal = *m_stack == Orientation::HORIZONTAL;
+    if(m_arrangement == Arrangement::BRING_FORWARD) {
+      return is_horizontal ? "Move Left" : "Move Up";
+    } else if(m_arrangement == Arrangement::SEND_BACKWARD) {
+      return is_horizontal ? "Move Right" : "Move Down";
+    } else if(m_arrangement == Arrangement::BRING_TO_FRONT) {
+      return "Move First";
+    }
+    return "Move Last";
+  }
   if(m_arrangement == Arrangement::BRING_FORWARD) {
     return "Bring Forward";
   } else if(m_arrangement == Arrangement::SEND_BACKWARD) {

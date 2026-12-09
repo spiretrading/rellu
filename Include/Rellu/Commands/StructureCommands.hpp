@@ -9,6 +9,7 @@
 #include "Rellu/Commands/Command.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
+#include "Rellu/Model/Layout.hpp"
 
 namespace Rellu {
 
@@ -44,12 +45,25 @@ namespace Rellu {
       ArrangeCommand(
         std::vector<NodeId> nodes, Arrangement arrangement) noexcept;
 
+      /**
+       * Constructs an ArrangeCommand labelled as Adobe XD labels moving the
+       * items of a stack: Move First, Move Up or Move Left, Move Down or
+       * Move Right, and Move Last.
+       * @param nodes The nodes to restack.
+       * @param arrangement The change of order.
+       * @param stack The direction of the stack holding the nodes, or none
+       *        for nodes outside a stack.
+       */
+      ArrangeCommand(std::vector<NodeId> nodes, Arrangement arrangement,
+        std::optional<Orientation> stack) noexcept;
+
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
 
     private:
       std::vector<NodeId> m_nodes;
       Arrangement m_arrangement;
+      std::optional<Orientation> m_stack;
   };
 
   /**

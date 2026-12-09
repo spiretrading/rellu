@@ -48,7 +48,14 @@ namespace {
       if(nodes.empty()) {
         return nullptr;
       }
-      return std::make_unique<ArrangeCommand>(std::move(nodes), arrangement);
+      auto stack = std::optional<Orientation>();
+      if(auto parent = document.find(document.get(nodes.front()).m_parent)) {
+        if(auto group = parent->get_group(); group && group->m_stack) {
+          stack = group->m_stack->m_orientation;
+        }
+      }
+      return std::make_unique<ArrangeCommand>(
+        std::move(nodes), arrangement, stack);
     };
   }
 
