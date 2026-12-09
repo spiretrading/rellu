@@ -562,6 +562,57 @@ TEST_SUITE("AssetsPanel") {
     options().first->hide();
   }
 
+  TEST_CASE("keyboard") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto swatches = std::vector<SwatchId>();
+    for(auto name : {"B", "A", "C"}) {
+      auto command = std::make_unique<AddSwatchCommand>(
+        ColorSwatch(SwatchId(), name, make_color(1, 2, 3)));
+      swatches.push_back(command->get_id());
+      REQUIRE(editor.execute(std::move(command)));
+    }
+    auto b = swatches[0];
+    auto a = swatches[1];
+    auto c = swatches[2];
+    auto press = [&] (int key, Qt::KeyboardModifiers modifiers = {}) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, modifiers);
+      QApplication::sendEvent(&panel, &event);
+    };
+    press(Qt::Key_Down);
+    REQUIRE(panel.get_selected_assets() == std::vector{c});
+    press(Qt::Key_Down);
+    REQUIRE(panel.get_selected_assets() == std::vector{a});
+    press(Qt::Key_Down, Qt::ShiftModifier);
+    REQUIRE(panel.get_selected_assets() == std::vector{a, b});
+    press(Qt::Key_Up, Qt::ShiftModifier);
+    REQUIRE(panel.get_selected_assets() == std::vector{a});
+    press(Qt::Key_A, Qt::ControlModifier);
+    REQUIRE(panel.get_selected_assets() ==
+      std::vector{c, a, b, ids.m_master});
+    press(Qt::Key_Escape);
+    REQUIRE(panel.get_selected_assets().empty());
+    press(Qt::Key_Down);
+    press(Qt::Key_Down, Qt::ControlModifier);
+    press(Qt::Key_Down, Qt::ControlModifier);
+    press(Qt::Key_Space);
+    REQUIRE(panel.get_selected_assets() == std::vector{c, b});
+    press(Qt::Key_Up);
+    REQUIRE(panel.get_selected_assets() == std::vector{c, b});
+    press(Qt::Key_Escape);
+    press(Qt::Key_Down);
+    press(Qt::Key_Down, Qt::AltModifier);
+    REQUIRE(editor.get_history().get_undo_label() == "Reorder in group");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"A", "C", "B"}));
+    editor.get_selection().select(ids.m_background);
+    press(Qt::Key_Return);
+    REQUIRE(editor.get_history().get_undo_label() == "Apply Color");
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

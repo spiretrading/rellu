@@ -185,6 +185,36 @@ namespace Rellu {
   };
 
   /**
+   * Moves assets of one section into a group of that section or the section
+   * itself, between two of its assets, labelled Reorder in group.
+   */
+  class ReorderAssetsCommand : public Command {
+    public:
+
+      /**
+       * Constructs a ReorderAssetsCommand.
+       * @param assets The ids of the color swatches, character styles or
+       *        components' masters.
+       * @param group The id of the group, or of the section.
+       * @param previous The asset of the group the assets follow, or nil to
+       *        place them first.
+       * @param next The asset of the group the assets precede, or nil to
+       *        place them after the <i>previous</i> one.
+       */
+      ReorderAssetsCommand(std::vector<NodeId> assets, std::string group,
+        const NodeId& previous, const NodeId& next) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+
+    private:
+      std::vector<NodeId> m_assets;
+      std::string m_group;
+      NodeId m_previous;
+      NodeId m_next;
+  };
+
+  /**
    * Adds a group of assets first within another group or a section,
    * labelled Create Asset Group, as Create subgroup does.
    */

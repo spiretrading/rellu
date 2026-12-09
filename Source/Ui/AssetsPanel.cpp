@@ -230,6 +230,7 @@ namespace {
   const auto DETAIL_SEPARATOR = QString(", ");
   const auto EM_DASH = QString(QChar(0x2014));
   const auto SELECTED_ROW = QColor(0xDE, 0xEB, 0xF4);
+  const auto FOCUS_RING = QColor(0x37, 0x8E, 0xF0);
   const auto HOVERED_ROW = QColor(0xE8, 0xF0, 0xF5);
 
   std::string get_section_id(AssetSection section) {
@@ -423,12 +424,16 @@ namespace {
       color = SELECTED_ROW;
     } else if(row.underMouse()) {
       color = HOVERED_ROW;
-    } else {
-      return;
     }
     auto painter = QPainter(&row);
-    painter.fillRect(
-      QRect(ROW_LEFT, 0, row.width() - ROW_LEFT, row.height()), color);
+    auto bounds = QRect(ROW_LEFT, 0, row.width() - ROW_LEFT, row.height());
+    if(color.isValid()) {
+      painter.fillRect(bounds, color);
+    }
+    if(row.property("focused").toBool()) {
+      painter.setPen(QPen(FOCUS_RING, 2));
+      painter.drawRect(QRectF(bounds).adjusted(1, 1, -1, -1));
+    }
   }
 
   void set_highlighted(QWidget& row, bool is_highlighted) {
@@ -1932,6 +1937,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_recent(nullptr),
       m_is_missing_fonts_collapsed(true) {
   setObjectName("assets_panel");
+  setFocusPolicy(Qt::ClickFocus);
   m_missing_font_timer.setSingleShot(true);
   m_missing_font_timer.setInterval(MISSING_FONT_DELAY);
   QObject::connect(&m_missing_font_timer, &QTimer::timeout, this, [this] {
@@ -2851,6 +2857,206 @@ void AssetsPanel::show_recent_searches() {
   m_recent->setGeometry(0, top, width(), height() - top);
   m_recent->show();
   m_recent->raise();
+}
+
+bool AssetsPanel::event(QEvent* event) {
+  if(event->type() == QEvent::ShortcutOverride && hasFocus()) {
+    auto key = static_cast<QKeyEvent*>(event);
+    auto code = key->key();
+    if(code == Qt::Key_Left || code == Qt::Key_Right || code == Qt::Key_Up ||
+        code == Qt::Key_Down || code == Qt::Key_Space ||
+        code == Qt::Key_Return || code == Qt::Key_Enter ||
+        code == Qt::Key_Escape || key->matches(QKeySequence::SelectAll)) {
+      event->accept();
+      return true;
+    }
+  }
+  return QWidget::event(event);
+}
+
+void AssetsPanel::keyPressEvent(QKeyEvent* event) {
+  auto key = event->key();
+  auto modifiers = event->modifiers();
+  if(event->matches(QKeySequence::SelectAll)) {
+    m_selected = get_view_order();
+    m_range_end = NodeId();
+    update_selection();
+  } else if(key == Qt::Key_Escape) {
+    m_selected.clear();
+    m_focused = NodeId();
+    m_range_end = NodeId();
+    update_selection();
+  } else if(key == Qt::Key_Space) {
+    if(!m_focused.is_nil()) {
+      if(auto i = std::ranges::find(m_selected, m_focused);
+          i != m_selected.end()) {
+        m_selected.erase(i);
+      } else {
+        m_selected.push_back(m_focused);
+      }
+      update_selection();
+    }
+  } else if(key == Qt::Key_Return || key == Qt::Key_Enter) {
+    auto target = m_focused;
+    if(target.is_nil() && !m_selected.empty()) {
+      target = m_selected.back();
+    }
+    if(!target.is_nil()) {
+      click_asset(target, Qt::NoModifier);
+    }
+  } else if(!navigate(key, modifiers)) {
+    QWidget::keyPressEvent(event);
+    return;
+  }
+  event->accept();
+}
+
+std::vector<NodeId> AssetsPanel::get_view_order() const {
+  auto order = std::vector<NodeId>();
+  auto add = [&] (const NodeId& id, const QPointer<QWidget>& row) {
+    if(row && row->isVisibleTo(this)) {
+      order.push_back(id);
+    }
+  };
+  for(auto& ids : {m_swatches, m_character_styles}) {
+    for(auto& id : ids) {
+      if(auto row = m_asset_rows.find(id); row != m_asset_rows.end()) {
+        add(id, row->second);
+      }
+    }
+  }
+  if(m_document) {
+    auto& components = m_document->get_resources().m_components;
+    for(auto& id : m_components) {
+      auto row = m_component_rows.find(id);
+      auto component = components.find(id);
+      if(row != m_component_rows.end() && component != components.end()) {
+        add(component->second.m_master, row->second);
+      }
+    }
+  }
+  return order;
+}
+
+bool AssetsPanel::navigate(int key, Qt::KeyboardModifiers modifiers) {
+  auto is_forward = key == Qt::Key_Down || key == Qt::Key_Right;
+  if(!is_forward && key != Qt::Key_Up && key != Qt::Key_Left) {
+    return false;
+  }
+  auto order = get_view_order();
+  if(order.empty()) {
+    return true;
+  }
+  if(modifiers & Qt::AltModifier) {
+    reorder_selection(is_forward);
+    return true;
+  }
+  auto index = [&] (const NodeId& id) {
+    return std::ranges::find(order, id) - order.begin();
+  };
+  auto selected = std::vector<std::ptrdiff_t>();
+  for(auto& id : m_selected) {
+    if(auto i = index(id); i != std::ssize(order)) {
+      selected.push_back(i);
+    }
+  }
+  std::ranges::sort(selected);
+  auto next = std::ptrdiff_t(0);
+  if(selected.empty()) {
+    next = 0;
+  } else {
+    auto pivot = is_forward ? selected.back() : selected.front();
+    if(modifiers & Qt::ShiftModifier && !m_range_end.is_nil() &&
+        index(m_range_end) != std::ssize(order)) {
+      pivot = index(m_range_end);
+    } else if(modifiers & Qt::ControlModifier && !m_focused.is_nil() &&
+        index(m_focused) != std::ssize(order)) {
+      pivot = index(m_focused);
+    }
+    next = pivot + (is_forward ? 1 : -1);
+    if(next < 0 || next >= std::ssize(order)) {
+      return true;
+    }
+  }
+  auto target = order[next];
+  if(modifiers & Qt::ShiftModifier && !m_selected.empty()) {
+    auto anchor = index(m_selected.front());
+    if(anchor == std::ssize(order)) {
+      anchor = next;
+    }
+    auto range = std::vector<NodeId>();
+    auto step = next >= anchor ? 1 : -1;
+    for(auto i = anchor; i != next + step; i += step) {
+      range.push_back(order[i]);
+    }
+    m_selected = std::move(range);
+    m_range_end = target;
+  } else if(modifiers & Qt::ControlModifier) {
+    m_focused = target;
+  } else {
+    m_selected = {target};
+    m_range_end = NodeId();
+  }
+  if(!(modifiers & Qt::ControlModifier)) {
+    m_focused = NodeId();
+  }
+  update_selection();
+  return true;
+}
+
+void AssetsPanel::reorder_selection(bool is_forward) {
+  if(!m_document || m_selected.empty()) {
+    return;
+  }
+  auto& resources = m_document->get_resources();
+  auto order = get_view_order();
+  auto index = [&] (const NodeId& id) {
+    return std::ranges::find(order, id) - order.begin();
+  };
+  auto selected = std::vector<std::ptrdiff_t>();
+  for(auto& id : m_selected) {
+    if(auto i = index(id); i != std::ssize(order)) {
+      selected.push_back(i);
+    }
+  }
+  if(selected.empty()) {
+    return;
+  }
+  std::ranges::sort(selected);
+  auto next = is_forward ? selected.back() + 1 : selected.front() - 1;
+  if(next < 0 || next >= std::ssize(order)) {
+    return;
+  }
+  auto previous = NodeId();
+  auto following = NodeId();
+  if(is_forward) {
+    previous = order[next];
+    if(next + 1 < std::ssize(order)) {
+      following = order[next + 1];
+    }
+  } else {
+    following = order[next];
+    if(next > 0) {
+      previous = order[next - 1];
+    }
+  }
+  auto section = find_section(resources, m_selected.front());
+  auto group = find_asset_group(resources,
+    previous.is_nil() ? following : previous);
+  if(find_section(resources, previous.is_nil() ? following : previous) !=
+      section) {
+    return;
+  }
+  auto in_group = [&] (const NodeId& id) {
+    return !id.is_nil() && find_asset_group(resources, id) == group &&
+      !std::ranges::contains(m_selected, id) ? id : NodeId();
+  };
+  auto moved = std::vector<NodeId>();
+  for(auto i : selected) {
+    moved.push_back(order[i]);
+  }
+  run(std::make_unique<ReorderAssetsCommand>(std::move(moved), group,
+    in_group(previous), in_group(following)));
 }
 
 void AssetsPanel::resizeEvent(QResizeEvent* event) {
@@ -4307,6 +4513,8 @@ void AssetsPanel::click_asset(
   auto is_repeated =
     last != m_click_times.end() && now - last->second < REPEAT_CLICK_INTERVAL;
   m_click_times.insert_or_assign(id, now);
+  m_focused = NodeId();
+  m_range_end = NodeId();
   if(modifiers & Qt::ControlModifier) {
     if(auto i = std::find(m_selected.begin(), m_selected.end(), id);
         i != m_selected.end()) {
@@ -4338,6 +4546,7 @@ void AssetsPanel::click_asset(
         std::reverse(range.begin(), range.end());
       }
       m_selected = std::move(range);
+      m_range_end = id;
       update_selection();
       return;
     }
@@ -4413,10 +4622,17 @@ void AssetsPanel::start_group_rename(const std::string& group) {
 }
 
 void AssetsPanel::update_selection() {
+  auto set_focused = [] (QWidget& row, bool is_focused) {
+    if(row.property("focused").toBool() != is_focused) {
+      row.setProperty("focused", is_focused);
+      row.update();
+    }
+  };
   for(auto& row : m_asset_rows) {
     if(row.second) {
       set_highlighted(*row.second, std::find(m_selected.begin(),
         m_selected.end(), row.first) != m_selected.end());
+      set_focused(*row.second, row.first == m_focused);
     }
   }
   if(!m_document) {
@@ -4429,6 +4645,7 @@ void AssetsPanel::update_selection() {
       set_highlighted(*row.second, std::ranges::contains(m_selected,
         row.first) || std::ranges::contains(m_selected,
           component->second.m_master));
+      set_focused(*row.second, component->second.m_master == m_focused);
     }
   }
 }

@@ -168,8 +168,11 @@ namespace Rellu {
    * colors and character styles are added from the selection, applied to it
    * by a click (a color to the border with Alt) unless Shift is held or the
    * asset was clicked less than half a second before, selected with Ctrl or
-   * Shift, renamed by a double-click, edited, grouped, highlighted on the
-   * canvas and deleted, and components can be selected as they are,
+   * Shift, and with the keyboard as Adobe XD's panel does (arrows move the
+   * selection, Shift extends it, Ctrl moves the focus that Space toggles,
+   * Alt moves the selected assets, Enter applies, Ctrl+A selects all and
+   * Escape deselects), renamed by a double-click, edited, grouped,
+   * highlighted on the canvas and deleted, and components can be selected as they are,
    * dragged onto the canvas, renamed, also by a double-click, grouped,
    * moved to groups, deleted, swapped for the selected instances and their
    * main components edited. Its search field searches the assets as typed,
@@ -748,6 +751,8 @@ namespace Rellu {
 
     protected:
       void resizeEvent(QResizeEvent* event) override;
+      bool event(QEvent* event) override;
+      void keyPressEvent(QKeyEvent* event) override;
 
     private:
       class StyleEditor;
@@ -760,6 +765,8 @@ namespace Rellu {
       std::unordered_map<NodeId, QPointer<QWidget>> m_asset_rows;
       std::unordered_map<NodeId, std::chrono::steady_clock::time_point>
         m_click_times;
+      NodeId m_focused;
+      NodeId m_range_end;
       std::unordered_map<std::string, QPointer<QWidget>> m_group_rows;
       std::vector<std::vector<QString>> m_group_names;
       std::vector<NodeId> m_selected;
@@ -841,6 +848,9 @@ namespace Rellu {
       QWidget* make_group_row(const AssetGroup& group, QWidget& members,
         int depth);
       void click_asset(const NodeId& id, Qt::KeyboardModifiers modifiers);
+      std::vector<NodeId> get_view_order() const;
+      bool navigate(int key, Qt::KeyboardModifiers modifiers);
+      void reorder_selection(bool is_forward);
       QMenu* make_asset_menu(const NodeId& id, QWidget* parent);
       void add_move_menu(QMenu& menu, const QString& title,
         const std::vector<NodeId>& assets);

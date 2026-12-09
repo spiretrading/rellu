@@ -1220,6 +1220,67 @@ void MoveAssetsCommand::apply(
   }
 }
 
+ReorderAssetsCommand::ReorderAssetsCommand(std::vector<NodeId> assets,
+  std::string group, const NodeId& previous, const NodeId& next) noexcept
+  : m_assets(std::move(assets)),
+    m_group(std::move(group)),
+    m_previous(previous),
+    m_next(next) {}
+
+std::string ReorderAssetsCommand::get_label() const {
+  return "Reorder in group";
+}
+
+void ReorderAssetsCommand::apply(
+    const Document& document, Transaction& transaction) {
+  auto& resources = document.get_resources();
+  auto section = check_assets(resources, m_assets);
+  if(find_root(resources, m_group) != section) {
+    throw std::invalid_argument("Group of another section.");
+  }
+  auto get_order = [&] (const NodeId& asset) {
+    if(asset.is_nil()) {
+      return std::string();
+    }
+    auto placements = find_placements(resources, asset);
+    if(!placements) {
+      throw std::invalid_argument("Unknown asset.");
+    }
+    return find_order(*placements, m_group).value_or(std::string());
+  };
+  auto lower = get_order(m_previous);
+  auto upper = get_order(m_next);
+  if(m_previous.is_nil()) {
+    upper = m_next.is_nil() ?
+      find_first_order(resources, m_group, m_assets) : upper;
+  }
+  if(!upper.empty() && lower >= upper) {
+    upper.clear();
+  }
+  auto keys = make_orders_between(m_assets.size(), lower, upper);
+  auto groups = resources.m_asset_groups;
+  for(auto& entry : groups) {
+    std::erase_if(entry.m_elements, [&] (const auto& element) {
+      return std::any_of(m_assets.begin(), m_assets.end(),
+        [&] (const auto& asset) {
+          return to_string(asset) == element;
+        });
+    });
+    if(entry.m_id == m_group) {
+      for(auto& asset : m_assets) {
+        entry.m_elements.push_back(to_string(asset));
+      }
+    }
+  }
+  if(groups != resources.m_asset_groups) {
+    transaction.set_asset_groups(std::move(groups));
+  }
+  for(auto i = std::size_t(0); i != m_assets.size(); ++i) {
+    set_placements(document, transaction, m_assets[i],
+      {AssetPlacement(m_group, keys[i])});
+  }
+}
+
 AddAssetGroupCommand::AddAssetGroupCommand(std::string parent) noexcept
   : AddAssetGroupCommand(std::move(parent), NEW_GROUP_NAME) {}
 

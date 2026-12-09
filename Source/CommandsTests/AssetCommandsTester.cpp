@@ -253,6 +253,38 @@ TEST_SUITE("AssetCommands") {
       Fill(SolidFill(make_color(255, 0, 0))));
   }
 
+  TEST_CASE("reorder_assets") {
+    auto document = Document();
+    build_scene(document);
+    auto history = History(document);
+    auto red = add_swatch(history, make_color(255, 0, 0));
+    auto green = add_swatch(history, make_color(0, 255, 0));
+    auto blue = add_swatch(history, make_color(0, 0, 255));
+    auto& resources = document.get_resources();
+    auto list = [&] (const std::string& group) {
+      auto ids = std::vector<NodeId>();
+      for(auto& entry : list_assets(resources, group)) {
+        ids.push_back(entry.m_asset);
+      }
+      return ids;
+    };
+    REQUIRE(list(COLOR_SECTION) == std::vector{blue, green, red});
+    require_undoable(history, std::make_unique<ReorderAssetsCommand>(
+      std::vector{blue}, COLOR_SECTION, green, red));
+    REQUIRE(history.get_undo_label() == "Reorder in group");
+    REQUIRE(list(COLOR_SECTION) == std::vector{green, blue, red});
+    require_undoable(history, std::make_unique<ReorderAssetsCommand>(
+      std::vector{red}, COLOR_SECTION, NodeId(), green));
+    REQUIRE(list(COLOR_SECTION) == std::vector{red, green, blue});
+    auto group = std::make_unique<GroupAssetsCommand>(std::vector{green});
+    auto id = group->get_group();
+    REQUIRE(history.execute(std::move(group)));
+    require_undoable(history, std::make_unique<ReorderAssetsCommand>(
+      std::vector{blue}, id, green, NodeId()));
+    REQUIRE(list(id) == std::vector{green, blue});
+    REQUIRE(find_asset_group(resources, blue) == id);
+  }
+
   TEST_CASE("add_colors") {
     auto document = Document();
     auto scene = build_scene(document);
