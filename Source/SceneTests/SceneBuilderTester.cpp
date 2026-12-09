@@ -52,6 +52,37 @@ namespace {
     return resource;
   }
 
+  std::unique_ptr<Document> make_gallery(
+      int count, double size, QSize image) {
+    auto document = std::make_unique<Document>();
+    auto transaction = Transaction(*document);
+    auto gradient = GradientFill();
+    gradient.m_geometry = LinearGradient(Point(0, 0.5), Point(1, 0.5));
+    gradient.m_stops = {GradientStop(0, make_color(255, 0, 0)),
+      GradientStop(1, make_color(0, 0, 255))};
+    auto picture = ImageFill();
+    picture.m_image = transaction.add_image(make_resource(image));
+    picture.m_size = Size(image.width(), image.height());
+    for(auto i = 0; i != count; ++i) {
+      auto shape = make_shape(Rect(0, 0, 40, 30), make_color(0, 0, 0));
+      if(i % 2 == 0) {
+        shape.m_style.m_fill = gradient;
+      } else {
+        shape.m_style.m_fill = picture;
+      }
+      transaction.append(NodeId(), make_header(
+        make_translation(10 + 50 * (i % 8), 10 + 40 * (i / 8))), shape);
+      auto text = Text();
+      text.m_content = Shared(std::u16string(u"Rellu 0123"));
+      text.m_base_style.m_font = Font("Arial", "Regular", "ArialMT", size + i);
+      text.m_base_style.m_color = make_color(20, 20, 20);
+      transaction.append(NodeId(), make_header(
+        make_translation(12.3 + 50 * (i % 8), 30.7 + 40 * (i / 8))), text);
+    }
+    transaction.commit();
+    return document;
+  }
+
   const FillCommand& get_fill(const DrawList& list, std::size_t index) {
     return std::get<FillCommand>(list.at(index));
   }
@@ -879,5 +910,28 @@ TEST_SUITE("SceneBuilder") {
     REQUIRE(edited.size() == 2);
     REQUIRE(*get_fill(edited, 0).m_path == make_rectangle(Rect(0, 0, 8, 8)));
     REQUIRE(get_bounds(*get_fill(edited, 1).m_path) == Rect(-0.5, -0.5, 9, 9));
+  }
+
+  TEST_CASE("rendering_history") {
+    auto render = [] (CanvasRenderer& renderer, OffscreenRenderer& offscreen,
+        const Document& document, double scale) {
+      auto builder = SceneBuilder(document, TOLERANCE / scale);
+      builder.set_device_transform(make_scale(scale, scale));
+      renderer.set_draw_list(std::make_shared<DrawList>(builder.build()));
+      return offscreen.render(QSize(420 * scale, 200 * scale), scale);
+    };
+    auto first = make_gallery(4, 9, QSize(8, 6));
+    auto second = make_gallery(32, 14, QSize(300, 200));
+    auto renderer = CanvasRenderer();
+    renderer.set_background(QColor(0, 0, 0, 0));
+    auto offscreen = OffscreenRenderer(renderer);
+    auto image = render(renderer, offscreen, *first, 2);
+    render(renderer, offscreen, *second, 2);
+    render(renderer, offscreen, *second, 1);
+    REQUIRE(render(renderer, offscreen, *first, 2) == image);
+    auto fresh = CanvasRenderer();
+    fresh.set_background(QColor(0, 0, 0, 0));
+    auto fresh_offscreen = OffscreenRenderer(fresh);
+    REQUIRE(render(fresh, fresh_offscreen, *first, 2) == image);
   }
 }
