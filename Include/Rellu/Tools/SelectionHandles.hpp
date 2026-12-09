@@ -277,6 +277,9 @@ namespace Rellu {
       void begin_endpoint(ToolContext& context, const LineHandles& handles,
         std::size_t endpoint);
       void update_resize(ToolContext& context, const PointerEvent& event);
+      Rect snap_sides(ToolContext& context, const Rect& rect,
+        bool is_proportional, bool is_centered,
+        Qt::KeyboardModifiers modifiers) const;
       void update_rotate(ToolContext& context, const PointerEvent& event);
       void update_radius(ToolContext& context, const PointerEvent& event);
       void update_endpoint(ToolContext& context, const PointerEvent& event);

@@ -815,6 +815,27 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(get_bounds(document, board.m_left) == Rect(100, 100, 50, 50));
   }
 
+  TEST_CASE("resize_box_sides") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_left);
+    drag(tools, Point(150, 125), Point(248, 125), Qt::AltModifier);
+    REQUIRE(get_bounds(document, board.m_left) == Rect(0, 100, 250, 50));
+    REQUIRE(editor.undo());
+    drag(tools, Point(150, 150), Point(148, 280), Qt::ShiftModifier);
+    REQUIRE(get_bounds(document, board.m_left) == Rect(100, 100, 50, 50));
+    tools.press(make_event(
+      Point(150, 150), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(Point(148, 280), Qt::NoButton, Qt::LeftButton,
+      Qt::ShiftModifier | Qt::ControlModifier));
+    tools.release(make_event(Point(148, 280), Qt::LeftButton, Qt::NoButton,
+      Qt::ShiftModifier | Qt::ControlModifier));
+    REQUIRE(get_bounds(document, board.m_left) == Rect(100, 100, 48, 48));
+  }
+
   TEST_CASE("performance") {
     auto document = Document();
     auto transaction = Transaction(document);

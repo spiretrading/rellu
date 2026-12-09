@@ -926,14 +926,11 @@ void SelectionHandles::update_resize(
   auto local =
     inverse->map(context.to_document(event.m_position)) + m_grab_offset;
   auto& transform = m_box.m_transform;
-  if(transform.m_a == 1 && transform.m_b == 0 && transform.m_c == 0 &&
-      transform.m_d == 1) {
+  auto is_translation = transform.m_a == 1 && transform.m_b == 0 &&
+    transform.m_c == 0 && transform.m_d == 1;
+  if(is_translation) {
     local = Point(std::round(local.m_x + transform.m_tx) - transform.m_tx,
       std::round(local.m_y + transform.m_ty) - transform.m_ty);
-  }
-  if(transform.m_b == 0 && transform.m_c == 0) {
-    local = inverse->map(context.get_snap_service().snap_point(
-      transform.map(local), get_snap_axes(m_handle), event.m_modifiers));
   }
   auto& document = context.get_document();
   auto is_flippable = std::none_of(m_nodes.begin(), m_nodes.end(),
@@ -952,6 +949,13 @@ void SelectionHandles::update_resize(
   } else if(m_is_scroll_drag) {
     is_proportional = false;
   }
+  auto is_centered = is_alt(event.m_modifiers);
+  auto is_box_snapped =
+    is_translation && !m_is_scroll_drag && (is_proportional || is_centered);
+  if(transform.m_b == 0 && transform.m_c == 0 && !is_box_snapped) {
+    local = inverse->map(context.get_snap_service().snap_point(
+      transform.map(local), get_snap_axes(m_handle), event.m_modifiers));
+  }
   auto rule = ResizeRule::RESPONSIVE;
   if(is_shift_held && !std::all_of(m_nodes.begin(), m_nodes.end(),
       [&] (const auto& id) {
@@ -961,8 +965,12 @@ void SelectionHandles::update_resize(
     rule = ResizeRule::SUPPRESSED;
   }
   auto rect = resize(m_box.m_rect, m_handle, local, is_proportional,
-    is_alt(event.m_modifiers), is_flippable && !m_is_scroll_drag,
+    is_centered, is_flippable && !m_is_scroll_drag,
     m_is_scroll_drag ? MINIMUM_VIEWPORT : MINIMUM_SIZE);
+  if(is_box_snapped && rect.m_width > 0 && rect.m_height > 0) {
+    rect = snap_sides(context, rect, is_proportional, is_centered,
+      event.m_modifiers);
+  }
   if(transform.m_b == 0 && transform.m_c == 0) {
     context.get_snap_service().place(transform.map(rect));
   }
@@ -1005,6 +1013,79 @@ void SelectionHandles::update_resize(
   if(editor.execute(std::move(command))) {
     m_is_applied = true;
   }
+}
+
+Rect SelectionHandles::snap_sides(ToolContext& context, const Rect& rect,
+    bool is_proportional, bool is_centered,
+    Qt::KeyboardModifiers modifiers) const {
+  auto is_left = m_handle == Handle::TOP_LEFT || m_handle == Handle::LEFT ||
+    m_handle == Handle::BOTTOM_LEFT;
+  auto is_right = m_handle == Handle::TOP_RIGHT ||
+    m_handle == Handle::RIGHT || m_handle == Handle::BOTTOM_RIGHT;
+  auto is_top = m_handle == Handle::TOP_LEFT || m_handle == Handle::TOP ||
+    m_handle == Handle::TOP_RIGHT;
+  auto is_bottom = m_handle == Handle::BOTTOM_LEFT ||
+    m_handle == Handle::BOTTOM || m_handle == Handle::BOTTOM_RIGHT;
+  auto get_side = [&] (bool is_start, bool is_end) {
+    if(!is_start && !is_end) {
+      return is_proportional ? SnapSide::CENTER : SnapSide::NONE;
+    } else if(is_centered) {
+      return SnapSide::CENTER;
+    } else if(is_start) {
+      return SnapSide::START;
+    }
+    return SnapSide::END;
+  };
+  auto horizontal = get_side(is_left, is_right);
+  auto vertical = get_side(is_top, is_bottom);
+  auto aspect = std::optional<Size>();
+  if(is_proportional) {
+    aspect = m_box.m_rect.get_size();
+    if(m_nodes.size() == 1) {
+      auto& lock = context.get_document().get(m_nodes.front()).m_header.
+        m_aspect_lock;
+      if(lock && lock->m_width > 0 && lock->m_height > 0) {
+        aspect = *lock;
+      }
+    }
+  }
+  auto origin = Point(m_box.m_transform.m_tx, m_box.m_transform.m_ty);
+  auto box = Rect(rect.m_x + origin.m_x, rect.m_y + origin.m_y,
+    rect.m_width, rect.m_height);
+  auto snapped = context.get_snap_service().snap_box(
+    box, horizontal, vertical, aspect, modifiers);
+  if(snapped == box) {
+    return rect;
+  }
+  auto original = m_box.m_rect;
+  auto is_whole = [] (double value) {
+    return value == std::round(value);
+  };
+  if(is_whole(original.m_x + origin.m_x) &&
+      is_whole(original.m_y + origin.m_y) && is_whole(original.m_width) &&
+      is_whole(original.m_height)) {
+    auto round = [] (double& position, double& length, SnapSide side) {
+      if(side == SnapSide::NONE) {
+        return;
+      }
+      auto size = std::max(length, 1.0);
+      if(side == SnapSide::CENTER) {
+        size = std::floor(size / 2 + 0.5);
+        position += length / 2 - size;
+        length = 2 * size;
+      } else if(side == SnapSide::START) {
+        size = std::floor(size + 0.5);
+        position += length - size;
+        length = size;
+      } else {
+        length = std::floor(size + 0.5);
+      }
+    };
+    round(snapped.m_x, snapped.m_width, horizontal);
+    round(snapped.m_y, snapped.m_height, vertical);
+  }
+  return Rect(snapped.m_x - origin.m_x, snapped.m_y - origin.m_y,
+    snapped.m_width, snapped.m_height);
 }
 
 void SelectionHandles::update_rotate(
