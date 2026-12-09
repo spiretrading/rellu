@@ -818,6 +818,57 @@ TEST_SUITE("Clipboard") {
       image.m_data);
   }
 
+  TEST_CASE("other_document_images") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto make_image = [] (std::byte value) {
+      auto image = ImageResource();
+      image.m_id = generate_node_id();
+      image.m_media_type = "image/png";
+      image.m_data = Shared(std::vector<std::byte>({value}));
+      return image;
+    };
+    auto first = make_image(std::byte(1));
+    auto second = make_image(std::byte(2));
+    auto third = make_image(std::byte(3));
+    auto masked = NodeId();
+    {
+      auto transaction = Transaction(document);
+      for(auto& image : {first, second, third}) {
+        transaction.add_image(image);
+      }
+      auto shape = *document.get(ids.m_loose).get_shape();
+      auto fill = ImageFill();
+      fill.m_image = first.m_id;
+      shape.m_style.m_fill = fill;
+      shape.m_repeat_fills.push_back(fill);
+      fill.m_image = second.m_id;
+      shape.m_repeat_fills.push_back(fill);
+      transaction.replace_payload(ids.m_loose, Box<Shape>(shape));
+      auto group = Group();
+      auto mask = MaskShape(Matrix(), RectangleShape(Rect(0, 0, 20, 20)));
+      auto style = Style();
+      fill.m_image = third.m_id;
+      style.m_fill = fill;
+      mask.m_style = style;
+      group.m_mask = Mask();
+      group.m_mask->m_shapes.push_back(mask);
+      masked = transaction.append(NodeId(), make_header("Masked"), group);
+      transaction.append(masked, make_header("Inside"),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_loose, masked}));
+    auto other = Document();
+    auto editor = Editor(other);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto& images = other.get_resources().m_images;
+    REQUIRE(images.contains(first.m_id));
+    REQUIRE(images.contains(second.m_id));
+    REQUIRE(images.contains(third.m_id));
+  }
+
   TEST_CASE("xd_embedded_images") {
     auto image = QByteArray("embedded image");
     auto uid = QString::fromLatin1(

@@ -382,19 +382,29 @@ namespace {
     return roots;
   }
 
-  const ImageId* get_image(const Payload& payload) {
-    auto fill = static_cast<const Fill*>(nullptr);
+  std::vector<ImageId> get_images(const Payload& payload) {
+    auto images = std::vector<ImageId>();
+    auto add = [&] (const Fill& fill) {
+      if(auto image = std::get_if<ImageFill>(&fill)) {
+        images.push_back(image->m_image);
+      }
+    };
     if(auto shape = std::get_if<Box<Shape>>(&payload)) {
-      fill = &(*shape)->m_style.m_fill;
+      add((*shape)->m_style.m_fill);
+      for(auto& fill : (*shape)->m_repeat_fills) {
+        add(fill);
+      }
     } else if(auto artboard = std::get_if<Box<Artboard>>(&payload)) {
-      fill = &(*artboard)->m_background;
-    }
-    if(fill) {
-      if(auto image = std::get_if<ImageFill>(fill)) {
-        return &image->m_image;
+      add((*artboard)->m_background);
+    } else if(auto group = std::get_if<Group>(&payload);
+        group && group->m_mask) {
+      for(auto& shape : group->m_mask->m_shapes) {
+        if(shape.m_style) {
+          add(shape.m_style->m_fill);
+        }
       }
     }
-    return nullptr;
+    return images;
   }
 
   bool has_image_fill(const Payload& payload) {
@@ -887,9 +897,11 @@ struct Clipboard::Content {
     auto images = std::unordered_set<ImageId>();
     auto add_images = [&] (const std::vector<Entry>& entries) {
       for(auto& entry : entries) {
-        if(auto image = get_image(entry.m_payload);
-            image && images.insert(*image).second) {
-          if(auto resource = resources.m_images.find(*image);
+        for(auto& image : get_images(entry.m_payload)) {
+          if(!images.insert(image).second) {
+            continue;
+          }
+          if(auto resource = resources.m_images.find(image);
               resource != resources.m_images.end()) {
             m_images.push_back(resource->second);
           }
