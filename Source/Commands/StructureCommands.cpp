@@ -207,6 +207,7 @@ namespace {
     remap(overrides.m_removed, mapping);
     remap(overrides.m_reordered, mapping);
     remap_keys(overrides.m_properties, mapping);
+    remap(overrides.m_owners, mapping);
   }
 
   void remap(Payload& payload, const Mapping& mapping) {

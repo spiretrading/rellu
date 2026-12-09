@@ -365,6 +365,18 @@ TEST_SUITE("StructureCommands") {
   TEST_CASE("duplicate") {
     auto document = Document();
     auto scene = build_scene(document);
+    auto state_child = document.get_children(scene.m_state_tree).front();
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_instance).get_group();
+      auto& overrides = group.m_component_instance->m_states.front().
+        m_overrides;
+      overrides.m_added.push_back(state_child);
+      overrides.m_owners.emplace(state_child, scene.m_state_tree);
+      transaction.replace_payload(scene.m_instance, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
     auto history = History(document);
     auto command = require_undoable(history,
       std::make_unique<DuplicateCommand>(
@@ -394,6 +406,8 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(copy.m_sync_map == std::map<NodeId, NodeId>{
       {instance, scene.m_master}, {reference, scene.m_background}});
     REQUIRE(copy.m_states.front().m_tree == tree);
+    REQUIRE(copy.m_states.front().m_overrides.m_owners ==
+      std::map<NodeId, NodeId>{{mapping.at(state_child), tree}});
     REQUIRE(document.find(tree));
     REQUIRE(document.get(tree).m_parent.is_nil());
     REQUIRE(document.get_children(tree).size() == 1);
