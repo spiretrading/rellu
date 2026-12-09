@@ -162,6 +162,30 @@ TEST_SUITE("AssetExport") {
       document, document.get(ids.m_instance)) + " (State 2)");
   }
 
+  TEST_CASE("batch_export_state_layers") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto transaction = Transaction(document);
+    auto tree = transaction.insert_root(make_header("Button"), Group());
+    auto header = make_header("Icon");
+    header.m_is_marked_for_export = true;
+    auto icon =
+      transaction.append(tree, header, make_rectangle_shape(10, 10));
+    auto component = document.get_resources().m_components.at(
+      ids.m_component);
+    auto state = ComponentState();
+    state.m_id = generate_node_id();
+    state.m_name = "State 2";
+    state.m_tree = tree;
+    component.m_states.push_back(state);
+    transaction.replace_component(component);
+    transaction.commit();
+    REQUIRE(has_batch_export_nodes(document));
+    auto assets = get_batch_export_assets(document);
+    REQUIRE(assets.size() == 1);
+    REQUIRE(assets[0].m_node == icon);
+  }
+
   TEST_CASE("export_tasks") {
     auto document = Document();
     auto transaction = Transaction(document);

@@ -2,7 +2,10 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <string>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -57,14 +60,19 @@ namespace {
       node.get_kind() == NodeKind::GROUP;
   }
 
-  void add_inactive_states(const Document& document, const Node& node,
-      const ComponentInstance& instance, std::vector<ExportAsset>& assets) {
+  std::vector<std::pair<NodeId, std::string>> get_inactive_states(
+      const Document& document, const Node& node) {
+    auto states = std::vector<std::pair<NodeId, std::string>>();
+    auto group = node.get_group();
+    if(!group || !group->m_component_instance) {
+      return states;
+    }
+    auto& instance = *group->m_component_instance;
     auto& components = document.get_resources().m_components;
     auto component = components.find(instance.m_component);
     if(component == components.end()) {
-      return;
+      return states;
     }
-    auto name = get_node_name(document, node);
     for(auto& state : component->second.m_states) {
       if(state.m_id == instance.m_state) {
         continue;
@@ -76,10 +84,10 @@ namespace {
         }
       }
       if(document.find(tree)) {
-        assets.push_back(ExportAsset(tree,
-          name + " (" + QString::fromStdString(state.m_name) + ')'));
+        states.emplace_back(tree, state.m_name);
       }
     }
+    return states;
   }
 
   void visit_batch(const Document& document, const NodeId& id, int depth,
@@ -92,18 +100,26 @@ namespace {
     auto group = node->get_group();
     auto instance = group && group->m_component_instance ?
       &*group->m_component_instance : nullptr;
-    if(instance && node->m_header.m_is_marked_for_export &&
+    auto is_marked = node->m_header.m_is_marked_for_export;
+    if(instance && is_marked &&
         !components.insert(instance->m_component).second) {
       return;
     }
-    if(node->m_header.m_is_marked_for_export) {
+    if(is_marked) {
       assets.push_back(ExportAsset(id, QString()));
     }
     for(auto& child : node->m_children) {
       visit_batch(document, child, depth + 1, components, assets);
     }
-    if(instance && node->m_header.m_is_marked_for_export) {
-      add_inactive_states(document, *node, *instance, assets);
+    auto name = is_marked ? get_node_name(document, *node) : QString();
+    for(auto& [tree, state] : get_inactive_states(document, *node)) {
+      if(is_marked) {
+        assets.push_back(ExportAsset(
+          tree, name + " (" + QString::fromStdString(state) + ')'));
+      }
+      for(auto& child : document.get(tree).m_children) {
+        visit_batch(document, child, depth + 1, components, assets);
+      }
     }
   }
 
@@ -265,10 +281,20 @@ namespace {
     if(node->m_header.m_is_marked_for_export) {
       return true;
     }
-    return std::any_of(node->m_children.begin(), node->m_children.end(),
-      [&] (const auto& child) {
-        return has_marked(document, child, depth + 1);
-      });
+    auto is_marked = [&] (const auto& child) {
+      return has_marked(document, child, depth + 1);
+    };
+    if(std::any_of(
+        node->m_children.begin(), node->m_children.end(), is_marked)) {
+      return true;
+    }
+    for(auto& state : get_inactive_states(document, *node)) {
+      auto& children = document.get(state.first).m_children;
+      if(std::any_of(children.begin(), children.end(), is_marked)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 
