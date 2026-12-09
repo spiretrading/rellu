@@ -2271,11 +2271,26 @@ namespace {
         editable(source);
         auto children = m_document->get(id).m_children;
         auto is_changed = false;
+        auto claimed = std::unordered_set<NodeId>();
         for(auto& child : children) {
           auto child_source = get_source(context, child);
           auto source_node = child_source.is_nil() ? nullptr :
             m_document->find(child_source);
-          if(!source_node) {
+          if(source_node && !claimed.insert(child_source).second) {
+            if(auto reference = m_document->get(child).get_reference()) {
+              auto mapping = std::unordered_map<NodeId, NodeId>();
+              auto copy = clone_subtree(*m_document, *m_transaction,
+                child_source, source, m_document->get(source).m_children.size(),
+                mapping);
+              auto retargeted = *reference;
+              retargeted.m_source = copy;
+              m_transaction->replace_payload(child, std::move(retargeted));
+            } else {
+              push_copy(context, child, source,
+                m_document->get(source).m_children.size());
+            }
+            is_changed = true;
+          } else if(!source_node) {
             push_copy(context, child, source,
               m_document->get(source).m_children.size());
             is_changed = true;
@@ -2296,10 +2311,12 @@ namespace {
           }
         }
         auto order = std::vector<NodeId>();
+        auto ordered = std::unordered_set<NodeId>();
         for(auto& child : m_document->get(id).m_children) {
           auto child_source = get_source(context, child);
           if(auto node = m_document->find(child_source);
-              node && node->m_parent == source) {
+              node && node->m_parent == source &&
+                ordered.insert(child_source).second) {
             order.push_back(child_source);
           }
         }

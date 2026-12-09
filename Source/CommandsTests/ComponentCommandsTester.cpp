@@ -438,6 +438,24 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!commands.make("object.ungroup_component", document, children));
   }
 
+  TEST_CASE("duplicate_main_reference") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, component));
+    REQUIRE(document.get(parts.m_rectangle).get_reference());
+    auto master = document.get_resources().m_components.at(component).
+      m_master;
+    require_undoable(history,
+      std::make_unique<DuplicateCommand>(std::vector{parts.m_rectangle}));
+    REQUIRE(document.get(parts.m_group).m_children.size() == 3);
+    REQUIRE(document.get(master).m_children.size() == 3);
+  }
+
   TEST_CASE("ungroup_component_states") {
     auto document = Document();
     auto scene = build_scene(document);
