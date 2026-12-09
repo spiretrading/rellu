@@ -25,6 +25,7 @@
 #include "Rellu/Scene/SceneBuilder.hpp"
 #include "Rellu/Text/FontLibrary.hpp"
 #include "Rellu/Text/TextLayout.hpp"
+#include "Parallel.hpp"
 #include "PdfFile.hpp"
 #include "PdfFonts.hpp"
 
@@ -43,6 +44,7 @@ namespace {
   constexpr auto LARGE_BACKDROP_BLUR = 10.0;
   constexpr auto TOLERANCE = 0.01;
   constexpr auto EQUIVALENT_Y_OFFSET = 0.015;
+  constexpr auto IMAGE_BLOCK_ROWS = 64;
   constexpr auto PROCEDURES = "[/PDF /Text /ImageB /ImageC /ImageI]";
   constexpr auto PRODUCER = "Rellu";
   constexpr auto MAXIMUM_TREE_NODE = std::size_t(8);
@@ -1476,46 +1478,57 @@ namespace {
           m_images.emplace(key, id);
           return id;
         }
-        auto colors = std::string();
-        colors.reserve(static_cast<std::size_t>(3 * width * height));
-        auto alphas = std::string();
-        alphas.reserve(static_cast<std::size_t>(width * height));
-        for(auto y = 0; y != height; ++y) {
-          auto line = image.constScanLine(y);
-          for(auto x = 0; x != width; ++x) {
-            auto pixel = line + 4 * x;
-            auto red = static_cast<unsigned int>(pixel[0]);
-            auto green = static_cast<unsigned int>(pixel[1]);
-            auto blue = static_cast<unsigned int>(pixel[2]);
-            if(pixel[3] == 0 && red == 0 && green == 0 && blue == 0) {
-              auto count = 0u;
-              auto sums = std::array<unsigned int, 3>({0, 0, 0});
-              for(auto j = std::max(0, y - 1);
-                  j <= std::min(y + 1, height - 1); ++j) {
-                auto row = image.constScanLine(j);
-                for(auto i = std::max(0, x - 1);
-                    i <= std::min(x + 1, width - 1); ++i) {
-                  auto other = row + 4 * i;
-                  if(other[0] || other[1] || other[2] || other[3]) {
-                    sums[0] += other[0];
-                    sums[1] += other[1];
-                    sums[2] += other[2];
-                    ++count;
+        auto colors =
+          std::string(static_cast<std::size_t>(3 * width * height), '\0');
+        auto alphas =
+          std::string(static_cast<std::size_t>(width * height), '\0');
+        auto blocks = (height + IMAGE_BLOCK_ROWS - 1) / IMAGE_BLOCK_ROWS;
+        parallel_for(static_cast<std::size_t>(blocks), [&] (std::size_t block) {
+          auto start = static_cast<int>(block) * IMAGE_BLOCK_ROWS;
+          auto end = std::min(height, start + IMAGE_BLOCK_ROWS);
+          for(auto y = start; y != end; ++y) {
+            auto line = image.constScanLine(y);
+            auto index = static_cast<std::size_t>(y * width);
+            for(auto x = 0; x != width; ++x) {
+              auto pixel = line + 4 * x;
+              auto red = static_cast<unsigned int>(pixel[0]);
+              auto green = static_cast<unsigned int>(pixel[1]);
+              auto blue = static_cast<unsigned int>(pixel[2]);
+              if(pixel[3] == 0 && red == 0 && green == 0 && blue == 0) {
+                auto count = 0u;
+                auto sums = std::array<unsigned int, 3>({0, 0, 0});
+                for(auto j = std::max(0, y - 1);
+                    j <= std::min(y + 1, height - 1); ++j) {
+                  auto row = image.constScanLine(j);
+                  for(auto i = std::max(0, x - 1);
+                      i <= std::min(x + 1, width - 1); ++i) {
+                    auto other = row + 4 * i;
+                    if(other[0] || other[1] || other[2] || other[3]) {
+                      sums[0] += other[0];
+                      sums[1] += other[1];
+                      sums[2] += other[2];
+                      ++count;
+                    }
                   }
                 }
+                if(count != 0) {
+                  red = sums[0] / count;
+                  green = sums[1] / count;
+                  blue = sums[2] / count;
+                }
               }
-              if(count != 0) {
-                red = sums[0] / count;
-                green = sums[1] / count;
-                blue = sums[2] / count;
-              }
+              auto offset = index + static_cast<std::size_t>(x);
+              colors[3 * offset] = static_cast<char>(red);
+              colors[3 * offset + 1] = static_cast<char>(green);
+              colors[3 * offset + 2] = static_cast<char>(blue);
+              alphas[offset] = static_cast<char>(pixel[3]);
             }
-            colors.push_back(static_cast<char>(red));
-            colors.push_back(static_cast<char>(green));
-            colors.push_back(static_cast<char>(blue));
-            alphas.push_back(static_cast<char>(pixel[3]));
           }
-        }
+        });
+        auto streams = std::array<std::string, 2>();
+        parallel_for(streams.size(), [&] (std::size_t stream) {
+          streams[stream] = deflate(stream == 0 ? colors : alphas);
+        });
         auto mask = is_opaque ? -1 : m_file.reserve();
         auto dictionary = PdfDictionary("XObject");
         dictionary.add("Subtype", "/Image");
@@ -1527,7 +1540,7 @@ namespace {
         }
         dictionary.add("BitsPerComponent", "8");
         dictionary.add("Filter", "/FlateDecode");
-        m_file.write_raw_stream(id, std::move(dictionary), deflate(colors));
+        m_file.write_raw_stream(id, std::move(dictionary), streams[0]);
         if(!is_opaque) {
           auto alpha = PdfDictionary("XObject");
           alpha.add("Subtype", "/Image");
@@ -1536,7 +1549,7 @@ namespace {
           alpha.add("ColorSpace", "/DeviceGray");
           alpha.add("BitsPerComponent", "8");
           alpha.add("Filter", "/FlateDecode");
-          m_file.write_raw_stream(mask, std::move(alpha), deflate(alphas));
+          m_file.write_raw_stream(mask, std::move(alpha), streams[1]);
         }
         m_images.emplace(key, id);
         return id;
