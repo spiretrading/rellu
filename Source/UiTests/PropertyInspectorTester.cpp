@@ -316,6 +316,34 @@ TEST_SUITE("PropertyInspector") {
       QString::number(x + 30));
   }
 
+  TEST_CASE("blend_mode_options") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_card).m_header;
+      header.m_is_isolated = true;
+      transaction.replace_header(header);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_scroll_group = ScrollGroup();
+      transaction.replace_payload(ids.m_card, group);
+      transaction.commit();
+    }
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    auto get_box = [&] {
+      auto box = qobject_cast<QComboBox*>(
+        inspector.find_display("appearance.blend_mode"));
+      REQUIRE(box);
+      return box;
+    };
+    inspector.set_nodes(std::vector{ids.m_ellipse, ids.m_card});
+    inspector.set_nodes(std::vector{ids.m_label});
+    inspector.set_nodes(std::vector{ids.m_card});
+    REQUIRE(get_box()->currentText() == "Normal");
+    REQUIRE(get_box()->findText("Pass Through") != -1);
+  }
+
   TEST_CASE("read_only_fields") {
     auto document = Document();
     auto ids = build_test_document(document);

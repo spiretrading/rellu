@@ -31,6 +31,7 @@
 #include <QRectF>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QTimer>
 #include <QToolButton>
@@ -959,25 +960,29 @@ namespace {
     box->setFocusPolicy(Qt::NoFocus);
     box->setAccessibleName(translate("inspector", property->m_label));
     box->setPlaceholderText(EM_DASH);
-    auto options = QStringList();
+    auto options = std::make_shared<QStringList>();
     if(auto choice = std::get_if<Choice>(&property->m_value)) {
-      options = choice->m_options;
+      *options = choice->m_options;
     } else {
-      options.push_back(to_text(property->m_value));
+      options->push_back(to_text(property->m_value));
     }
     auto is_translated = std::holds_alternative<Choice>(property->m_value) &&
       path != "component.state";
-    for(auto i = 0; i != options.size(); ++i) {
-      if(is_translated) {
-        box->addItem(translate("inspector." + path, options[i]), i);
-      } else {
-        box->addItem(options[i], i);
+    auto populate = [=] {
+      box->clear();
+      for(auto i = 0; i != options->size(); ++i) {
+        if(is_translated) {
+          box->addItem(translate("inspector." + path, (*options)[i]), i);
+        } else {
+          box->addItem((*options)[i], i);
+        }
+        if(path.ends_with("blend_mode") &&
+            BLEND_SEPARATORS.contains((*options)[i])) {
+          box->insertSeparator(box->count());
+        }
       }
-      if(path.ends_with("blend_mode") &&
-          BLEND_SEPARATORS.contains(options[i])) {
-        box->insertSeparator(box->count());
-      }
-    }
+    };
+    populate();
     box->setEnabled(binding.m_is_enabled && editor);
     if(editor) {
       QObject::connect(box, &QComboBox::activated, box,
@@ -987,7 +992,7 @@ namespace {
           if(!data.isValid()) {
             return;
           }
-          commit(path, Choice(data.toInt(), options));
+          commit(path, Choice(data.toInt(), *options));
           finish(path);
         });
     }
@@ -997,6 +1002,12 @@ namespace {
         if(property.m_is_mixed) {
           index = -1;
         } else if(auto choice = std::get_if<Choice>(&property.m_value)) {
+          if(choice->m_options != *options) {
+            *options = choice->m_options;
+            auto blocker = QSignalBlocker(box);
+            populate();
+            box->setCurrentIndex(-1);
+          }
           index = box->findData(choice->m_index);
         } else {
           box->setItemText(0, to_text(property.m_value));
