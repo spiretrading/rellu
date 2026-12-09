@@ -677,6 +677,35 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(editor.get_history().get_undo_label() == "Draw Wire");
   }
 
+  TEST_CASE("rewire_unselected") {
+    auto setup = Setup();
+    auto& tools = *setup.m_tools;
+    auto& tool = get_tool(tools);
+    auto& editor = *setup.m_editor;
+    auto& document = setup.m_document;
+    auto& boards = setup.m_boards;
+    auto command = std::make_unique<AddInteractionCommand>(Interaction(
+      NodeId(), boards.m_button, TapTrigger(), ArtboardTransition(
+        boards.m_second, make_default_animation())));
+    auto tap = command->get_interaction().m_id;
+    REQUIRE(editor.execute(std::move(command)));
+    click(tools, Point(150, 325));
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{boards.m_target});
+    auto wires = tool.get_wires(tools.get_context());
+    REQUIRE(wires.size() == 1);
+    REQUIRE(!wires.front().m_is_selected);
+    auto middle = wires.front().m_middle;
+    drag(tools, middle, Point(150, 325));
+    auto scroll = std::get_if<ScrollTransition>(
+      &get_interactions(document, boards.m_button).front()->m_action);
+    REQUIRE(scroll);
+    REQUIRE(scroll->m_destination == boards.m_target);
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{boards.m_button});
+    REQUIRE(editor.get_context().get_interactions() == std::vector{tap});
+  }
+
   TEST_CASE("shift_other_node") {
     auto setup = Setup();
     auto& tools = *setup.m_tools;

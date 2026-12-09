@@ -1429,6 +1429,12 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
     }
     selection.select(wire.m_owner);
     edit.set_interaction(interactions.front()->m_id);
+    if(!wire.m_destination.is_nil()) {
+      m_dragged = {interactions.front()->m_id};
+      m_press = event.m_position;
+      m_is_dragged = false;
+      m_target = NodeId();
+    }
     return;
   }
   for(auto& flow : document.get_prototype().m_flows) {
