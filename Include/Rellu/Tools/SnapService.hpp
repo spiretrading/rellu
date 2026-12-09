@@ -163,9 +163,10 @@ namespace Rellu {
        * @param selection The selection's bounds in document space, or
        *        <code>std::nullopt</code> to stop showing distances.
        * @param target The bounds of the node in document space.
+       * @param outlines The bounds in document space to outline.
        */
-      virtual void measure(
-        const std::optional<Rect>& selection, const Rect& target);
+      virtual void measure(const std::optional<Rect>& selection,
+        const Rect& target, const std::vector<Rect>& outlines = {});
 
       /**
        * Draws the guides showing what the most recent adjustment lined up
@@ -211,8 +212,8 @@ namespace Rellu {
 
   inline void SnapService::end() {}
 
-  inline void SnapService::measure(
-    const std::optional<Rect>& selection, const Rect& target) {}
+  inline void SnapService::measure(const std::optional<Rect>& selection,
+    const Rect& target, const std::vector<Rect>& outlines) {}
 
   inline void SnapService::draw(
     const Matrix& view, CanvasOverlay& overlay) const {}

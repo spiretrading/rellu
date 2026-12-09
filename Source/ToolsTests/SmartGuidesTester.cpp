@@ -545,6 +545,38 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(guides.get_measured_distances().empty());
   }
 
+  TEST_CASE("alt_hover_targets") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto ellipse = NodeId();
+    auto other = NodeId();
+    {
+      auto transaction = Transaction(document);
+      other = add_artboard(transaction, Rect(500, 300, 200, 200));
+      auto shape = Shape();
+      shape.m_geometry = EllipseShape(Point(20, 20), 20, 20);
+      shape.m_style.m_fill = SolidFill(make_color(0, 0, 255));
+      ellipse = transaction.append(board.m_artboard,
+        make_header("Ellipse", make_translation(300, 100)), shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    editor.get_selection().select(board.m_moved);
+    hover(tools, Point(600, 400), Qt::AltModifier);
+    REQUIRE(guides.get_measured_distances().size() == 2);
+    REQUIRE(guides.get_measured_outlines().empty());
+    hover(tools, Point(320, 120), Qt::AltModifier);
+    REQUIRE(guides.get_measured_outlines() ==
+      std::vector{Rect(300, 100, 40, 40)});
+    REQUIRE(tools.draw().m_shapes.back().m_stroke ==
+      SmartGuides::DISTANCE_COLOR);
+    hover(tools, Point(320, 120));
+    REQUIRE(guides.get_measured_outlines().empty());
+  }
+
   TEST_CASE("select_tool_move") {
     auto document = Document();
     auto board = build_board(document);

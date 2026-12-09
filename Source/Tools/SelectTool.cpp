@@ -451,10 +451,68 @@ namespace {
     return NodeId();
   }
 
+  bool is_turned(const Document& document, const NodeId& id) {
+    auto world = get_world_transform(document, id);
+    auto degrees = std::atan2(world.m_b, world.m_a) * 180 / std::numbers::pi;
+    auto remainder = std::fmod(std::abs(degrees), 90.0);
+    return remainder > 1e-6 && 90 - remainder > 1e-6;
+  }
+
+  bool has_geometry(const Document& document, const NodeId& id,
+      auto is_kind) {
+    auto node = document.find(id);
+    auto shape = node ? node->get_shape() : nullptr;
+    return shape && is_kind(shape->m_geometry);
+  }
+
+  bool is_line(const Document& document, const NodeId& id) {
+    return has_geometry(document, id, [] (const auto& geometry) {
+      return std::holds_alternative<LineShape>(geometry);
+    });
+  }
+
+  bool is_outlined_target(const Document& document, const NodeId& id) {
+    return is_turned(document, id) || is_line(document, id) ||
+      is_locked_node(document, id) ||
+      has_geometry(document, id, [] (const auto& geometry) {
+        return std::holds_alternative<EllipseShape>(geometry) ||
+          std::holds_alternative<PathShape>(geometry);
+      });
+  }
+
+  bool is_outlined_selection(const Document& document,
+      const std::vector<NodeId>& nodes, const TextMeasurer& measurer) {
+    if(nodes.size() == 1) {
+      return is_turned(document, nodes.front()) ||
+        is_line(document, nodes.front());
+    }
+    auto locked = std::vector<NodeId>();
+    auto editable = std::vector<NodeId>();
+    for(auto& id : nodes) {
+      if(is_locked_node(document, id)) {
+        locked.push_back(id);
+      } else {
+        editable.push_back(id);
+      }
+    }
+    if(locked.empty()) {
+      return false;
+    }
+    auto outer =
+      get_world_bounds(document, editable, BoundsType::GEOMETRY, measurer);
+    auto inner =
+      get_world_bounds(document, locked, BoundsType::GEOMETRY, measurer);
+    return !outer || !inner || inner->get_left() < outer->get_left() ||
+      inner->get_right() > outer->get_right() ||
+      inner->get_top() < outer->get_top() ||
+      inner->get_bottom() > outer->get_bottom();
+  }
+
   void measure(ToolContext& context, const std::optional<SelectionBox>& box,
       NodeId target, Qt::KeyboardModifiers modifiers) {
     auto& service = context.get_snap_service();
     auto& document = context.get_document();
+    auto& measurer = context.get_text_measurer();
     auto& selection = context.get_editor().get_selection();
     if(!box || !is_alt(modifiers) || selection.is_empty()) {
       service.measure(std::nullopt, Rect());
@@ -467,13 +525,21 @@ namespace {
       service.measure(std::nullopt, Rect());
       return;
     }
-    auto bounds = get_world_bounds(document, target, BoundsType::GEOMETRY,
-      context.get_text_measurer());
+    auto bounds =
+      get_world_bounds(document, target, BoundsType::GEOMETRY, measurer);
     if(!bounds) {
       service.measure(std::nullopt, Rect());
       return;
     }
-    service.measure(box->m_transform.map(box->m_rect), *bounds);
+    auto measured = box->m_transform.map(box->m_rect);
+    auto outlines = std::vector<Rect>();
+    if(is_outlined_selection(document, selection.get_nodes(), measurer)) {
+      outlines.push_back(measured);
+    }
+    if(is_outlined_target(document, target)) {
+      outlines.push_back(*bounds);
+    }
+    service.measure(measured, *bounds, outlines);
   }
 
   std::optional<Path> get_outline(const Document& document, const NodeId& id) {
@@ -1258,14 +1324,18 @@ void SelectTool::update_hover(
     m_cursor = *cursor;
   }
   auto hover = context.get_titles().find(event.m_position);
+  auto measured = hover;
   if(hover.is_nil()) {
     auto point = context.to_document(event.m_position);
     auto hit = find_hit(context, point);
-    if(!hit.is_nil() && !is_artboard(context.get_document(), hit)) {
+    if(is_artboard(context.get_document(), hit)) {
+      measured = hit;
+    } else if(!hit.is_nil()) {
       if(is_control(event.m_modifiers)) {
         hit = cycle_hit(context, point, hit);
       }
       hover = resolve_target(context, hit, event.m_modifiers, false);
+      measured = hover;
     }
   }
   if(is_locked_node(context.get_document(), hover)) {
@@ -1273,7 +1343,7 @@ void SelectTool::update_hover(
   } else {
     edit.set_hover(hover);
   }
-  measure(context, m_handles.get_box(context), hover, event.m_modifiers);
+  measure(context, m_handles.get_box(context), measured, event.m_modifiers);
 }
 
 void SelectTool::drop(ToolContext& context, const PointerEvent& event) {

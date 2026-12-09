@@ -196,6 +196,9 @@ namespace Rellu {
       /** Returns the distances measured. */
       const std::vector<GuideDistance>& get_measured_distances() const;
 
+      /** Returns the bounds outlined while measuring. */
+      const std::vector<Rect>& get_measured_outlines() const;
+
       void begin(const NodeId& container,
         const std::vector<NodeId>& nodes) override;
       void include(const std::vector<NodeId>& nodes) override;
@@ -211,8 +214,8 @@ namespace Rellu {
       void place(const Rect& bounds) override;
       bool is_grid_snapped() const override;
       void end() override;
-      void measure(
-        const std::optional<Rect>& selection, const Rect& target) override;
+      void measure(const std::optional<Rect>& selection, const Rect& target,
+        const std::vector<Rect>& outlines = {}) override;
       void draw(const Matrix& view, CanvasOverlay& overlay) const override;
 
     private:
@@ -320,6 +323,7 @@ namespace Rellu {
       std::vector<GuideLine> m_measured_lines;
       std::vector<GuideLine> m_measured_edges;
       std::vector<GuideDistance> m_measured_distances;
+      std::vector<Rect> m_measured_outlines;
       mutable double m_label_scale;
       mutable std::unordered_map<std::string, std::shared_ptr<const QImage>>
         m_labels;

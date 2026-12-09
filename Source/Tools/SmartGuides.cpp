@@ -388,6 +388,10 @@ const std::vector<GuideDistance>&
   return m_measured_distances;
 }
 
+const std::vector<Rect>& SmartGuides::get_measured_outlines() const {
+  return m_measured_outlines;
+}
+
 void SmartGuides::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {
   if(m_is_active && m_is_collected && container == m_container &&
@@ -779,14 +783,16 @@ void SmartGuides::end() {
   clear_guides();
 }
 
-void SmartGuides::measure(
-    const std::optional<Rect>& selection, const Rect& target) {
+void SmartGuides::measure(const std::optional<Rect>& selection,
+    const Rect& target, const std::vector<Rect>& outlines) {
   m_measured_lines.clear();
   m_measured_edges.clear();
   m_measured_distances.clear();
+  m_measured_outlines.clear();
   if(!selection) {
     return;
   }
+  m_measured_outlines = outlines;
   for(auto is_x : {true, false}) {
     auto from = get_along(*selection, is_x);
     auto to = get_along(target, is_x);
@@ -1615,6 +1621,15 @@ void SmartGuides::draw(const Matrix& view, CanvasOverlay& overlay) const {
   }
   for(auto& distance : m_measured_distances) {
     draw_distance(view, distance, scale, true, overlay);
+  }
+  for(auto& outline : m_measured_outlines) {
+    auto rect = view.map(outline);
+    auto shape = OverlayShape();
+    shape.m_center = rect.get_center();
+    shape.m_size = rect.get_size();
+    shape.m_stroke = DISTANCE_COLOR;
+    shape.m_stroke_width = LINE_WIDTH;
+    overlay.m_shapes.push_back(shape);
   }
 }
 
