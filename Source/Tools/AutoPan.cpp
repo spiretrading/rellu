@@ -1,17 +1,22 @@
+#include <algorithm>
 #include "Rellu/Tools/AutoPan.hpp"
 
 using namespace Rellu;
 
 namespace {
+  double get_speed(double depth) {
+    return std::min(AutoPan::RATE * depth, AutoPan::MAXIMUM_SPEED) *
+      AutoPan::INTERVAL / 1000;
+  }
+
   double get_axis_step(double position, double length) {
     if(!(length > 2 * AutoPan::REACH)) {
       return 0;
     }
-    auto step = AutoPan::SPEED * AutoPan::INTERVAL / 1000;
     if(position < AutoPan::REACH) {
-      return step;
+      return get_speed(AutoPan::REACH - position);
     } else if(position > length - AutoPan::REACH) {
-      return -step;
+      return -get_speed(position - (length - AutoPan::REACH));
     }
     return 0;
   }

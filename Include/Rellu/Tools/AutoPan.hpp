@@ -7,8 +7,9 @@ namespace Rellu {
 
   /**
    * Measures the pan Adobe XD makes while a gesture holds the pointer within
-   * REACH of or past an edge of the canvas, at SPEED away from each such
-   * edge.
+   * REACH of or past an edge of the canvas: away from each such edge, at
+   * RATE times the pointer's depth within REACH per second, up to
+   * MAXIMUM_SPEED, whatever the zoom.
    */
   class AutoPan {
     public:
@@ -17,10 +18,16 @@ namespace Rellu {
        * The distance in logical units from an edge of the canvas within
        * which the view pans.
        */
-      static constexpr auto REACH = 18.0;
+      static constexpr auto REACH = 17.5;
 
-      /** The speed of the pan in logical units per second. */
-      static constexpr auto SPEED = 180.0;
+      /**
+       * The speed of the pan in logical units per second for each logical
+       * unit the pointer lies within REACH.
+       */
+      static constexpr auto RATE = 20.0;
+
+      /** The greatest speed of the pan in logical units per second. */
+      static constexpr auto MAXIMUM_SPEED = 320.0;
 
       /** The interval between the steps of the pan in milliseconds. */
       static constexpr auto INTERVAL = 16;

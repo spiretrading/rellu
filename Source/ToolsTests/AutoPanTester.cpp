@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -35,17 +36,31 @@ namespace {
 TEST_SUITE("AutoPan") {
   TEST_CASE("get_step") {
     auto size = Size(800, 600);
-    auto step = AutoPan::SPEED * AutoPan::INTERVAL / 1000;
+    auto step = [] (double depth) {
+      return std::min(AutoPan::RATE * depth, AutoPan::MAXIMUM_SPEED) *
+        AutoPan::INTERVAL / 1000;
+    };
     REQUIRE(AutoPan::get_step(Point(400, 300), size) == Point(0, 0));
     REQUIRE(AutoPan::get_step(
       Point(800 - AutoPan::REACH - 1, 300), size) == Point(0, 0));
-    REQUIRE(AutoPan::get_step(Point(790, 300), size) == Point(-step, 0));
-    REQUIRE(AutoPan::get_step(Point(900, 300), size) == Point(-step, 0));
-    REQUIRE(AutoPan::get_step(Point(5, 300), size) == Point(step, 0));
-    REQUIRE(AutoPan::get_step(Point(-50, 300), size) == Point(step, 0));
-    REQUIRE(AutoPan::get_step(Point(400, 5), size) == Point(0, step));
-    REQUIRE(AutoPan::get_step(Point(400, 595), size) == Point(0, -step));
-    REQUIRE(AutoPan::get_step(Point(5, 595), size) == Point(step, -step));
+    REQUIRE(AutoPan::get_step(Point(790, 300), size) ==
+      Point(-step(AutoPan::REACH - 10), 0));
+    REQUIRE(AutoPan::get_step(Point(795, 300), size) ==
+      Point(-step(AutoPan::REACH - 5), 0));
+    REQUIRE(AutoPan::get_step(Point(799, 300), size) ==
+      Point(-AutoPan::MAXIMUM_SPEED * AutoPan::INTERVAL / 1000, 0));
+    REQUIRE(AutoPan::get_step(Point(900, 300), size) ==
+      AutoPan::get_step(Point(1500, 300), size));
+    REQUIRE(AutoPan::get_step(Point(5, 300), size) ==
+      Point(step(AutoPan::REACH - 5), 0));
+    REQUIRE(AutoPan::get_step(Point(-50, 300), size) ==
+      Point(AutoPan::MAXIMUM_SPEED * AutoPan::INTERVAL / 1000, 0));
+    REQUIRE(AutoPan::get_step(Point(400, 5), size) ==
+      Point(0, step(AutoPan::REACH - 5)));
+    REQUIRE(AutoPan::get_step(Point(400, 595), size) ==
+      Point(0, -step(AutoPan::REACH - 5)));
+    REQUIRE(AutoPan::get_step(Point(5, 595), size) ==
+      Point(step(AutoPan::REACH - 5), -step(AutoPan::REACH - 5)));
   }
 
   TEST_CASE("gesture_follows_pan") {
@@ -65,7 +80,8 @@ TEST_SUITE("AutoPan") {
     tools.get_context().set_scheduler([&] (auto milliseconds, auto task) {
       tasks.emplace_back(milliseconds, std::move(task));
     });
-    auto step = AutoPan::SPEED * AutoPan::INTERVAL / 1000;
+    auto step =
+      -AutoPan::get_step(Point(792, 125), Size(800, 600)).m_x;
     tools.press(PointerEvent(
       Point(125, 125), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
     REQUIRE(tasks.empty());
