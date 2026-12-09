@@ -7,6 +7,7 @@
 #include <QSize>
 #include "Rellu/Ui/DocumentSession.hpp"
 #include "Rellu/Ui/DocumentWindows.hpp"
+#include "Rellu/Ui/Translation.hpp"
 
 using namespace Rellu;
 
@@ -99,6 +100,18 @@ DocumentWindow* DocumentWindows::get_active() const {
     return nullptr;
   }
   return m_activations.front();
+}
+
+QString DocumentWindows::make_untitled_name() const {
+  for(auto number = 1;; ++number) {
+    auto name = translate("Untitled-%1").arg(number);
+    if(std::none_of(m_entries.begin(), m_entries.end(),
+        [&] (const auto& entry) {
+          return entry.m_window->get_name() == name;
+        })) {
+      return name;
+    }
+  }
 }
 
 DocumentWindow* DocumentWindows::find(const QString& path) const {

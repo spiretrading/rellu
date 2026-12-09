@@ -160,6 +160,20 @@ TEST_SUITE("DocumentWindows") {
     REQUIRE(windows.get_windows().size() == 3);
   }
 
+  TEST_CASE("untitled_name") {
+    auto fixture = Fixture();
+    auto& windows = fixture.m_windows;
+    REQUIRE(windows.make_untitled_name() == "Untitled-1");
+    REQUIRE(windows.make_new());
+    REQUIRE(windows.make_new());
+    REQUIRE(windows.make_untitled_name() == "Untitled-1");
+    fixture.m_made[0]->m_path = "Untitled-1";
+    REQUIRE(windows.make_untitled_name() == "Untitled-2");
+    fixture.m_made[1]->m_path = "Untitled-2";
+    fixture.m_made[0]->m_path = "Drawing";
+    REQUIRE(windows.make_untitled_name() == "Untitled-1");
+  }
+
   TEST_CASE("find") {
     auto fixture = Fixture();
     auto& windows = fixture.m_windows;

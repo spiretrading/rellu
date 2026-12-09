@@ -37,8 +37,17 @@ namespace Rellu {
       /** Returns the path saved to, or empty if the document is new. */
       const QString& get_path() const;
 
-      /** Returns the name shown for the document, Untitled if it is new. */
+      /**
+       * Returns the name shown for the document, its untitled name until it
+       * is saved.
+       */
       QString get_name() const;
+
+      /**
+       * Sets the name shown for the document until it is saved.
+       * @param name The name, or empty for Untitled.
+       */
+      void set_untitled_name(QString name);
 
       /**
        * Returns the uxdesign#id Adobe XD gives the document, recorded in the
@@ -82,6 +91,7 @@ namespace Rellu {
     private:
       Document* m_document;
       QString m_path;
+      QString m_untitled_name;
       std::string m_id;
       std::string m_instance;
       std::string m_parent;

@@ -154,6 +154,13 @@ namespace Rellu {
       DocumentWindow* find(const QString& path) const;
 
       /**
+       * Returns the name Adobe XD gives a new document: Untitled-
+       * followed by the smallest positive number no open window's document
+       * is named with.
+       */
+      QString make_untitled_name() const;
+
+      /**
        * Opens a file in a new window, or activates the window it is already
        * open in, recording it as the most recently opened file.
        * @param path The path of the file.

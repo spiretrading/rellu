@@ -77,9 +77,16 @@ const QString& DocumentSession::get_path() const {
 
 QString DocumentSession::get_name() const {
   if(m_path.isEmpty()) {
+    if(!m_untitled_name.isEmpty()) {
+      return m_untitled_name;
+    }
     return translate("Untitled");
   }
   return QFileInfo(m_path).completeBaseName();
+}
+
+void DocumentSession::set_untitled_name(QString name) {
+  m_untitled_name = std::move(name);
 }
 
 const std::string& DocumentSession::get_id() const {

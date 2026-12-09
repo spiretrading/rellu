@@ -1811,6 +1811,9 @@ void MainWindow::install(
     std::unique_ptr<Document> document, const QString& path) {
   auto session = std::make_unique<DocumentSession>(
     *document, path, make_xd_text_layout(get_default_font_library()));
+  if(path.isEmpty() && m_windows) {
+    session->set_untitled_name(m_windows->make_untitled_name());
+  }
   detach();
   m_view->set_editor(&session->get_editor());
   m_view->set_document(std::move(document));
