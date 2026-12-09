@@ -273,6 +273,10 @@ EditActions::EditActions(
   m_actions->add(ActionDefinition("object.replace_image",
     translate("menu", "Replace Image..."), QKeySequence(), "", "canvas"));
   set_action("object.replace_image", [this] { replace_image(); });
+  m_actions->add(ActionDefinition("object.stack.make_background",
+    translate("menu", "Make Background"), QKeySequence(), "", "canvas"));
+  m_actions->add(ActionDefinition("object.stack.replace_background",
+    translate("menu", "Replace Background"), QKeySequence(), "", "canvas"));
   for(auto digit = 0; digit != 10; ++digit) {
     auto name = "edit.opacity." + std::to_string(digit);
     auto key = static_cast<Qt::Key>(Qt::Key_0 + digit);

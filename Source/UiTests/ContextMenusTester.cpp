@@ -57,6 +57,28 @@ TEST_SUITE("ContextMenus") {
     REQUIRE(!get_texts(*multiple).contains("Rename"));
   }
 
+  TEST_CASE("stack_background") {
+    auto window = QWidget();
+    auto actions = ActionRegistry(window);
+    add_xd_menus(actions);
+    actions.add(ActionDefinition("object.stack.make_background",
+      "Make Background", QKeySequence(), "", "canvas"));
+    actions.add(ActionDefinition("object.stack.replace_background",
+      "Replace Background", QKeySequence(), "", "canvas"));
+    for(auto name : {"object.stack.make_background",
+        "arrange.bring_to_front", "file.export.batch"}) {
+      actions.set_handler(name, [] {});
+    }
+    auto menu = std::unique_ptr<QMenu>(
+      make_context_menu(actions, ContextMenuKind::CANVAS, 1, nullptr));
+    REQUIRE(get_texts(*menu) ==
+      QStringList({"Paste", "-", "Make Background", "Bring to Front"}));
+    auto layers = std::unique_ptr<QMenu>(
+      make_context_menu(actions, ContextMenuKind::LAYERS, 1, nullptr));
+    REQUIRE(get_texts(*layers) == QStringList({"Paste", "-",
+      "Make Background", "-", "Export Batch...", "Export Selected..."}));
+  }
+
   TEST_CASE("context_text") {
     auto window = QWidget();
     auto actions = ActionRegistry(window);

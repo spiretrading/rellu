@@ -20,6 +20,7 @@ TEST_SUITE("CommandRegistry") {
       "object.nudge_down_large", "object.nudge_left",
       "object.nudge_left_large", "object.nudge_right",
       "object.nudge_right_large", "object.nudge_up", "object.nudge_up_large",
+      "object.stack.make_background", "object.stack.replace_background",
       "object.toggle_lock", "object.toggle_visibility", "object.ungroup"});
     REQUIRE(registry.contains("object.group"));
     REQUIRE(!registry.contains("object.unknown"));

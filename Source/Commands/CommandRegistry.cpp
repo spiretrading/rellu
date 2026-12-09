@@ -8,6 +8,7 @@
 #include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 
@@ -219,6 +220,14 @@ void Rellu::add_standard_commands(
   registry.add("object.mask", [=] (const auto& document, const auto& targets) {
     return make_mask_command(document, targets, measurer);
   }, CommandScope::EDITABLE);
+  registry.add("object.stack.make_background",
+    [=] (const auto& document, const auto& targets) {
+      return make_stack_background_command(document, targets, false, measurer);
+    }, CommandScope::UNLOCKED_CONTAINERS);
+  registry.add("object.stack.replace_background",
+    [=] (const auto& document, const auto& targets) {
+      return make_stack_background_command(document, targets, true, measurer);
+    }, CommandScope::UNLOCKED_CONTAINERS);
   registry.add("object.group", make_group_factory(std::move(measurer)));
   registry.add("object.ungroup", make_ungroup);
   registry.add("object.toggle_lock", make_lock_toggle,

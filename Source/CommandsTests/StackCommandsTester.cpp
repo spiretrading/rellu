@@ -211,6 +211,49 @@ TEST_SUITE("StackCommands") {
       Padding(Margins(5, 5, 5, 5), true, true));
   }
 
+  TEST_CASE("background") {
+    auto document = Document();
+    auto box = build_box(document);
+    auto history = History(document);
+    auto registry = CommandRegistry();
+    add_standard_commands(registry);
+    auto make = [&] (const char* name, const NodeId& item) {
+      return registry.make(name, document, std::vector{item});
+    };
+    REQUIRE(!make("object.stack.make_background", box.m_c));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box.m_group}, Orientation::VERTICAL, estimate_text_bounds));
+    REQUIRE(!make("object.stack.replace_background", box.m_c));
+    REQUIRE(!registry.make("object.stack.make_background", document,
+      std::vector{box.m_a, box.m_c}));
+    auto command = make("object.stack.make_background", box.m_c);
+    REQUIRE(command);
+    REQUIRE(command->get_label() == "Make Background");
+    auto recorded = require_undoable(history, std::move(command));
+    REQUIRE(recorded->get_selection() == std::vector{box.m_c});
+    REQUIRE(document.get(box.m_group).m_children ==
+      std::vector{box.m_c, box.m_b, box.m_a});
+    auto& stack = *get_group(document, box.m_group).m_stack;
+    REQUIRE(stack.m_has_background);
+    REQUIRE(!stack.m_spacing.contains(box.m_c));
+    REQUIRE(stack.m_spacing.at(box.m_a) == 30);
+    require_frame(document, box.m_a, Rect(0, 0, 100, 20));
+    require_frame(document, box.m_b, Rect(0, 50, 100, 30));
+    require_frame(document, box.m_c, Rect(0, 0, 100, 80));
+    REQUIRE(!make("object.stack.make_background", box.m_b));
+    REQUIRE(!make("object.stack.replace_background", box.m_c));
+    command = make("object.stack.replace_background", box.m_b);
+    REQUIRE(command);
+    REQUIRE(command->get_label() == "Replace Background");
+    require_undoable(history, std::move(command));
+    REQUIRE(!document.find(box.m_c));
+    REQUIRE(document.get(box.m_group).m_children ==
+      std::vector{box.m_b, box.m_a});
+    REQUIRE(get_group(document, box.m_group).m_stack->m_spacing.empty());
+    require_frame(document, box.m_b, Rect(0, 0, 100, 20));
+    REQUIRE(!make("object.stack.replace_background", box.m_a));
+  }
+
   TEST_CASE("move_items") {
     auto document = Document();
     auto box = build_box(document);

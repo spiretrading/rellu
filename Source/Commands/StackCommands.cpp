@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
@@ -418,6 +419,81 @@ void MoveStackItemsCommand::apply(
   }
   order.insert(order.end(), items.rbegin(), items.rend());
   reorder_children(document, transaction, stack, order);
+}
+
+StackBackgroundCommand::StackBackgroundCommand(
+  const NodeId& item, bool is_replacing, TextMeasurer measurer) noexcept
+  : m_item(item),
+    m_is_replacing(is_replacing),
+    m_measurer(std::move(measurer)) {}
+
+std::string StackBackgroundCommand::get_label() const {
+  if(m_is_replacing) {
+    return "Replace Background";
+  }
+  return "Make Background";
+}
+
+void StackBackgroundCommand::apply(
+    const Document& document, Transaction& transaction) {
+  if(!make_stack_background_command(
+      document, std::vector{m_item}, m_is_replacing, m_measurer)) {
+    throw std::invalid_argument("The node cannot be the background.");
+  }
+  auto stack = document.get(m_item).m_parent;
+  if(m_is_replacing) {
+    transaction.remove(document.get(stack).m_children.front());
+  }
+  transaction.move(m_item, stack, 0);
+  auto group = *document.get(stack).get_group();
+  group.m_stack->m_has_background = true;
+  group.m_stack->m_spacing.erase(m_item);
+  group.m_stack->m_spacing.erase(document.get(stack).m_children[1]);
+  transaction.replace_payload(stack, std::move(group));
+  layout_stack(document, transaction, stack, m_measurer);
+}
+
+std::optional<std::vector<NodeId>>
+    StackBackgroundCommand::get_selection() const {
+  return std::vector{m_item};
+}
+
+std::unique_ptr<Command> Rellu::make_stack_background_command(
+    const Document& document, const std::vector<NodeId>& targets,
+    bool is_replacing, const TextMeasurer& measurer) {
+  if(targets.size() != 1) {
+    return nullptr;
+  }
+  auto node = document.find(targets.front());
+  if(!node || node->m_header.m_transform_3d) {
+    return nullptr;
+  }
+  auto parent = document.find(node->m_parent);
+  if(!parent || !parent->get_group() || !parent->get_group()->m_stack) {
+    return nullptr;
+  }
+  if(auto shape = node->get_shape()) {
+    if(shape->m_video ||
+        std::holds_alternative<LineShape>(shape->m_geometry)) {
+      return nullptr;
+    }
+  } else if(auto group = node->get_group()) {
+    if(group->m_repeat_grid || group->m_scroll_group || group->m_stack ||
+        group->m_padding || group->m_component_instance) {
+      return nullptr;
+    }
+  } else {
+    return nullptr;
+  }
+  auto& children = parent->m_children;
+  auto has_background = parent->get_group()->m_stack->m_has_background;
+  if(has_background != is_replacing ||
+      children.size() - (has_background ? 1 : 0) < 2 ||
+      (has_background && children.front() == node->get_id())) {
+    return nullptr;
+  }
+  return std::make_unique<StackBackgroundCommand>(
+    node->get_id(), is_replacing, measurer);
 }
 
 std::unique_ptr<Command> Rellu::make_stack_nudge(const Document& document,

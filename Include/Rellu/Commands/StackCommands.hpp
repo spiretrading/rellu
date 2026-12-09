@@ -187,6 +187,52 @@ namespace Rellu {
   };
 
   /**
+   * Makes an item of a stack its background, labelled Make Background, or
+   * Replace Background when the stack's background is deleted to make way
+   * for it, as Adobe XD's context menu does. The item becomes the stack's
+   * bottom-most child, the background and the last item lose their
+   * spacing, and the background is fitted around the items with the
+   * stack's padding.
+   */
+  class StackBackgroundCommand : public Command {
+    public:
+
+      /**
+       * Constructs a StackBackgroundCommand.
+       * @param item The item to make the background.
+       * @param is_replacing Whether the stack's background is replaced.
+       * @param measurer The function measuring text.
+       */
+      StackBackgroundCommand(const NodeId& item, bool is_replacing,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+      std::optional<std::vector<NodeId>> get_selection() const override;
+
+    private:
+      NodeId m_item;
+      bool m_is_replacing;
+      TextMeasurer m_measurer;
+  };
+
+  /**
+   * Makes the StackBackgroundCommand Adobe XD enables for its targets: a
+   * single item of a stack with another item, being a rectangle, ellipse,
+   * polygon, path, compound shape, mask group or plain group without a 3D
+   * transform, the stack having no background to make one, or a
+   * background other than the item to replace it.
+   * @param document The document holding the targets.
+   * @param targets The targets.
+   * @param is_replacing Whether the stack's background is replaced.
+   * @param measurer The function measuring text.
+   * @return The command, or <code>nullptr</code> if it is not enabled.
+   */
+  std::unique_ptr<Command> make_stack_background_command(
+    const Document& document, const std::vector<NodeId>& targets,
+    bool is_replacing, const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
    * Makes the command an arrow key performs on nodes that are items of one
    * stack when the key points along the stack's direction.
    * @param document The document holding the nodes.

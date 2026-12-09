@@ -69,7 +69,8 @@ namespace {
       Entry("object.reveal_color", nullptr, false, true),
       Entry("object.reveal_character_style", nullptr, false, true),
       SEPARATOR, Entry("object.mark_for_export", nullptr, false, true),
-      SEPARATOR});
+      SEPARATOR, Entry("object.stack.make_background", nullptr, false, false),
+      Entry("object.stack.replace_background", nullptr, false, false)});
     if(!is_layers) {
       entries.insert(entries.end(), {
         Entry("arrange.bring_to_front", nullptr, false, true),
@@ -78,7 +79,7 @@ namespace {
         Entry("arrange.send_to_back", nullptr, false, true), SEPARATOR,
         Entry("object.align_to_pixel_grid", nullptr, false, true)});
     } else {
-      entries.insert(entries.end(), {
+      entries.insert(entries.end(), {SEPARATOR,
         Entry("file.export.batch", "Export Batch...", true, true),
         Entry("file.export.selected", "Export Selected...", true, true)});
     }
