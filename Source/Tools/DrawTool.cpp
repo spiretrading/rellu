@@ -209,7 +209,63 @@ void DrawTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
 
 Point DrawTool::snap_end(
     ToolContext& context, Point end, Qt::KeyboardModifiers modifiers) {
+  if(modifiers.testFlag(Qt::ShiftModifier) ||
+      modifiers.testFlag(Qt::AltModifier)) {
+    return end;
+  }
   return context.get_snap_service().snap_point(end, SnapAxes::BOTH, modifiers);
+}
+
+Rect DrawTool::make_box(ToolContext& context, Point start, Point end,
+    Qt::KeyboardModifiers modifiers,
+    const std::optional<Size>& aspect) const {
+  auto box = Rect(0, 0, 0, 0);
+  if(aspect) {
+    box = make_drawn_box(start, end, modifiers, *aspect);
+  } else {
+    box = make_drawn_box(start, end, modifiers);
+  }
+  auto is_constrained = modifiers.testFlag(Qt::ShiftModifier);
+  auto is_centered = modifiers.testFlag(Qt::AltModifier);
+  if(!is_constrained && !is_centered) {
+    return box;
+  }
+  auto get_side = [&] (double from, double to) {
+    if(is_centered) {
+      return SnapSide::CENTER;
+    } else if(to < from) {
+      return SnapSide::START;
+    }
+    return SnapSide::END;
+  };
+  auto horizontal = get_side(start.m_x, end.m_x);
+  auto vertical = get_side(start.m_y, end.m_y);
+  auto kept = std::optional<Size>();
+  if(is_constrained) {
+    kept = aspect.value_or(Size(1, 1));
+  }
+  auto snapped = context.get_snap_service().snap_box(
+    box, horizontal, vertical, kept, modifiers);
+  if(snapped == box) {
+    return box;
+  }
+  auto round = [] (double& position, double& length, SnapSide side) {
+    auto size = std::max(length, 1.0);
+    if(side == SnapSide::CENTER) {
+      size = std::floor(size / 2 + 0.5);
+      position += length / 2 - size;
+      length = 2 * size;
+    } else if(side == SnapSide::START) {
+      size = std::floor(size + 0.5);
+      position += length - size;
+      length = size;
+    } else {
+      length = std::floor(size + 0.5);
+    }
+  };
+  round(snapped.m_x, snapped.m_width, horizontal);
+  round(snapped.m_y, snapped.m_height, vertical);
+  return snapped;
 }
 
 void DrawTool::click(ToolContext& context, Point point) {}

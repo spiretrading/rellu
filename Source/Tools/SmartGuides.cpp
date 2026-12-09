@@ -610,6 +610,140 @@ LineEnds SmartGuides::snap_line(Point start, Point end, bool is_angle_kept,
   return ends;
 }
 
+Rect SmartGuides::snap_box(const Rect& box, SnapSide horizontal,
+    SnapSide vertical, const std::optional<Size>& aspect,
+    Qt::KeyboardModifiers modifiers) {
+  clear_guides();
+  m_is_grid_snapped = false;
+  if(!m_is_active || modifiers.testFlag(Qt::ControlModifier)) {
+    return box;
+  }
+  prepare();
+  auto first = snap_aligned(box.get_top_left(), Suppress::NONE, std::nullopt);
+  auto last =
+    snap_aligned(box.get_bottom_right(), Suppress::NONE, std::nullopt);
+  struct Choice {
+    Side m_side;
+    double m_delta;
+    AxisSnap m_axis;
+  };
+  auto choose = [&] (bool is_x) -> std::optional<Choice> {
+    auto& start = is_x ? first.m_x : first.m_y;
+    auto& end = is_x ? last.m_x : last.m_y;
+    auto side = is_x ? horizontal : vertical;
+    auto is_allowed = !aspect ||
+      (is_x ? aspect->m_width != 0 : aspect->m_height != 0);
+    auto is_start = start.m_is_snapped && is_allowed &&
+      side != SnapSide::NONE && side != SnapSide::END;
+    auto is_end = end.m_is_snapped && is_allowed &&
+      side != SnapSide::NONE && side != SnapSide::START;
+    if(is_start && (!is_end ||
+        std::abs(start.m_delta) < std::abs(end.m_delta))) {
+      return Choice(Side::START, start.m_delta, start);
+    } else if(is_end) {
+      return Choice(Side::END, end.m_delta, end);
+    }
+    return std::nullopt;
+  };
+  auto x = choose(true);
+  auto y = choose(false);
+  if(aspect) {
+    if(is_grid_snapping()) {
+      if(vertical == SnapSide::CENTER) {
+        y = std::nullopt;
+      } else if(horizontal == SnapSide::CENTER) {
+        x = std::nullopt;
+      } else if(box.m_width >= box.m_height) {
+        y = std::nullopt;
+      } else {
+        x = std::nullopt;
+      }
+    } else if(y && (!x || std::abs(x->m_delta) >= std::abs(y->m_delta))) {
+      x = std::nullopt;
+    } else {
+      y = std::nullopt;
+    }
+  }
+  if(!x && !y) {
+    return box;
+  }
+  auto left = box.get_left();
+  auto top = box.get_top();
+  auto right = box.get_right();
+  auto bottom = box.get_bottom();
+  auto is_centered_x = horizontal == SnapSide::CENTER;
+  auto is_centered_y = vertical == SnapSide::CENTER;
+  if(x) {
+    if(x->m_side == Side::START) {
+      left += x->m_delta;
+      if(is_centered_x) {
+        right -= x->m_delta;
+      }
+    } else {
+      right += x->m_delta;
+      if(is_centered_x) {
+        left -= x->m_delta;
+      }
+    }
+  }
+  if(y) {
+    if(y->m_side == Side::START) {
+      top += y->m_delta;
+      if(is_centered_y) {
+        bottom -= y->m_delta;
+      }
+    } else {
+      bottom += y->m_delta;
+      if(is_centered_y) {
+        top -= y->m_delta;
+      }
+    }
+  }
+  if(aspect && x) {
+    auto height = 0.0;
+    if(aspect->m_width != 0) {
+      height = (right - left) * aspect->m_height / aspect->m_width;
+    }
+    if(is_centered_y) {
+      top = (top + bottom - height) / 2;
+      bottom = top + height;
+    } else if(vertical == SnapSide::START) {
+      top = bottom - height;
+    } else {
+      bottom = top + height;
+    }
+  } else if(aspect && y) {
+    auto width = 0.0;
+    if(aspect->m_height != 0) {
+      width = (bottom - top) * aspect->m_width / aspect->m_height;
+    }
+    if(is_centered_x) {
+      left = (left + right - width) / 2;
+      right = left + width;
+    } else if(horizontal == SnapSide::START) {
+      left = right - width;
+    } else {
+      right = left + width;
+    }
+  }
+  if(x) {
+    m_snap.m_x = x->m_axis;
+    for(auto& alignment : m_snap.m_x.m_alignments) {
+      alignment.m_side = x->m_side;
+    }
+  }
+  if(y) {
+    m_snap.m_y = y->m_axis;
+    for(auto& alignment : m_snap.m_y.m_alignments) {
+      alignment.m_side = y->m_side;
+    }
+  }
+  m_is_grid_snapped = m_snap.m_x.m_is_grid || m_snap.m_y.m_is_grid;
+  auto snapped = Rect(left, top, right - left, bottom - top);
+  show(snapped, false);
+  return snapped;
+}
+
 void SmartGuides::place(const Rect& bounds) {
   if(!m_is_active || m_line_end) {
     return;

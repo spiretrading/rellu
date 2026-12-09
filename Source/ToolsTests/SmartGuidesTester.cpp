@@ -767,6 +767,27 @@ TEST_SUITE("SmartGuides") {
       Point(215, 215), Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier));
   }
 
+  TEST_CASE("draw_box_sides") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.set_tool("rectangle");
+    drag(tools, Point(200, 50), Point(248, 80), Qt::AltModifier);
+    auto& selection = editor.get_selection();
+    REQUIRE(get_bounds(document, selection.get_nodes().front()) ==
+      Rect(150, 20, 100, 60));
+    drag(tools, Point(100, 220), Point(147, 280), Qt::ShiftModifier);
+    REQUIRE(get_bounds(document, selection.get_nodes().front()) ==
+      Rect(100, 220, 50, 50));
+    editor.get_selection().clear();
+    drag(tools, Point(100, 220), Point(147, 280),
+      Qt::ShiftModifier | Qt::ControlModifier);
+    REQUIRE(get_bounds(document, selection.get_nodes().front()) ==
+      Rect(100, 220, 47, 47));
+  }
+
   TEST_CASE("performance") {
     auto document = Document();
     auto transaction = Transaction(document);

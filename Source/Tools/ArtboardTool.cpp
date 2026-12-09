@@ -59,7 +59,7 @@ ArtboardTool::ArtboardTool()
 std::unique_ptr<Command> ArtboardTool::make_command(ToolContext& context,
     NodeHeader header, Point start, Point end,
     Qt::KeyboardModifiers modifiers) {
-  auto box = make_drawn_box(start, end, modifiers);
+  auto box = make_box(context, start, end, modifiers);
   if(!(box.m_width > 0) || !(box.m_height > 0)) {
     return nullptr;
   }

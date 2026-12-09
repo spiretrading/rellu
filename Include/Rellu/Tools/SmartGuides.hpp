@@ -205,6 +205,9 @@ namespace Rellu {
         Qt::KeyboardModifiers modifiers) override;
       LineEnds snap_line(Point start, Point end, bool is_angle_kept,
         bool is_mirrored, Qt::KeyboardModifiers modifiers) override;
+      Rect snap_box(const Rect& box, SnapSide horizontal, SnapSide vertical,
+        const std::optional<Size>& aspect,
+        Qt::KeyboardModifiers modifiers) override;
       void place(const Rect& bounds) override;
       bool is_grid_snapped() const override;
       void end() override;

@@ -76,7 +76,8 @@ namespace Rellu {
        * @param end The point in document space the drag reached.
        * @param modifiers The modifier keys held.
        * @return The point snapped through the context's snap service by
-       *         default.
+       *         default, or the point itself while Shift or Alt is held,
+       *         when make_box snaps the box instead.
        */
       virtual Point snap_end(
         ToolContext& context, Point end, Qt::KeyboardModifiers modifiers);
@@ -104,6 +105,21 @@ namespace Rellu {
        * @return The container given by find_drawing_parent by default.
        */
       virtual NodeId find_parent(const ToolContext& context, Point point) const;
+
+      /**
+       * Returns the box drawn by a drag as make_drawn_box makes it, its
+       * sides snapped through the context's snap service as Adobe XD snaps
+       * them while Shift or Alt is held, and then rounded to whole units
+       * from the start of the drag.
+       * @param context The context worked in.
+       * @param start The point in document space the drag started at.
+       * @param end The point in document space the drag reached.
+       * @param modifiers The modifier keys held.
+       * @param aspect The aspect Shift keeps, or a square if none.
+       */
+      Rect make_box(ToolContext& context, Point start, Point end,
+        Qt::KeyboardModifiers modifiers,
+        const std::optional<Size>& aspect = std::nullopt) const;
 
       /** Returns <code>true</code> iff a drag is drawing a node. */
       bool is_drawing() const;

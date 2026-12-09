@@ -153,10 +153,10 @@ std::unique_ptr<Command> ShapeTool::make_command(ToolContext& context,
         m_corner_count = POLYGON_CORNER_COUNT;
         m_star_ratio = SetStarRatioCommand::MAXIMUM_RATIO;
       }
-      box = make_drawn_box(start, end, modifiers,
+      box = make_box(context, start, end, modifiers,
         get_equilateral_aspect(m_corner_count));
     } else {
-      box = make_drawn_box(start, end, modifiers);
+      box = make_box(context, start, end, modifiers);
     }
     if(!(box.m_width > 0) || !(box.m_height > 0)) {
       return nullptr;

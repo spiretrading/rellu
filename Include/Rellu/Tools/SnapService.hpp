@@ -7,6 +7,7 @@
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
+#include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Rendering/CanvasOverlay.hpp"
 
@@ -26,6 +27,22 @@ namespace Rellu {
 
     /** Both coordinates. */
     BOTH
+  };
+
+  /** Lists the sides of a box along one direction that a snap may move. */
+  enum class SnapSide : unsigned char {
+
+    /** Neither side. */
+    NONE,
+
+    /** The left or top side, as when the box is dragged out that way. */
+    START,
+
+    /** The right or bottom side. */
+    END,
+
+    /** Either side, the box keeping its center. */
+    CENTER
   };
 
   /** The ends of a line in document space. */
@@ -108,6 +125,22 @@ namespace Rellu {
         bool is_mirrored, Qt::KeyboardModifiers modifiers);
 
       /**
+       * Adjusts a box being drawn or resized from its center or keeping its
+       * aspect, as Adobe XD snaps its sides: the side nearer what it snaps
+       * to along each direction, or along only the nearer direction when
+       * the aspect is kept, the box keeping its aspect and center.
+       * @param box The box proposed, in document space.
+       * @param horizontal The sides that may snap horizontally.
+       * @param vertical The sides that may snap vertically.
+       * @param aspect The aspect kept, if any.
+       * @param modifiers The modifier keys held.
+       * @return The box to use.
+       */
+      virtual Rect snap_box(const Rect& box, SnapSide horizontal,
+        SnapSide vertical, const std::optional<Size>& aspect,
+        Qt::KeyboardModifiers modifiers);
+
+      /**
        * Gives the bounds of what the point snap_point adjusted most recently
        * resized or drew, so that the guides drawn measure from them.
        * @param bounds The bounds in document space.
@@ -162,6 +195,12 @@ namespace Rellu {
   inline LineEnds SnapService::snap_line(Point start, Point end,
       bool is_angle_kept, bool is_mirrored, Qt::KeyboardModifiers modifiers) {
     return LineEnds(start, end);
+  }
+
+  inline Rect SnapService::snap_box(const Rect& box, SnapSide horizontal,
+      SnapSide vertical, const std::optional<Size>& aspect,
+      Qt::KeyboardModifiers modifiers) {
+    return box;
   }
 
   inline void SnapService::place(const Rect& bounds) {}
