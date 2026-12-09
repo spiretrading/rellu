@@ -181,11 +181,11 @@ TEST_SUITE("ArtboardGuides") {
     auto& tools = setup.m_tools;
     drag(tools, Point(99, 300), Point(230, 300));
     REQUIRE(count_guides(tools.draw()) == 1);
-    tools.set_view(make_scale(0.15, 0.15), 0.15, Size(1000, 800));
+    tools.set_view(make_scale(0.15, 0.15), 1, Size(1000, 800));
     REQUIRE(count_guides(tools.draw()) == 0);
     drag(tools, Point(14, 40), Point(40, 40));
     REQUIRE(setup.get_guides().size() == 1);
-    tools.set_view(make_scale(0.16, 0.16), 0.16, Size(1000, 800));
+    tools.set_view(make_scale(0.16, 0.16), 1, Size(1000, 800));
     REQUIRE(count_guides(tools.draw()) == 1);
   }
 
