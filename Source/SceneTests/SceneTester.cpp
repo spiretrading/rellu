@@ -1085,8 +1085,14 @@ TEST_SUITE("Scene") {
     auto scene = Scene(document, TOLERANCE);
     scene.update();
     auto lists = scene.get_drawing()->get_lists();
-    scene.set_tolerance(TOLERANCE * 2);
+    scene.set_tolerance(TOLERANCE * 1.5);
     REQUIRE(scene.is_current());
+    scene.set_tolerance(TOLERANCE * 3);
+    scene.update();
+    REQUIRE(is_rebuilt_equal(document, scene));
+    scene.set_tolerance(TOLERANCE * 3.5);
+    scene.update();
+    REQUIRE(is_rebuilt_equal(document, scene));
     scene.set_tolerance(TOLERANCE / 8);
     REQUIRE(!scene.is_current());
     scene.update();

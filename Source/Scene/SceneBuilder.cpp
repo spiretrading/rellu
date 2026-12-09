@@ -53,6 +53,13 @@ namespace {
     target.m_is_rasterized |= source.m_is_rasterized;
   }
 
+  double quantize_tolerance(double tolerance) {
+    if(!(tolerance > 0) || !std::isfinite(tolerance)) {
+      return tolerance;
+    }
+    return std::exp2(std::floor(std::log2(tolerance)));
+  }
+
   bool is_reusable(const SceneDependencies& dependencies, double built,
       double tolerance, const std::optional<Matrix>& device,
       bool is_lenient) {
@@ -1573,9 +1580,8 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
     return outline;
   }
   auto divisor = std::max(scale, 1e-9);
-  auto tolerance = m_tolerance / divisor;
-  if(!(outline.m_tolerance > 0 && outline.m_tolerance <= tolerance &&
-      4 * outline.m_tolerance >= tolerance)) {
+  auto tolerance = quantize_tolerance(m_tolerance / divisor);
+  if(!(outline.m_tolerance > 0 && outline.m_tolerance == tolerance)) {
     outline.m_line = nullptr;
     outline.m_layered = nullptr;
     outline.m_dashes = nullptr;
@@ -1625,6 +1631,6 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
     outline.m_tolerance = tolerance;
   }
   add_tolerance(outline.m_tolerance * divisor * (1 + TOLERANCE_MARGIN),
-    4 * outline.m_tolerance * divisor * (1 - TOLERANCE_MARGIN));
+    2 * outline.m_tolerance * divisor * (1 - TOLERANCE_MARGIN));
   return outline;
 }
