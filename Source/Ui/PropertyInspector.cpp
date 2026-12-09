@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <QAbstractButton>
 #include <QAction>
@@ -3135,11 +3136,24 @@ std::vector<NodeId> PropertyInspector::get_shown_nodes() const {
 }
 
 bool PropertyInspector::is_affected(const ChangeSet& changes) const {
+  auto selected = std::unordered_set<NodeId>(m_nodes.begin(), m_nodes.end());
+  auto lineage = std::unordered_set<NodeId>();
+  for(auto& id : m_nodes) {
+    auto node = m_document->find(id);
+    while(node && lineage.insert(node->get_id()).second) {
+      node = m_document->find(node->m_parent);
+    }
+  }
   auto is_related = [&] (const NodeId& id) {
-    for(auto& node : m_nodes) {
-      if(node == id || is_ancestor(*m_document, node, id)) {
+    if(lineage.contains(id)) {
+      return true;
+    }
+    auto node = m_document->find(id);
+    while(node && !node->m_parent.is_nil()) {
+      if(selected.contains(node->m_parent)) {
         return true;
       }
+      node = m_document->find(node->m_parent);
     }
     return std::find(m_sources.begin(), m_sources.end(), id) !=
       m_sources.end();

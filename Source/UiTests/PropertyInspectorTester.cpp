@@ -297,6 +297,25 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(inspector.get_properties().empty());
   }
 
+  TEST_CASE("ancestor_updates") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    auto x = get_text(inspector, "transform.x").toDouble();
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_card).m_header;
+      header.m_transform = make_translation(30, 0) * header.m_transform;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    REQUIRE(get_text(inspector, "transform.x").toDouble() == x + 30);
+    REQUIRE(get_display(inspector, "transform.x").text() ==
+      QString::number(x + 30));
+  }
+
   TEST_CASE("read_only_fields") {
     auto document = Document();
     auto ids = build_test_document(document);
