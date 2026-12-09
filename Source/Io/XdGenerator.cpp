@@ -1690,7 +1690,9 @@ XdValue XdGenerator::make_ux(const Node& node) const {
         ux.set("hasContentBackground", true);
       }
     } else if(auto& padding = group->m_padding) {
-      ux.set("contentPadding", make_margins(padding->m_padding));
+      if(!is_zero(padding->m_padding)) {
+        ux.set("contentPadding", make_margins(padding->m_padding));
+      }
       if(padding->m_is_content_aware) {
         ux.set("isContentAware", true);
       }

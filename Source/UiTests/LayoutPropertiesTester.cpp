@@ -329,6 +329,22 @@ TEST_SUITE("LayoutProperties") {
     REQUIRE(is_equal(document, reopened));
   }
 
+  TEST_CASE("content_aware_padding") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(board.m_stack).get_group();
+      group.m_padding = Padding(Margins(), true, false);
+      transaction.replace_payload(board.m_stack, group);
+      transaction.commit();
+    }
+    REQUIRE(get_property(document, board.m_stack, "layout.padding").m_value ==
+      PropertyValue(true));
+    REQUIRE(get_property(document, board.m_stack,
+      "layout.padding.all").m_value == PropertyValue(0.0));
+  }
+
   TEST_CASE("padding_mode") {
     auto document = Document();
     auto board = build_board(document);

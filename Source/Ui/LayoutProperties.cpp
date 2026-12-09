@@ -274,7 +274,8 @@ void Rellu::add_layout_properties(
   if(group->m_stack && group->m_stack->m_has_background) {
     padding = &group->m_stack->m_padding;
   } else if(!group->m_stack && group->m_padding &&
-      group->m_padding->m_has_background) {
+      (group->m_padding->m_has_background ||
+        group->m_padding->m_is_content_aware)) {
     padding = &group->m_padding->m_padding;
   }
   add_padding(section, padding);

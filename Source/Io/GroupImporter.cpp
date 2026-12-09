@@ -320,9 +320,9 @@ void Rellu::add_layout_importer(XdImporter& importer) {
       }
       stack.m_has_background = has_background;
       group->m_stack = std::move(stack);
-    } else if(padding_json) {
-      group->m_padding =
-        Padding(read_margins(*padding_json), is_content_aware, has_background);
+    } else if(padding_json || is_content_aware) {
+      group->m_padding = Padding(padding_json ? read_margins(*padding_json) :
+        Margins(), is_content_aware, has_background);
     }
   });
 }

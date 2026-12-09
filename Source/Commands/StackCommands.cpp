@@ -110,6 +110,46 @@ namespace {
     layout_stack(document, transaction, id, measurer);
   }
 
+  bool can_be_background(const Node& node) {
+    if(node.m_header.m_transform_3d) {
+      return false;
+    }
+    if(auto shape = node.get_shape()) {
+      return !shape->m_video &&
+        !std::holds_alternative<LineShape>(shape->m_geometry);
+    } else if(auto group = node.get_group()) {
+      return !group->m_repeat_grid && !group->m_scroll_group &&
+        !group->m_stack && !group->m_padding && !group->m_component_instance;
+    }
+    return false;
+  }
+
+  bool has_background_candidate(const Document& document, const NodeId& id,
+      const TextMeasurer& measurer) {
+    auto& children = document.get(id).m_children;
+    if(children.size() < 2 ||
+        !can_be_background(document.get(children.front()))) {
+      return false;
+    }
+    auto background = measure(document, children.front(), measurer);
+    if(!background) {
+      return false;
+    }
+    auto has_content = false;
+    for(auto i = std::size_t(1); i < children.size(); ++i) {
+      if(!is_visible(document, children[i])) {
+        continue;
+      }
+      if(auto rect = measure(document, children[i], measurer)) {
+        if(!background->intersects(*rect)) {
+          return false;
+        }
+        has_content = true;
+      }
+    }
+    return has_content;
+  }
+
   Margins measure_padding(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     auto& children = document.get(id).m_children;
@@ -287,15 +327,17 @@ void SetPaddingCommand::apply(
       relayout(document, transaction, id, m_measurer);
       continue;
     }
-    if(document.get(id).m_children.size() < 2) {
-      continue;
-    }
-    auto padding = measure_padding(document, id, m_measurer);
     if(group.m_stack) {
+      if(document.get(id).m_children.size() < 2) {
+        continue;
+      }
       group.m_stack->m_has_background = true;
-      group.m_stack->m_padding = padding;
+      group.m_stack->m_padding = measure_padding(document, id, m_measurer);
+    } else if(has_background_candidate(document, id, m_measurer)) {
+      group.m_padding =
+        Padding(measure_padding(document, id, m_measurer), true, true);
     } else {
-      group.m_padding = Padding(padding, true, true);
+      group.m_padding = Padding(Margins(), true, false);
     }
     transaction.replace_payload(id, std::move(group));
     relayout(document, transaction, id, m_measurer);
@@ -386,7 +428,8 @@ std::optional<Margins> Rellu::get_padding(
       return group->m_stack->m_padding;
     }
     return std::nullopt;
-  } else if(group->m_padding && group->m_padding->m_has_background) {
+  } else if(group->m_padding && (group->m_padding->m_has_background ||
+      group->m_padding->m_is_content_aware)) {
     return group->m_padding->m_padding;
   }
   return std::nullopt;
@@ -484,24 +527,11 @@ std::unique_ptr<Command> Rellu::make_stack_background_command(
     return nullptr;
   }
   auto node = document.find(targets.front());
-  if(!node || node->m_header.m_transform_3d) {
+  if(!node || !can_be_background(*node)) {
     return nullptr;
   }
   auto parent = document.find(node->m_parent);
   if(!parent || !parent->get_group() || !parent->get_group()->m_stack) {
-    return nullptr;
-  }
-  if(auto shape = node->get_shape()) {
-    if(shape->m_video ||
-        std::holds_alternative<LineShape>(shape->m_geometry)) {
-      return nullptr;
-    }
-  } else if(auto group = node->get_group()) {
-    if(group->m_repeat_grid || group->m_scroll_group || group->m_stack ||
-        group->m_padding || group->m_component_instance) {
-      return nullptr;
-    }
-  } else {
     return nullptr;
   }
   auto& children = parent->m_children;

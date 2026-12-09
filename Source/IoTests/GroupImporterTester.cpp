@@ -107,5 +107,14 @@ TEST_SUITE("GroupImporter") {
     REQUIRE(group.m_padding == Padding(Margins(5, 6, 7, 8), true, true));
     REQUIRE(!group.m_stack);
     REQUIRE(document.get(FIRST_ID).m_header.m_stack_margin == 8);
+    auto aware = Document();
+    auto report = ImportReport();
+    REQUIRE(import_group(aware, R"({"isContentAware": true})", &report).
+      m_padding == Padding(Margins(), true, false));
+    REQUIRE(report.m_unconsumed.empty());
+    auto background = Document();
+    REQUIRE(import_group(background, R"({"isContentAware": true,
+      "hasContentBackground": true})").m_padding ==
+        Padding(Margins(), true, true));
   }
 }
