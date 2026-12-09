@@ -21,7 +21,9 @@ namespace Rellu {
    * handles about their point, keeping their length, to the nearest
    * multiple of fifteen degrees, or to the direction opposite the point's
    * other handle within six degrees of it. Clicking the first point closes
-   * the path and Enter finishes an open one. Escape finishes it too and
+   * the path, clicking one of its segments adds a point there, with no
+   * segment shown to the pointer while one is hovered, and Enter finishes
+   * an open path. Escape finishes it too and
    * hands it to the tool named path_edit, or removes it if it has a single
    * point, labelled Cancel Path Drawing; otherwise Escape leaves the
    * container entered, else clears the selection, else returns to the

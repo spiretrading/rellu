@@ -390,6 +390,30 @@ TEST_SUITE("PenTool") {
     REQUIRE(setup.get_pen().get_path(tools.get_context()).is_nil());
   }
 
+  TEST_CASE("point_added_while_drawing") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    click(tools, Point(150, 150));
+    auto id = setup.get_drawn();
+    click(tools, Point(350, 150));
+    click(tools, Point(350, 300));
+    tools.move(make_event(Point(250, 151), Qt::NoButton, Qt::NoButton));
+    auto curves = tools.draw().m_shapes.size();
+    tools.move(make_event(Point(250, 250), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.draw().m_shapes.size() > curves);
+    click(tools, Point(250, 151));
+    REQUIRE(
+      setup.m_editor.get_history().get_undo_label() == "Add Anchor Point");
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    auto anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[1].m_point == Point(150, 50));
+    click(tools, Point(450, 300));
+    anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 5);
+    REQUIRE(anchors.back().m_point == Point(350, 200));
+  }
+
   TEST_CASE("tool_change") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

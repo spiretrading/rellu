@@ -77,6 +77,17 @@ namespace {
     return NodeId();
   }
 
+  std::optional<SegmentPosition> find_inner_segment(
+      const ToolContext& context, const EditablePath& path, Point position) {
+    auto segment =
+      find_segment(context, path, position, PenTool::SEGMENT_REACH);
+    if(segment && segment->m_position.m_t > 0 &&
+        segment->m_position.m_t < 1) {
+      return segment;
+    }
+    return std::nullopt;
+  }
+
   struct PathEnd {
     NodeId m_node;
     AnchorIndex m_index;
@@ -174,6 +185,14 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
       path->m_node), std::vector{path->m_node});
     if(distance(view.map(anchors.back().m_point), event.m_position) <=
         ANCHOR_REACH) {
+      return;
+    }
+    if(auto position = find_inner_segment(context, *path, event.m_position)) {
+      split_segment(path->m_contours[position->m_contour],
+        position->m_position.m_segment, position->m_position.m_t);
+      apply(context, *path, "Add Anchor Point");
+      context.get_snap_service().end();
+      m_is_dragging = false;
       return;
     }
     auto previous = path->m_transform.map(anchors.back().m_point);
@@ -368,7 +387,8 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
     }
     draw_path(context, *path, std::vector{active}, std::vector{active},
       overlay);
-    if(m_is_dragging || !m_hover || contour.m_is_closed) {
+    if(m_is_dragging || !m_hover || contour.m_is_closed ||
+        find_inner_segment(context, *path, *m_hover)) {
       return;
     }
     auto view = transform(contour, context.get_view() * path->m_transform);
