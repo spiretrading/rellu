@@ -272,6 +272,46 @@ TEST_SUITE("Layouts") {
       scene.m_background);
   }
 
+  TEST_CASE("stack_background_reparent") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto outside = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outside = transaction.append(NodeId(),
+        make_header("Outside", make_translation(0, 400)),
+        make_rectangle_shape(100, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{outside}, scene.m_stack, 0));
+    auto& children = document.get(scene.m_stack).m_children;
+    REQUIRE(children.size() == 5);
+    REQUIRE(children.front() == scene.m_background);
+    REQUIRE(children[1] == outside);
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{scene.m_c}, scene.m_stack, 0));
+    REQUIRE(document.get(scene.m_stack).m_children.front() ==
+      scene.m_background);
+  }
+
+  TEST_CASE("stack_background_ungroup") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto history = History(document);
+    auto command = history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_background}));
+    auto group = static_cast<const GroupCommand&>(*command).get_group();
+    REQUIRE(document.get(scene.m_stack).m_children.front() == group);
+    REQUIRE(document.get(scene.m_stack).get_group()->m_stack->
+      m_has_background);
+    history.execute(std::make_unique<UngroupCommand>(std::vector{group}));
+    REQUIRE(!document.get(scene.m_stack).get_group()->m_stack->
+      m_has_background);
+  }
+
   TEST_CASE("stack_margin_reorder") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

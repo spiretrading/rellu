@@ -778,6 +778,37 @@ namespace {
     return baseline;
   }
 
+  bool has_background(const Group& group) {
+    return (group.m_stack && group.m_stack->m_has_background) ||
+      (group.m_padding && group.m_padding->m_has_background);
+  }
+
+  void restore_background(
+      Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    auto record = originals.m_records.find(id);
+    if(!group || !has_background(*group) ||
+        record == originals.m_records.end() || !record->second) {
+      return;
+    }
+    auto original = record->second->get_group();
+    if(!original || !has_background(*original) ||
+        record->second->m_children.empty()) {
+      return;
+    }
+    auto& background = record->second->m_children.front();
+    auto& children = node->m_children;
+    if(children.empty() || children.front() == background ||
+        std::find(children.begin(), children.end(), background) ==
+          children.end()) {
+      return;
+    }
+    context.m_transaction->move(background, id, 0);
+    context.m_is_changed = true;
+  }
+
   std::optional<MarginPlan> make_margin_plan(
       const Context& context, const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
@@ -1448,6 +1479,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     for(auto& group : groups) {
       auto& id = group.second;
       auto& entry = analysis.m_entries.at(id);
+      restore_background(context, originals, id);
       auto node = document.find(id);
       if(!node || !node->get_group()) {
         continue;

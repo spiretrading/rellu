@@ -619,6 +619,20 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       masks = payload->m_mask->m_shapes;
     }
     auto index = get_index(document, id);
+    if(auto container = document.find(parent); container && index == 0) {
+      if(auto layout = container->get_group(); layout &&
+          ((layout->m_stack && layout->m_stack->m_has_background) ||
+            (layout->m_padding && layout->m_padding->m_has_background))) {
+        auto payload = *layout;
+        if(payload.m_stack) {
+          payload.m_stack->m_has_background = false;
+        }
+        if(payload.m_padding) {
+          payload.m_padding->m_has_background = false;
+        }
+        transaction.replace_payload(parent, std::move(payload));
+      }
+    }
     for(auto i = std::size_t(0); i != children.size(); ++i) {
       auto& child = children[i];
       auto transform = get_transform(document, child);
