@@ -53,6 +53,18 @@ namespace {
     target.m_is_rasterized |= source.m_is_rasterized;
   }
 
+  bool is_within(
+      const Document& document, const NodeId& id, const NodeId& ancestor) {
+    auto node = document.find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      if(node->m_parent == ancestor) {
+        return true;
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
+  }
+
   double quantize_tolerance(double tolerance) {
     if(!(tolerance > 0) || !std::isfinite(tolerance)) {
       return tolerance;
@@ -1142,6 +1154,21 @@ bool SceneBuilder::replace(
   if(!is_mapped) {
     return false;
   }
+  auto outlined = std::vector<std::unordered_map<NodeId, Rect>::iterator>();
+  if(m_text_region) {
+    for(auto entry = m_outlined.begin(); entry != m_outlined.end(); ++entry) {
+      if(entry->first != id && !is_within(*m_document, entry->first, id)) {
+        continue;
+      }
+      auto bounds = entry->second;
+      bounds.m_x += offset.m_x;
+      bounds.m_y += offset.m_y;
+      if(bounds.intersects(*m_text_region)) {
+        return false;
+      }
+      outlined.push_back(entry);
+    }
+  }
   auto shift = offset;
   auto residual = Point(0, 0);
   if(tree.m_total.m_is_rasterized) {
@@ -1180,6 +1207,10 @@ bool SceneBuilder::replace(
   apply(tree.m_lists);
   for(auto& segment : tree.m_segments) {
     apply(segment.m_lists);
+  }
+  for(auto& entry : outlined) {
+    entry->second.m_x += offset.m_x;
+    entry->second.m_y += offset.m_y;
   }
   tree.m_placement = current;
   tree.m_is_moved = false;
