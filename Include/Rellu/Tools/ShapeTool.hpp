@@ -33,13 +33,21 @@ namespace Rellu {
    * snap_line snaps them, a constrained line keeping its angle, and then
    * land on the center of the pixel they lie in, as the centered stroke a
    * line is drawn with calls for, or on the nearest whole pixel when its
-   * start snapped to a grid.
+   * start snapped to a grid. While a polygon is drawn, Up and Down add and
+   * remove a corner, from 3 to 100, and Right and Left raise and lower its
+   * star ratio by STAR_RATIO_STEP, from 10% to 100%.
    */
   class ShapeTool : public DrawTool {
     public:
 
-      /** The number of corners of a polygon drawn. */
+      /** The number of corners a polygon is drawn with. */
       static constexpr auto POLYGON_CORNER_COUNT = 3;
+
+      /** The least star ratio the arrow keys give a polygon drawn. */
+      static constexpr auto MINIMUM_STAR_RATIO = 10.0;
+
+      /** The change in star ratio of an arrow key drawing a polygon. */
+      static constexpr auto STAR_RATIO_STEP = 10.0;
 
       /**
        * Constructs a ShapeTool.
@@ -50,6 +58,8 @@ namespace Rellu {
       /** Returns the kind of shape drawn. */
       ShapeKind get_kind() const;
 
+      bool key_press(ToolContext& context, const KeyEvent& event) override;
+
     protected:
       std::unique_ptr<Command> make_command(ToolContext& context,
         NodeHeader header, Point start, Point end,
@@ -59,6 +69,8 @@ namespace Rellu {
 
     private:
       ShapeKind m_kind;
+      int m_corner_count;
+      double m_star_ratio;
   };
 }
 

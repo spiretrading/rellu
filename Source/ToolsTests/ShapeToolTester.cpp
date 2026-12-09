@@ -205,6 +205,42 @@ TEST_SUITE("ShapeTool") {
       ShapeGeometry(PolygonShape(3, Size(100, 86))));
   }
 
+  TEST_CASE("polygon_keys") {
+    auto document = Document();
+    build_artboard(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.set_tool("polygon");
+    auto polygon = [&] {
+      return std::get<PolygonShape>(get_geometry(get_drawn(editor)));
+    };
+    tools.press(make_event(Point(200, 200), Qt::LeftButton, Qt::LeftButton));
+    tools.key_press(KeyEvent(Qt::Key_Up, Qt::NoModifier));
+    tools.move(make_event(Point(260, 250), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(polygon().m_corner_count == 3);
+    tools.key_press(KeyEvent(Qt::Key_Up, Qt::NoModifier));
+    tools.key_press(KeyEvent(Qt::Key_Up, Qt::NoModifier, true));
+    REQUIRE(polygon().m_corner_count == 4);
+    tools.key_press(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    REQUIRE(polygon().m_star_ratio == 90);
+    for(auto i = 0; i != 12; ++i) {
+      tools.key_press(KeyEvent(Qt::Key_Left, Qt::NoModifier));
+    }
+    REQUIRE(polygon().m_star_ratio == 10);
+    tools.key_press(KeyEvent(Qt::Key_Right, Qt::NoModifier));
+    REQUIRE(polygon().m_star_ratio == 20);
+    for(auto i = 0; i != 3; ++i) {
+      tools.key_press(KeyEvent(Qt::Key_Down, Qt::NoModifier));
+    }
+    REQUIRE(polygon().m_corner_count == 3);
+    tools.release(make_event(Point(260, 250), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    drag(tools, Point(300, 300), Point(360, 350));
+    REQUIRE(polygon().m_corner_count == 3);
+    REQUIRE(polygon().m_star_ratio == 100);
+  }
+
   TEST_CASE("line") {
     auto document = Document();
     auto artboard = build_artboard(document);

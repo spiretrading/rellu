@@ -220,7 +220,18 @@ NodeId DrawTool::find_parent(const ToolContext& context, Point point) const {
   return find_drawing_parent(context, point);
 }
 
+bool DrawTool::is_drawing() const {
+  return m_is_pressed && m_is_applied;
+}
+
+void DrawTool::redraw(ToolContext& context) {
+  if(is_drawing()) {
+    update(context, m_last);
+  }
+}
+
 void DrawTool::update(ToolContext& context, const PointerEvent& event) {
+  m_last = event;
   if(!m_is_applied && distance(event.m_position, m_press) < DRAG_THRESHOLD) {
     return;
   }

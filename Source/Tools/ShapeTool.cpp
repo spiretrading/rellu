@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/PolygonCommands.hpp"
 #include "Rellu/Geometry/Shapes.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
@@ -61,10 +63,40 @@ namespace {
 
 ShapeTool::ShapeTool(ShapeKind kind)
   : DrawTool(get_prefix(kind), get_crosshair(kind)),
-    m_kind(kind) {}
+    m_kind(kind),
+    m_corner_count(POLYGON_CORNER_COUNT),
+    m_star_ratio(SetStarRatioCommand::MAXIMUM_RATIO) {}
 
 ShapeKind ShapeTool::get_kind() const {
   return m_kind;
+}
+
+bool ShapeTool::key_press(ToolContext& context, const KeyEvent& event) {
+  if(m_kind != ShapeKind::POLYGON || !is_drawing()) {
+    return DrawTool::key_press(context, event);
+  }
+  if(event.m_key == Qt::Key_Up) {
+    if(!event.m_is_repeat) {
+      m_corner_count = std::min(
+        m_corner_count + 1, SetCornerCountCommand::MAXIMUM_CORNERS);
+    }
+  } else if(event.m_key == Qt::Key_Down) {
+    if(!event.m_is_repeat) {
+      m_corner_count = std::max(
+        m_corner_count - 1, SetCornerCountCommand::MINIMUM_CORNERS);
+    }
+  } else if(event.m_key == Qt::Key_Right || event.m_key == Qt::Key_Left) {
+    if(!event.m_is_repeat) {
+      auto step = event.m_key == Qt::Key_Right ? STAR_RATIO_STEP :
+        -STAR_RATIO_STEP;
+      m_star_ratio = std::clamp(m_star_ratio + step, MINIMUM_STAR_RATIO,
+        SetStarRatioCommand::MAXIMUM_RATIO);
+    }
+  } else {
+    return DrawTool::key_press(context, event);
+  }
+  redraw(context);
+  return true;
 }
 
 Point ShapeTool::snap_end(
@@ -117,8 +149,12 @@ std::unique_ptr<Command> ShapeTool::make_command(ToolContext& context,
   } else {
     auto box = Rect(0, 0, 0, 0);
     if(m_kind == ShapeKind::POLYGON) {
+      if(!context.get_document().find(header.m_id)) {
+        m_corner_count = POLYGON_CORNER_COUNT;
+        m_star_ratio = SetStarRatioCommand::MAXIMUM_RATIO;
+      }
       box = make_drawn_box(start, end, modifiers,
-        get_equilateral_aspect(POLYGON_CORNER_COUNT));
+        get_equilateral_aspect(m_corner_count));
     } else {
       box = make_drawn_box(start, end, modifiers);
     }
@@ -133,8 +169,10 @@ std::unique_ptr<Command> ShapeTool::make_command(ToolContext& context,
       shape.m_geometry = EllipseShape(Point(box.m_width / 2,
         box.m_height / 2), box.m_width / 2, box.m_height / 2);
     } else {
-      shape.m_geometry = PolygonShape(
-        POLYGON_CORNER_COUNT, Size(box.m_width, box.m_height));
+      auto polygon =
+        PolygonShape(m_corner_count, Size(box.m_width, box.m_height));
+      polygon.m_star_ratio = m_star_ratio;
+      shape.m_geometry = std::move(polygon);
     }
     shape.m_style = make_default_style();
   }

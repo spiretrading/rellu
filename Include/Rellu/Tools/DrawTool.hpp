@@ -105,6 +105,16 @@ namespace Rellu {
        */
       virtual NodeId find_parent(const ToolContext& context, Point point) const;
 
+      /** Returns <code>true</code> iff a drag is drawing a node. */
+      bool is_drawing() const;
+
+      /**
+       * Shapes the node being drawn again for the point the drag last
+       * reached, as after the shape make_command makes changes.
+       * @param context The context worked in.
+       */
+      void redraw(ToolContext& context);
+
     private:
       bool m_is_pressed;
       bool m_is_applied;
@@ -113,6 +123,7 @@ namespace Rellu {
       CursorKind m_crosshair;
       Point m_press;
       Point m_start;
+      PointerEvent m_last;
       std::optional<NodeHeader> m_header;
       ToolCursor m_cursor;
       SelectionHandles m_handles;
