@@ -351,6 +351,8 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(fill(1) == fill_with(second));
     REQUIRE(fill(2) == fill_with(first));
     REQUIRE(document.get(child(1, 0)).m_header.m_name == "photo");
+    REQUIRE(document.get(child(1, 0)).m_header.m_has_custom_name);
+    REQUIRE(document.get(child(1, 0)).m_header.m_has_external_name);
     REQUIRE(document.get(child(0, 0)).get_shape()->m_repeat_fills.size() == 2);
     history.execute(
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 220)));

@@ -174,7 +174,8 @@ namespace Rellu {
    * in turn. A single image replaces the one at the shape's place in its
    * series, or, replacing an image in a cell other than the first of a
    * repeat grid, alternates with it across the cells; otherwise it fills
-   * the shape alone. A shape without a custom name takes the image's name.
+   * the shape alone. A shape without a custom name, or named after an image,
+   * takes the image's name as a name from an external source.
    */
   class ImageSeriesCommand : public Command {
     public:

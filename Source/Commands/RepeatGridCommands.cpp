@@ -565,10 +565,12 @@ void ImageSeriesCommand::apply(
   }
   auto rename = [&] (const NodeId& id) {
     auto& header = document.get(id).m_header;
-    if(!m_name.empty() && !header.m_has_custom_name &&
+    if(!m_name.empty() &&
+        (!header.m_has_custom_name || header.m_has_external_name) &&
         header.m_name != m_name) {
       auto renamed = header;
       renamed.m_name = m_name;
+      renamed.m_has_custom_name = true;
       renamed.m_has_external_name = true;
       transaction.replace_header(std::move(renamed));
     }
