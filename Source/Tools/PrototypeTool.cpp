@@ -1629,11 +1629,19 @@ void PrototypeTool::leave(ToolContext& context) {
 }
 
 bool PrototypeTool::key_press(ToolContext& context, const KeyEvent& event) {
-  if(event.m_key == Qt::Key_Escape && is_busy()) {
+  if(event.m_key != Qt::Key_Escape) {
+    return false;
+  }
+  if(is_busy()) {
     cancel(context);
     return true;
   }
-  return false;
+  auto& editor = context.get_editor();
+  if(editor.get_context().get_container().is_nil() &&
+      editor.get_selection().is_empty()) {
+    return false;
+  }
+  return context.cancel_editing();
 }
 
 void PrototypeTool::cancel(ToolContext& context) {

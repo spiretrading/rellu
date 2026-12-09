@@ -247,6 +247,13 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(!tools.is_busy());
     tools.release(make_event(Point(700, 200), Qt::LeftButton, Qt::NoButton));
     REQUIRE(setup.m_document.get_prototype().m_interactions.empty());
+    REQUIRE(!setup.m_editor->get_selection().is_empty());
+    REQUIRE(tools.key_press(
+      KeyEvent(Qt::Key_Escape, Qt::KeyboardModifiers(), false)));
+    REQUIRE(setup.m_editor->get_selection().is_empty());
+    REQUIRE(!tools.key_press(
+      KeyEvent(Qt::Key_Escape, Qt::KeyboardModifiers(), false)));
+    REQUIRE(tools.get_tool_name() == "prototype");
   }
 
   TEST_CASE("markers") {
