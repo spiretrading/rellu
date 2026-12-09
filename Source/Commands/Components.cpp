@@ -23,6 +23,7 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Equality.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -790,6 +791,11 @@ namespace {
       if(is_overridden(field, overridden) == is_override_copy) {
         field.m_assign(node, source, overridden);
       }
+    }
+    if(auto text = node.get_text(); text && !node.m_header.m_has_custom_name &&
+        !node.m_header.m_is_naming_disabled &&
+        is_set(mask, ChangeMask::NAME | ChangeMask::TEXT)) {
+      node.m_header.m_name = make_text_name(*text->m_content);
     }
     return node.m_header != header || node.m_payload != payload;
   }

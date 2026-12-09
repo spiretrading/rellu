@@ -229,6 +229,21 @@ TEST_SUITE("Components") {
       Font("Roboto", "Medium", "Roboto-Medium", 14));
   }
 
+  TEST_CASE("text_default_name") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto master = document.get(nested.m_frame);
+    master.m_header.m_name = "Series";
+    master.m_header.m_has_custom_name = false;
+    master.m_payload = make_text(u"Series");
+    auto instance = master;
+    instance.m_header.m_name = "Own";
+    instance.m_payload = make_text(u"Own");
+    update_properties(instance, master, false, {"text"});
+    REQUIRE(instance.m_header.m_name == "Own");
+    REQUIRE(*instance.get_text()->m_content == u"Own");
+  }
+
   TEST_CASE("instance_edit") {
     auto document = Document();
     auto nested = build_nested(document);
