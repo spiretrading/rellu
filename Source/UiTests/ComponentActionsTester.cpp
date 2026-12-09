@@ -82,6 +82,29 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(!fixture.is_enabled("object.reveal_component"));
   }
 
+  TEST_CASE("edit_main_component_selection") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    fixture.m_component_actions->set_editor(&editor);
+    editor.get_selection().select(
+      std::vector{ids.m_instance, ids.m_ellipse});
+    REQUIRE(!fixture.is_enabled("object.edit_main_component"));
+    editor.get_selection().select(
+      std::vector{ids.m_ellipse, ids.m_instance});
+    REQUIRE(!fixture.is_enabled("object.edit_main_component"));
+    editor.get_selection().select(ids.m_instance);
+    REQUIRE(fixture.is_enabled("object.edit_main_component"));
+    REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+    auto main = editor.get_selection().get_primary();
+    REQUIRE(fixture.is_enabled("object.previous_instance"));
+    editor.get_selection().select(ids.m_ellipse);
+    REQUIRE(!fixture.is_enabled("object.previous_instance"));
+    editor.get_selection().select(main);
+    REQUIRE(fixture.is_enabled("object.previous_instance"));
+  }
+
   TEST_CASE("states") {
     auto fixture = Fixture();
     auto document = Document();

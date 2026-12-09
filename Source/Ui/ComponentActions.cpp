@@ -183,6 +183,7 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
   if(!instance.is_nil() && instance != main) {
     m_instances.push_back(instance);
   }
+  m_main = main;
   if(m_reveal_handler) {
     m_reveal_handler(main);
   }
@@ -216,7 +217,13 @@ void ComponentActions::update() {
   auto is_editable = !component.is_nil() && m_editor &&
     !is_linked(m_editor->get_document(), component);
   m_actions->set_enabled(EDIT_MAIN, is_editable && main.is_nil());
-  m_actions->set_enabled(PREVIOUS_INSTANCE, m_editor && std::any_of(
+  auto is_in_main = false;
+  if(m_editor && !m_editor->get_selection().is_empty()) {
+    auto& first = m_editor->get_selection().get_nodes().front();
+    is_in_main = first == m_main ||
+      is_ancestor(m_editor->get_document(), m_main, first);
+  }
+  m_actions->set_enabled(PREVIOUS_INSTANCE, is_in_main && std::any_of(
     m_instances.begin(), m_instances.end(), [&] (const auto& instance) {
       return m_editor->get_document().find(instance) != nullptr;
     }));
@@ -256,16 +263,20 @@ ComponentId ComponentActions::get_selected_component() const {
   if(!m_editor) {
     return ComponentId();
   }
-  auto& primary = m_editor->get_selection().get_primary();
-  if(primary.is_nil()) {
-    return ComponentId();
-  }
   auto& document = m_editor->get_document();
-  auto instance = find_instance(document, primary);
-  if(instance.is_nil()) {
-    return ComponentId();
+  auto component = ComponentId();
+  for(auto& id : m_editor->get_selection().get_nodes()) {
+    auto instance = find_instance(document, id);
+    if(instance.is_nil()) {
+      return ComponentId();
+    }
+    auto& found = get_instance_role(document.get(instance))->m_component;
+    if(!component.is_nil() && found != component) {
+      return ComponentId();
+    }
+    component = found;
   }
-  return get_instance_role(document.get(instance))->m_component;
+  return component;
 }
 
 NodeId ComponentActions::get_selected_main() const {

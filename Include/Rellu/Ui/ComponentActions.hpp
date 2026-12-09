@@ -17,6 +17,9 @@ namespace Rellu {
    * object.previous_instance, object.reveal_component, component.add_state,
    * component.add_hover_state, component.add_toggle_state and
    * component.delete_state, enabling each while it applies to the selection.
+   * Back to Previous Instance applies while the selection starts within the
+   * main component last edited. Edit Main Component applies while every
+   * selected node lies in an instance of the same component.
    * Reveal Component in Assets shows the components of the instances among
    * the selection and its descendants, as Adobe XD does, its context menu
    * entry reading Reveal Components in Assets for several instances.
@@ -85,6 +88,7 @@ namespace Rellu {
       NodeHandler m_reveal_handler;
       ComponentHandler m_component_handler;
       std::vector<NodeId> m_instances;
+      NodeId m_main;
       Subscription m_selection_subscription;
       Subscription m_history_subscription;
 
