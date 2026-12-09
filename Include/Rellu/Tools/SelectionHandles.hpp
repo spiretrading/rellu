@@ -51,7 +51,17 @@ namespace Rellu {
    * it scrolls. Once a drag resizing, rotating or moving the end of a line
    * moves, the selection is hidden until it ends, except that text in a
    * frame keeps its outline and a scroll group its outline and the handle
-   * dragged. Each drag is one undoable step.
+   * dragged. A component instance selected alone is outlined in green with
+   * green handles and a diamond badge centered on its top left corner once
+   * its width or height reaches COMPONENT_BADGE_SIDE: white edged in green,
+   * with a green dot while the instance has overrides, or green edged in
+   * white for a main component. Hidden nodes selected only are outlined,
+   * in grey if locked, without handles. While a resize with Responsive
+   * Resize moves, each child of a single unrotated node, or each of several
+   * nodes, whose constraints apply shows a pink line from each pinned side
+   * to the matching edge of the resized bounds, and an outline if any
+   * constraint is on, up to MAXIMUM_CONSTRAINED nodes. Each drag is one
+   * undoable step.
    */
   class SelectionHandles {
     public:
@@ -70,6 +80,33 @@ namespace Rellu {
        * must reach for its lock badge to show.
        */
       static constexpr auto LOCK_BADGE_SIDE = 20.0;
+
+      /** The side in logical units of a component badge's diamond. */
+      static constexpr auto BADGE_SIDE = 9.31;
+
+      /** The radius in logical units of a component badge's dot. */
+      static constexpr auto BADGE_DOT_RADIUS = 1.5;
+
+      /**
+       * The offset in logical units of a component badge's center from the
+       * top left corner of the selection, along its sides.
+       */
+      static constexpr auto BADGE_OFFSET_X = 0.5;
+
+      /**
+       * The offset in logical units of a component badge's center from the
+       * top left corner of the selection, down its sides.
+       */
+      static constexpr auto BADGE_OFFSET_Y = 0.38;
+
+      /**
+       * The length in logical units the width or height of a component
+       * instance must reach for its badge to show.
+       */
+      static constexpr auto COMPONENT_BADGE_SIDE = 20.0;
+
+      /** The most nodes whose constraints show while resizing. */
+      static constexpr auto MAXIMUM_CONSTRAINED = std::size_t(80);
 
       /**
        * The smallest distance in logical units between a corner radius
@@ -229,6 +266,12 @@ namespace Rellu {
         Gesture m_gesture;
         std::size_t m_index;
       };
+      struct Constrained {
+        NodeId m_id;
+        Constraints m_constraints;
+        bool m_is_stack;
+        std::optional<Orientation> m_cell;
+      };
       Gesture m_gesture;
       std::optional<Point> m_hover;
       Point m_press_document;
@@ -256,6 +299,7 @@ namespace Rellu {
       bool m_is_coordinate_snapped;
       std::optional<Handle> m_scroll_handle;
       bool m_is_scroll_drag;
+      std::vector<Constrained> m_constrained;
       ToolCursor m_cursor;
       mutable std::optional<std::uint64_t> m_revision;
       mutable std::vector<NodeId> m_cached_nodes;
@@ -265,6 +309,9 @@ namespace Rellu {
       mutable std::vector<SelectionBox> m_cached_outlines;
 
       void update_cache(const ToolContext& context) const;
+      void record_constraints(const ToolContext& context);
+      void draw_constraints(
+        const ToolContext& context, CanvasOverlay& overlay) const;
       bool is_locked_selection(const ToolContext& context) const;
       Hover find_hover(const ToolContext& context) const;
       NodeId find_badged(const ToolContext& context) const;

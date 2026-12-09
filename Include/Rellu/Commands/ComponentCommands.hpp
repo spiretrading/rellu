@@ -491,6 +491,16 @@ namespace Rellu {
     const Document& document, const std::vector<NodeId>& targets);
 
   /**
+   * Tests whether a component instance other than a main component has
+   * overrides, an instance within a main component judged by its copy in
+   * the component's master, as Adobe XD judges it by its canonical sync
+   * owner.
+   * @param document The document holding the instance.
+   * @param id The instance's id.
+   */
+  bool has_instance_overrides(const Document& document, const NodeId& id);
+
+  /**
    * Adds the component commands acting on targets: object.make_component,
    * object.ungroup_component and object.reset_main_state, which applies to
    * a single instance with overrides other than a main component, an

@@ -44,6 +44,18 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns the constraints a node is laid out by when resized among other
+   * nodes within a frame, as Adobe XD infers them for a selection of
+   * several nodes resized together.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @param frame The frame in document coordinates.
+   * @param measurer The function measuring text.
+   */
+  Constraints infer_constraints(const Document& document, const NodeId& id,
+    const Rect& frame, const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
    * Returns the constraints Adobe XD stores on a scroll group it creates or
    * whose direction it changes.
    * @param document The document holding the scroll group.

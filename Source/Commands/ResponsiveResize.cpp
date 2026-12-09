@@ -1617,6 +1617,15 @@ Constraints Rellu::infer_constraints(const Document& document,
   return compute(document, id, *bounds, *frame);
 }
 
+Constraints Rellu::infer_constraints(const Document& document,
+    const NodeId& id, const Rect& frame, const TextMeasurer& measurer) {
+  auto bounds = get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
+  if(!bounds) {
+    return get_stored(document, id);
+  }
+  return compute(document, id, *bounds, frame);
+}
+
 Constraints Rellu::infer_scroll_group_constraints(const Document& document,
     const NodeId& id, const TextMeasurer& measurer) {
   auto& node = document.get(id);

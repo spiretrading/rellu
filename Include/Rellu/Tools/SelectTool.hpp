@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 #include "Rellu/Geometry/Color.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -41,7 +42,9 @@ namespace Rellu {
    * in grey when it is locked, and outlines in pale blue the child of a
    * hovered group under the pointer, even when the group is selected. The selection
    * is drawn and edited through SelectionHandles, and hidden while a drag
-   * moves it, keeping it on the canvas as keep_on_canvas does. A click on
+   * moves it, items of a stack dragged within it showing their place in the
+   * stack outlined in pink, or a thick pink line where copies dragged with
+   * Alt will go, keeping it on the canvas as keep_on_canvas does. A click on
    * the lock badge SelectionHandles shows unlocks its node, labelled
    * Unlock. Arrow
    * keys nudge the selection by NUDGE, or while Shift is held by
@@ -164,6 +167,7 @@ namespace Rellu {
       mutable CachedBox m_inner_box;
       mutable std::array<CachedBox, 4> m_context_boxes;
       mutable CachedBox m_content_box;
+      std::vector<std::pair<NodeId, Rect>> m_stack_origins;
 
       const std::optional<SelectionBox>& get_box(const ToolContext& context,
         const NodeId& id, CachedBox& cache) const;
@@ -172,6 +176,9 @@ namespace Rellu {
       void begin_drag(ToolContext& context, const PointerEvent& event);
       void copy(ToolContext& context);
       void uncopy(ToolContext& context);
+      void record_stack_origins(const ToolContext& context);
+      void draw_stack_preview(
+        const ToolContext& context, CanvasOverlay& overlay) const;
       void update_move(ToolContext& context, const PointerEvent& event);
       void update_marquee(ToolContext& context, const PointerEvent& event);
       void update_hover(ToolContext& context, const PointerEvent& event);

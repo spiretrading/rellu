@@ -2174,6 +2174,17 @@ std::unique_ptr<Command> Rellu::make_ungroup_component(
   return std::make_unique<UngroupComponentCommand>(std::move(instances));
 }
 
+bool Rellu::has_instance_overrides(
+    const Document& document, const NodeId& id) {
+  auto node = document.find(id);
+  auto role = node ? get_instance_role(*node) : nullptr;
+  if(!role || role->m_is_main) {
+    return false;
+  }
+  auto owner = find_sync_owner(document, id);
+  return !owner.is_nil() && has_overrides(document, owner);
+}
+
 void Rellu::add_component_commands(
     CommandRegistry& registry, TextMeasurer measurer) {
   registry.add("object.make_component", [=] (const auto& document,
@@ -2197,11 +2208,7 @@ void Rellu::add_component_commands(
     }
     auto instances = get_instances(document, targets);
     if(instances.size() != 1 ||
-        get_instance_role(document.get(instances.front()))->m_is_main) {
-      return nullptr;
-    }
-    auto owner = find_sync_owner(document, instances.front());
-    if(owner.is_nil() || !has_overrides(document, owner)) {
+        !has_instance_overrides(document, instances.front())) {
       return nullptr;
     }
     return std::make_unique<ResetOverridesCommand>(std::move(instances));

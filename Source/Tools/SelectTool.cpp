@@ -38,6 +38,26 @@ namespace {
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto OUTLINE_FLATNESS = 0.2;
   constexpr auto MAXIMUM_OUTLINE_SEGMENTS = std::size_t(4096);
+  constexpr auto PREVIEW_STROKE = make_color(255, 0, 255, 0.6);
+  constexpr auto PREVIEW_FILL = make_color(255, 0, 255, 0.02);
+  constexpr auto DUPLICATE_COLOR = make_color(255, 74, 225);
+  constexpr auto DUPLICATE_LINE_WIDTH = 3.0;
+
+  void add_preview_box(
+      CanvasOverlay& overlay, const Matrix& matrix, const Rect& rect) {
+    auto origin = matrix.map(rect.get_top_left());
+    auto right = matrix.map(Point(rect.get_right(), rect.get_top()));
+    auto bottom = matrix.map(Point(rect.get_left(), rect.get_bottom()));
+    auto shape = OverlayShape();
+    shape.m_center = matrix.map(rect.get_center());
+    shape.m_size = Size(distance(origin, right), distance(origin, bottom));
+    shape.m_angle =
+      std::atan2(right.m_y - origin.m_y, right.m_x - origin.m_x);
+    shape.m_fill = PREVIEW_FILL;
+    shape.m_stroke = PREVIEW_STROKE;
+    shape.m_stroke_width = LINE_WIDTH;
+    overlay.m_shapes.push_back(shape);
+  }
 
   class DragCopyCommand : public Command {
     public:
@@ -1145,6 +1165,7 @@ void SelectTool::draw(
     m_layout_handles.draw(context, overlay);
   } else if(m_gesture == Gesture::MOVE) {
     m_layout_handles.draw_moved(context, overlay, m_nodes);
+    draw_stack_preview(context, overlay);
   } else if(m_gesture == Gesture::HANDLE && m_handles.is_resizing()) {
     m_layout_handles.draw_resized(context, overlay);
   }
@@ -1227,6 +1248,7 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
     copy(context);
   }
   context.get_editor().get_history().hold_layout(m_nodes);
+  record_stack_origins(context);
   m_layout_handles.begin_move(context);
   context.get_snap_service().begin(
     get_container(context.get_document(), m_nodes), m_nodes);
@@ -1250,6 +1272,7 @@ void SelectTool::copy(ToolContext& context) {
     m_nodes = get_top_level(document, editor.get_selection().get_nodes());
     m_is_applied = true;
   }
+  record_stack_origins(context);
 }
 
 void SelectTool::uncopy(ToolContext& context) {
@@ -1267,6 +1290,7 @@ void SelectTool::uncopy(ToolContext& context) {
   if(editor.get_selection().get_nodes() != m_originals) {
     editor.get_selection().select(m_originals);
   }
+  record_stack_origins(context);
 }
 
 void SelectTool::update_move(ToolContext& context, const PointerEvent& event) {
@@ -1589,5 +1613,103 @@ void SelectTool::draw_hover(const ToolContext& context, const NodeId& hover,
   if(box) {
     add_box_outline(
       overlay, inset_outline(to_view(view, box->get_corners())), color);
+  }
+}
+void SelectTool::record_stack_origins(const ToolContext& context) {
+  m_stack_origins.clear();
+  auto& document = context.get_document();
+  for(auto& id : m_nodes) {
+    auto node = document.find(id);
+    auto parent = node && !node->m_parent.is_nil() ?
+      document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
+    if(!group || !group->m_stack) {
+      continue;
+    }
+    if(auto bounds = get_bounds(document, id, get_transform(document, id),
+        BoundsType::GEOMETRY, context.get_text_measurer())) {
+      m_stack_origins.emplace_back(id, *bounds);
+    }
+  }
+}
+
+void SelectTool::draw_stack_preview(
+    const ToolContext& context, CanvasOverlay& overlay) const {
+  if(m_stack_origins.empty()) {
+    return;
+  }
+  auto& document = context.get_document();
+  auto& measurer = context.get_text_measurer();
+  auto stack = document.get(m_stack_origins.front().first).m_parent;
+  auto node = document.find(stack);
+  auto group = node ? node->get_group() : nullptr;
+  if(!group || !group->m_stack) {
+    return;
+  }
+  auto& role = *group->m_stack;
+  auto is_vertical = role.m_orientation == Orientation::VERTICAL;
+  auto find_origin = [&] (const NodeId& id) -> const Rect* {
+    for(auto& origin : m_stack_origins) {
+      if(origin.first == id) {
+        return &origin.second;
+      }
+    }
+    return nullptr;
+  };
+  auto items = std::vector<std::pair<NodeId, Rect>>();
+  for(auto& item : get_stack_items(document, stack)) {
+    if(!document.get(item).m_header.m_is_visible) {
+      continue;
+    }
+    if(auto bounds = get_bounds(document, item,
+        get_transform(document, item), BoundsType::GEOMETRY, measurer)) {
+      items.emplace_back(item, *bounds);
+    }
+  }
+  auto start = std::optional<double>();
+  auto cross = std::optional<std::pair<double, double>>();
+  for(auto& [item, bounds] : items) {
+    if(find_origin(item)) {
+      continue;
+    }
+    auto value = is_vertical ? bounds.m_y : bounds.m_x;
+    start = start ? std::min(*start, value) : value;
+    auto low = is_vertical ? bounds.m_x : bounds.m_y;
+    auto high = is_vertical ? bounds.get_right() : bounds.get_bottom();
+    cross = cross ? std::pair(std::min(cross->first, low),
+      std::max(cross->second, high)) : std::pair(low, high);
+  }
+  if(!start) {
+    return;
+  }
+  auto matrix =
+    context.get_view() * get_world_transform(document, stack);
+  auto position = *start;
+  auto previous = NodeId();
+  for(auto& [item, bounds] : items) {
+    auto extent = is_vertical ? bounds.m_height : bounds.m_width;
+    if(auto origin = find_origin(item)) {
+      auto slot = *origin;
+      if(is_vertical) {
+        slot.m_y = position;
+      } else {
+        slot.m_x = position;
+      }
+      if(!m_is_copied) {
+        add_preview_box(overlay, matrix, slot);
+      } else if(cross) {
+        auto gap = previous.is_nil() ? 0.0 :
+          std::max(get_stack_margin(document, role, previous), 0.0) / 2;
+        auto at = position - gap;
+        auto from = is_vertical ? Point(cross->first, at) :
+          Point(at, cross->first);
+        auto to = is_vertical ? Point(cross->second, at) :
+          Point(at, cross->second);
+        overlay.m_shapes.push_back(make_overlay_line(matrix.map(from),
+          matrix.map(to), DUPLICATE_LINE_WIDTH, DUPLICATE_COLOR));
+      }
+    }
+    position += extent + get_stack_margin(document, role, item);
+    previous = item;
   }
 }

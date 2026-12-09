@@ -3,8 +3,10 @@
 #include <limits>
 #include <numbers>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
@@ -1994,5 +1996,155 @@ TEST_SUITE("SelectTool") {
       }
     }
     REQUIRE(overlay.m_shapes.size() == 8 + get_pills().size());
+  }
+
+  TEST_CASE("component_badge") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.execute(std::make_unique<MakeComponentCommand>(
+      std::vector{board.m_group}));
+    auto main = editor.get_selection().get_primary();
+    REQUIRE(get_instance_role(document.get(main))->m_is_main);
+    auto find_badge = [&] (const CanvasOverlay& overlay) {
+      auto badge = std::optional<OverlayShape>();
+      for(auto& shape : overlay.m_shapes) {
+        if(shape.m_size == Size(SelectionHandles::BADGE_SIDE,
+            SelectionHandles::BADGE_SIDE)) {
+          badge = shape;
+        }
+      }
+      return badge;
+    };
+    auto green = make_color(30, 203, 64);
+    auto overlay = tools.draw();
+    auto badge = find_badge(overlay);
+    REQUIRE(badge);
+    REQUIRE(badge->m_fill == green);
+    REQUIRE(badge->m_angle == doctest::Approx(std::numbers::pi / 4));
+    require_near(badge->m_center, Point(150.5, 150.38));
+    auto handles = std::count_if(overlay.m_shapes.begin(),
+      overlay.m_shapes.end(), [&] (const auto& shape) {
+        return shape.m_radius == HandleLayout::HANDLE_OUTER_RADIUS &&
+          shape.m_stroke == green;
+      });
+    REQUIRE(handles == 8);
+    editor.execute(std::make_unique<DuplicateCommand>(std::vector{main}));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(!get_instance_role(document.get(copy))->m_is_main);
+    badge = find_badge(tools.draw());
+    REQUIRE(badge);
+    REQUIRE(badge->m_fill == make_color(255, 255, 255));
+    REQUIRE(badge->m_stroke == green);
+    tools.set_view(make_scale(0.1, 0.1), 1, Size(1000, 800));
+    REQUIRE(!find_badge(tools.draw()));
+  }
+
+  TEST_CASE("hidden_selection") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_rectangle).m_header;
+      header.m_is_visible = false;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    editor.get_selection().select(board.m_rectangle);
+    auto overlay = tools.draw();
+    REQUIRE(get_handle_centers(overlay).empty());
+    REQUIRE(std::any_of(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+      [] (const auto& shape) {
+        return shape.m_fill == make_color(38, 128, 235);
+      }));
+    drag(tools, Point(500, 200), Point(550, 250));
+    REQUIRE(get_bounds(document, board.m_rectangle) ==
+      Rect(400, 150, 100, 50));
+  }
+
+  TEST_CASE("constraint_lines") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_group);
+    auto pink = make_color(255, 74, 225, 0.5);
+    auto count = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == pink || shape.m_stroke == pink;
+        });
+    };
+    tools.press(make_event(Point(250, 190), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(300, 230), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    REQUIRE(count(tools.draw()) >= 2);
+    tools.move(make_event(Point(300, 230), Qt::NoButton, Qt::LeftButton,
+      Qt::ShiftModifier));
+    REQUIRE(count(tools.draw()) == 0);
+    tools.release(make_event(Point(300, 230), Qt::LeftButton, Qt::NoButton,
+      Qt::ShiftModifier));
+    REQUIRE(count(tools.draw()) == 0);
+  }
+
+  TEST_CASE("stack_preview") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(100, 100)), group);
+    auto last = add_rectangle(transaction, stack, Rect(0, 100, 100, 40));
+    add_rectangle(transaction, stack, Rect(0, 50, 100, 40));
+    add_rectangle(transaction, stack, Rect(0, 0, 100, 40));
+    auto payload = *document.get(stack).get_group();
+    for(auto& child : document.get(stack).m_children) {
+      payload.m_stack->m_spacing.emplace(child, 10);
+    }
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(stack));
+    editor.get_selection().select(last);
+    auto preview = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_stroke == make_color(255, 0, 255, 0.6);
+        });
+    };
+    auto lines = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == make_color(255, 74, 225) &&
+            shape.m_size.m_height == 3;
+        });
+    };
+    tools.press(make_event(Point(150, 220), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(160, 210), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(170, 200), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    auto overlay = tools.draw();
+    REQUIRE(preview(overlay) == 1);
+    REQUIRE(lines(overlay) == 0);
+    tools.move(make_event(Point(170, 200), Qt::NoButton, Qt::LeftButton,
+      Qt::AltModifier));
+    overlay = tools.draw();
+    REQUIRE(preview(overlay) == 0);
+    REQUIRE(lines(overlay) == 1);
+    tools.release(make_event(Point(170, 200), Qt::LeftButton, Qt::NoButton,
+      Qt::AltModifier));
+    REQUIRE(preview(tools.draw()) == 0);
   }
 }

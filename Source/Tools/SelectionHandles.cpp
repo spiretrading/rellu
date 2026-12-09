@@ -4,6 +4,7 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CornerRadiusCommands.hpp"
@@ -27,6 +28,7 @@ namespace {
   constexpr auto OVERFLOW_COLOR = make_color(215, 55, 63);
   constexpr auto HANDLE_FILL = make_color(255, 255, 255);
   constexpr auto LOCKED_COLOR = make_color(162, 162, 162);
+  constexpr auto CONSTRAINT_COLOR = make_color(255, 74, 225, 0.5);
   constexpr auto GRIP_COLOR = make_color(255, 255, 255);
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto DASH_LENGTH = 2.0;
@@ -60,6 +62,78 @@ namespace {
   bool is_artboard(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     return node && node->get_artboard();
+  }
+
+  bool is_hidden_selection(const ToolContext& context) {
+    auto& document = context.get_document();
+    auto& nodes = context.get_editor().get_selection().get_nodes();
+    return !nodes.empty() && std::all_of(nodes.begin(), nodes.end(),
+      [&] (const auto& id) {
+        auto node = document.find(id);
+        return node && !node->m_header.m_is_visible;
+      });
+  }
+
+  const ComponentInstance* find_selected_instance(const ToolContext& context) {
+    auto& nodes = context.get_editor().get_selection().get_nodes();
+    if(nodes.size() != 1) {
+      return nullptr;
+    }
+    auto node = context.get_document().find(nodes.front());
+    return node ? get_instance_role(*node) : nullptr;
+  }
+
+  bool has_any_pin(const Constraints& constraints) {
+    return constraints.m_left || constraints.m_right || constraints.m_top ||
+      constraints.m_bottom || constraints.m_width || constraints.m_height;
+  }
+
+  std::optional<Orientation> get_cell_orientation(
+      const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    auto parent = node && !node->m_parent.is_nil() ?
+      document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
+    if(!group || !group->m_stack || (group->m_stack->m_has_background &&
+        parent->m_children.front() == id)) {
+      return std::nullopt;
+    }
+    return group->m_stack->m_orientation;
+  }
+
+  void add_component_badge(CanvasOverlay& overlay, Point corner, double angle,
+      bool is_main, bool has_overrides) {
+    auto offset = Point(SelectionHandles::BADGE_OFFSET_X,
+      SelectionHandles::BADGE_OFFSET_Y);
+    auto turned = Point(offset.m_x * std::cos(angle) -
+      offset.m_y * std::sin(angle),
+      offset.m_x * std::sin(angle) + offset.m_y * std::cos(angle));
+    auto diamond = OverlayShape();
+    diamond.m_center = corner + turned;
+    diamond.m_size = Size(SelectionHandles::BADGE_SIDE,
+      SelectionHandles::BADGE_SIDE);
+    diamond.m_angle = angle + std::numbers::pi / 4;
+    diamond.m_is_snapped = false;
+    if(is_main) {
+      diamond.m_fill = GRID_COLOR;
+      diamond.m_stroke = HANDLE_FILL;
+      diamond.m_stroke_width = 1;
+    } else {
+      diamond.m_fill = HANDLE_FILL;
+      diamond.m_stroke = GRID_COLOR;
+      diamond.m_stroke_width = 1.5;
+    }
+    overlay.m_shapes.push_back(diamond);
+    if(has_overrides && !is_main) {
+      auto dot = OverlayShape();
+      dot.m_center = diamond.m_center;
+      dot.m_size = Size(2 * SelectionHandles::BADGE_DOT_RADIUS,
+        2 * SelectionHandles::BADGE_DOT_RADIUS);
+      dot.m_radius = SelectionHandles::BADGE_DOT_RADIUS;
+      dot.m_fill = GRID_COLOR;
+      dot.m_is_snapped = false;
+      overlay.m_shapes.push_back(dot);
+    }
   }
 
   bool is_responsive(
@@ -424,6 +498,9 @@ std::optional<SelectionBox> SelectionHandles::get_box(
 std::optional<ToolCursor> SelectionHandles::hover(
     const ToolContext& context, Point position) {
   m_hover = position;
+  if(is_hidden_selection(context)) {
+    return std::nullopt;
+  }
   if(find_endpoint(context, position)) {
     return ToolCursor();
   } else if(auto grab = find_grab(context, position)) {
@@ -456,6 +533,10 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
   m_press_view = position;
   m_is_applied = false;
   m_is_moved = false;
+  m_constrained.clear();
+  if(is_hidden_selection(context)) {
+    return false;
+  }
   if(auto endpoint = find_endpoint(context, position)) {
     begin_endpoint(context, *get_line_handles(context), *endpoint);
     return true;
@@ -475,6 +556,7 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
       m_resized = m_box.m_rect;
       m_rule = ResizeRule::RESPONSIVE;
       m_memo = std::make_shared<ResizeMemo>();
+      record_constraints(context);
       m_grab_offset = Point(0, 0);
       if(auto inverse = invert(m_box.m_transform)) {
         m_grab_offset =
@@ -612,6 +694,9 @@ void SelectionHandles::draw(const ToolContext& context,
         context.get_document(), m_nodes.front())) {
       draw_outline(context, box, overlay);
     }
+    if(m_gesture == Gesture::RESIZE && m_rule == ResizeRule::RESPONSIVE) {
+      draw_constraints(context, overlay);
+    }
     return;
   } else if(m_is_moved && m_gesture == Gesture::ENDPOINT) {
     return;
@@ -622,6 +707,19 @@ void SelectionHandles::draw(const ToolContext& context,
   update_cache(context);
   auto& view = context.get_view();
   auto is_greyed = is_locked_selection(context);
+  if(is_hidden_selection(context)) {
+    auto color = is_greyed ? LOCKED_COLOR : SELECTION_COLOR;
+    if(m_cached_outlines.size() > 1) {
+      for(auto& outline : m_cached_outlines) {
+        add_box_outline(overlay,
+          inset_outline(to_view(view, outline.get_corners())), color);
+      }
+    } else if(m_cached_box) {
+      add_box_outline(overlay,
+        inset_outline(to_view(view, m_cached_box->get_corners())), color);
+    }
+    return;
+  }
   if(m_cached_outlines.size() > 1) {
     auto color = is_greyed ? LOCKED_COLOR : SELECTION_COLOR;
     for(auto& outline : m_cached_outlines) {
@@ -650,6 +748,17 @@ void SelectionHandles::draw(const ToolContext& context,
   if(m_cached_box) {
     draw_box(
       context, *m_cached_box, overlay, !get_movable_nodes(context).empty());
+    if(auto instance = find_selected_instance(context)) {
+      auto corners = to_view(view, m_cached_box->get_corners());
+      if(distance(corners[0], corners[1]) >= COMPONENT_BADGE_SIDE ||
+          distance(corners[0], corners[3]) >= COMPONENT_BADGE_SIDE) {
+        auto& id = context.get_editor().get_selection().get_nodes().front();
+        add_component_badge(overlay, corners[0], std::atan2(
+          corners[1].m_y - corners[0].m_y, corners[1].m_x - corners[0].m_x),
+          instance->m_is_main,
+          has_instance_overrides(context.get_document(), id));
+      }
+    }
   }
   if(!has_radius_handles) {
     return;
@@ -676,6 +785,8 @@ void SelectionHandles::draw_outline(const ToolContext& context,
     if(group && group->m_repeat_grid) {
       color = GRID_COLOR;
       dashes.fill(true);
+    } else if(group && group->m_component_instance) {
+      color = GRID_COLOR;
     } else if(group && group->m_scroll_group) {
       auto direction = group->m_scroll_group->m_direction;
       auto is_vertical = direction != ScrollDirection::HORIZONTAL;
@@ -734,7 +845,7 @@ bool SelectionHandles::is_locked_selection(const ToolContext& context) const {
 }
 
 NodeId SelectionHandles::find_badged(const ToolContext& context) const {
-  if(!is_locked_selection(context)) {
+  if(!is_locked_selection(context) || is_hidden_selection(context)) {
     return NodeId();
   }
   update_cache(context);
@@ -1296,6 +1407,9 @@ void SelectionHandles::draw_box(const ToolContext& context,
       auto is_hovered = hover.m_gesture == Gesture::RESIZE &&
         hover.m_index == static_cast<std::size_t>(handle);
       auto stroke = SELECTION_COLOR;
+      if(find_selected_instance(context)) {
+        stroke = GRID_COLOR;
+      }
       if(handle == filled) {
         stroke = OVERFLOW_COLOR;
       }
@@ -1423,5 +1537,108 @@ void Rellu::add_viewport_line(
       LINE_WIDTH, color);
     shape.m_is_snapped = false;
     overlay.m_shapes.push_back(shape);
+  }
+}
+void SelectionHandles::record_constraints(const ToolContext& context) {
+  m_constrained.clear();
+  auto& document = context.get_document();
+  auto& measurer = context.get_text_measurer();
+  auto record = [&] (const NodeId& id, Constraints constraints) {
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    m_constrained.push_back(Constrained(id, constraints,
+      group && group->m_stack, get_cell_orientation(document, id)));
+  };
+  if(m_nodes.size() == 1) {
+    auto& node = document.get(m_nodes.front());
+    if(node.m_header.m_rotation != 0 || (node.get_artboard() &&
+        !node.m_header.m_constraints.m_is_enabled) ||
+        node.m_children.size() > MAXIMUM_CONSTRAINED) {
+      return;
+    }
+    for(auto& child : node.m_children) {
+      record(child, infer_constraints(document, child, measurer));
+    }
+    return;
+  }
+  if(m_nodes.size() > MAXIMUM_CONSTRAINED ||
+      std::any_of(m_nodes.begin(), m_nodes.end(), [&] (const auto& id) {
+        return is_artboard(document, id);
+      })) {
+    return;
+  }
+  auto frame =
+    get_world_bounds(document, m_nodes, BoundsType::GEOMETRY, measurer);
+  if(!frame) {
+    return;
+  }
+  for(auto& id : m_nodes) {
+    record(id, infer_constraints(document, id, *frame, measurer));
+  }
+}
+
+void SelectionHandles::draw_constraints(
+    const ToolContext& context, CanvasOverlay& overlay) const {
+  if(m_constrained.empty()) {
+    return;
+  }
+  auto& document = context.get_document();
+  auto& measurer = context.get_text_measurer();
+  auto& view = context.get_view();
+  auto outer = m_nodes.size() == 1 ?
+    get_world_bounds(document, m_nodes.front(), BoundsType::GEOMETRY,
+      measurer) :
+    get_world_bounds(document, m_nodes, BoundsType::GEOMETRY, measurer);
+  if(!outer) {
+    return;
+  }
+  auto frame = view.map(*outer);
+  auto add_line = [&] (Point start, Point end) {
+    if(std::abs(start.m_x - end.m_x) < 1 &&
+        std::abs(start.m_y - end.m_y) < 1) {
+      return;
+    }
+    overlay.m_shapes.push_back(
+      make_overlay_line(start, end, LINE_WIDTH, CONSTRAINT_COLOR));
+  };
+  for(auto& constrained : m_constrained) {
+    auto& constraints = constrained.m_constraints;
+    auto is_constrained =
+      constraints.m_is_enabled && has_any_pin(constraints);
+    if(!is_constrained && !constrained.m_is_stack) {
+      continue;
+    }
+    auto bounds = get_world_bounds(
+      document, constrained.m_id, BoundsType::GEOMETRY, measurer);
+    if(!bounds) {
+      continue;
+    }
+    auto rect = view.map(*bounds);
+    auto middle = std::round(rect.m_y + rect.m_height / 2) - 0.5;
+    auto center = std::round(rect.m_x + rect.m_width / 2) - 0.5;
+    auto is_row = constrained.m_cell == Orientation::HORIZONTAL;
+    auto is_column = constrained.m_cell == Orientation::VERTICAL;
+    if(constraints.m_left && !is_row) {
+      add_line(Point(frame.m_x, middle), Point(rect.m_x, middle));
+    }
+    if(constraints.m_right && !is_row) {
+      add_line(Point(frame.get_right(), middle), Point(rect.get_right(),
+        middle));
+    }
+    if(constraints.m_top && !is_column) {
+      add_line(Point(center, frame.m_y), Point(center, rect.m_y));
+    }
+    if(constraints.m_bottom && !is_column) {
+      add_line(Point(center, frame.get_bottom()),
+        Point(center, rect.get_bottom()));
+    }
+    if(is_constrained) {
+      auto outline = OverlayShape();
+      outline.m_center = rect.get_center();
+      outline.m_size = rect.get_size();
+      outline.m_stroke = CONSTRAINT_COLOR;
+      outline.m_stroke_width = LINE_WIDTH;
+      overlay.m_shapes.push_back(outline);
+    }
   }
 }
