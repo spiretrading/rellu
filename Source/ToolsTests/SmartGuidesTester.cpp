@@ -524,6 +524,21 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(guides.get_measured_lines().empty());
   }
 
+  TEST_CASE("far_measured_lines") {
+    auto document = Document();
+    build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.measure(Rect(0, 0, 10, 10), Rect(500, 1e7, 10, 10));
+    REQUIRE(!guides.get_measured_lines().empty());
+    auto overlay = CanvasOverlay();
+    guides.draw(tools.get_context().get_view(), overlay);
+    REQUIRE(!overlay.m_shapes.empty());
+    REQUIRE(overlay.m_shapes.size() < 1000);
+  }
+
   TEST_CASE("alt_hover") {
     auto document = Document();
     auto board = build_board(document);

@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <unordered_set>
+#include <utility>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QPainter>
@@ -22,6 +24,38 @@ namespace {
   constexpr auto MAXIMUM_BINS = std::size_t(4096);
   constexpr auto MINIMUM_WIDE_BINS = std::size_t(4);
   constexpr auto DASH_LENGTH = 2.0;
+
+  std::optional<std::pair<double, double>> clip_line(
+      Point start, Point end, const Rect& rect) {
+    auto low = 0.0;
+    auto high = 1.0;
+    auto delta = end - start;
+    auto clip = [&] (double p, double q) {
+      if(p == 0) {
+        return q >= 0;
+      }
+      auto ratio = q / p;
+      if(p < 0) {
+        if(ratio > high) {
+          return false;
+        }
+        low = std::max(low, ratio);
+      } else {
+        if(ratio < low) {
+          return false;
+        }
+        high = std::min(high, ratio);
+      }
+      return true;
+    };
+    if(!clip(-delta.m_x, start.m_x - rect.get_left()) ||
+        !clip(delta.m_x, rect.get_right() - start.m_x) ||
+        !clip(-delta.m_y, start.m_y - rect.get_top()) ||
+        !clip(delta.m_y, rect.get_bottom() - start.m_y)) {
+      return std::nullopt;
+    }
+    return std::pair(low, high);
+  }
   constexpr auto MINIMUM_SQUARE_SPACING = 2.0;
   constexpr auto MINIMUM_COLUMN_WIDTH = 1.0;
 
@@ -1620,11 +1654,21 @@ void SmartGuides::draw(const Matrix& view, CanvasOverlay& overlay) const {
   for(auto& spacing : m_spacings) {
     draw_spacing(view, spacing, scale, overlay);
   }
+  auto size = m_context->get_size();
+  auto visible = Rect(-2 * DASH_LENGTH, -2 * DASH_LENGTH,
+    size.m_width + 4 * DASH_LENGTH, size.m_height + 4 * DASH_LENGTH);
   for(auto& line : m_measured_lines) {
     auto start = view.map(line.m_start);
     auto end = view.map(line.m_end);
     auto length = distance(start, end);
-    for(auto offset = 0.0; offset < length; offset += 2 * DASH_LENGTH) {
+    auto range = clip_line(start, end, visible);
+    if(!range || length == 0) {
+      continue;
+    }
+    auto period = 2 * DASH_LENGTH;
+    auto first = std::floor(range->first * length / period) * period;
+    for(auto offset = first; offset < range->second * length;
+        offset += period) {
       overlay.m_shapes.push_back(make_overlay_line(
         interpolate(start, end, offset / length), interpolate(start, end,
           std::min(offset + DASH_LENGTH, length) / length), LINE_WIDTH,
