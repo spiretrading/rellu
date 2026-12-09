@@ -614,6 +614,51 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(editor.get_history().get_undo_label() == "Apply Color");
   }
 
+  TEST_CASE("keyboard_reorder") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto swatches = std::vector<SwatchId>();
+    for(auto name : {"A", "B", "X", "Y"}) {
+      auto command = std::make_unique<AddSwatchCommand>(
+        ColorSwatch(SwatchId(), name, make_color(1, 2, 3)));
+      swatches.push_back(command->get_id());
+      REQUIRE(editor.execute(std::move(command)));
+    }
+    auto styles = std::vector<CharacterStyleId>();
+    for(auto size : {10, 20}) {
+      auto style = CharacterStyle();
+      style.m_style.m_font = Font("Roboto", "Regular", "Roboto-Regular", size);
+      auto command = std::make_unique<AddCharacterStyleCommand>(style);
+      styles.push_back(command->get_id());
+      REQUIRE(editor.execute(std::move(command)));
+    }
+    auto press = [&] (int key, Qt::KeyboardModifiers modifiers = {}) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, modifiers);
+      QApplication::sendEvent(&panel, &event);
+    };
+    auto entries = panel.get_entries(AssetSection::CHARACTER_STYLES);
+    REQUIRE(entries.size() == 2);
+    panel.set_selected_assets({styles[0]});
+    press(Qt::Key_Up, Qt::AltModifier);
+    REQUIRE(panel.get_entries(AssetSection::CHARACTER_STYLES) ==
+      std::vector<QString>({entries[1], entries[0]}));
+    auto group = panel.group_assets({swatches[2], swatches[3]});
+    REQUIRE(!group.empty());
+    auto colors = panel.get_entries(AssetSection::COLORS);
+    auto x = std::ranges::find(colors, "X") - colors.begin();
+    auto y = std::ranges::find(colors, "Y") - colors.begin();
+    REQUIRE(std::abs(x - y) == 1);
+    auto lower = x > y ? swatches[2] : swatches[3];
+    panel.set_selected_assets({lower});
+    press(Qt::Key_Up, Qt::AltModifier);
+    REQUIRE(find_asset_group(document.get_resources(), lower) == group);
+    auto reordered = panel.get_entries(AssetSection::COLORS);
+    REQUIRE(reordered[std::min(x, y)] == colors[std::max(x, y)]);
+  }
+
   TEST_CASE("asset_drops") {
     auto document = Document();
     build_test_document(document);

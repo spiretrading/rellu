@@ -3696,10 +3696,9 @@ void AssetsPanel::reorder_selection(int key) {
     }
   }
   auto section = find_section(resources, m_selected.front());
-  auto group = find_asset_group(resources,
-    previous.is_nil() ? following : previous);
-  if(find_section(resources, previous.is_nil() ? following : previous) !=
-      section) {
+  auto& anchor = is_forward ? previous : following;
+  auto group = find_asset_group(resources, anchor);
+  if(find_section(resources, anchor) != section) {
     return;
   }
   auto in_group = [&] (const NodeId& id) {
