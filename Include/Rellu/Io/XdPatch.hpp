@@ -60,8 +60,8 @@ namespace Rellu {
    * value has are removed and differing values are replaced, the last two
    * guarded by a hash of the generated value so that they apply only while
    * the writer still generates the same value. An object holding a type,
-   * action, trigger event, font family or font style is patched only while
-   * the generated object holds the same ones. Arrays of objects with ids
+   * action, trigger event, font family, font style or id is patched only
+   * while the generated object holds the same ones. Arrays of objects with ids
    * are matched by id, other arrays by index.
    * @param original The value read from the file.
    * @param generated The value generated from the model for the same file.

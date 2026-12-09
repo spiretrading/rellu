@@ -75,6 +75,14 @@ TEST_SUITE("XdPatch") {
       R"({"fontFamily":"Roboto","fontStyle":"Bold","length":3})"));
   }
 
+  TEST_CASE("id_discriminator") {
+    auto original = R"({"type":"shape","id":"a","extra":1})";
+    auto generated = R"({"type":"shape","id":"a"})";
+    REQUIRE(is_same(patch(original, generated, generated), original));
+    REQUIRE(is_same(patch(original, generated, R"({"type":"shape","id":"b"})"),
+      R"({"type":"shape","id":"b"})"));
+  }
+
   TEST_CASE("cache") {
     auto original = R"({"shape":{"x":1},"visualBounds":{"x":0}})";
     auto generated = R"({"shape":{"x":1}})";
