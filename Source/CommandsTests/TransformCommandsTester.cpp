@@ -976,7 +976,7 @@ TEST_SUITE("TransformCommands") {
     require_undoable(history, std::make_unique<AlignCommand>(
       std::vector{shape, loose}, ObjectAlignment::LEFT,
       estimate_text_bounds));
-    REQUIRE(history.get_undo_label() == "Align");
+    REQUIRE(history.get_undo_label() == "Align Left");
     REQUIRE(document.get(loose).m_parent == board);
     REQUIRE(document.get(board).m_children == std::vector{shape, loose});
     REQUIRE(history.undo());

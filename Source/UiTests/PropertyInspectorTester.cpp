@@ -32,6 +32,7 @@
 #include "Rellu/Ui/ComponentPropertyEditors.hpp"
 #include "Rellu/Ui/EditActions.hpp"
 #include "Rellu/Ui/GridActions.hpp"
+#include "Rellu/Ui/LayoutProperties.hpp"
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
@@ -373,7 +374,7 @@ TEST_SUITE("PropertyInspector") {
     enter(inspector, "transform.x", "35");
     REQUIRE(get_text(inspector, "transform.x") == "35");
     REQUIRE(history.get_undo_count() == 2);
-    REQUIRE(history.get_undo_label() == "Move");
+    REQUIRE(history.get_undo_label() == "Move Object");
     enter(inspector, "transform.width", "-5");
     REQUIRE(get_text(inspector, "transform.width") == "0.5");
     REQUIRE(get_line(inspector, "transform.width").text() == "0.5");
@@ -918,7 +919,8 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(std::get<DropShadow>(effects().front()).m_blur == 10);
     enter(inspector, "effects.drop_shadow.x", "4");
     REQUIRE(std::get<DropShadow>(effects().front()).m_offset == Point(4, 3));
-    REQUIRE(editor.get_history().get_undo_label() == "Change Effect");
+    REQUIRE(
+      editor.get_history().get_undo_label() == "Drop Shadow Reposition");
     auto blur = qobject_cast<QCheckBox*>(inspector.find_field("effects.blur"));
     REQUIRE(blur);
     blur->click();
@@ -942,6 +944,90 @@ TEST_SUITE("PropertyInspector") {
     QCoreApplication::processEvents();
     REQUIRE(std::get<Blur>(effects().back()).m_amount == 12);
     REQUIRE(std::get<Blur>(effects().back()).m_brightness == 15);
+  }
+
+  TEST_CASE("history_labels") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editors = make_standard_property_editors(estimate_text_bounds);
+    add_layout_property_editors(editors, estimate_text_bounds);
+    auto get_label = [&] (const char* path, const NodeId& id,
+        const PropertyValue& value) {
+      auto editor = editors.find(path);
+      REQUIRE(editor);
+      auto command = editor->m_setter(document, std::vector{id}, value);
+      REQUIRE(command);
+      return command->get_label();
+    };
+    auto shape = ids.m_background;
+    auto black = make_color(0, 0, 0);
+    REQUIRE(get_label("transform.x", shape, 30.0) == "Move Object");
+    REQUIRE(get_label("transform.width", shape, 30.0) == "Resize");
+    REQUIRE(get_label("transform.rotation", shape, 30.0) == "Rotate");
+    REQUIRE(get_label("fill.enabled", shape, false) == "Fill");
+    REQUIRE(get_label("fill.color", shape, black) == "Fill");
+    REQUIRE(get_label("stroke.enabled", shape, true) == "Border Color");
+    REQUIRE(get_label("stroke.color", shape, black) == "Border Color");
+    REQUIRE(get_label("stroke.width", shape, 3.0) == "Border Width");
+    REQUIRE(get_label("stroke.alignment", shape, Choice(1, QStringList())) ==
+      "Stroke Position");
+    REQUIRE(get_label("stroke.cap", shape, Choice(1, QStringList())) ==
+      "End Cap");
+    REQUIRE(get_label("stroke.join", shape, Choice(1, QStringList())) ==
+      "Stroke Join");
+    REQUIRE(get_label("stroke.dash", shape, 4.0) == "Dash");
+    REQUIRE(get_label("stroke.gap", shape, 4.0) == "Gap");
+    REQUIRE(get_label("geometry.radii.top_left", shape, 4.0) ==
+      "Corner Radius Top Left");
+    REQUIRE(get_label("effects.drop_shadow", shape, true) ==
+      "Drop Shadow Color");
+    REQUIRE(get_label("effects.drop_shadow.x", shape, 4.0) ==
+      "Drop Shadow Reposition");
+    REQUIRE(get_label("effects.drop_shadow.blur", shape, 4.0) ==
+      "Drop Shadow Blur");
+    REQUIRE(get_label("effects.inner_shadow.color", shape, black) ==
+      "Inner Shadow Color");
+    REQUIRE(get_label("effects.blur", shape, true) == "Toggle Blur");
+    REQUIRE(get_label("effects.blur.type", shape, Choice(1, QStringList())) ==
+      "Set Blur Type");
+    REQUIRE(get_label("effects.blur.amount", shape, 4.0) == "Blur Amount");
+    REQUIRE(get_label("effects.blur.brightness", shape, 4.0) ==
+      "Brightness Amount");
+    REQUIRE(get_label("effects.blur.opacity", shape, 0.5) == "Fill Opacity");
+    REQUIRE(get_label("layout.responsive", shape, false) ==
+      "Enable/Disable Constraints");
+    REQUIRE(get_label("layout.responsive.mode", shape,
+      Choice(1, QStringList())) == "Manual Constraints");
+    REQUIRE(get_label("layout.responsive.mode", shape,
+      Choice(0, QStringList())) == "Auto Constraints");
+    REQUIRE(get_label("layout.responsive.top", shape, true) == "Fix Top");
+    REQUIRE(get_label("transform.fixed_position", shape, true) ==
+      "Fixed Position");
+    REQUIRE(get_label("export.marked", shape, true) == "Mark for Export");
+    REQUIRE(get_label("layout.padding", ids.m_card, true) ==
+      "Enable/Disable Padding");
+    REQUIRE(get_label("layout.stack", ids.m_card, true) ==
+      "Enable/Disable Stack");
+    auto artboard = ids.m_artboard;
+    REQUIRE(get_label("scrolling.type", artboard, Choice(1, QStringList())) ==
+      "Scroll Setting");
+    REQUIRE(get_label("scrolling.viewport_height", artboard, 400.0) ==
+      "Viewport Height");
+    REQUIRE(get_label("grid.columns", artboard, 6.0) == "Grid Columns");
+    REQUIRE(get_label("grid.gutter", artboard, 6.0) == "Grid Gutter Width");
+    REQUIRE(get_label("grid.linked_margins", artboard, false) ==
+      "Margin Type");
+    REQUIRE(get_label("grid.margin_linked", artboard, 6.0) ==
+      "Margins Left/Right Linked");
+    REQUIRE(get_label("grid.margin_top", artboard, 6.0) == "Margin Top");
+    REQUIRE(get_label("grid.column_color", artboard, black) ==
+      "Grid Column Color");
+    REQUIRE(get_label("grid.size", artboard, 6.0) == "Grid Square Size");
+    REQUIRE(get_label("grid.color", artboard, black) == "Grid Color");
+    REQUIRE(get_label("grid.use_default", artboard, true) ==
+      "Grid Use Default");
+    REQUIRE(get_label("grid.make_default", artboard, true) ==
+      "Grid Make Default");
   }
 
   TEST_CASE("transform_toggles") {
@@ -1177,7 +1263,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(gradient->m_stops.front().m_color == make_color(0, 128, 0));
     picker.hide();
     REQUIRE(history.get_undo_count() == 1);
-    REQUIRE(history.get_undo_label() == "Change Fill");
+    REQUIRE(history.get_undo_label() == "Fill");
     REQUIRE(inspector.open_color_picker("stroke.color"));
     REQUIRE(!picker.is_gradient_enabled());
     picker.apply_color(make_color(0, 0, 255));
@@ -1185,6 +1271,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(document.get(ids.m_background).get_shape()->m_style.m_stroke->
       m_color == make_color(0, 0, 255));
     REQUIRE(history.get_undo_count() == 2);
+    REQUIRE(history.get_undo_label() == "Border Color");
     REQUIRE(editor.undo());
     REQUIRE(editor.undo());
     REQUIRE(document.get(ids.m_background).get_shape()->m_style.m_fill ==

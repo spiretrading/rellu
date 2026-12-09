@@ -96,16 +96,18 @@ TEST_SUITE("AlignCommands") {
 
   TEST_CASE("align_horizontally") {
     auto registry = make_registry();
-    for(auto [name, first, second, third] : {
-        std::tuple("object.align.left", 10.0, 10.0, 10.0),
-        std::tuple("object.align.center", 95.0, 85.0, 105.0),
-        std::tuple("object.align.right", 180.0, 160.0, 200.0)}) {
+    for(auto [name, label, first, second, third] : {
+        std::tuple("object.align.left", "Align Left", 10.0, 10.0, 10.0),
+        std::tuple("object.align.center", "Align Center (Horizontally)", 95.0,
+          85.0, 105.0),
+        std::tuple("object.align.right", "Align Right", 180.0, 160.0,
+          200.0)}) {
       auto document = Document();
       auto layout = build_layout(document);
       auto history = History(document);
       run(history, registry, name,
         std::vector{layout.m_first, layout.m_second, layout.m_third});
-      REQUIRE(history.get_undo_label() == "Align");
+      REQUIRE(history.get_undo_label() == label);
       REQUIRE(get_bounds(document, layout.m_first) == Rect(first, 10, 40, 20));
       REQUIRE(
         get_bounds(document, layout.m_second) == Rect(second, 50, 60, 30));
@@ -240,7 +242,7 @@ TEST_SUITE("AlignCommands") {
     auto history = History(document);
     run(history, registry, "object.distribute.horizontally",
       std::vector{layout.m_third, layout.m_first, layout.m_second});
-    REQUIRE(history.get_undo_label() == "Distribute");
+    REQUIRE(history.get_undo_label() == "Distribute Horizontally");
     REQUIRE(get_bounds(document, layout.m_first) == Rect(10, 10, 40, 20));
     REQUIRE(get_bounds(document, layout.m_second) == Rect(95, 50, 60, 30));
     REQUIRE(get_bounds(document, layout.m_third) == Rect(200, 120, 20, 40));

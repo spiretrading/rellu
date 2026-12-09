@@ -298,7 +298,7 @@ namespace Rellu {
       StateId m_state;
   };
 
-  /** Renames a component's state, labelled Rename State. */
+  /** Renames a component's state, labelled Rename Component State. */
   class RenameStateCommand : public Command {
     public:
 

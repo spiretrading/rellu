@@ -337,6 +337,19 @@ void Rellu::add_layout_property_editors(
     make_grid_spacing_setter(Orientation::HORIZONTAL)));
   editors.add("layout.repeat_grid.row_spacing", PropertyEditor(
     make_grid_spacing_setter(Orientation::VERTICAL)));
+  for(auto [path, label] : {
+      std::pair("layout.padding", "Enable/Disable Padding"),
+      std::pair("layout.padding.top", "Top Padding Value"),
+      std::pair("layout.padding.right", "Right Padding Value"),
+      std::pair("layout.padding.bottom", "Bottom Padding Value"),
+      std::pair("layout.padding.left", "Left Padding Value"),
+      std::pair("layout.stack", "Enable/Disable Stack"),
+      std::pair("layout.stack.orientation", "Enable/Disable Stack")}) {
+    auto labeled = *editors.find(path);
+    labeled.m_setter =
+      make_labeled_setter(label, std::move(labeled.m_setter));
+    editors.add(path, std::move(labeled));
+  }
   wrap_grid_size(editors, "transform.width", true);
   wrap_grid_size(editors, "transform.height", false);
   wrap_stack_position(editors, "transform.x", Orientation::HORIZONTAL);

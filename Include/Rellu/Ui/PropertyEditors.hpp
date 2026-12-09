@@ -83,6 +83,13 @@ namespace Rellu {
   };
 
   /**
+   * Makes a setter giving the commands of another a label.
+   * @param label The label of the commands.
+   * @param setter The setter making the commands.
+   */
+  PropertySetter make_labeled_setter(std::string label, PropertySetter setter);
+
+  /**
    * Makes the editors of the position, size, aspect lock, rotation, fixed
    * position, responsive resize constraints, opacity, blend mode, corner
    * radii, fill, border, effects, export mark, name, visibility and lock of

@@ -101,7 +101,7 @@ TEST_SUITE("AlignActions") {
       QKeySequence("Shift+Ctrl+Right"));
     REQUIRE(actions.trigger("object.align.right"));
     REQUIRE(get_world_bounds(document, ids.m_ellipse)->get_right() == 475);
-    REQUIRE(actions.get("edit.undo").text() == "Undo Align");
+    REQUIRE(actions.get("edit.undo").text() == "Undo Align Right");
     REQUIRE(actions.trigger("edit.undo"));
     REQUIRE(get_world_bounds(document, ids.m_ellipse)->get_right() == 110);
   }

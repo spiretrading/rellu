@@ -124,6 +124,7 @@ TEST_SUITE("ComponentPropertyEditors") {
       QString("Active"));
     REQUIRE(document.get_resources().m_components.at(component).m_states.
       front().m_name == "Active");
+    REQUIRE(history.get_undo_label() == "Rename Component State");
     apply(history, editors, "component.name", ids.m_card, QString("Tile"));
     REQUIRE(document.get_resources().m_components.at(component).m_name ==
       "Tile");

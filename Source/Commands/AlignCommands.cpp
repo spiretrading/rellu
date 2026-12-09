@@ -150,7 +150,18 @@ AlignCommand::AlignCommand(std::vector<NodeId> nodes,
     m_measurer(std::move(measurer)) {}
 
 std::string AlignCommand::get_label() const {
-  return "Align";
+  if(m_alignment == ObjectAlignment::LEFT) {
+    return "Align Left";
+  } else if(m_alignment == ObjectAlignment::CENTER) {
+    return "Align Center (Horizontally)";
+  } else if(m_alignment == ObjectAlignment::RIGHT) {
+    return "Align Right";
+  } else if(m_alignment == ObjectAlignment::TOP) {
+    return "Align Top";
+  } else if(m_alignment == ObjectAlignment::MIDDLE) {
+    return "Align Middle (Vertically)";
+  }
+  return "Align Bottom";
 }
 
 void AlignCommand::apply(const Document& document, Transaction& transaction) {
@@ -172,7 +183,10 @@ DistributeCommand::DistributeCommand(std::vector<NodeId> nodes,
     m_measurer(std::move(measurer)) {}
 
 std::string DistributeCommand::get_label() const {
-  return "Distribute";
+  if(m_axis == DistributionAxis::HORIZONTAL) {
+    return "Distribute Horizontally";
+  }
+  return "Distribute Vertically";
 }
 
 void DistributeCommand::apply(

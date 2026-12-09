@@ -1359,7 +1359,7 @@ RenameStateCommand::RenameStateCommand(const ComponentId& component,
     m_name(std::move(name)) {}
 
 std::string RenameStateCommand::get_label() const {
-  return "Rename State";
+  return "Rename Component State";
 }
 
 void RenameStateCommand::apply(

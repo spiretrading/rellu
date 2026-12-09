@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/PolygonCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -31,6 +33,44 @@ namespace {
   constexpr auto MAXIMUM_RADIUS = 9999.0;
   constexpr auto MAXIMUM_SHADOW_BLUR = 99.0;
   constexpr auto MINIMUM_SIZE = 0.5;
+  constexpr auto LABELS = std::to_array({
+    std::pair("fill", "Fill"),
+    std::pair("fill.enabled", "Fill"),
+    std::pair("fill.color", "Fill"),
+    std::pair("fill.paint", "Fill"),
+    std::pair("stroke.enabled", "Border Color"),
+    std::pair("stroke.color", "Border Color"),
+    std::pair("stroke.width", "Border Width"),
+    std::pair("stroke.alignment", "Stroke Position"),
+    std::pair("stroke.cap", "End Cap"),
+    std::pair("stroke.join", "Stroke Join"),
+    std::pair("stroke.dash", "Dash"),
+    std::pair("stroke.gap", "Gap"),
+    std::pair("transform.fixed_position", "Fixed Position"),
+    std::pair("layout.responsive", "Enable/Disable Constraints"),
+    std::pair("layout.responsive.top", "Fix Top"),
+    std::pair("layout.responsive.right", "Fix Right"),
+    std::pair("layout.responsive.bottom", "Fix Bottom"),
+    std::pair("layout.responsive.left", "Fix Left"),
+    std::pair("layout.responsive.width", "Fix Width"),
+    std::pair("layout.responsive.height", "Fix Height"),
+    std::pair("scrolling.type", "Scroll Setting"),
+    std::pair("scrolling.viewport_height", "Viewport Height"),
+    std::pair("grid.columns", "Grid Columns"),
+    std::pair("grid.gutter", "Grid Gutter Width"),
+    std::pair("grid.column_width", "Grid Column Width"),
+    std::pair("grid.linked_margins", "Margin Type"),
+    std::pair("grid.margin_linked", "Margins Left/Right Linked"),
+    std::pair("grid.margin_top", "Margin Top"),
+    std::pair("grid.margin_right", "Margin Right"),
+    std::pair("grid.margin_bottom", "Margin Bottom"),
+    std::pair("grid.margin_left", "Margin Left"),
+    std::pair("grid.column_color", "Grid Column Color"),
+    std::pair("grid.use_default", "Grid Use Default"),
+    std::pair("grid.make_default", "Grid Make Default"),
+    std::pair("grid.size", "Grid Square Size"),
+    std::pair("grid.color", "Grid Color"),
+    std::pair("export.marked", "Mark for Export")});
 
   std::optional<double> get_number(const PropertyValue& value) {
     if(auto number = std::get_if<double>(&value); number &&
@@ -95,7 +135,8 @@ namespace {
           document, targets, BoundsType::GEOMETRY, measurer)) {
         delta = keep_on_canvas(*bounds, delta);
       }
-      return std::make_unique<TranslateCommand>(std::move(targets), delta);
+      return std::make_unique<TranslateCommand>(
+        std::move(targets), delta, "Move Object");
     };
   }
 
@@ -496,7 +537,9 @@ namespace {
       }
       auto edit = ConstraintsEdit();
       edit.m_is_custom = choice->m_index == 1;
-      return std::make_unique<SetConstraintsCommand>(nodes, edit, measurer);
+      return std::make_unique<LabeledCommand>(
+        *edit.m_is_custom ? "Manual Constraints" : "Auto Constraints",
+        std::make_unique<SetConstraintsCommand>(nodes, edit, measurer));
     };
   }
 
@@ -516,70 +559,82 @@ namespace {
 
   void add_effect_editors(PropertyEditors& editors, const std::string& path,
       EffectKind kind) {
-    editors.add(path, make_editor(make_effect_setter(kind,
+    auto name = std::string(
+      kind == EffectKind::DROP_SHADOW ? "Drop Shadow" : "Inner Shadow");
+    auto toggle = kind == EffectKind::BLUR ? "Toggle Blur" : name + " Color";
+    editors.add(path, make_editor(make_labeled_setter(toggle,
+        make_effect_setter(kind,
       [] (EffectEdit& edit, const PropertyValue& value) {
         if(auto flag = std::get_if<bool>(&value)) {
           edit.m_is_visible = *flag;
           return true;
         }
         return false;
-      })));
+      }))));
     if(kind != EffectKind::BLUR) {
-      editors.add(path + ".color", make_editor(make_effect_setter(kind,
+      editors.add(path + ".color", make_editor(make_labeled_setter(
+          name + " Color", make_effect_setter(kind,
         [] (EffectEdit& edit, const PropertyValue& value) {
           if(auto color = std::get_if<Color>(&value)) {
             edit.m_color = *color;
             return true;
           }
           return false;
-        })));
-      editors.add(path + ".x", make_number_editor(make_effect_setter(kind,
-        [] (EffectEdit& edit, const PropertyValue& value) {
-          edit.m_x = get_number(value);
-          return static_cast<bool>(edit.m_x);
-        }), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
-      editors.add(path + ".y", make_number_editor(make_effect_setter(kind,
-        [] (EffectEdit& edit, const PropertyValue& value) {
-          edit.m_y = get_number(value);
-          return static_cast<bool>(edit.m_y);
-        }), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
-      auto blur = make_number_editor(make_effect_setter(kind,
-        [] (EffectEdit& edit, const PropertyValue& value) {
-          edit.m_blur = get_number(value);
-          return static_cast<bool>(edit.m_blur);
-        }), 0.0, MAXIMUM_SHADOW_BLUR / 2);
+        }))));
+      editors.add(path + ".x", make_number_editor(make_labeled_setter(
+        name + " Reposition", make_effect_setter(kind,
+          [] (EffectEdit& edit, const PropertyValue& value) {
+            edit.m_x = get_number(value);
+            return static_cast<bool>(edit.m_x);
+          })), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
+      editors.add(path + ".y", make_number_editor(make_labeled_setter(
+        name + " Reposition", make_effect_setter(kind,
+          [] (EffectEdit& edit, const PropertyValue& value) {
+            edit.m_y = get_number(value);
+            return static_cast<bool>(edit.m_y);
+          })), -MAXIMUM_LENGTH, MAXIMUM_LENGTH));
+      auto blur = make_number_editor(make_labeled_setter(name + " Blur",
+        make_effect_setter(kind,
+          [] (EffectEdit& edit, const PropertyValue& value) {
+            edit.m_blur = get_number(value);
+            return static_cast<bool>(edit.m_blur);
+          })), 0.0, MAXIMUM_SHADOW_BLUR / 2);
       blur.m_scale = 2;
       editors.add(path + ".blur", std::move(blur));
       return;
     }
-    editors.add(path + ".type", make_editor(make_effect_setter(kind,
-      [] (EffectEdit& edit, const PropertyValue& value) {
-        auto choice = std::get_if<Choice>(&value);
-        if(!choice || choice->m_index < 0 || choice->m_index > 1) {
-          return false;
-        }
-        edit.m_is_background = choice->m_index == 0;
-        return true;
-      })));
-    auto amount = make_number_editor(make_effect_setter(kind,
-      [] (EffectEdit& edit, const PropertyValue& value) {
-        edit.m_blur = get_number(value);
-        return static_cast<bool>(edit.m_blur);
-      }), 0.0, MAXIMUM_BLUR);
+    editors.add(path + ".type", make_editor(make_labeled_setter(
+      "Set Blur Type", make_effect_setter(kind,
+        [] (EffectEdit& edit, const PropertyValue& value) {
+          auto choice = std::get_if<Choice>(&value);
+          if(!choice || choice->m_index < 0 || choice->m_index > 1) {
+            return false;
+          }
+          edit.m_is_background = choice->m_index == 0;
+          return true;
+        }))));
+    auto amount = make_number_editor(make_labeled_setter("Blur Amount",
+      make_effect_setter(kind,
+        [] (EffectEdit& edit, const PropertyValue& value) {
+          edit.m_blur = get_number(value);
+          return static_cast<bool>(edit.m_blur);
+        })), 0.0, MAXIMUM_BLUR);
     amount.m_decimals = 0;
     editors.add(path + ".amount", std::move(amount));
-    auto brightness = make_number_editor(make_effect_setter(
-      kind, [] (EffectEdit& edit, const PropertyValue& value) {
-        edit.m_brightness = get_number(value);
-        return static_cast<bool>(edit.m_brightness);
-      }), -MAXIMUM_BRIGHTNESS, MAXIMUM_BRIGHTNESS);
+    auto brightness = make_number_editor(make_labeled_setter(
+      "Brightness Amount", make_effect_setter(kind,
+        [] (EffectEdit& edit, const PropertyValue& value) {
+          edit.m_brightness = get_number(value);
+          return static_cast<bool>(edit.m_brightness);
+        })), -MAXIMUM_BRIGHTNESS, MAXIMUM_BRIGHTNESS);
     brightness.m_decimals = 0;
     editors.add(path + ".brightness", std::move(brightness));
-    auto opacity = make_number_editor(make_effect_setter(kind,
-      [] (EffectEdit& edit, const PropertyValue& value) {
-        edit.m_fill_opacity = get_number(value);
-        return static_cast<bool>(edit.m_fill_opacity);
-      }), 0.0, 1.0);
+    auto opacity = make_number_editor(make_labeled_setter("Fill Opacity",
+      make_effect_setter(kind,
+        [] (EffectEdit& edit, const PropertyValue& value) {
+          edit.m_fill_opacity = get_number(value);
+          return static_cast<bool>(edit.m_fill_opacity);
+        })), 0.0, 1.0);
     opacity.m_scale = 100;
     opacity.m_suffix = "%";
     opacity.m_decimals = 0;
@@ -753,6 +808,16 @@ namespace {
     return std::make_unique<SetFillCommand>(nodes, *fill);
   }
 
+  void relabel(
+      PropertyEditors& editors, const std::string& path, std::string label) {
+    if(auto editor = editors.find(path)) {
+      auto labeled = *editor;
+      labeled.m_setter =
+        make_labeled_setter(std::move(label), std::move(labeled.m_setter));
+      editors.add(path, std::move(labeled));
+    }
+  }
+
   PropertyEditor make_editor(PropertySetter setter) {
     auto editor = PropertyEditor();
     editor.m_setter = std::move(setter);
@@ -777,6 +842,19 @@ const PropertyEditor* PropertyEditors::find(std::string_view path) const {
     return &editor->second;
   }
   return nullptr;
+}
+
+PropertySetter Rellu::make_labeled_setter(
+    std::string label, PropertySetter setter) {
+  return [label = std::move(label), setter = std::move(setter)] (
+      const Document& document, const std::vector<NodeId>& nodes,
+      const PropertyValue& value) -> std::unique_ptr<Command> {
+    auto command = setter(document, nodes, value);
+    if(!command) {
+      return nullptr;
+    }
+    return std::make_unique<LabeledCommand>(label, std::move(command));
+  };
 }
 
 PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
@@ -941,5 +1019,8 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
     [] (const Document&, const std::vector<NodeId>& nodes, bool flag) {
       return std::make_unique<SetExportMarkCommand>(nodes, flag);
     })));
+  for(auto& [path, label] : LABELS) {
+    relabel(editors, path, label);
+  }
   return editors;
 }

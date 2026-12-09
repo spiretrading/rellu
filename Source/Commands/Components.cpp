@@ -19,6 +19,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -1255,6 +1256,8 @@ namespace {
       auto& commands = composite->get_commands();
       return std::all_of(commands.begin(), commands.end(),
         [] (const auto& child) { return handles_references(*child); });
+    } else if(auto labeled = dynamic_cast<const LabeledCommand*>(&command)) {
+      return handles_references(labeled->get_command());
     }
     return dynamic_cast<const TranslateCommand*>(&command) ||
       dynamic_cast<const TransformCommand*>(&command) ||

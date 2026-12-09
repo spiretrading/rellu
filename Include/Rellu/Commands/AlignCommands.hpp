@@ -69,7 +69,9 @@ namespace Rellu {
 
   /**
    * Moves nodes so that an edge or center of each one's bounding box lines
-   * up with the bounds returned by get_alignment_bounds, labelled Align.
+   * up with the bounds returned by get_alignment_bounds, labelled Align
+   * Left, Align Center (Horizontally), Align Right, Align Top, Align Middle
+   * (Vertically) or Align Bottom.
    */
   class AlignCommand : public Command {
     public:
@@ -95,7 +97,7 @@ namespace Rellu {
   /**
    * Moves nodes along an axis so that the gaps between their bounding
    * boxes are equal, keeping the outermost edges in place, labelled
-   * Distribute.
+   * Distribute Horizontally or Distribute Vertically.
    */
   class DistributeCommand : public Command {
     public:
