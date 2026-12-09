@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -109,18 +110,15 @@ namespace {
     return object;
   }
 
-  QJsonValue strip_ids(const QJsonValue& value) {
-    auto strip = [] (QJsonObject& object) {
-      if(!object.contains("type")) {
-        return;
-      }
-      if(auto id = object.take("id"); id.isString()) {
-        auto ux = get_ux(object);
-        ux.insert("sourceGuid", id);
-        set_ux(object, ux);
-      }
-    };
-    return transform_objects(value, strip);
+  void strip_id(QJsonObject& object) {
+    if(!object.contains("type")) {
+      return;
+    }
+    if(auto id = object.take("id"); id.isString()) {
+      auto ux = get_ux(object);
+      ux.insert("sourceGuid", id);
+      set_ux(object, ux);
+    }
   }
 
   QSet<QString> find_destinations(const Document& document) {
@@ -143,30 +141,24 @@ namespace {
     return destinations;
   }
 
-  QJsonValue mark_destinations(
-      const QJsonValue& value, const QSet<QString>& destinations) {
-    auto mark = [&] (QJsonObject& object) {
-      if(object.contains("type") &&
-          destinations.contains(object.value("id").toString())) {
-        auto ux = get_ux(object);
-        ux.insert("isDestination", true);
-        set_ux(object, ux);
-      }
-    };
-    return transform_objects(value, mark);
+  void mark_destination(
+      QJsonObject& object, const QSet<QString>& destinations) {
+    if(object.contains("type") &&
+        destinations.contains(object.value("id").toString())) {
+      auto ux = get_ux(object);
+      ux.insert("isDestination", true);
+      set_ux(object, ux);
+    }
   }
 
-  QJsonValue remove_asset_data(const QJsonValue& value) {
-    auto remove = [] (QJsonObject& object) {
-      if(!object.contains("type")) {
-        return;
-      }
-      if(auto ux = get_ux(object); ux.contains("assetGroupData")) {
-        ux.remove("assetGroupData");
-        set_ux(object, ux);
-      }
-    };
-    return transform_objects(value, remove);
+  void remove_asset_data(QJsonObject& object) {
+    if(!object.contains("type")) {
+      return;
+    }
+    if(auto ux = get_ux(object); ux.contains("assetGroupData")) {
+      ux.remove("assetGroupData");
+      set_ux(object, ux);
+    }
   }
 
   QJsonValue restore_ids(const QJsonValue& value) {
@@ -234,21 +226,17 @@ namespace {
     return transform_objects(value, localize);
   }
 
-  QJsonValue mark_instances(
-      const QJsonValue& value, const QJsonObject& times) {
-    auto mark = [&] (QJsonObject& object) {
-      auto ux = get_ux(object);
-      auto symbol = ux.value("symbolId").toString();
-      if(symbol.isEmpty()) {
-        return;
-      }
-      ux.insert("symbolOnClipboard", true);
-      if(auto time = times.value(symbol); time.isDouble()) {
-        ux.insert("definitionModTime", time);
-      }
-      set_ux(object, ux);
-    };
-    return transform_objects(value, mark);
+  void mark_instance(QJsonObject& object, const QJsonObject& times) {
+    auto ux = get_ux(object);
+    auto symbol = ux.value("symbolId").toString();
+    if(symbol.isEmpty()) {
+      return;
+    }
+    ux.insert("symbolOnClipboard", true);
+    if(auto time = times.value(symbol); time.isDouble()) {
+      ux.insert("definitionModTime", time);
+    }
+    set_ux(object, ux);
   }
 
   QByteArray find_image(
@@ -297,30 +285,21 @@ namespace {
     }
   }
 
-  const Component* find_master(
-      const Document& document, const NodeId& id) {
-    for(auto& entry : document.get_resources().m_components) {
-      if(entry.second.m_master == id) {
-        return &entry.second;
-      }
-    }
-    return nullptr;
-  }
-
-  void collect_components(const Document& document, const NodeId& id,
-      std::vector<ComponentId>& components) {
+  void collect_components(const Document& document,
+      const std::unordered_map<NodeId, const Component*>& masters,
+      const NodeId& id, std::vector<ComponentId>& components) {
     auto node = document.find(id);
     if(!node) {
       return;
     }
-    if(auto component = find_master(document, id)) {
-      if(std::ranges::contains(components, component->m_id)) {
+    if(auto master = masters.find(id); master != masters.end()) {
+      if(std::ranges::contains(components, master->second->m_id)) {
         return;
       }
-      components.push_back(component->m_id);
+      components.push_back(master->second->m_id);
     }
     for(auto& child : node->m_children) {
-      collect_components(document, child, components);
+      collect_components(document, masters, child, components);
     }
     auto group = node->get_group();
     if(!group || !group->m_component_instance) {
@@ -328,22 +307,27 @@ namespace {
     }
     auto& instance = *group->m_component_instance;
     for(auto& state : instance.m_states) {
-      collect_components(document, state.m_tree, components);
+      collect_components(document, masters, state.m_tree, components);
     }
     auto& resources = document.get_resources().m_components;
     if(auto component = resources.find(instance.m_component);
         component != resources.end() &&
         !std::ranges::contains(components, component->first)) {
-      collect_components(document, component->second.m_master, components);
+      collect_components(
+        document, masters, component->second.m_master, components);
     }
   }
 
   std::vector<ComponentId> collect_components(
       const Document& document, const std::vector<NodeId>& roots) {
+    auto masters = std::unordered_map<NodeId, const Component*>();
+    for(auto& entry : document.get_resources().m_components) {
+      masters.emplace(entry.second.m_master, &entry.second);
+    }
     auto components = std::vector<ComponentId>();
     for(auto& root : roots) {
       auto found = std::vector<ComponentId>();
-      collect_components(document, root, found);
+      collect_components(document, masters, root, found);
       for(auto& id : found | std::views::reverse) {
         if(!std::ranges::contains(components, id)) {
           components.push_back(id);
@@ -353,47 +337,57 @@ namespace {
     return components;
   }
 
-  QJsonValue link_images(const QJsonValue& value, const Document& document,
-      const std::filesystem::path& directory) {
-    if(value.isArray()) {
-      auto array = QJsonArray();
-      for(auto element : value.toArray()) {
-        array.append(link_images(element, document, directory));
+  class ImageLinker {
+    public:
+      ImageLinker(
+          const Document& document, std::filesystem::path directory)
+          : m_directory(std::move(directory)) {
+        if(m_directory.empty()) {
+          return;
+        }
+        for(auto& entry : document.get_resources().m_images) {
+          m_images.emplace(to_uid(entry.first), &entry.second);
+        }
       }
-      return array;
-    } else if(!value.isObject()) {
-      return value;
-    }
-    auto object = value.toObject();
-    for(auto entry = object.begin(); entry != object.end(); ++entry) {
-      *entry = link_images(*entry, document, directory);
-    }
-    if(!object.contains("href") || !object.value("meta").isObject()) {
-      return object;
-    }
-    auto uid = object.value("meta").toObject().value("ux").toObject().value(
-      "uid").toString().toStdString();
-    if(uid.empty()) {
-      return object;
-    }
-    for(auto& entry : document.get_resources().m_images) {
-      if(to_uid(entry.first) != uid) {
-        continue;
+
+      void link(QJsonObject& object) {
+        if(m_directory.empty() || !object.contains("href") ||
+            !object.value("meta").isObject()) {
+          return;
+        }
+        auto uid = object.value("meta").toObject().value("ux").toObject().
+          value("uid").toString().toStdString();
+        if(uid.empty()) {
+          return;
+        }
+        auto image = m_images.find(uid);
+        if(image == m_images.end()) {
+          return;
+        }
+        auto written = m_written.find(uid);
+        if(written == m_written.end()) {
+          auto path = m_directory / uid;
+          auto file = QFile(QString::fromStdU16String(path.u16string()));
+          auto& data = *image->second->m_data;
+          auto href = QString();
+          if(file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+              file.write(reinterpret_cast<const char*>(data.data()),
+                static_cast<qsizetype>(data.size())) ==
+              static_cast<qsizetype>(data.size())) {
+            href = QString::fromStdU16String(path.make_preferred().u16string());
+          }
+          written = m_written.emplace(uid, href).first;
+        }
+        if(!written->second.isEmpty()) {
+          object.insert("href", written->second);
+        }
       }
-      auto path = directory / uid;
-      auto file = QFile(QString::fromStdU16String(path.u16string()));
-      auto& data = *entry.second.m_data;
-      if(file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
-          file.write(reinterpret_cast<const char*>(data.data()),
-            static_cast<qsizetype>(data.size())) ==
-          static_cast<qsizetype>(data.size())) {
-        object.insert("href", QString::fromStdU16String(
-          path.make_preferred().u16string()));
-      }
-      break;
-    }
-    return object;
-  }
+
+    private:
+      std::filesystem::path m_directory;
+      std::unordered_map<std::string, const ImageResource*> m_images;
+      std::unordered_map<std::string, QString> m_written;
+  };
 
   QByteArray make_archive(
       const std::vector<std::pair<QString, QByteArray>>& entries) {
@@ -423,6 +417,65 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
   auto nodes = QJsonDocument::fromJson(QByteArray(text.data(),
     static_cast<qsizetype>(text.size()))).array();
   auto destinations = find_destinations(document);
+  auto resources = QJsonObject();
+  resources.insert("gradients", QJsonObject());
+  resources.insert("clipPaths", QJsonObject());
+  resources.insert("patterns", QJsonObject());
+  auto times = QJsonObject();
+  auto linker = ImageLinker(document, directory);
+  auto components = collect_components(document, ids);
+  if(!components.empty()) {
+    auto masters = std::vector<NodeId>();
+    auto& definitions = document.get_resources().m_components;
+    for(auto& id : components) {
+      masters.push_back(definitions.at(id).m_master);
+    }
+    auto serialized = write_xd_nodes(document, masters, options);
+    auto symbols = QJsonDocument::fromJson(QByteArray(serialized.data(),
+      static_cast<qsizetype>(serialized.size()))).array();
+    for(auto symbol : symbols) {
+      auto ux = get_ux(symbol.toObject());
+      if(auto time = ux.value("modTime"); time.isDouble()) {
+        times.insert(ux.value("symbolId").toString(), time);
+      }
+    }
+    auto path = QString();
+    if(!source.m_path.empty()) {
+      path = "data:text/plain;path=" + QString::fromLatin1(
+        QUrl::toPercentEncoding(QString::fromStdString(source.m_path),
+          "!*'()")) + ";relativePath=,";
+    }
+    for(auto i = qsizetype(0); i != symbols.size(); ++i) {
+      auto object = symbols.at(i).toObject();
+      auto ux = get_ux(object);
+      if(!path.isEmpty() && !ux.contains("linkedElementRef")) {
+        ux.insert("linkedElementRef", path);
+        set_ux(object, ux);
+        symbols.replace(i, object);
+      }
+    }
+    auto prepare = [&] (QJsonObject& object) {
+      mark_instance(object, times);
+      remove_asset_data(object);
+      linker.link(object);
+    };
+    auto ux = QJsonObject();
+    ux.insert("symbols", transform_objects(symbols, prepare));
+    auto meta = QJsonObject();
+    meta.insert("ux", ux);
+    resources.insert("meta", meta);
+  }
+  auto prepare = [&] (QJsonObject& object) {
+    if(!destinations.isEmpty()) {
+      mark_destination(object, destinations);
+    }
+    strip_id(object);
+    remove_asset_data(object);
+    if(!components.empty()) {
+      mark_instance(object, times);
+    }
+    linker.link(object);
+  };
   auto children = QJsonArray();
   auto artboards = QJsonObject();
   auto offsets = QJsonArray();
@@ -432,7 +485,7 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
     auto& node = document.get(item.m_id);
     auto json = nodes.at(static_cast<qsizetype>(i)).toObject();
     if(!destinations.isEmpty()) {
-      json = mark_destinations(json, destinations).toObject();
+      mark_destination(json, destinations);
     }
     if(auto artboard = node.get_artboard()) {
       auto reference = QString("artboard%1").arg(artboards.size() + 1);
@@ -468,55 +521,7 @@ QByteArray Rellu::write_xd_clipboard(const Document& document,
       }
       artboard_ids.append(QJsonValue::Null);
     }
-    children.append(remove_asset_data(strip_ids(json)));
-  }
-  auto resources = QJsonObject();
-  resources.insert("gradients", QJsonObject());
-  resources.insert("clipPaths", QJsonObject());
-  resources.insert("patterns", QJsonObject());
-  auto components = collect_components(document, ids);
-  if(!components.empty()) {
-    auto masters = std::vector<NodeId>();
-    auto& definitions = document.get_resources().m_components;
-    for(auto& id : components) {
-      masters.push_back(definitions.at(id).m_master);
-    }
-    auto serialized = write_xd_nodes(document, masters, options);
-    auto symbols = QJsonDocument::fromJson(QByteArray(serialized.data(),
-      static_cast<qsizetype>(serialized.size()))).array();
-    auto times = QJsonObject();
-    for(auto symbol : symbols) {
-      auto ux = get_ux(symbol.toObject());
-      if(auto time = ux.value("modTime"); time.isDouble()) {
-        times.insert(ux.value("symbolId").toString(), time);
-      }
-    }
-    auto path = QString();
-    if(!source.m_path.empty()) {
-      path = "data:text/plain;path=" + QString::fromLatin1(
-        QUrl::toPercentEncoding(QString::fromStdString(source.m_path),
-          "!*'()")) + ";relativePath=,";
-    }
-    for(auto i = qsizetype(0); i != symbols.size(); ++i) {
-      auto object = symbols.at(i).toObject();
-      auto ux = get_ux(object);
-      if(!path.isEmpty() && !ux.contains("linkedElementRef")) {
-        ux.insert("linkedElementRef", path);
-        set_ux(object, ux);
-        symbols.replace(i, object);
-      }
-    }
-    children = mark_instances(children, times).toArray();
-    auto ux = QJsonObject();
-    ux.insert(
-      "symbols", remove_asset_data(mark_instances(symbols, times)));
-    auto meta = QJsonObject();
-    meta.insert("ux", ux);
-    resources.insert("meta", meta);
-  }
-  if(!directory.empty()) {
-    children = link_images(children, document, directory).toArray();
-    resources = link_images(resources, document, directory).toObject();
+    children.append(transform_objects(json, prepare));
   }
   auto ux = QJsonObject();
   if(!offsets.isEmpty()) {

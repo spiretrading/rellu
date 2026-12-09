@@ -248,6 +248,10 @@ TEST_SUITE("XdClipboard") {
     auto file = QFile(pattern.value("href").toString());
     REQUIRE(file.open(QIODevice::ReadOnly));
     REQUIRE(file.readAll() == QByteArray(1, 7));
+    auto copied = node.value("group").toObject().value("children").toArray().
+      at(0).toObject().value("style").toObject().value("fill").toObject().
+      value("pattern").toObject();
+    REQUIRE(copied.value("href") == pattern.value("href"));
   }
 
   TEST_CASE("invalid") {
