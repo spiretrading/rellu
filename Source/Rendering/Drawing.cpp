@@ -262,9 +262,23 @@ namespace {
     }
   }
 
+  bool is_same(const std::optional<StrokeLine>& left,
+      const std::optional<StrokeLine>& right) {
+    if(!left || !right) {
+      return !left && !right;
+    }
+    return (left->m_path == right->m_path ||
+      (left->m_path && right->m_path && *left->m_path == *right->m_path)) &&
+      left->m_width == right->m_width && left->m_cap == right->m_cap &&
+      left->m_join == right->m_join &&
+      left->m_miter_limit == right->m_miter_limit &&
+      left->m_is_hairline_only == right->m_is_hairline_only;
+  }
+
   std::optional<Rect> get_fill_damage(
       const FillCommand* previous, const FillCommand* fill) {
     if(!previous || !fill || !previous->m_path || !fill->m_path ||
+        !is_same(previous->m_stroke, fill->m_stroke) ||
         !std::holds_alternative<SolidPaint>(fill->m_paint) ||
         !std::holds_alternative<SolidPaint>(previous->m_paint) ||
         std::get<SolidPaint>(fill->m_paint).m_color !=
@@ -325,6 +339,7 @@ namespace {
     } else if(auto fill = std::get_if<FillCommand>(&left)) {
       auto& other = std::get<FillCommand>(right);
       return fill->m_path == other.m_path &&
+        is_same(fill->m_stroke, other.m_stroke) &&
         fill->m_transform == other.m_transform &&
         is_same(fill->m_paint, other.m_paint) && fill->m_clip == other.m_clip;
     } else if(auto layer = std::get_if<BeginLayerCommand>(&left)) {

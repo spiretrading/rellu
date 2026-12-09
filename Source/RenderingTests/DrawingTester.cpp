@@ -198,6 +198,33 @@ TEST_SUITE("Drawing") {
     REQUIRE(!is_touching(damage, Rect(300, 0, 10, 10)));
   }
 
+  TEST_CASE("stroke_damage") {
+    auto outline = share(make_rectangle(Rect(0, 49, 100, 2)));
+    auto make_line = [] (bool is_dashed) {
+      auto line = Path();
+      line.move_to(Point(0, 50));
+      if(is_dashed) {
+        line.line_to(Point(40, 50));
+        line.move_to(Point(60, 50));
+      }
+      line.line_to(Point(100, 50));
+      return share(std::move(line));
+    };
+    auto solid = make_line(false);
+    auto make_stroke = [&] (std::shared_ptr<const Path> line, double width) {
+      return make_list({FillCommand(outline, Matrix(),
+        SolidPaint(make_color(0, 0, 0)), std::nullopt,
+        StrokeLine(std::move(line), width, StrokeCap::BUTT))});
+    };
+    auto drawing = Drawing();
+    drawing.set_lists({make_stroke(solid, 1)});
+    REQUIRE(drawing.set_lists({make_stroke(solid, 1)}).empty());
+    auto damage = drawing.set_lists({make_stroke(solid, 0.5)});
+    REQUIRE(is_touching(damage, Rect(0, 49, 100, 2)));
+    damage = drawing.set_lists({make_stroke(make_line(true), 0.5)});
+    REQUIRE(is_touching(damage, Rect(0, 49, 100, 2)));
+  }
+
   TEST_CASE("bounds") {
     auto drawing = Drawing();
     REQUIRE(drawing.get_bounds().is_empty());
