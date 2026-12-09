@@ -152,6 +152,14 @@ TEST_SUITE("PathCommands") {
     REQUIRE(!is_convertible_to_path(document, NodeId()));
     REQUIRE(!registry.make("object.path.convert", document,
       std::vector{board.m_path, board.m_text}));
+    {
+      auto header = document.get(board.m_line).m_header;
+      header.m_name = "Line 3";
+      header.m_has_custom_name = false;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
     auto history = History(document);
     auto command = registry.make("object.path.convert", document,
       std::vector{board.m_bottom, board.m_ellipse, board.m_line,
@@ -175,6 +183,7 @@ TEST_SUITE("PathCommands") {
     REQUIRE(get_shape(document, board.m_line).m_geometry == ShapeGeometry(
       PathShape(Shared(make_line(Point(0, 0), Point(50, 20))))));
     REQUIRE(document.get(board.m_bottom).m_header.m_name == "Bottom");
+    REQUIRE(document.get(board.m_line).m_header.m_name == "Path 3");
   }
 
   TEST_CASE("outline_stroke") {

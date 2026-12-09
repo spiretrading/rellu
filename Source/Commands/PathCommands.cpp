@@ -372,12 +372,21 @@ void ConvertToPathCommand::apply(
     auto& node = document.get(id);
     auto shape = *node.get_shape();
     auto children = node.m_children;
+    auto header = node.m_header;
     shape.m_geometry =
       PathShape(Shared(to_editable_path(shape.m_geometry)), FillRule::NON_ZERO);
     for(auto& child : children) {
       transaction.remove(child);
     }
     transaction.replace_payload(id, std::move(shape));
+    if(!header.m_has_custom_name && !header.m_name.empty()) {
+      auto name =
+        localize_default_name(header.m_name, "SHAPE_PATH", get_language());
+      if(name != header.m_name) {
+        header.m_name = std::move(name);
+        transaction.replace_header(std::move(header));
+      }
+    }
   }
 }
 
