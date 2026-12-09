@@ -351,6 +351,18 @@ namespace Rellu {
       /** Returns the Filter button. */
       QToolButton& get_filter_button();
 
+      /**
+       * Returns the lines of the tooltip Adobe XD shows over an asset: a
+       * color's name unless it is its hex value, its hex value, groups, RGB
+       * values and opacity; a gradient's name, groups and Linear or Radial;
+       * a character style's name, groups, properties and whether its font is
+       * missing; and a component's name, groups and number of instances on
+       * the canvas.
+       * @param asset The id of a color swatch, a character style or a
+       *        component's main component.
+       */
+      QStringList get_tooltip(const NodeId& asset) const;
+
       /** Returns the recent searches, the most recent first. */
       const QStringList& get_recent_searches() const;
 

@@ -364,7 +364,8 @@ TEST_SUITE("AssetsPanel") {
       QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
       auto found = static_cast<QWidget*>(nullptr);
       for(auto row : panel.findChildren<QWidget*>("asset_row")) {
-        if(row->toolTip() == hex && row->isVisibleTo(&panel)) {
+        if(row->toolTip().section(QChar('\n'), 0, 0) == hex &&
+            row->isVisibleTo(&panel)) {
           found = row;
         }
       }
@@ -430,7 +431,8 @@ TEST_SUITE("AssetsPanel") {
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     auto row = static_cast<QWidget*>(nullptr);
     for(auto candidate : panel.findChildren<QWidget*>("asset_row")) {
-      if(candidate->toolTip() == "Button") {
+      if(candidate->toolTip().section(QChar('\n'), 0, 0) ==
+          "Button") {
         row = candidate;
       }
     }
@@ -456,7 +458,8 @@ TEST_SUITE("AssetsPanel") {
       QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
       auto row = static_cast<QWidget*>(nullptr);
       for(auto candidate : panel.findChildren<QWidget*>("asset_row")) {
-        if(candidate->toolTip() == "Button") {
+        if(candidate->toolTip().section(QChar('\n'), 0, 0) ==
+            "Button") {
           row = candidate;
         }
       }
@@ -474,6 +477,37 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(editor.get_history().get_undo_count() == count);
     REQUIRE(!press(Qt::ControlModifier));
     REQUIRE(press(Qt::ControlModifier));
+  }
+
+  TEST_CASE("tooltips") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto add = [&] (ColorSwatch swatch) {
+      auto command = std::make_unique<AddSwatchCommand>(std::move(swatch));
+      auto id = command->get_id();
+      REQUIRE(editor.execute(std::move(command)));
+      return id;
+    };
+    auto red = add(ColorSwatch(SwatchId(), "", make_color(255, 0, 0, 0.5)));
+    REQUIRE(panel.get_tooltip(red) ==
+      QStringList({"#FF0000", "R255 G0 B0", "Opacity: 50%"}));
+    auto brand = add(ColorSwatch(SwatchId(), "Brand", make_color(0, 0, 255)));
+    REQUIRE(panel.get_tooltip(brand) ==
+      QStringList({"Brand", "#0000FF", "R0 G0 B255", "Opacity: 100%"}));
+    auto stops = std::vector({GradientStop(0, make_color(0, 0, 0)),
+      GradientStop(1, make_color(255, 255, 255))});
+    auto gradient = ColorSwatch(SwatchId(), "Fade", make_color(0, 0, 0), stops);
+    gradient.m_gradient_kind = SwatchGradient::RADIAL;
+    auto fade = add(gradient);
+    REQUIRE(panel.get_tooltip(fade) == QStringList({"Fade", "Radial"}));
+    auto group = panel.group_assets({brand});
+    REQUIRE(panel.rename_group(group, "Palette"));
+    REQUIRE(panel.get_tooltip(brand)[2] == "Palette");
+    REQUIRE(panel.get_tooltip(ids.m_master) ==
+      QStringList({"Button", "1 instance"}));
   }
 
   TEST_CASE("asset_groups") {

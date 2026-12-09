@@ -89,6 +89,7 @@ namespace {
 
   constexpr auto THUMBNAIL_SIZE = 24;
   constexpr auto REPEAT_CLICK_INTERVAL = std::chrono::milliseconds(500);
+  constexpr auto TOOLTIP_WIDTH = 190;
   constexpr auto THUMBNAIL_RADIUS = 1.0;
   constexpr auto PANEL_BRIGHTNESS = 245.0;
   constexpr auto CONTRAST_THRESHOLD = 10.0;
@@ -437,17 +438,35 @@ namespace {
     }
   }
 
+  bool show_tooltip(QWidget& widget, QEvent& event,
+      const std::function<QString ()>& tooltip) {
+    if(event.type() != QEvent::ToolTip || !tooltip) {
+      return false;
+    }
+    auto text = tooltip();
+    widget.setToolTip(text);
+    QToolTip::showText(
+      static_cast<QHelpEvent&>(event).globalPos(), text, &widget);
+    return true;
+  }
+
   class AssetRow : public QWidget {
     public:
       std::function<void (Qt::KeyboardModifiers)> m_click;
       std::function<void ()> m_double_click;
       std::function<QMenu* (QWidget*)> m_menu;
+      std::function<QString ()> m_tooltip;
 
       AssetRow() {
         setAttribute(Qt::WA_Hover);
       }
 
     protected:
+      bool event(QEvent* event) override {
+        return show_tooltip(*this, *event, m_tooltip) ||
+          QWidget::event(event);
+      }
+
       void paintEvent(QPaintEvent*) override {
         paint_row_state(*this);
       }
@@ -713,6 +732,26 @@ namespace {
       }
   };
 
+  int count_canvas_instances(
+      const Document& document, const ComponentId& component) {
+    auto count = 0;
+    for(auto& id : find_instances(document, component)) {
+      auto node = document.find(id);
+      auto is_shown = true;
+      while(node && is_shown) {
+        is_shown = node->m_header.m_is_visible;
+        if(node->m_parent.is_nil()) {
+          break;
+        }
+        node = document.find(node->m_parent);
+      }
+      if(node && is_shown && document.is_on_canvas(node->get_id())) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
   QString format_hundredths(double value) {
     return QString::number(std::round(value * 100) / 100);
   }
@@ -945,6 +984,7 @@ namespace {
       std::function<void (Qt::KeyboardModifiers)> m_click;
       std::function<void ()> m_double_click;
       std::function<QMenu* (QWidget*)> m_menu;
+      std::function<QString ()> m_tooltip;
 
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
           : m_panel(&panel),
@@ -953,6 +993,11 @@ namespace {
       }
 
     protected:
+      bool event(QEvent* event) override {
+        return show_tooltip(*this, *event, m_tooltip) ||
+          QWidget::event(event);
+      }
+
       void paintEvent(QPaintEvent*) override {
         paint_row_state(*this);
       }
@@ -2692,6 +2737,84 @@ void AssetsPanel::hide_recent_searches() {
   }
 }
 
+QStringList AssetsPanel::get_tooltip(const NodeId& asset) const {
+  auto lines = QStringList();
+  if(!m_document) {
+    return lines;
+  }
+  auto add = [&] (const QString& line) {
+    if(!line.isEmpty()) {
+      lines.push_back(line);
+    }
+  };
+  auto path = get_detail(asset).second;
+  auto group = path.isEmpty() ? QString() :
+    shorten_group_path(path, QFontMetrics(QToolTip::font()), TOOLTIP_WIDTH);
+  auto& resources = m_document->get_resources();
+  for(auto& swatch : resources.m_swatches) {
+    if(swatch.m_id != asset) {
+      continue;
+    }
+    auto name = QString::fromStdString(swatch.m_name);
+    if(!swatch.m_gradient.empty()) {
+      add(name);
+      add(group);
+      if(swatch.m_gradient_kind == SwatchGradient::LINEAR) {
+        add(translate("assets", "Linear"));
+      } else if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+        add(translate("assets", "Radial"));
+      }
+      return lines;
+    }
+    auto hex = to_hex(swatch.m_color);
+    if(name != hex) {
+      add(name);
+    }
+    add(hex);
+    add(group);
+    add(QString("R%1 G%2 B%3").arg(to_byte(swatch.m_color.m_red)).arg(
+      to_byte(swatch.m_color.m_green)).arg(to_byte(swatch.m_color.m_blue)));
+    add(translate("assets", "Opacity: %1%").arg(
+      std::lround(swatch.m_color.m_alpha * 100)));
+    return lines;
+  }
+  for(auto& style : resources.m_character_styles) {
+    if(style.m_id != asset) {
+      continue;
+    }
+    add(QString::fromStdString(style.m_name));
+    add(group);
+    for(auto& property : get_style_properties(style)) {
+      add(property);
+    }
+    auto& font = style.m_style.m_font;
+    if(std::ranges::any_of(m_missing_fonts, [&] (const auto& missing) {
+        return missing.m_family == font.m_family &&
+          missing.m_style == font.m_style;
+      })) {
+      add(translate("assets", "You do not have the required font"));
+    }
+    return lines;
+  }
+  for(auto& component : resources.m_components) {
+    if(component.second.m_master != asset) {
+      continue;
+    }
+    add(QString::fromStdString(component.second.m_name));
+    add(group);
+    auto count = count_canvas_instances(*m_document, component.first);
+    if(count == 0) {
+      add(translate("assets", "No instances on canvas"));
+    } else if(count == 1) {
+      add(translate("assets", "1 instance"));
+    } else {
+      add(translate("assets", "%1 instances").arg(count));
+    }
+    return lines;
+  }
+  return lines;
+}
+
 std::pair<QString, QStringList> AssetsPanel::get_detail(
     const NodeId& asset) const {
   if(!m_document) {
@@ -3073,6 +3196,9 @@ QWidget* AssetsPanel::make_component_row(const Component& component) {
     }
   };
   auto master = component.m_master;
+  row->m_tooltip = [this, master] {
+    return get_tooltip(master).join(QChar('\n'));
+  };
   row->m_click = [this, master] (Qt::KeyboardModifiers modifiers) {
     click_asset(master, modifiers);
   };
@@ -3093,7 +3219,7 @@ QWidget* AssetsPanel::make_component_row(const Component& component) {
   }
   fill_row(*row, thumbnail, QString(),
     QString::fromStdString(component.m_name));
-  row->setToolTip(QString::fromStdString(component.m_name));
+  row->setToolTip(row->m_tooltip());
   m_thumbnail_labels.emplace(component.m_id,
     row->findChild<QLabel*>("asset_thumbnail"));
   m_component_rows.emplace(component.m_id, row);
@@ -3497,8 +3623,11 @@ QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   fill_row(*row, make_swatch_thumbnail(swatch), QString(),
     get_swatch_label(swatch));
   row->layout()->setSpacing(COLOR_LABEL_GAP);
-  row->setToolTip(to_hex(swatch.m_color));
   auto id = swatch.m_id;
+  row->m_tooltip = [this, id] {
+    return get_tooltip(id).join(QChar('\n'));
+  };
+  row->setToolTip(row->m_tooltip());
   row->m_click = [this, id] (Qt::KeyboardModifiers modifiers) {
     click_asset(id, modifiers);
   };
@@ -3522,10 +3651,11 @@ QWidget* AssetsPanel::make_character_style_row(const CharacterStyle& style) {
     font.setFamily(QString::fromStdString(style.m_style.m_font.m_family));
     preview->setFont(font);
   }
-  if(!style.m_name.empty()) {
-    row->setToolTip(QString::fromStdString(style.m_name));
-  }
   auto id = style.m_id;
+  row->m_tooltip = [this, id] {
+    return get_tooltip(id).join(QChar('\n'));
+  };
+  row->setToolTip(row->m_tooltip());
   row->m_click = [this, id] (Qt::KeyboardModifiers modifiers) {
     click_asset(id, modifiers);
   };
