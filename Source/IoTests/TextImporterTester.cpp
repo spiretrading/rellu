@@ -63,6 +63,24 @@ TEST_SUITE("TextImporter") {
     REQUIRE(!text.m_is_flipped_vertically);
   }
 
+  TEST_CASE("empty_caret_style") {
+    auto document = Document();
+    auto report = ImportReport();
+    auto range = make_range(0);
+    range.replace(range.find(R"("underline": false)"), 18,
+      R"("underline": true)");
+    range.replace(range.find(R"("textTransform": "none")"), 23,
+      R"("textTransform": "uppercase")");
+    auto& text = import_text(document, "[" + range + "]",
+      R"({"frame": {"type": "positioned"}, "rawText": ""})", &report);
+    REQUIRE(report.m_unconsumed.empty());
+    REQUIRE(text.m_content->empty());
+    REQUIRE(text.m_runs.empty());
+    REQUIRE(text.m_base_style.m_is_underlined);
+    REQUIRE(text.m_base_style.m_transform == TextTransform::UPPERCASE);
+    REQUIRE(!text.m_base_style.m_is_struck_through);
+  }
+
   TEST_CASE("flip") {
     auto document = Document();
     auto report = ImportReport();

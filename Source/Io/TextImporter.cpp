@@ -332,6 +332,14 @@ void Rellu::add_text_importer(XdImporter& importer) {
         } else {
           for(auto i = std::size_t(0); i != ranges->get_size(); ++i) {
             if(auto range = ranges->get_object(i)) {
+              if(i == 0) {
+                auto caret = read_range(*range, text.m_base_style, import);
+                auto& base = text.m_base_style;
+                base.m_is_underlined = caret.m_style.m_is_underlined;
+                base.m_is_struck_through = caret.m_style.m_is_struck_through;
+                base.m_transform = caret.m_style.m_transform;
+                base.m_script = caret.m_style.m_script;
+              }
               range->consume_all();
             }
           }
