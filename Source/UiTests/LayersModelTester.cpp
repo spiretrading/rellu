@@ -455,6 +455,15 @@ TEST_SUITE("LayersModel") {
     REQUIRE(!model.data(model.find(ids.m_background, LayersModel::LOCK),
       Qt::DecorationRole).isNull());
     REQUIRE(!model.data(background, Qt::ForegroundRole).isNull());
+    recorder.m_events.clear();
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_background).m_header;
+      header.m_transform = make_translation(5, 7) * header.m_transform;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    REQUIRE(recorder.m_events.empty());
   }
 
   TEST_CASE("insertion") {

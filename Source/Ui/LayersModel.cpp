@@ -742,6 +742,9 @@ void LayersModel::on_change(const ChangeSet& changes) {
   apply(&LayersModel::reorder_children);
   apply(&LayersModel::insert_children);
   for(auto& change : changes.m_modified) {
+    if(change.m_mask == ChangeMask::TRANSFORM) {
+      continue;
+    }
     if(auto item = find_item(change.m_id); item && item != m_root.get()) {
       Q_EMIT dataChanged(make_index(*item, NAME),
         make_index(*item, COLUMN_COUNT - 1));
