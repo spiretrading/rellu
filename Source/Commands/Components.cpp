@@ -1460,6 +1460,42 @@ namespace {
     ChangeMask m_mask;
   };
 
+  constexpr auto HIGH_SEED = 0xCBF29CE484222325ULL;
+  constexpr auto LOW_SEED = 0x84222325CBF29CE4ULL;
+
+  std::uint64_t hash_text(std::string_view text, std::uint64_t seed) {
+    for(auto character : text) {
+      seed ^= static_cast<unsigned char>(character);
+      seed *= 0x100000001B3ULL;
+    }
+    return seed;
+  }
+
+  struct InheritanceSeed {
+    std::uint64_t m_high;
+    std::uint64_t m_low;
+  };
+
+  InheritanceSeed make_inheritance_seed(const InteractionId& source) {
+    auto text = to_string(source);
+    return InheritanceSeed(hash_text(text, HIGH_SEED) ^ 0x2F,
+      hash_text(text, LOW_SEED) ^ 0x5D);
+  }
+
+  InteractionId derive_inherited_id(
+      const InheritanceSeed& seed, std::string_view qualifier) {
+    auto high = hash_text(qualifier, seed.m_high);
+    auto low = hash_text(qualifier, seed.m_low);
+    auto bytes = std::array<std::uint8_t, NodeId::SIZE>();
+    for(auto i = std::size_t(0); i != 8; ++i) {
+      bytes[i] = static_cast<std::uint8_t>(high >> (56 - 8 * i));
+      bytes[i + 8] = static_cast<std::uint8_t>(low >> (56 - 8 * i));
+    }
+    bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0F) | 0x80);
+    bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3F) | 0x80);
+    return NodeId(bytes);
+  }
+
   class Refresh {
     public:
       Refresh(Document& document, Transaction& transaction)
@@ -1493,6 +1529,15 @@ namespace {
       }
 
     private:
+      struct MainInstance {
+        NodeId m_instance;
+        NodeId m_tree;
+        ComponentId m_component;
+      };
+      struct InteractionIndex {
+        std::unordered_map<InteractionId, std::size_t> m_positions;
+        std::unordered_map<NodeId, std::vector<std::size_t>> m_owners;
+      };
       Document* m_document;
       Transaction* m_transaction;
       std::unordered_map<NodeId, ComponentId> m_masters;
@@ -1503,6 +1548,8 @@ namespace {
         std::unordered_map<NodeId, std::vector<NodeId>>> m_inverses;
       std::deque<Event> m_sources;
       std::optional<std::unordered_map<NodeId, const Node*>> m_originals;
+      std::optional<InteractionIndex> m_index;
+      std::optional<std::vector<MainInstance>> m_mains;
 
       const Component* find_component(const ComponentId& id) const {
         auto& components = m_document->get_resources().m_components;
@@ -2342,8 +2389,18 @@ namespace {
       }
 
       std::vector<Interaction> get_owned(const NodeId& owner) const {
+        auto& interactions = m_document->get_prototype().m_interactions;
         auto owned = std::vector<Interaction>();
-        for(auto& interaction : m_document->get_prototype().m_interactions) {
+        if(m_index) {
+          if(auto positions = m_index->m_owners.find(owner);
+              positions != m_index->m_owners.end()) {
+            for(auto position : positions->second) {
+              owned.push_back(interactions[position]);
+            }
+          }
+          return owned;
+        }
+        for(auto& interaction : interactions) {
           if(interaction.m_owner == owner) {
             owned.push_back(interaction);
           }
@@ -2352,12 +2409,52 @@ namespace {
       }
 
       const Interaction* find_interaction(const InteractionId& id) const {
-        for(auto& interaction : m_document->get_prototype().m_interactions) {
+        auto& interactions = m_document->get_prototype().m_interactions;
+        if(m_index) {
+          if(auto position = m_index->m_positions.find(id);
+              position != m_index->m_positions.end()) {
+            return &interactions[position->second];
+          }
+          return nullptr;
+        }
+        for(auto& interaction : interactions) {
           if(interaction.m_id == id) {
             return &interaction;
           }
         }
         return nullptr;
+      }
+
+      void index_interactions() {
+        auto& interactions = m_document->get_prototype().m_interactions;
+        m_index.emplace();
+        for(auto i = std::size_t(0); i != interactions.size(); ++i) {
+          m_index->m_positions.emplace(interactions[i].m_id, i);
+          m_index->m_owners[interactions[i].m_owner].push_back(i);
+        }
+      }
+
+      void add_interaction(Interaction interaction) {
+        auto id = interaction.m_id;
+        auto owner = interaction.m_owner;
+        m_transaction->add_interaction(std::move(interaction));
+        if(m_index) {
+          auto position =
+            m_document->get_prototype().m_interactions.size() - 1;
+          m_index->m_positions.emplace(id, position);
+          m_index->m_owners[owner].push_back(position);
+        }
+      }
+
+      void replace_interaction(Interaction interaction) {
+        m_transaction->replace_interaction(std::move(interaction));
+      }
+
+      void remove_interaction(const InteractionId& id) {
+        m_transaction->remove_interaction(id);
+        if(m_index) {
+          index_interactions();
+        }
       }
 
       bool push_main_interaction(const InteractionId& id,
@@ -2386,7 +2483,7 @@ namespace {
               source.m_action != copy.m_action) {
             source.m_trigger = copy.m_trigger;
             source.m_action = copy.m_action;
-            m_transaction->replace_interaction(std::move(source));
+            replace_interaction(std::move(source));
           }
           return true;
         }
@@ -2400,29 +2497,34 @@ namespace {
         auto source = copy;
         source.m_id = generate_node_id();
         source.m_owner = tree;
-        m_transaction->remove_interaction(copy.m_id);
-        m_transaction->add_interaction(std::move(source));
+        remove_interaction(copy.m_id);
+        add_interaction(std::move(source));
         return true;
       }
 
       std::optional<InteractionId> remove_main_interaction(
           const InteractionId& id,
           std::unordered_set<ComponentId>& components) {
-        for(auto& entry : *m_instances) {
-          for(auto& instance : entry.second) {
-            auto node = m_document->find(instance);
-            auto role = node ? get_instance_role(*node) : nullptr;
-            if(!role || !role->m_is_main ||
-                is_linked(*m_document, role->m_component)) {
-              continue;
-            }
-            auto tree = get_source_tree(*m_document, *role);
-            for(auto& source : get_owned(tree)) {
-              if(derive_inherited_id(source.m_id, instance) == id) {
-                m_transaction->remove_interaction(source.m_id);
-                components.insert(role->m_component);
-                return source.m_id;
+        if(!m_mains) {
+          m_mains.emplace();
+          for(auto& entry : *m_instances) {
+            for(auto& instance : entry.second) {
+              auto node = m_document->find(instance);
+              auto role = node ? get_instance_role(*node) : nullptr;
+              if(role && role->m_is_main &&
+                  !is_linked(*m_document, role->m_component)) {
+                m_mains->push_back(MainInstance(instance,
+                  get_source_tree(*m_document, *role), role->m_component));
               }
+            }
+          }
+        }
+        for(auto& main : *m_mains) {
+          for(auto& source : get_owned(main.m_tree)) {
+            if(derive_inherited_id(source.m_id, main.m_instance) == id) {
+              remove_interaction(source.m_id);
+              components.insert(main.m_component);
+              return source.m_id;
             }
           }
         }
@@ -2437,18 +2539,20 @@ namespace {
         }
         auto tree = get_source_tree(*m_document, *role);
         auto kept = std::unordered_set<InteractionId>();
+        auto qualifier = to_string(instance);
         for(auto& source : get_owned(tree)) {
           auto copy = source;
-          copy.m_id = derive_inherited_id(source.m_id, instance);
+          copy.m_id = derive_inherited_id(
+            make_inheritance_seed(source.m_id), qualifier);
           copy.m_owner = instance;
           kept.insert(copy.m_id);
           if(auto existing = find_interaction(copy.m_id)) {
             copy.m_is_enabled = existing->m_is_enabled;
             if(*existing != copy) {
-              m_transaction->replace_interaction(std::move(copy));
+              replace_interaction(std::move(copy));
             }
           } else {
-            m_transaction->add_interaction(std::move(copy));
+            add_interaction(std::move(copy));
           }
         }
         for(auto& other : get_trees(role->m_component)) {
@@ -2456,9 +2560,10 @@ namespace {
             continue;
           }
           for(auto& source : get_owned(other)) {
-            auto id = derive_inherited_id(source.m_id, instance);
+            auto id = derive_inherited_id(
+              make_inheritance_seed(source.m_id), qualifier);
             if(!kept.contains(id) && find_interaction(id)) {
-              m_transaction->remove_interaction(id);
+              remove_interaction(id);
             }
           }
         }
@@ -2485,6 +2590,7 @@ namespace {
           return;
         }
         get_instances(ComponentId());
+        index_interactions();
         auto removed = std::vector<InteractionId>();
         for(auto& id : changes.m_interactions) {
           if(find_interaction(id)) {
@@ -2504,13 +2610,26 @@ namespace {
           }
         }
         if(!removed.empty()) {
+          auto seeds = std::vector<InheritanceSeed>();
+          for(auto& id : removed) {
+            seeds.push_back(make_inheritance_seed(id));
+          }
+          auto all = std::unordered_set<NodeId>();
           for(auto& entry : *m_instances) {
-            for(auto& instance : entry.second) {
-              for(auto& id : removed) {
-                auto copy = derive_inherited_id(id, instance);
-                if(find_interaction(copy)) {
-                  m_transaction->remove_interaction(copy);
-                }
+            all.insert(entry.second.begin(), entry.second.end());
+          }
+          auto owners = std::vector<NodeId>();
+          for(auto& entry : m_index->m_owners) {
+            if(all.contains(entry.first)) {
+              owners.push_back(entry.first);
+            }
+          }
+          for(auto& owner : owners) {
+            auto qualifier = to_string(owner);
+            for(auto& seed : seeds) {
+              auto copy = derive_inherited_id(seed, qualifier);
+              if(find_interaction(copy)) {
+                remove_interaction(copy);
               }
             }
           }
@@ -2525,31 +2644,16 @@ namespace {
             inherit_interactions(instance);
           }
         }
+        m_index.reset();
+        m_mains.reset();
       }
   };
 }
 
 InteractionId Rellu::derive_inherited_id(
     const InteractionId& source, const NodeId& owner) {
-  auto hash = [] (std::string_view text, std::uint64_t seed) {
-    for(auto character : text) {
-      seed ^= static_cast<unsigned char>(character);
-      seed *= 0x100000001B3ULL;
-    }
-    return seed;
-  };
-  auto text = to_string(source);
-  auto qualifier = to_string(owner);
-  auto high = hash(qualifier, hash(text, 0xCBF29CE484222325ULL) ^ 0x2F);
-  auto low = hash(qualifier, hash(text, 0x84222325CBF29CE4ULL) ^ 0x5D);
-  auto bytes = std::array<std::uint8_t, NodeId::SIZE>();
-  for(auto i = std::size_t(0); i != 8; ++i) {
-    bytes[i] = static_cast<std::uint8_t>(high >> (56 - 8 * i));
-    bytes[i + 8] = static_cast<std::uint8_t>(low >> (56 - 8 * i));
-  }
-  bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0F) | 0x80);
-  bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3F) | 0x80);
-  return NodeId(bytes);
+  return ::derive_inherited_id(
+    make_inheritance_seed(source), to_string(owner));
 }
 
 bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
