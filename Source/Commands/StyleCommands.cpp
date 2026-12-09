@@ -74,12 +74,16 @@ void SetFillCommand::apply(const Document& document, Transaction& transaction) {
   for(auto& id : get_styled(document, m_nodes)) {
     auto& node = document.get(id);
     if(auto shape = node.get_shape()) {
+      if(std::holds_alternative<LineShape>(shape->m_geometry)) {
+        continue;
+      }
       if(shape->m_style.m_fill != m_fill) {
         auto payload = *shape;
         payload.m_style.m_fill = m_fill;
         transaction.replace_payload(id, std::move(payload));
       }
-    } else if(auto text = node.get_text()) {
+    } else if(auto text = node.get_text();
+        text && !std::holds_alternative<GradientFill>(m_fill)) {
       auto payload = *text;
       payload.m_style.m_fill = m_fill;
       if(auto solid = std::get_if<SolidFill>(&m_fill)) {

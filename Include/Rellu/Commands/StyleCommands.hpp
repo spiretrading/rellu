@@ -11,10 +11,10 @@
 namespace Rellu {
 
   /**
-   * Sets the fill of shapes and text, and the background of artboards,
-   * labelled Change Fill unless given another label. A group's fill is set
-   * on the shapes and text within it. A solid fill also colors every
-   * character of a text node.
+   * Sets the fill of shapes other than lines and of text, and the background
+   * of artboards, labelled Change Fill unless given another label. A group's
+   * fill is set on the shapes and text within it. A gradient leaves text
+   * unchanged, and a solid fill also colors every character of a text node.
    */
   class SetFillCommand : public Command {
     public:

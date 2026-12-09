@@ -28,6 +28,36 @@ TEST_SUITE("StyleCommands") {
       Fill(SolidFill(make_color(255, 0, 0))));
   }
 
+  TEST_CASE("gradient_fill") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto gradient = GradientFill();
+    gradient.m_stops = {GradientStop(0, make_color(255, 0, 0)),
+      GradientStop(1, make_color(0, 0, 255))};
+    auto text_fill = document.get(scene.m_text).get_text()->m_style.m_fill;
+    require_undoable(history, std::make_unique<SetFillCommand>(
+      std::vector{scene.m_group}, Fill(gradient)));
+    REQUIRE(document.get(scene.m_ellipse).get_shape()->m_style.m_fill ==
+      Fill(gradient));
+    REQUIRE(document.get(scene.m_text).get_text()->m_style.m_fill ==
+      text_fill);
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(0, 0), Point(40, 20));
+      line = transaction.append(scene.m_artboard, make_header("Line"), shape);
+      transaction.commit();
+    }
+    auto line_fill = document.get(line).get_shape()->m_style.m_fill;
+    require_undoable(history, std::make_unique<SetFillCommand>(
+      std::vector{scene.m_rectangle, line}, Fill(gradient)));
+    REQUIRE(document.get(scene.m_rectangle).get_shape()->m_style.m_fill ==
+      Fill(gradient));
+    REQUIRE(document.get(line).get_shape()->m_style.m_fill == line_fill);
+  }
+
   TEST_CASE("fill_merge") {
     auto document = Document();
     auto scene = build_scene(document);

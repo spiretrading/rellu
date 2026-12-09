@@ -910,6 +910,39 @@ namespace {
     return properties;
   }
 
+  void add_line_fills(std::vector<PropertyDescriptor>& sections,
+      const Document& document, const std::vector<NodeId>& nodes,
+      const std::vector<std::vector<PropertyDescriptor>>& described) {
+    auto is_fill = [] (const auto& section) {
+      return section.m_path == "fill";
+    };
+    if(std::any_of(sections.begin(), sections.end(), is_fill)) {
+      return;
+    }
+    auto fills = std::vector<std::vector<PropertyDescriptor>>();
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      auto fill =
+        std::find_if(described[i].begin(), described[i].end(), is_fill);
+      if(fill != described[i].end()) {
+        fills.push_back({*fill});
+        continue;
+      }
+      auto node = document.find(nodes[i]);
+      auto displayed = node ? get_displayed_node(document, *node) : nullptr;
+      if(!displayed || !is_line(*displayed)) {
+        return;
+      }
+    }
+    if(fills.empty()) {
+      return;
+    }
+    auto position = std::find_if(sections.begin(), sections.end(),
+      [] (const auto& section) {
+        return section.m_path == "stroke";
+      });
+    sections.insert(position, combine_properties(fills).front());
+  }
+
   const Style& get_leaf_style(const Node& leaf) {
     if(auto shape = leaf.get_shape()) {
       return shape->m_style;
@@ -1191,6 +1224,7 @@ std::vector<PropertyDescriptor> Rellu::extract_common_properties(
       extract_node_properties(document, id, measurer, selection, styles));
   }
   auto sections = combine_properties(described);
+  add_line_fills(sections, document, nodes, described);
   for(auto& section : sections) {
     if(section.m_path == "transform") {
       set_position(section, get_frame(document, nodes, measurer));

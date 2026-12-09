@@ -309,6 +309,13 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(!is_read_only(properties, "stroke.cap"));
     REQUIRE(!find_property(properties, "effects.inner_shadow"));
     REQUIRE(find_property(properties, "effects.drop_shadow"));
+    auto mixed = extract_common_properties(document, {ids.m_background, line});
+    REQUIRE(get_sections(mixed) == std::vector<std::string>({"align",
+      "boolean", "component", "transform", "layout", "appearance", "fill",
+      "stroke", "effects", "export"}));
+    REQUIRE(get_text(mixed, "fill.paint") == "Solid");
+    auto lines = extract_common_properties(document, {line, line});
+    REQUIRE(!find_property(lines, "fill"));
   }
 
   TEST_CASE("polygon") {
