@@ -250,6 +250,7 @@ namespace Rellu {
       struct AxisSnap {
         bool m_is_snapped = false;
         double m_delta = 0;
+        double m_target = 0;
         bool m_is_grid = false;
         std::vector<Alignment> m_alignments;
       };

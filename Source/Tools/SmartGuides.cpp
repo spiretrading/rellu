@@ -565,6 +565,12 @@ Point SmartGuides::snap_point(
   m_is_grid_snapped = m_snap.m_x.m_is_grid || m_snap.m_y.m_is_grid;
   auto snapped =
     Point(point.m_x + m_snap.m_x.m_delta, point.m_y + m_snap.m_y.m_delta);
+  if(m_snap.m_x.m_is_snapped) {
+    snapped.m_x = m_snap.m_x.m_target;
+  }
+  if(m_snap.m_y.m_is_snapped) {
+    snapped.m_y = m_snap.m_y.m_target;
+  }
   show(Rect(snapped.m_x, snapped.m_y, 0, 0), true);
   return snapped;
 }
@@ -1117,6 +1123,7 @@ SmartGuides::Snap SmartGuides::snap_objects(const Rect& moving,
     auto& entries = is_x ? m_x_entries : m_y_entries;
     auto& axis = is_x ? snap.m_x : snap.m_y;
     auto best = is_x ? initial_x : initial_y;
+    auto delta = 0.0;
     auto radius = std::max(THRESHOLD, best ? std::abs(*best) : 0.0) / zoom +
       TOLERANCE;
     auto along = get_along(moving, is_x);
@@ -1145,19 +1152,27 @@ SmartGuides::Snap SmartGuides::snap_objects(const Rect& moving,
         if(!best) {
           if(std::abs(offset) < THRESHOLD) {
             best = offset;
+            delta = i->m_value - value;
+            axis.m_target = i->m_value;
             axis.m_alignments.assign(1, alignment);
           }
         } else if(std::abs(offset) < std::abs(*best) - SCREEN_TOLERANCE) {
           best = offset;
+          delta = i->m_value - value;
+          axis.m_target = i->m_value;
           axis.m_alignments.assign(1, alignment);
         } else if(std::abs(offset - *best) <= SCREEN_TOLERANCE) {
+          if(axis.m_alignments.empty()) {
+            delta = i->m_value - value;
+            axis.m_target = i->m_value;
+          }
           axis.m_alignments.push_back(alignment);
         }
       }
     }
     if(!axis.m_alignments.empty()) {
       axis.m_is_snapped = true;
-      axis.m_delta = *best / zoom;
+      axis.m_delta = delta;
     }
   }
   return snap;
@@ -1189,6 +1204,7 @@ SmartGuides::Snap SmartGuides::snap_guides(
       auto& axis = is_x ? snap.m_x : snap.m_y;
       axis.m_is_snapped = true;
       axis.m_delta = offset;
+      axis.m_target = find_closest(guides, along.m_start);
     }
   }
   return snap;
@@ -1225,6 +1241,7 @@ SmartGuides::Snap SmartGuides::snap_grid(
         axis.m_is_snapped = true;
         axis.m_is_grid = true;
         axis.m_delta = offset;
+        axis.m_target = origin + snap_coordinate(is_x, start);
       }
     }
     return result;
@@ -1387,6 +1404,7 @@ SmartGuides::Snap SmartGuides::snap_aligned(
       if(from.m_is_snapped && !to.m_is_snapped) {
         to.m_is_snapped = true;
         to.m_delta = from.m_delta;
+        to.m_target = from.m_target;
         to.m_is_grid = from.m_is_grid;
       }
     }
