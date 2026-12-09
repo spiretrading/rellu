@@ -846,6 +846,34 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(panel.get_swatches().empty());
   }
 
+  TEST_CASE("delete_mixed_assets") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto command = std::make_unique<AddSwatchCommand>(
+      ColorSwatch(SwatchId(), "Red", make_color(255, 0, 0)));
+    auto swatch = command->get_id();
+    REQUIRE(editor.execute(std::move(command)));
+    auto asked = 0;
+    panel.set_confirmation_handler([&] (const auto&, const auto&,
+        const auto&, const auto&, const auto&) {
+      ++asked;
+      return AssetConfirmation(true, false);
+    });
+    panel.set_removal_limit(1);
+    auto count = editor.get_history().get_undo_count();
+    REQUIRE(panel.delete_assets({swatch, ids.m_master}));
+    REQUIRE(asked == 1);
+    REQUIRE(editor.get_history().get_undo_count() == count + 1);
+    REQUIRE(panel.get_swatches().empty());
+    REQUIRE(panel.get_components().empty());
+    REQUIRE(editor.get_history().undo());
+    REQUIRE(panel.get_swatches() == std::vector{swatch});
+    REQUIRE(panel.get_components() == std::vector{ids.m_component});
+  }
+
   TEST_CASE("groups_after_assets") {
     auto document = Document();
     build_test_document(document);

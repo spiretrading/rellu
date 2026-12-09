@@ -4968,20 +4968,24 @@ bool AssetsPanel::delete_assets(const std::vector<NodeId>& assets) {
       ++styles;
     }
   }
-  auto is_deleted = !components.empty() && delete_components(components);
   if(commands.empty()) {
-    return is_deleted;
-  } else if(commands.size() == 1) {
-    return run(std::move(commands.front())) || is_deleted;
+    return !components.empty() && delete_components(components);
   }
   auto label = std::string("Delete Mixed Assets");
-  if(styles == 0) {
+  if(!components.empty()) {
+    if(!m_editor) {
+      return false;
+    }
+    commands.push_back(std::make_unique<DeleteComponentsCommand>(
+      components, m_editor->get_selection().get_nodes()));
+  } else if(commands.size() == 1) {
+    return run(std::move(commands.front()));
+  } else if(styles == 0) {
     label = "Delete Colors";
   } else if(colors == 0) {
     label = "Delete Character Styles";
   }
-  return run(std::make_unique<CompositeCommand>(label,
-    std::move(commands))) || is_deleted;
+  return run(std::make_unique<CompositeCommand>(label, std::move(commands)));
 }
 
 std::vector<QString> AssetsPanel::get_group_names(AssetSection section) const {
