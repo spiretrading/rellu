@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -307,19 +308,15 @@ namespace {
       using Entry = std::pair<std::string, V>;
 
       V* find(std::string_view key) {
-        for(auto& entry : m_entries) {
-          if(entry.first == key) {
-            return &entry.second;
-          }
+        if(auto index = locate(key)) {
+          return &m_entries[*index].second;
         }
         return nullptr;
       }
 
       const V* find(std::string_view key) const {
-        for(auto& entry : m_entries) {
-          if(entry.first == key) {
-            return &entry.second;
-          }
+        if(auto index = locate(key)) {
+          return &m_entries[*index].second;
         }
         return nullptr;
       }
@@ -334,17 +331,30 @@ namespace {
           return *existing;
         }
         m_entries.emplace_back(std::string(key), std::move(value));
+        if(!m_index.empty()) {
+          m_index.emplace(m_entries.back().first, m_entries.size() - 1);
+        }
         return m_entries.back().second;
       }
 
       bool erase(std::string_view key) {
-        auto i = std::find_if(m_entries.begin(), m_entries.end(),
-          [&] (const auto& entry) { return entry.first == key; });
-        if(i == m_entries.end()) {
+        auto index = locate(key);
+        if(!index) {
           return false;
         }
-        m_entries.erase(i);
+        m_entries.erase(m_entries.begin() + *index);
+        m_index.clear();
         return true;
+      }
+
+      void erase(const std::unordered_set<std::string>& keys) {
+        if(keys.empty()) {
+          return;
+        }
+        std::erase_if(m_entries, [&] (const auto& entry) {
+          return keys.contains(entry.first);
+        });
+        m_index.clear();
       }
 
       std::vector<std::string> get_keys() const {
@@ -365,7 +375,31 @@ namespace {
       }
 
     private:
+      static constexpr auto INDEXED_SIZE = std::size_t(32);
       std::vector<Entry> m_entries;
+      mutable std::unordered_map<std::string, std::size_t> m_index;
+
+      std::optional<std::size_t> locate(std::string_view key) const {
+        if(m_entries.size() < INDEXED_SIZE) {
+          for(auto i = std::size_t(0); i != m_entries.size(); ++i) {
+            if(m_entries[i].first == key) {
+              return i;
+            }
+          }
+          return std::nullopt;
+        }
+        if(m_index.size() != m_entries.size()) {
+          m_index.clear();
+          for(auto i = std::size_t(0); i != m_entries.size(); ++i) {
+            m_index.emplace(m_entries[i].first, i);
+          }
+        }
+        if(auto entry = m_index.find(std::string(key));
+            entry != m_index.end()) {
+          return entry->second;
+        }
+        return std::nullopt;
+      }
   };
 
   JsValue to_js_value(const XdValue* value) {
@@ -5462,13 +5496,14 @@ namespace {
 
       void consolidate_style_blocks() {
         auto duplicates = OrderedMap<std::vector<StyleBlock*>>();
+        auto erased = std::unordered_set<std::string>();
         for(auto& key : m_blocks.get_keys()) {
           auto block = m_blocks.find(key);
-          if(!block) {
+          if(!block || erased.contains(key)) {
             continue;
           }
           if(!has_rules(**block)) {
-            m_blocks.erase(key);
+            erased.insert(key);
             continue;
           }
           auto rules = XdValue::make_object();
@@ -5511,13 +5546,14 @@ namespace {
                   }
                   key += tag.m_style_block->m_classes[j];
                 }
-                m_blocks.erase(key);
+                erased.insert(key);
               }
               tag.m_style_block = blocks[0];
               blocks[0]->m_tags.push_back(id);
             }
           }
         }
+        m_blocks.erase(erased);
       }
   };
 }
