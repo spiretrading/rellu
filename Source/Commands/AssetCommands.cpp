@@ -10,6 +10,7 @@
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 
 using namespace Rellu;
 
@@ -451,6 +452,55 @@ namespace {
     }
   }
 
+  void collect_sources(const Document& document, const NodeId& id,
+      std::unordered_set<NodeId>& visited, std::vector<const Node*>& leaves) {
+    auto node = document.find(id);
+    if(!node || !visited.insert(id).second) {
+      return;
+    }
+    auto children = node;
+    if(node->get_reference()) {
+      auto resolution = resolve_reference(document.get_nodes(), id);
+      if(!resolution) {
+        return;
+      }
+      node = document.find(resolution->m_source);
+      children = document.find(resolution->m_child_source);
+      if(!node || !children) {
+        return;
+      }
+    }
+    if(node->get_shape() || node->get_text() || node->get_artboard()) {
+      leaves.push_back(node);
+    }
+    if(node->get_group() || node->get_artboard()) {
+      for(auto& child : children->m_children) {
+        collect_sources(document, child, visited, leaves);
+      }
+    }
+  }
+
+  std::vector<const Node*> collect_sources(
+      const Document& document, const std::vector<NodeId>& nodes) {
+    auto visited = std::unordered_set<NodeId>();
+    auto leaves = std::vector<const Node*>();
+    for(auto& id : nodes) {
+      collect_sources(document, id, visited, leaves);
+    }
+    return leaves;
+  }
+
+  std::vector<TextStyle> get_run_styles(const Text& text) {
+    auto styles = std::vector<TextStyle>();
+    for(auto& run : text.m_runs) {
+      styles.push_back(run.m_style);
+    }
+    if(styles.empty()) {
+      styles.push_back(text.m_base_style);
+    }
+    return styles;
+  }
+
   bool is_same_style(const CharacterStyle& style, const Text& text) {
     auto described = make_character_style(text);
     return style.m_style == described.m_style &&
@@ -759,8 +809,7 @@ void ApplySwatchCommand::apply(
 
 std::unique_ptr<Command> Rellu::make_add_colors_command(
     const Document& document, const std::vector<NodeId>& nodes) {
-  auto leaves = std::vector<const Node*>();
-  collect_styled(document, nodes, leaves);
+  auto leaves = collect_sources(document, nodes);
   auto& existing = document.get_resources().m_swatches;
   auto swatches = std::vector<ColorSwatch>();
   auto add = [&] (ColorSwatch swatch) {
@@ -776,8 +825,9 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
   auto add_fill = [&] (const Fill& fill) {
     if(auto solid = std::get_if<SolidFill>(&fill)) {
       add(ColorSwatch(SwatchId(), std::string(), solid->m_color));
-    } else if(auto gradient = std::get_if<GradientFill>(&fill);
-        gradient && !gradient->m_stops.empty()) {
+    } else if(auto gradient = std::get_if<GradientFill>(&fill); gradient &&
+        !gradient->m_stops.empty() &&
+        !std::holds_alternative<AngularGradient>(gradient->m_geometry)) {
       add(ColorSwatch(SwatchId(), std::string(),
         gradient->m_stops.front().m_color, gradient->m_stops));
     }
@@ -791,7 +841,13 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
     if(!style) {
       continue;
     }
-    add_fill(style->m_fill);
+    if(auto text = leaf->get_text()) {
+      for(auto& run : get_run_styles(*text)) {
+        add(ColorSwatch(SwatchId(), std::string(), run.m_color));
+      }
+    } else {
+      add_fill(style->m_fill);
+    }
     if(style->m_stroke && style->m_stroke->m_is_enabled) {
       add(ColorSwatch(SwatchId(), std::string(), style->m_stroke->m_color));
     }
@@ -810,8 +866,7 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
 
 std::unique_ptr<Command> Rellu::make_add_character_styles_command(
     const Document& document, const std::vector<NodeId>& nodes) {
-  auto leaves = std::vector<const Node*>();
-  collect_styled(document, nodes, leaves);
+  auto leaves = collect_sources(document, nodes);
   auto& existing = document.get_resources().m_character_styles;
   auto styles = std::vector<CharacterStyle>();
   for(auto leaf : leaves) {
@@ -819,15 +874,18 @@ std::unique_ptr<Command> Rellu::make_add_character_styles_command(
     if(!text) {
       continue;
     }
-    auto style = make_character_style(*text);
-    auto is_same = [&] (const CharacterStyle& other) {
-      return other.m_style == style.m_style &&
-        other.m_line_height == style.m_line_height &&
-        other.m_paragraph_spacing == style.m_paragraph_spacing;
-    };
-    if(std::none_of(existing.begin(), existing.end(), is_same) &&
-        std::none_of(styles.begin(), styles.end(), is_same)) {
-      styles.push_back(std::move(style));
+    for(auto& run : get_run_styles(*text)) {
+      auto style = make_character_style(*text);
+      style.m_style = run;
+      auto is_same = [&] (const CharacterStyle& other) {
+        return other.m_style == style.m_style &&
+          other.m_line_height == style.m_line_height &&
+          other.m_paragraph_spacing == style.m_paragraph_spacing;
+      };
+      if(std::none_of(existing.begin(), existing.end(), is_same) &&
+          std::none_of(styles.begin(), styles.end(), is_same)) {
+        styles.push_back(std::move(style));
+      }
     }
   }
   if(styles.empty()) {

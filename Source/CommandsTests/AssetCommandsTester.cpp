@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -272,6 +273,49 @@ TEST_SUITE("AssetCommands") {
     add_asset_commands(registry);
     REQUIRE(registry.contains("object.add_color"));
     REQUIRE(registry.contains("object.add_character_style"));
+  }
+
+  TEST_CASE("add_colors_from_sources") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    {
+      auto transaction = Transaction(document);
+      auto text = *document.get(scene.m_text).get_text();
+      auto first = text.m_base_style;
+      first.m_color = make_color(0, 0, 255);
+      auto second = text.m_base_style;
+      second.m_color = make_color(0, 128, 0);
+      text.m_runs = {TextRun(2, first), TextRun(3, second)};
+      transaction.replace_payload(scene.m_text, std::move(text));
+      auto ellipse = *document.get(scene.m_ellipse).get_shape();
+      auto angular = GradientFill();
+      angular.m_geometry = AngularGradient();
+      angular.m_stops = {GradientStop(0, make_color(1, 1, 1)),
+        GradientStop(1, make_color(2, 2, 2))};
+      ellipse.m_style.m_fill = angular;
+      transaction.replace_payload(scene.m_ellipse, std::move(ellipse));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    require_undoable(history,
+      make_add_colors_command(document, std::vector{scene.m_artboard}));
+    auto colors = std::vector<Color>();
+    for(auto& swatch : document.get_resources().m_swatches) {
+      REQUIRE(swatch.m_gradient.empty());
+      colors.push_back(swatch.m_color);
+    }
+    auto expected = std::vector({make_color(255, 255, 255),
+      make_color(255, 0, 0), make_color(0, 0, 0), make_color(0, 0, 255),
+      make_color(0, 128, 0)});
+    REQUIRE(colors.size() == expected.size());
+    for(auto& color : expected) {
+      REQUIRE(std::ranges::contains(colors, color));
+    }
+    require_undoable(history, make_add_character_styles_command(
+      document, std::vector{scene.m_artboard}));
+    REQUIRE(history.get_undo_label() == "Add Character Styles to Assets");
+    REQUIRE(document.get_resources().m_character_styles.size() == 2);
   }
 
   TEST_CASE("find_swatch") {

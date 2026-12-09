@@ -523,22 +523,24 @@ namespace Rellu {
   /**
    * Makes the command adding the distinct fill and border colors of nodes
    * to the document's assets, labelled Add Color to Assets or Add Colors to
-   * Assets, skipping colors already there and ordering the last color
-   * added first.
+   * Assets, skipping colors already there and angular gradients, taking the
+   * color of each run of text, and ordering the last color added first.
    * @param document The document holding the nodes.
-   * @param nodes The nodes, the shapes and text within groups included.
+   * @param nodes The nodes, the shapes and text within groups, artboards
+   *        and component instances included.
    * @return The command, or <code>nullptr</code> if there is no new color.
    */
   std::unique_ptr<Command> make_add_colors_command(
     const Document& document, const std::vector<NodeId>& nodes);
 
   /**
-   * Makes the command adding the distinct character styles of text nodes to
-   * the document's assets, labelled Add Character Style to Assets or Add
-   * Character Styles to Assets, skipping styles already there and ordering
-   * the last style added first.
+   * Makes the command adding the distinct character styles of the runs of
+   * text nodes to the document's assets, labelled Add Character Style to
+   * Assets or Add Character Styles to Assets, skipping styles already there
+   * and ordering the last style added first.
    * @param document The document holding the nodes.
-   * @param nodes The nodes, the text within groups included.
+   * @param nodes The nodes, the text within groups, artboards and component
+   *        instances included.
    * @return The command, or <code>nullptr</code> if there is no new style.
    */
   std::unique_ptr<Command> make_add_character_styles_command(
