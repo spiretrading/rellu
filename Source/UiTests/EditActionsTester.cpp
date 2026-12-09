@@ -640,6 +640,42 @@ TEST_SUITE("EditActions") {
     REQUIRE(actions.get("object.reset_main_state").isEnabled());
   }
 
+  TEST_CASE("toggle_texts") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_ellipse).m_header;
+      header.m_is_locked = true;
+      header.m_is_visible = false;
+      header.m_is_marked_for_export = true;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_editor(&editor);
+    auto require_texts = [&] (const QString& lock, const QString& visibility,
+        const QString& mark) {
+      REQUIRE(actions.get("object.toggle_lock").text() == lock);
+      REQUIRE(actions.get("object.toggle_visibility").text() == visibility);
+      REQUIRE(actions.get("object.mark_for_export").text() == mark);
+    };
+    require_texts("Lock", "Hide", "Mark for Export");
+    editor.get_selection().select(ids.m_ellipse);
+    require_texts("Unlock", "Show", "Unmark for Export");
+    editor.get_selection().select(
+      std::vector<NodeId>({ids.m_ellipse, ids.m_background}));
+    require_texts("Lock", "Hide", "Mark for Export");
+    editor.get_selection().select(ids.m_ellipse);
+    editor.get_selection().clear();
+    require_texts("Lock", "Hide", "Mark for Export");
+    editor.get_selection().select(ids.m_ellipse);
+    fixture.m_edit_actions->set_editor(nullptr);
+    require_texts("Lock", "Hide", "Mark for Export");
+  }
+
   TEST_CASE("flip_while_editing_text") {
     auto window = QWidget();
     auto actions = ActionRegistry(window);

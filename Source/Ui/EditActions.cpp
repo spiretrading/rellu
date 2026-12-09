@@ -14,6 +14,7 @@
 #include <QMimeData>
 #include <QStandardPaths>
 #include <QUrl>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Locks.hpp"
@@ -68,6 +69,14 @@ namespace {
     auto tail = (length - ELLIPSIS) / 2;
     return QString::fromUcs4(points.constData(), head) + "..." +
       QString::fromUcs4(points.constData() + points.size() - tail, tail);
+  }
+
+  bool is_every_header(const Document& document,
+      const std::vector<NodeId>& nodes, auto predicate) {
+    return !nodes.empty() && std::ranges::all_of(nodes, [&] (const auto& id) {
+      auto header = find_rendered_header(document, id);
+      return header && predicate(*header);
+    });
   }
 
   QString make_history_text(const QString& text, const std::string& label) {
@@ -368,9 +377,15 @@ void EditActions::update() {
   auto& undo = m_actions->get("edit.undo");
   auto& redo = m_actions->get("edit.redo");
   m_is_stale = false;
+  auto& lock = m_actions->get("object.toggle_lock");
+  auto& visibility = m_actions->get("object.toggle_visibility");
+  auto& mark = m_actions->get("object.mark_for_export");
   if(!m_editor) {
     undo.setText(translate("menu", "Undo"));
     redo.setText(translate("menu", "Redo"));
+    lock.setText(translate("menu", "Lock"));
+    visibility.setText(translate("menu", "Hide"));
+    mark.setText(translate("menu", "Mark for Export"));
     for(auto& name : m_names) {
       m_actions->set_enabled(name, false);
     }
@@ -381,6 +396,15 @@ void EditActions::update() {
   auto memo = BoundsMemo(*document, m_bounds_cache);
   undo.setText(make_history_text("Undo", history.get_undo_label()));
   redo.setText(make_history_text("Redo", history.get_redo_label()));
+  lock.setText(translate("menu", is_every_header(*document, nodes,
+    [] (const auto& header) { return header.m_is_locked; }) ?
+      "Unlock" : "Lock"));
+  visibility.setText(translate("menu", is_every_header(*document, nodes,
+    [] (const auto& header) { return !header.m_is_visible; }) ?
+      "Show" : "Hide"));
+  mark.setText(translate("menu", is_every_header(*document, nodes,
+    [] (const auto& header) { return header.m_is_marked_for_export; }) ?
+      "Unmark for Export" : "Mark for Export"));
   m_actions->set_enabled("edit.undo", history.can_undo());
   m_actions->set_enabled("edit.redo", history.can_redo());
   auto is_copyable = Clipboard::is_copyable(*document, nodes);
@@ -415,8 +439,7 @@ void EditActions::update() {
       command = m_commands->make(name, *document, nodes);
     }
     m_actions->set_enabled(name, static_cast<bool>(command));
-    if(command && (name == "object.toggle_lock" ||
-        name == "object.toggle_visibility" || name == "object.ungroup")) {
+    if(command && name == "object.ungroup") {
       m_actions->get(name).setText(escape(
         translate("menu", QString::fromStdString(command->get_label()))));
     } else if(!command && name == "object.ungroup") {
