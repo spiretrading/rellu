@@ -1114,7 +1114,7 @@ ToolCursor SelectTool::get_cursor() const {
 void SelectTool::draw(
     const ToolContext& context, CanvasOverlay& overlay) const {
   m_guides.draw(context, overlay);
-  m_viewport.draw(context, overlay);
+  m_viewport.draw(context, overlay, m_guides.get_horizontal_drag());
   auto& editor = context.get_editor();
   auto& selection = editor.get_selection();
   auto& document = context.get_document();

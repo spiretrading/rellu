@@ -155,7 +155,7 @@ namespace {
 
 void Rellu::draw_artboard_guides(
     const ToolContext& context, CanvasOverlay& overlay) {
-  if(!context.get_guide_settings().m_is_visible ||
+  if(!context.get_guide_settings().m_is_visible || context.is_zooming() ||
       context.get_zoom() < MINIMUM_GUIDE_ZOOM) {
     return;
   }
@@ -349,6 +349,13 @@ bool ArtboardGuides::is_busy() const {
   return static_cast<bool>(m_grip);
 }
 
+NodeId ArtboardGuides::get_horizontal_drag() const {
+  if(!m_grip || m_grip->m_orientation != Orientation::HORIZONTAL) {
+    return NodeId();
+  }
+  return m_grip->m_artboard;
+}
+
 std::optional<ToolCursor> ArtboardGuides::hover(
     const ToolContext& context, Point position) {
   auto grip = m_grip;
@@ -538,7 +545,8 @@ void ArtboardGuides::draw(
 std::optional<ArtboardGuides::Grip> ArtboardGuides::find(
     const ToolContext& context, Point position) const {
   auto& settings = context.get_guide_settings();
-  if(!settings.m_is_visible || context.get_zoom() < MINIMUM_GUIDE_ZOOM ||
+  if(!settings.m_is_visible || context.is_zooming() ||
+      context.get_zoom() < MINIMUM_GUIDE_ZOOM ||
       !context.get_titles().find(position).is_nil()) {
     return std::nullopt;
   }

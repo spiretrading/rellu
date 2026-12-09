@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 #include "Rellu/Commands/ArtboardCommands.hpp"
@@ -91,6 +92,9 @@ NodeId ArtboardViewport::get_artboard(const ToolContext& context) const {
 
 std::optional<Rect> ArtboardViewport::get_handle(
     const ToolContext& context) const {
+  if(context.is_zooming()) {
+    return std::nullopt;
+  }
   auto id = get_artboard(context);
   auto artboard = find_frame(context.get_document(), id);
   if(!artboard || !artboard->m_viewport_height) {
@@ -176,8 +180,11 @@ bool ArtboardViewport::is_busy() const {
   return !m_artboard.is_nil();
 }
 
-void ArtboardViewport::draw(
-    const ToolContext& context, CanvasOverlay& overlay) const {
+void ArtboardViewport::draw(const ToolContext& context,
+    CanvasOverlay& overlay, const NodeId& faded) const {
+  if(context.is_zooming()) {
+    return;
+  }
   auto& document = context.get_document();
   auto& view = context.get_view();
   for(auto& id : get_shown(context)) {
@@ -214,25 +221,32 @@ void ArtboardViewport::draw(
   if(!handle) {
     return;
   }
+  auto opacity = 1.0;
+  if(!faded.is_nil() && faded == get_artboard(context)) {
+    opacity = FADED_OPACITY;
+  }
+  auto fill = VIEWPORT_COLOR;
+  fill.m_alpha *= opacity;
   auto tab = OverlayShape();
   tab.m_center = handle->get_center();
   tab.m_size = handle->get_size();
   tab.m_radius = CORNER_RADIUS;
-  tab.m_fill = VIEWPORT_COLOR;
+  tab.m_fill = fill;
   overlay.m_shapes.push_back(tab);
   auto square = OverlayShape();
   square.m_center = Point(handle->get_center().m_x + CORNER_RADIUS / 2,
     handle->get_center().m_y);
   square.m_size = Size(handle->m_width - CORNER_RADIUS, handle->m_height);
-  square.m_fill = VIEWPORT_COLOR;
+  square.m_fill = fill;
   overlay.m_shapes.push_back(square);
   if(handle->m_width != HANDLE_WIDTH) {
     return;
   }
+  auto grip = GRIP_COLOR;
+  grip.m_alpha *= opacity;
   for(auto y : {FIRST_GRIP, SECOND_GRIP}) {
     overlay.m_shapes.push_back(make_overlay_line(
       Point(handle->m_x + GRIP_LEFT, handle->m_y + y),
-      Point(handle->m_x + GRIP_RIGHT, handle->m_y + y), LINE_WIDTH,
-      GRIP_COLOR));
+      Point(handle->m_x + GRIP_RIGHT, handle->m_y + y), LINE_WIDTH, grip));
   }
 }

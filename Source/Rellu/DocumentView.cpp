@@ -342,6 +342,9 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     }
   }
   if(m_document) {
+    if(m_tools) {
+      m_tools->get_context().set_zooming(m_is_zooming);
+    }
     auto overlay = m_tools ? m_tools->draw() : CanvasOverlay();
     auto outside = std::vector<OverlayShape>();
     for(auto& region : get_outside_regions(

@@ -19,6 +19,7 @@ namespace Rellu {
    * drags the viewport height by whole units between one and the
    * artboard's height, labelled Viewport Height, a line down the middle of
    * the artboard labelled with the height showing it while dragging.
+   * Nothing is shown while the view zooms.
    */
   class ArtboardViewport {
     public:
@@ -34,6 +35,9 @@ namespace Rellu {
 
       /** The height in logical units of the tab when zoomed out. */
       static constexpr auto SMALL_HANDLE_HEIGHT = 8.0;
+
+      /** The opacity of a faded tab. */
+      static constexpr auto FADED_OPACITY = 0.1;
 
       /** The zoom below which the tab is small. */
       static constexpr auto SMALL_HANDLE_ZOOM = 0.33;
@@ -97,8 +101,11 @@ namespace Rellu {
        * Draws the viewport lines, the tab and, while dragging, the height.
        * @param context The context worked in.
        * @param overlay The overlay to draw into.
+       * @param faded The artboard whose tab is faded, as while one of its
+       *        horizontal guides is dragged, or nil.
        */
-      void draw(const ToolContext& context, CanvasOverlay& overlay) const;
+      void draw(const ToolContext& context, CanvasOverlay& overlay,
+        const NodeId& faded = NodeId()) const;
 
     private:
       NodeId m_artboard;

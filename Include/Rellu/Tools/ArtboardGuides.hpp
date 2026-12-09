@@ -24,7 +24,8 @@ namespace Rellu {
   /**
    * Draws the guides of the visible artboards, except the one being
    * dragged, as one pixel lines across their artboards, when guides are
-   * visible and the zoom is at least MINIMUM_GUIDE_ZOOM.
+   * visible, the zoom is at least MINIMUM_GUIDE_ZOOM and the view is not
+   * zooming.
    * @param context The context drawn in.
    * @param overlay The overlay to draw into.
    */
@@ -45,7 +46,7 @@ namespace Rellu {
    * selection, which is restored once the drag ends. The changes are
    * labelled Add Guide, Move Guide and Delete Guide. A guide dragged out of
    * its artboard shows the trash pointer, and no guide is grabbed or
-   * created while the zoom is below MINIMUM_GUIDE_ZOOM.
+   * created while the zoom is below MINIMUM_GUIDE_ZOOM or the view zooms.
    */
   class ArtboardGuides {
     public:
@@ -96,6 +97,12 @@ namespace Rellu {
 
       /** Returns <code>true</code> iff a guide is dragged. */
       bool is_busy() const;
+
+      /**
+       * Returns the artboard whose horizontal guide is dragged or created,
+       * or nil.
+       */
+      NodeId get_horizontal_drag() const;
 
       /**
        * Returns the pointer shown over a guide or an edge guides are

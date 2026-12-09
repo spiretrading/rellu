@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <numbers>
 #include <doctest/doctest.h>
 #include "Rellu/Tools/ArtboardViewport.hpp"
@@ -95,6 +96,46 @@ TEST_SUITE("ArtboardViewport") {
     auto full = add_artboard(document, Rect(100, 800, 200, 200), 200);
     editor.get_selection().select(full);
     REQUIRE(viewport.get_artboard(context).is_nil());
+  }
+
+  TEST_CASE("visibility") {
+    auto document = Document();
+    auto board = add_artboard(document, Rect(100, 100, 400, 600), 200);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& context = tools.get_context();
+    editor.get_selection().select(board);
+    auto count = [&] (const CanvasOverlay& overlay, Color fill) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == fill && (shape.m_size.m_height == 14 ||
+            shape.m_center.m_y == 299.5);
+        });
+    };
+    auto blue = make_color(38, 128, 235);
+    REQUIRE(count(tools.draw(), blue) == 60);
+    tools.set_tool("rectangle");
+    REQUIRE(count(tools.draw(), blue) == 60);
+    tools.set_tool("select");
+    context.set_zooming(true);
+    REQUIRE(count(tools.draw(), blue) == 0);
+    auto viewport = ArtboardViewport();
+    REQUIRE(!viewport.hover(context, Point(90, 299)));
+    context.set_zooming(false);
+    auto overlay = CanvasOverlay();
+    viewport.draw(context, overlay, board);
+    auto faded = blue;
+    faded.m_alpha = ArtboardViewport::FADED_OPACITY;
+    REQUIRE(count(overlay, faded) == 2);
+    tools.press(PointerEvent(Point(200, 99), Qt::LeftButton,
+      Qt::LeftButton, Qt::NoModifier));
+    tools.move(PointerEvent(Point(200, 150), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    REQUIRE(count(tools.draw(), faded) == 2);
+    tools.release(PointerEvent(Point(200, 150), Qt::LeftButton,
+      Qt::NoButton, Qt::NoModifier));
+    REQUIRE(count(tools.draw(), faded) == 0);
   }
 
   TEST_CASE("drag") {

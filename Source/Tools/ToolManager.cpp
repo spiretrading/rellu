@@ -8,6 +8,7 @@
 #include "Rellu/Tools/ArtboardGrids.hpp"
 #include "Rellu/Tools/ArtboardGuides.hpp"
 #include "Rellu/Tools/ArtboardTool.hpp"
+#include "Rellu/Tools/ArtboardViewport.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
@@ -263,6 +264,9 @@ CanvasOverlay ToolManager::draw() {
   m_titles.draw(overlay, m_context.get_scale(), highlights);
   if(!m_drop_target.is_nil()) {
     add_drop_fill(m_context, m_drop_target, overlay);
+  }
+  if(m_name != "select") {
+    ArtboardViewport().draw(m_context, overlay);
   }
   m_tool->draw(m_context, overlay);
   m_context.get_snap_service().draw(m_context.get_view(), overlay);
