@@ -162,6 +162,13 @@ namespace Rellu {
     QString("application/x-rellu-component");
 
   /**
+   * The MIME type of assets dragged within the Document Assets panel, the
+   * ids of their color swatches, character styles or components' masters,
+   * one per line.
+   */
+  inline const auto ASSETS_MIME_TYPE = QString("application/x-rellu-assets");
+
+  /**
    * The Document Assets panel, listing a document's colors, character styles
    * and components, kept up to date as the document changes, each in their
    * groups in Adobe XD's order. With an editor,
@@ -171,11 +178,14 @@ namespace Rellu {
    * Shift, and with the keyboard as Adobe XD's panel does (arrows move the
    * selection, Shift extends it, Ctrl moves the focus that Space toggles,
    * Alt moves the selected assets, Enter applies, Ctrl+A selects all and
-   * Escape deselects), renamed by a double-click, edited, grouped,
-   * highlighted on the canvas and deleted, and components can be selected as they are,
-   * dragged onto the canvas, renamed, also by a double-click, grouped,
-   * moved to groups, deleted, swapped for the selected instances and their
-   * main components edited. Its search field searches the assets as typed,
+   * Escape deselects), dragged among the assets of their section, into and
+   * out of its groups, a drop placing them where it falls with the Custom
+   * order and at the end of the group otherwise, renamed by a
+   * double-click, edited, grouped, highlighted on the canvas and deleted,
+   * and components can be selected and dragged as they are, dragged onto
+   * the canvas, renamed, also by a double-click, grouped, moved to groups,
+   * deleted, swapped for the selected instances and their main components
+   * edited. Its search field searches the assets as typed,
    * its clear button and Escape clearing the search.
    */
   class AssetsPanel : public QWidget {
@@ -753,6 +763,7 @@ namespace Rellu {
       void resizeEvent(QResizeEvent* event) override;
       bool event(QEvent* event) override;
       void keyPressEvent(QKeyEvent* event) override;
+      bool eventFilter(QObject* watched, QEvent* event) override;
 
     private:
       class StyleEditor;
@@ -767,6 +778,7 @@ namespace Rellu {
         m_click_times;
       NodeId m_focused;
       NodeId m_range_end;
+      QFrame* m_drop_indicator;
       std::unordered_map<std::string, QPointer<QWidget>> m_group_rows;
       std::vector<std::vector<QString>> m_group_names;
       std::vector<NodeId> m_selected;
@@ -849,6 +861,11 @@ namespace Rellu {
         int depth);
       void click_asset(const NodeId& id, Qt::KeyboardModifiers modifiers);
       std::vector<NodeId> get_view_order() const;
+      struct AssetDrop;
+      QByteArray get_drag_data(const NodeId& id);
+      void start_asset_drag(const NodeId& id, QWidget& row);
+      std::optional<AssetDrop> find_drop(
+        QPoint position, const std::vector<NodeId>& assets) const;
       bool navigate(int key, Qt::KeyboardModifiers modifiers);
       void reorder_selection(bool is_forward);
       QMenu* make_asset_menu(const NodeId& id, QWidget* parent);

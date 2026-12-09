@@ -1222,13 +1222,20 @@ void MoveAssetsCommand::apply(
 
 ReorderAssetsCommand::ReorderAssetsCommand(std::vector<NodeId> assets,
   std::string group, const NodeId& previous, const NodeId& next) noexcept
+  : ReorderAssetsCommand(std::move(assets), std::move(group), previous, next,
+      "Reorder in group") {}
+
+ReorderAssetsCommand::ReorderAssetsCommand(std::vector<NodeId> assets,
+  std::string group, const NodeId& previous, const NodeId& next,
+  std::string label) noexcept
   : m_assets(std::move(assets)),
     m_group(std::move(group)),
     m_previous(previous),
-    m_next(next) {}
+    m_next(next),
+    m_label(std::move(label)) {}
 
 std::string ReorderAssetsCommand::get_label() const {
-  return "Reorder in group";
+  return m_label;
 }
 
 void ReorderAssetsCommand::apply(

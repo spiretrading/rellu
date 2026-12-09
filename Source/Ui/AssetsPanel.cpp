@@ -12,6 +12,7 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDrag>
+#include <QDropEvent>
 #include <QEnterEvent>
 #include <QFontMetrics>
 #include <QGraphicsDropShadowEffect>
@@ -461,6 +462,7 @@ namespace {
       std::function<void ()> m_double_click;
       std::function<QMenu* (QWidget*)> m_menu;
       std::function<QString ()> m_tooltip;
+      std::function<void ()> m_drag;
 
       AssetRow() {
         setAttribute(Qt::WA_Hover);
@@ -477,10 +479,30 @@ namespace {
       }
 
       void mousePressEvent(QMouseEvent* event) override {
-        if(event->button() == Qt::LeftButton && m_click) {
-          m_click(event->modifiers());
+        if(event->button() == Qt::LeftButton) {
+          m_press = event->position().toPoint();
+          m_is_pressed = true;
+          if(m_click) {
+            m_click(event->modifiers());
+          }
         }
         QWidget::mousePressEvent(event);
+      }
+
+      void mouseReleaseEvent(QMouseEvent* event) override {
+        m_is_pressed = false;
+        QWidget::mouseReleaseEvent(event);
+      }
+
+      void mouseMoveEvent(QMouseEvent* event) override {
+        if(m_is_pressed && m_drag &&
+            (event->position().toPoint() - m_press).manhattanLength() >=
+              QApplication::startDragDistance()) {
+          m_is_pressed = false;
+          m_drag();
+          return;
+        }
+        QWidget::mouseMoveEvent(event);
       }
 
       void mouseDoubleClickEvent(QMouseEvent* event) override {
@@ -497,6 +519,10 @@ namespace {
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->popup(event->globalPos());
       }
+
+    private:
+      QPoint m_press;
+      bool m_is_pressed = false;
   };
 
   std::optional<double> parse_number(const QString& text) {
@@ -1009,6 +1035,7 @@ namespace {
       std::function<void ()> m_double_click;
       std::function<QMenu* (QWidget*)> m_menu;
       std::function<QString ()> m_tooltip;
+      std::function<QByteArray ()> m_assets;
 
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
           : m_panel(&panel),
@@ -1057,7 +1084,11 @@ namespace {
         }
         m_is_pressed = false;
         auto drag = new QDrag(this);
-        drag->setMimeData(make_component_mime_data(m_component));
+        auto data = make_component_mime_data(m_component);
+        if(m_assets) {
+          data->setData(ASSETS_MIME_TYPE, m_assets());
+        }
+        drag->setMimeData(data);
         auto pixmap = m_panel->make_drag_pixmap(m_component);
         if(!pixmap.isNull()) {
           drag->setPixmap(pixmap);
@@ -1066,7 +1097,8 @@ namespace {
         for(auto action : {Qt::CopyAction, SWAP_DROP_ACTION}) {
           drag->setDragCursor(make_drag_cursor(action), action);
         }
-        drag->exec(Qt::CopyAction | SWAP_DROP_ACTION, Qt::CopyAction);
+        drag->exec(Qt::CopyAction | SWAP_DROP_ACTION | Qt::MoveAction,
+          Qt::CopyAction);
       }
 
       void contextMenuEvent(QContextMenuEvent* event) override {
@@ -1934,6 +1966,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_sort_popup(nullptr),
       m_sort_order(AssetSort::CUSTOM),
       m_is_sort_reversed(false),
+      m_drop_indicator(nullptr),
       m_recent(nullptr),
       m_is_missing_fonts_collapsed(true) {
   setObjectName("assets_panel");
@@ -2104,6 +2137,14 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   scroll->setWidgetResizable(true);
   scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   m_content->setObjectName("assets_content");
+  m_content->setAcceptDrops(true);
+  m_content->installEventFilter(this);
+  m_drop_indicator = new QFrame(m_content);
+  m_drop_indicator->setObjectName("assets_drop_indicator");
+  m_drop_indicator->setStyleSheet(
+    QString("border: 2px solid %1;").arg(FOCUS_RING.name()));
+  m_drop_indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
+  m_drop_indicator->hide();
   m_content_layout->setContentsMargins(0, 0, 0, 16);
   m_content_layout->setSpacing(0);
   scroll->setWidget(m_content);
@@ -3004,6 +3045,213 @@ bool AssetsPanel::navigate(int key, Qt::KeyboardModifiers modifiers) {
   return true;
 }
 
+struct AssetsPanel::AssetDrop {
+  std::string m_group;
+  std::vector<NodeId> m_assets;
+  NodeId m_previous;
+  NodeId m_next;
+  bool m_is_into = false;
+  QRect m_indicator;
+};
+
+QByteArray AssetsPanel::get_drag_data(const NodeId& id) {
+  if(!std::ranges::contains(m_selected, id)) {
+    m_selected = {id};
+    m_focused = NodeId();
+    m_range_end = NodeId();
+    update_selection();
+  }
+  auto lines = QStringList();
+  for(auto& asset : m_selected) {
+    lines.push_back(QString::fromStdString(to_string(asset)));
+  }
+  return lines.join(QChar('\n')).toUtf8();
+}
+
+void AssetsPanel::start_asset_drag(const NodeId& id, QWidget& row) {
+  auto data = new QMimeData();
+  data->setData(ASSETS_MIME_TYPE, get_drag_data(id));
+  auto drag = new QDrag(&row);
+  drag->setMimeData(data);
+  drag->setPixmap(row.grab());
+  drag->setHotSpot(row.mapFromGlobal(QCursor::pos()));
+  drag->exec(Qt::MoveAction, Qt::MoveAction);
+}
+
+std::optional<AssetsPanel::AssetDrop> AssetsPanel::find_drop(
+    QPoint position, const std::vector<NodeId>& assets) const {
+  if(!m_document || !m_editor || assets.empty()) {
+    return std::nullopt;
+  }
+  auto& resources = m_document->get_resources();
+  auto section = find_section(resources, assets.front());
+  if(section.empty() || std::ranges::any_of(assets, [&] (const auto& asset) {
+      return find_section(resources, asset) != section;
+    })) {
+    return std::nullopt;
+  }
+  auto find_root = [&] (std::string group) {
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      auto entry = std::ranges::find_if(resources.m_asset_groups,
+        [&] (const auto& candidate) {
+          return candidate.m_id == group;
+        });
+      if(entry == resources.m_asset_groups.end()) {
+        break;
+      }
+      group = entry->m_parent;
+    }
+    return group;
+  };
+  auto get_members = [&] (const std::string& group) {
+    auto members = std::vector<NodeId>();
+    for(auto& entry : list_assets(resources, group)) {
+      if(entry.m_group.empty()) {
+        members.push_back(entry.m_asset);
+      }
+    }
+    return members;
+  };
+  auto order = get_view_order();
+  auto moved = assets;
+  std::ranges::sort(moved, [&] (const auto& left, const auto& right) {
+    return std::ranges::find(order, left) < std::ranges::find(order, right);
+  });
+  auto into = [&] (const std::string& group,
+      const QWidget& widget) -> std::optional<AssetDrop> {
+    auto drop = AssetDrop();
+    drop.m_group = group;
+    drop.m_is_into = true;
+    drop.m_assets = moved;
+    if(m_sort_order != AssetSort::CUSTOM) {
+      std::erase_if(drop.m_assets, [&] (const auto& asset) {
+        return find_asset_group(resources, asset) == group;
+      });
+    }
+    if(drop.m_assets.empty()) {
+      return std::nullopt;
+    }
+    for(auto& member : get_members(group)) {
+      if(!std::ranges::contains(drop.m_assets, member)) {
+        drop.m_previous = member;
+      }
+    }
+    drop.m_indicator = QRect(widget.mapTo(m_content, QPoint(0, 0)),
+      widget.size());
+    return drop;
+  };
+  for(auto widget = m_content->childAt(position);
+      widget && widget != m_content; widget = widget->parentWidget()) {
+    if(auto group = widget->property("asset_group"); group.isValid()) {
+      auto id = group.toString().toStdString();
+      if(find_root(id) != section) {
+        return std::nullopt;
+      }
+      return into(id, *widget);
+    }
+    auto asset = NodeId();
+    for(auto& row : m_asset_rows) {
+      if(row.second == widget) {
+        asset = row.first;
+      }
+    }
+    for(auto& row : m_component_rows) {
+      if(row.second == widget) {
+        asset = resources.m_components.at(row.first).m_master;
+      }
+    }
+    if(asset.is_nil()) {
+      continue;
+    }
+    if(find_section(resources, asset) != section) {
+      return std::nullopt;
+    }
+    auto group = find_asset_group(resources, asset);
+    if(m_sort_order != AssetSort::CUSTOM) {
+      return into(group, *widget);
+    }
+    auto members = get_members(group);
+    auto top = widget->mapTo(m_content, QPoint(0, 0));
+    auto is_below = position.y() >= top.y() + widget->height() / 2;
+    auto index = std::ranges::find(members, asset) - members.begin() +
+      (is_below ? 1 : 0);
+    if(moved.size() == 1 && (index > 0 && members[index - 1] == moved[0] ||
+        index < std::ssize(members) && members[index] == moved[0])) {
+      return std::nullopt;
+    }
+    auto drop = AssetDrop();
+    drop.m_group = group;
+    drop.m_assets = moved;
+    for(auto i = index - 1; i >= 0; --i) {
+      if(!std::ranges::contains(moved, members[i])) {
+        drop.m_previous = members[i];
+        break;
+      }
+    }
+    for(auto i = index; i < std::ssize(members); ++i) {
+      if(!std::ranges::contains(moved, members[i])) {
+        drop.m_next = members[i];
+        break;
+      }
+    }
+    auto y = top.y() + (is_below ? widget->height() : 0);
+    drop.m_indicator = QRect(top.x(), y - 1, widget->width(), 2);
+    return drop;
+  }
+  return std::nullopt;
+}
+
+bool AssetsPanel::eventFilter(QObject* watched, QEvent* event) {
+  if(watched != m_content) {
+    return QWidget::eventFilter(watched, event);
+  }
+  auto type = event->type();
+  if(type == QEvent::DragLeave) {
+    m_drop_indicator->hide();
+    return true;
+  } else if(type != QEvent::DragEnter && type != QEvent::DragMove &&
+      type != QEvent::Drop) {
+    return QWidget::eventFilter(watched, event);
+  }
+  auto drag = static_cast<QDropEvent*>(event);
+  auto assets = std::vector<NodeId>();
+  if(auto data = drag->mimeData(); data && data->hasFormat(ASSETS_MIME_TYPE)) {
+    for(auto& line : QString::fromUtf8(
+        data->data(ASSETS_MIME_TYPE)).split(QChar('\n'))) {
+      if(auto id = parse_node_id(line.toStdString())) {
+        assets.push_back(*id);
+      }
+    }
+  }
+  auto drop = find_drop(drag->position().toPoint(), assets);
+  if(!drop) {
+    m_drop_indicator->hide();
+    if(type == QEvent::DragEnter && !assets.empty()) {
+      drag->acceptProposedAction();
+    } else {
+      drag->ignore();
+    }
+    return true;
+  }
+  drag->setDropAction(Qt::MoveAction);
+  drag->accept();
+  if(type != QEvent::Drop) {
+    m_drop_indicator->setGeometry(drop->m_indicator);
+    m_drop_indicator->raise();
+    m_drop_indicator->show();
+    return true;
+  }
+  m_drop_indicator->hide();
+  if(drop->m_is_into) {
+    run(std::make_unique<ReorderAssetsCommand>(std::move(drop->m_assets),
+      drop->m_group, drop->m_previous, NodeId(), "Set Order in Group"));
+  } else {
+    run(std::make_unique<ReorderAssetsCommand>(std::move(drop->m_assets),
+      drop->m_group, drop->m_previous, drop->m_next));
+  }
+  return true;
+}
+
 void AssetsPanel::reorder_selection(bool is_forward) {
   if(!m_document || m_selected.empty()) {
     return;
@@ -3442,6 +3690,15 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   }
   auto header = new QWidget();
   header->setFixedHeight(gap + SECTION_HEIGHT);
+  if(section == AssetSection::COLORS) {
+    header->setProperty("asset_group", QString::fromStdString(COLOR_SECTION));
+  } else if(section == AssetSection::CHARACTER_STYLES) {
+    header->setProperty("asset_group",
+      QString::fromStdString(CHARACTER_STYLE_SECTION));
+  } else if(section == AssetSection::COMPONENTS) {
+    header->setProperty("asset_group",
+      QString::fromStdString(COMPONENT_SECTION));
+  }
   auto header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(SECTION_LEFT, gap, SECTION_RIGHT, 0);
   header_layout->setSpacing(4);
@@ -3538,6 +3795,9 @@ QWidget* AssetsPanel::make_component_row(const Component& component) {
   };
   row->m_click = [this, master] (Qt::KeyboardModifiers modifiers) {
     click_asset(master, modifiers);
+  };
+  row->m_assets = [this, master] {
+    return get_drag_data(master);
   };
   row->m_menu = [this, id, master] (QWidget* parent) {
     if(m_selected.size() > 1 && std::ranges::contains(m_selected, master)) {
@@ -3968,6 +4228,9 @@ QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   row->m_click = [this, id] (Qt::KeyboardModifiers modifiers) {
     click_asset(id, modifiers);
   };
+  row->m_drag = [this, id, row] {
+    start_asset_drag(id, *row);
+  };
   row->m_double_click = [this, id] {
     start_rename(id, [this, id] (const QString& name) {
       rename_swatch(id, name);
@@ -3995,6 +4258,9 @@ QWidget* AssetsPanel::make_character_style_row(const CharacterStyle& style) {
   row->setToolTip(row->m_tooltip());
   row->m_click = [this, id] (Qt::KeyboardModifiers modifiers) {
     click_asset(id, modifiers);
+  };
+  row->m_drag = [this, id, row] {
+    start_asset_drag(id, *row);
   };
   row->m_double_click = [this, id] {
     start_rename(id, [this, id] (const QString& name) {
@@ -4471,6 +4737,7 @@ QWidget* AssetsPanel::make_group_row(
     const AssetGroup& group, QWidget& members, int depth) {
   auto row = new GroupRow();
   row->setObjectName("asset_group_row");
+  row->setProperty("asset_group", QString::fromStdString(group.m_id));
   row->setFixedHeight(GROUP_HEIGHT);
   auto layout = new QHBoxLayout(row);
   layout->setContentsMargins(

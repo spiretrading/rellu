@@ -15,6 +15,7 @@
 #include <QFontMetrics>
 #include <QFrame>
 #include <QMenu>
+#include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -611,6 +612,88 @@ TEST_SUITE("AssetsPanel") {
     editor.get_selection().select(ids.m_background);
     press(Qt::Key_Return);
     REQUIRE(editor.get_history().get_undo_label() == "Apply Color");
+  }
+
+  TEST_CASE("asset_drops") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto ids = std::vector<SwatchId>();
+    for(auto name : {"B", "A", "C"}) {
+      auto command = std::make_unique<AddSwatchCommand>(
+        ColorSwatch(SwatchId(), name, make_color(1, 2, 3)));
+      ids.push_back(command->get_id());
+      REQUIRE(editor.execute(std::move(command)));
+    }
+    auto b = ids[0];
+    auto a = ids[1];
+    auto c = ids[2];
+    auto group = panel.group_assets({b});
+    REQUIRE(panel.rename_group(group, "Palette"));
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto content = panel.findChild<QWidget*>("assets_content");
+    REQUIRE(content);
+    auto find_row = [&] (const QString& name) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      QCoreApplication::sendPostedEvents();
+      content->layout()->activate();
+      for(auto row : panel.findChildren<QWidget*>("asset_row")) {
+        if(row->toolTip().section(QChar('\n'), 0, 0) == name &&
+            row->isVisible()) {
+          return row;
+        }
+      }
+      for(auto row : panel.findChildren<QWidget*>("asset_group_row")) {
+        if(row->findChild<QLabel*>("asset_label")->text() == name &&
+            row->isVisible()) {
+          return row;
+        }
+      }
+      FAIL("No row");
+      return static_cast<QWidget*>(nullptr);
+    };
+    auto drop = [&] (const std::vector<SwatchId>& assets, const QString& name,
+        bool is_below) {
+      auto row = find_row(name);
+      auto point = row->mapTo(content,
+        QPoint(10, is_below ? row->height() - 2 : 2));
+      auto lines = QStringList();
+      for(auto& asset : assets) {
+        lines.push_back(QString::fromStdString(to_string(asset)));
+      }
+      auto data = QMimeData();
+      data.setData(ASSETS_MIME_TYPE, lines.join(QChar('\n')).toUtf8());
+      auto enter = QDragEnterEvent(point, Qt::MoveAction, &data,
+        Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(content, &enter);
+      auto move = QDragMoveEvent(point, Qt::MoveAction, &data,
+        Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(content, &move);
+      auto event = QDropEvent(QPointF(point), Qt::MoveAction, &data,
+        Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(content, &event);
+      return event.isAccepted();
+    };
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"C", "A", "B"}));
+    REQUIRE(drop({c}, "A", true));
+    REQUIRE(editor.get_history().get_undo_label() == "Reorder in group");
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"A", "C", "B"}));
+    REQUIRE(!drop({c}, "A", true));
+    REQUIRE(drop({a}, "Palette", false));
+    REQUIRE(editor.get_history().get_undo_label() == "Set Order in Group");
+    REQUIRE(find_asset_group(document.get_resources(), a) == group);
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"C", "B", "A"}));
+    REQUIRE(drop({a}, "C", true));
+    REQUIRE(find_asset_group(document.get_resources(), a) == COLOR_SECTION);
+    REQUIRE(panel.get_entries(AssetSection::COLORS) ==
+      std::vector<QString>({"C", "A", "B"}));
   }
 
   TEST_CASE("asset_groups") {
