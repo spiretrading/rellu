@@ -172,6 +172,7 @@ bool ToolContext::cancel_editing() {
   }
   if(!editor.get_selection().is_empty()) {
     editor.get_selection().clear();
+    edit.set_artboard(NodeId());
     return true;
   }
   request_tool("select");

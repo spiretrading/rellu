@@ -237,7 +237,10 @@ EditActions::EditActions(
     run([&] { m_editor->select_all(); });
   });
   set_action("edit.deselect_all", [this] {
-    run([&] { m_editor->get_selection().clear(); });
+    run([&] {
+      m_editor->get_selection().clear();
+      m_editor->get_context().set_artboard(NodeId());
+    });
   });
   set_action("file.import", [this] { import_files(); });
   for(auto digit = 0; digit != 10; ++digit) {
@@ -469,8 +472,7 @@ void EditActions::update() {
   m_actions->set_enabled("edit.color_profile.unmanaged", true);
   m_actions->set_enabled("file.import",
     m_file_chooser && m_workspace != Workspace::SHARE);
-  m_actions->set_enabled(
-    "edit.deselect_all", !m_editor->get_selection().is_empty());
+  m_actions->set_enabled("edit.deselect_all", true);
   auto has_artwork = std::any_of(editable.begin(), editable.end(),
     [&] (const auto& id) {
       auto node = document->find(id);

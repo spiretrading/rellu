@@ -78,12 +78,16 @@ TEST_SUITE("EditActions") {
     REQUIRE(!fixture.is_enabled("edit.paste"));
     REQUIRE(!fixture.is_enabled("object.group"));
     REQUIRE(fixture.is_enabled("edit.select_all"));
-    REQUIRE(!fixture.is_enabled("edit.deselect_all"));
+    REQUIRE(fixture.is_enabled("edit.deselect_all"));
     REQUIRE(!fixture.is_enabled("object.path.add"));
     REQUIRE(actions.get("edit.delete").shortcuts().contains(
       QKeySequence(Qt::Key_Backspace)));
     editor.get_selection().select(ids.m_ellipse);
-    REQUIRE(fixture.is_enabled("edit.deselect_all"));
+    REQUIRE(!editor.get_context().get_artboard().is_nil());
+    REQUIRE(actions.trigger("edit.deselect_all"));
+    REQUIRE(editor.get_selection().is_empty());
+    REQUIRE(editor.get_context().get_artboard().is_nil());
+    editor.get_selection().select(ids.m_ellipse);
     REQUIRE(fixture.is_enabled("edit.delete"));
     REQUIRE(fixture.is_enabled("edit.cut"));
     REQUIRE(fixture.is_enabled("edit.copy"));

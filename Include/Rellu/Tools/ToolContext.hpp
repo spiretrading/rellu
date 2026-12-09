@@ -182,7 +182,8 @@ namespace Rellu {
       /**
        * Steps out of editing as Adobe XD's Escape does: leaves the container
        * entered, and the repeat grid holding it, selecting what was left,
-       * or else clears the selection, or else asks for the select tool.
+       * or else clears the selection and the active artboard, or else asks
+       * for the select tool.
        * @return <code>true</code> iff the container was left or the
        *         selection cleared.
        */
