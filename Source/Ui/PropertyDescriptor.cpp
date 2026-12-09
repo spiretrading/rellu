@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -53,6 +54,7 @@ namespace {
     {"None", "Horizontal", "Vertical", "Horizontal & Vertical"});
   const auto ARTBOARD_SCROLLING = QStringList({"None", "Vertical"});
   const auto RESIZE_MODES = QStringList({"Auto", "Manual"});
+  constexpr auto MAXIMUM_DEPTH = 256;
   const auto ORIENTATIONS = QStringList({"Portrait", "Landscape", "Square"});
   const auto GRID_TYPES = QStringList({"Layout", "Square"});
   const auto BOOLEAN_OPERATIONS =
@@ -349,23 +351,101 @@ namespace {
     return section;
   }
 
-  PropertyDescriptor make_layout(const Node& node, const Node& displayed) {
+  bool is_layout_locked(const Document& document, const Node& node) {
+    auto current = &node;
+    for(auto depth = 0; current && depth != MAXIMUM_DEPTH; ++depth) {
+      if(auto role = get_instance_role(*current)) {
+        return !role->m_is_main;
+      }
+      auto parent = current->m_parent.is_nil() ? nullptr :
+        document.find(current->m_parent);
+      if(auto role = parent ? get_instance_role(*parent) : nullptr;
+          role && std::find(role->m_overrides.m_added.begin(),
+            role->m_overrides.m_added.end(), current->get_id()) !=
+              role->m_overrides.m_added.end()) {
+        return false;
+      }
+      current = parent;
+    }
+    return false;
+  }
+
+  std::optional<bool> find_component_grid(
+      const Document& document, const Node& node) {
+    auto is_in_grid = false;
+    auto current = node.m_parent;
+    for(auto depth = 0; !current.is_nil() && depth != MAXIMUM_DEPTH;
+        ++depth) {
+      auto ancestor = document.find(current);
+      if(!ancestor) {
+        break;
+      }
+      if(get_instance_role(*ancestor)) {
+        return is_in_grid;
+      }
+      if(auto group = ancestor->get_group(); group && group->m_repeat_grid) {
+        is_in_grid = true;
+      }
+      current = ancestor->m_parent;
+    }
+    return std::nullopt;
+  }
+
+  std::pair<bool, bool> get_enforced_sizes(
+      const Node& node, bool is_in_component) {
+    auto group = node.get_group();
+    if(node.m_header.m_transform_3d ||
+        group && group->m_repeat_grid && is_in_component) {
+      return std::pair(true, true);
+    } else if(group && group->m_scroll_group) {
+      auto direction = group->m_scroll_group->m_direction;
+      return std::pair(direction == ScrollDirection::VERTICAL,
+        direction == ScrollDirection::HORIZONTAL);
+    } else if(group && group->m_stack) {
+      auto orientation = group->m_stack->m_orientation;
+      return std::pair(orientation == Orientation::HORIZONTAL,
+        orientation == Orientation::VERTICAL);
+    } else if(auto text = node.get_text()) {
+      return std::pair(
+        false, std::holds_alternative<AutoHeightFrame>(text->m_frame));
+    }
+    return std::pair(false, false);
+  }
+
+  PropertyDescriptor make_layout(
+      const Document& document, const Node& node, const Node& displayed) {
     auto section = make_property("layout", "Layout");
     auto& constraints = node.m_header.m_constraints;
     auto& responsive = add(section, "responsive", "Responsive Resize",
       constraints.m_is_enabled);
-    if(constraints.m_is_enabled && !displayed.get_artboard()) {
+    responsive.m_is_read_only = is_layout_locked(document, node);
+    if(constraints.m_is_enabled && !node.m_parent.is_nil()) {
+      auto grid = find_component_grid(document, node);
       add(responsive, "mode", "Resize",
-        Choice(constraints.m_is_custom ? 1 : 0, RESIZE_MODES));
-      for(auto [name, label, value] : {
-          std::tuple("top", "Pin Top Edge", constraints.m_top),
-          std::tuple("right", "Pin Right Edge", constraints.m_right),
-          std::tuple("bottom", "Pin Bottom Edge", constraints.m_bottom),
-          std::tuple("left", "Pin Left Edge", constraints.m_left),
-          std::tuple("width", "Fix Width", constraints.m_width),
-          std::tuple("height", "Fix Height", constraints.m_height)}) {
-        add(responsive, name, label, value).m_is_read_only =
-          !constraints.m_is_custom;
+        Choice(constraints.m_is_custom ? 1 : 0, RESIZE_MODES)).
+          m_is_read_only = grid && !*grid;
+      if(constraints.m_is_custom) {
+        auto [is_width_fixed, is_height_fixed] =
+          get_enforced_sizes(displayed, static_cast<bool>(grid));
+        auto stack = get_stack_direction(document, node.get_id());
+        auto is_row = stack == Orientation::HORIZONTAL;
+        auto is_column = stack == Orientation::VERTICAL;
+        for(auto [name, label, value, is_read_only] : {
+            std::tuple("top", "Pin Top Edge",
+              constraints.m_top && !is_column, is_column),
+            std::tuple("right", "Pin Right Edge",
+              constraints.m_right && !is_row, is_row),
+            std::tuple("bottom", "Pin Bottom Edge",
+              constraints.m_bottom && !is_column, is_column),
+            std::tuple("left", "Pin Left Edge",
+              constraints.m_left && !is_row, is_row),
+            std::tuple("width", "Fix Width", constraints.m_width || is_row,
+              is_width_fixed || is_row),
+            std::tuple("height", "Fix Height",
+              constraints.m_height || is_column,
+              is_height_fixed || is_column)}) {
+          add(responsive, name, label, value).m_is_read_only = is_read_only;
+        }
       }
     }
     add_layout_properties(displayed, section);
@@ -952,7 +1032,7 @@ namespace {
       sections.push_back(
         make_transform(document, *node, displayed, *placement, measurer));
     }
-    sections.push_back(make_layout(*node, displayed));
+    sections.push_back(make_layout(document, *node, displayed));
     if(artboard) {
       sections.push_back(make_scrolling(*artboard));
     }

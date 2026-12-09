@@ -121,6 +121,17 @@ TEST_SUITE("HeaderCommands") {
       m_is_enabled);
     REQUIRE(
       document.get(scene.m_rectangle).m_header.m_constraints.m_is_enabled);
+    auto enable = ConstraintsEdit();
+    enable.m_is_enabled = true;
+    require_undoable(history, std::make_unique<SetConstraintsCommand>(
+      std::vector{scene.m_artboard, scene.m_group}, enable));
+    REQUIRE(document.get(scene.m_group).m_header.m_constraints.m_is_enabled);
+    REQUIRE(!document.get(scene.m_ellipse).m_header.m_constraints.
+      m_is_enabled);
+    require_undoable(history, std::make_unique<SetConstraintsCommand>(
+      std::vector{scene.m_group, scene.m_artboard}, disable));
+    REQUIRE(!document.get(scene.m_rectangle).m_header.m_constraints.
+      m_is_enabled);
   }
 
   TEST_CASE("reset_3d") {

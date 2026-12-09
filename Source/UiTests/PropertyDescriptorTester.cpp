@@ -527,6 +527,53 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(to_text(Choice(5, QStringList({"A", "B"}))) == "5");
   }
 
+  TEST_CASE("constraint_rules") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto background = extract_properties(document, ids.m_background);
+    REQUIRE(get_text(background, "layout.responsive.mode") == "Auto");
+    REQUIRE(!is_read_only(background, "layout.responsive"));
+    REQUIRE(!is_read_only(background, "layout.responsive.mode"));
+    REQUIRE(!find_property(background, "layout.responsive.left"));
+    auto loose = extract_properties(document, ids.m_loose);
+    REQUIRE(get_text(loose, "layout.responsive") == "Yes");
+    REQUIRE(!find_property(loose, "layout.responsive.mode"));
+    auto instance = extract_properties(document, ids.m_instance);
+    REQUIRE(is_read_only(instance, "layout.responsive"));
+    auto reference = extract_properties(document, ids.m_reference);
+    REQUIRE(is_read_only(reference, "layout.responsive"));
+    REQUIRE(is_read_only(reference, "layout.responsive.mode"));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_stack = Stack();
+      group.m_stack->m_orientation = Orientation::HORIZONTAL;
+      transaction.replace_payload(ids.m_card, group);
+      for(auto id : {ids.m_background, ids.m_label}) {
+        auto header = document.get(id).m_header;
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_left = true;
+        header.m_constraints.m_top = true;
+        transaction.replace_header(header);
+      }
+      auto text = *document.get(ids.m_label).get_text();
+      text.m_frame = AutoHeightFrame(200);
+      transaction.replace_payload(ids.m_label, text);
+      transaction.commit();
+    }
+    auto cell = extract_properties(document, ids.m_background);
+    REQUIRE(get_text(cell, "layout.responsive.left") == "No");
+    REQUIRE(get_text(cell, "layout.responsive.width") == "Yes");
+    REQUIRE(get_text(cell, "layout.responsive.top") == "Yes");
+    REQUIRE(is_read_only(cell, "layout.responsive.left"));
+    REQUIRE(is_read_only(cell, "layout.responsive.right"));
+    REQUIRE(is_read_only(cell, "layout.responsive.width"));
+    REQUIRE(!is_read_only(cell, "layout.responsive.top"));
+    REQUIRE(!is_read_only(cell, "layout.responsive.height"));
+    auto label = extract_properties(document, ids.m_label);
+    REQUIRE(is_read_only(label, "layout.responsive.height"));
+  }
+
   TEST_CASE("header_properties") {
     auto document = Document();
     auto ids = build_test_document(document);

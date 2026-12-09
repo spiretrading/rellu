@@ -253,14 +253,13 @@ void SetConstraintsCommand::apply(
         }
       }
     });
-  if(!m_edit.m_is_enabled) {
+  if(!m_edit.m_is_enabled || nodes.empty() ||
+      document.get(nodes.front()).get_artboard()) {
     return;
   }
   for(auto& id : nodes) {
-    if(!document.get(id).get_artboard()) {
-      set_descendants_enabled(
-        document, transaction, id, *m_edit.m_is_enabled, 0);
-    }
+    set_descendants_enabled(
+      document, transaction, id, *m_edit.m_is_enabled, 0);
   }
 }
 

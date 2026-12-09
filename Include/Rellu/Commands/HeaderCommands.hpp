@@ -113,10 +113,11 @@ namespace Rellu {
   /**
    * Sets the responsive resize constraints of nodes, labelled Change
    * Constraints, as Adobe XD does: turning Responsive Resize on or off
-   * turns it on or off for the descendants of nodes other than artboards,
-   * except within component instances; switching to Manual records the
-   * constraints inferred so far; and setting a pin switches to Manual and
-   * releases the opposite pin where both pins and the size would be fixed.
+   * turns it on or off for the descendants of the nodes unless the first
+   * is an artboard, except within component instances; switching to Manual
+   * records the constraints inferred so far; and setting a pin switches to
+   * Manual and releases the opposite pin where both pins and the size
+   * would be fixed.
    */
   class SetConstraintsCommand : public Command {
     public:

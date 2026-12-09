@@ -1548,6 +1548,7 @@ namespace {
   class PinDiagram : public QWidget {
     public:
       std::array<bool, 4> m_pins = std::array<bool, 4>();
+      std::array<bool, 4> m_is_editable = std::array<bool, 4>();
       std::function<void (int side)> m_toggle;
 
       PinDiagram() {
@@ -1577,7 +1578,8 @@ namespace {
             outer.bottom() - 4),
           QLineF(outer.left() + 4, center.y(), inner.left() - 3, center.y())});
         for(auto i = 0; i != 4; ++i) {
-          auto color = m_pins[i] && isEnabled() ? Colors::ACTIVE :
+          auto is_enabled = isEnabled() && m_is_editable[i];
+          auto color = m_pins[i] && is_enabled ? Colors::ACTIVE :
             m_pins[i] ? Colors::SECONDARY_TEXT : Colors::BORDER;
           auto pen = QPen(color, m_pins[i] ? 2.0 : 1.0);
           if(!m_pins[i]) {
@@ -1602,7 +1604,7 @@ namespace {
         } else {
           side = dy > 0 ? 2 : 0;
         }
-        if(m_toggle) {
+        if(m_toggle && m_is_editable[side]) {
           m_toggle(side);
         }
       }
@@ -1645,6 +1647,9 @@ namespace {
         }
       });
     frame.m_layout->addWidget(modes);
+    if(!binding.m_find("layout.responsive.top")) {
+      return;
+    }
     auto pins = make_row(layout, 16);
     auto diagram = new PinDiagram();
     auto paths = std::array<std::string, 4>({"layout.responsive.top",
@@ -1657,6 +1662,7 @@ namespace {
         continue;
       }
       auto pin_editor = binding.m_editor(*property);
+      diagram->m_is_editable[i] = static_cast<bool>(pin_editor);
       is_editable |= static_cast<bool>(pin_editor);
       binding.m_register(paths[i], diagram, static_cast<bool>(pin_editor),
         [=] (const PropertyDescriptor& property) {
