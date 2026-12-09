@@ -1125,6 +1125,7 @@ namespace {
     }
     auto is_kept = std::vector<bool>(previous.size(), false);
     auto pairs = std::vector<std::pair<NodeId, NodeId>>();
+    auto clones = std::vector<std::pair<NodeId, NodeId>>();
     auto order = std::vector<NodeId>();
     for(auto& child : children) {
       if(auto index = indexes.find(child); index != indexes.end()) {
@@ -1135,6 +1136,7 @@ namespace {
         auto copy = clone(context, child, target);
         if(!copy.is_nil()) {
           order.push_back(copy);
+          clones.emplace_back(child, copy);
         }
       }
     }
@@ -1151,10 +1153,35 @@ namespace {
         group && group->m_stack) {
       auto payload = *group;
       auto& kept = document.get(target).m_children;
-      if(std::erase_if(payload.m_stack->m_spacing, [&] (const auto& entry) {
+      auto is_spaced = std::erase_if(payload.m_stack->m_spacing,
+        [&] (const auto& entry) {
           return std::find(kept.begin(), kept.end(), entry.first) ==
             kept.end();
-        }) != 0) {
+        }) != 0;
+      auto source_parent = document.find(source);
+      auto source_group =
+        source_parent ? source_parent->get_group() : nullptr;
+      for(auto& entry : clones) {
+        auto header = document.get(entry.second).m_header;
+        auto margin = header.m_stack_margin;
+        if(source_group && source_group->m_stack) {
+          auto& spacing = source_group->m_stack->m_spacing;
+          if(auto spaced = spacing.find(entry.first);
+              spaced != spacing.end()) {
+            margin = spaced->second;
+          }
+        }
+        if(margin) {
+          payload.m_stack->m_spacing.insert_or_assign(entry.second, *margin);
+          is_spaced = true;
+        }
+        if(header.m_stack_margin) {
+          header.m_stack_margin = std::nullopt;
+          context.m_transaction->replace_header(std::move(header));
+          context.m_is_changed = true;
+        }
+      }
+      if(is_spaced) {
         context.m_transaction->replace_payload(target, std::move(payload));
         context.m_is_changed = true;
       }

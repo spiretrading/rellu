@@ -786,6 +786,34 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("cell_stack_duplicate") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    for(auto i = 0; i != 3; ++i) {
+      auto cell = *document.get(scene.m_cells[i]).get_group();
+      cell.m_stack = Stack(Orientation::VERTICAL);
+      cell.m_stack->m_spacing.emplace(scene.m_rectangles[i], 4);
+      transaction.replace_payload(scene.m_cells[i], cell);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    REQUIRE(history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{scene.m_rectangles[0]})));
+    for(auto i = 1; i != 3; ++i) {
+      auto& cell = document.get(scene.m_cells[i]);
+      REQUIRE(cell.m_children.size() == 3);
+      auto& spacing = cell.get_group()->m_stack->m_spacing;
+      for(auto& child : cell.m_children) {
+        REQUIRE(!document.get(child).m_header.m_stack_margin);
+        if(child != scene.m_texts[i]) {
+          REQUIRE(spacing.contains(child));
+        }
+      }
+    }
+  }
+
   TEST_CASE("cell_structure") {
     auto document = Document();
     auto scene = build_grid(document);
