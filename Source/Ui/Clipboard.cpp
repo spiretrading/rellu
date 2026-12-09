@@ -394,6 +394,10 @@ namespace {
       for(auto& fill : (*shape)->m_repeat_fills) {
         add(fill);
       }
+      if(auto& video = (*shape)->m_video) {
+        images.push_back(video->m_poster.m_image);
+        images.push_back(video->m_media);
+      }
     } else if(auto artboard = std::get_if<Box<Artboard>>(&payload)) {
       add((*artboard)->m_background);
     } else if(auto group = std::get_if<Group>(&payload);

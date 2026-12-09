@@ -869,6 +869,40 @@ TEST_SUITE("Clipboard") {
     REQUIRE(images.contains(third.m_id));
   }
 
+  TEST_CASE("other_document_videos") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto make_image = [] (std::byte value) {
+      auto image = ImageResource();
+      image.m_id = generate_node_id();
+      image.m_media_type = "image/png";
+      image.m_data = Shared(std::vector<std::byte>({value}));
+      return image;
+    };
+    auto poster = make_image(std::byte(1));
+    auto media = make_image(std::byte(2));
+    {
+      auto transaction = Transaction(document);
+      transaction.add_image(poster);
+      transaction.add_image(media);
+      auto shape = *document.get(ids.m_loose).get_shape();
+      auto video = Video();
+      video.m_poster.m_image = poster.m_id;
+      video.m_media = media.m_id;
+      shape.m_video = video;
+      transaction.replace_payload(ids.m_loose, Box<Shape>(shape));
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_loose}));
+    auto other = Document();
+    auto editor = Editor(other);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto& images = other.get_resources().m_images;
+    REQUIRE(images.contains(poster.m_id));
+    REQUIRE(images.contains(media.m_id));
+  }
+
   TEST_CASE("xd_embedded_images") {
     auto image = QByteArray("embedded image");
     auto uid = QString::fromLatin1(
