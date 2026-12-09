@@ -706,6 +706,33 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(editor.get_context().get_interactions() == std::vector{tap});
   }
 
+  TEST_CASE("overlay_preview") {
+    auto setup = Setup();
+    auto& tools = *setup.m_tools;
+    auto& tool = get_tool(tools);
+    auto& editor = *setup.m_editor;
+    auto& document = setup.m_document;
+    auto& boards = setup.m_boards;
+    REQUIRE(editor.execute(std::make_unique<AddInteractionCommand>(
+      Interaction(NodeId(), boards.m_button, TapTrigger(), Overlay(
+        boards.m_second, Point(10, 20), make_default_animation())))));
+    REQUIRE(tool.get_overlay_boxes(tools.get_context()).empty());
+    click(tools, Point(200, 175));
+    REQUIRE(tool.get_overlay_boxes(tools.get_context()) ==
+      std::vector{Rect(110, 120, 200, 200)});
+    auto handle = tool.get_overlay_handle(tools.get_context());
+    REQUIRE(handle == Point(210, 220));
+    drag(tools, *handle, *handle + Point(30, 500));
+    auto& overlay = std::get<Overlay>(
+      get_interactions(document, boards.m_button).front()->m_action);
+    REQUIRE(overlay.m_position == Point(40, 100));
+    REQUIRE(editor.get_history().get_undo_label() == "Move");
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{boards.m_button});
+    tools.set_view(make_scale(0.1, 0.1), 1, Size(1000, 800));
+    REQUIRE(!tool.get_overlay_handle(tools.get_context()));
+  }
+
   TEST_CASE("shift_other_node") {
     auto setup = Setup();
     auto& tools = *setup.m_tools;

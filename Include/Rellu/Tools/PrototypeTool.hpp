@@ -117,6 +117,9 @@ namespace Rellu {
       /** The zoom below which the offset handle is small. */
       static constexpr auto SMALL_OFFSET_HANDLE_ZOOM = 0.33;
 
+      /** The radius in logical units of the handle dragging an overlay. */
+      static constexpr auto OVERLAY_HANDLE_RADIUS = 16.0;
+
       /** Constructs a PrototypeTool. */
       PrototypeTool();
 
@@ -153,6 +156,22 @@ namespace Rellu {
        */
       std::optional<Rect> get_flow_label(
         const ToolContext& context, const NodeId& artboard) const;
+
+      /**
+       * Returns the regions in document space where the overlays of the
+       * selected interactions appear on their triggers' artboards.
+       * @param context The context worked in.
+       */
+      std::vector<Rect> get_overlay_boxes(const ToolContext& context) const;
+
+      /**
+       * Returns the center in logical units of the handle dragging the
+       * overlay of the interaction being edited, or
+       * <code>std::nullopt</code> if it shows none.
+       * @param context The context worked in.
+       */
+      std::optional<Point> get_overlay_handle(
+        const ToolContext& context) const;
 
       /**
        * Finds the artboard a wire dropped at a point connects to.
@@ -212,6 +231,9 @@ namespace Rellu {
       bool m_is_dragged;
       std::optional<Point> m_wire_end;
       NodeId m_target;
+      InteractionId m_overlay_interaction;
+      Point m_overlay_press;
+      std::optional<Point> m_overlay_position;
       InteractionId m_offset_interaction;
       double m_initial_offset;
       double m_offset_start;

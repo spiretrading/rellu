@@ -31,6 +31,7 @@ using namespace Rellu;
 namespace {
   constexpr auto WIRE_COLOR = make_color(38, 128, 235);
   constexpr auto HANDLE_COLOR = make_color(38, 128, 235);
+  constexpr auto OVERLAY_COLOR = make_color(0, 207, 38);
   constexpr auto WHITE = make_color(255, 255, 255);
   constexpr auto WIRE_WIDTH = 2.0;
   constexpr auto SELECTED_WIRE_WIDTH = 4.0;
@@ -351,6 +352,54 @@ namespace {
       return nullptr;
     }
     return selected.front();
+  }
+
+  struct OverlayLayout {
+    const Interaction* m_interaction;
+    Point m_origin;
+    Size m_size;
+    Size m_bounds;
+  };
+
+  Size get_viewport_size(const Artboard& artboard) {
+    return Size(artboard.m_frame.m_width,
+      artboard.m_viewport_height.value_or(artboard.m_frame.m_height));
+  }
+
+  std::vector<OverlayLayout> layout_overlays(const ToolContext& context) {
+    auto& document = context.get_document();
+    auto layouts = std::vector<OverlayLayout>();
+    for(auto interaction : find_selected(context)) {
+      auto overlay = std::get_if<Overlay>(&interaction->m_action);
+      if(!overlay) {
+        continue;
+      }
+      auto destination = document.find(overlay->m_destination);
+      auto base =
+        document.find(find_artboard(document, interaction->m_owner));
+      if(!destination || !destination->get_artboard() || !base) {
+        continue;
+      }
+      layouts.push_back(OverlayLayout(interaction,
+        base->get_artboard()->m_frame.get_top_left(),
+        get_viewport_size(*destination->get_artboard()),
+        get_viewport_size(*base->get_artboard())));
+    }
+    return layouts;
+  }
+
+  Point clamp_overlay(const OverlayLayout& layout, Point position) {
+    auto clamp = [] (double value, double bound, double size) {
+      if(bound <= size) {
+        return (bound - size) / 2;
+      }
+      return std::min(std::max(value, 0.0), bound - size);
+    };
+    return Point(
+      std::round(clamp(position.m_x, layout.m_bounds.m_width,
+        layout.m_size.m_width)),
+      std::round(clamp(position.m_y, layout.m_bounds.m_height,
+        layout.m_size.m_height)));
   }
 
   std::optional<OffsetLayout> layout_offset(const ToolContext& context) {
@@ -1301,6 +1350,43 @@ std::optional<Rect> PrototypeTool::get_offset_handle(
   return std::nullopt;
 }
 
+std::vector<Rect> PrototypeTool::get_overlay_boxes(
+    const ToolContext& context) const {
+  auto boxes = std::vector<Rect>();
+  for(auto& layout : layout_overlays(context)) {
+    auto position =
+      std::get<Overlay>(layout.m_interaction->m_action).m_position;
+    if(m_overlay_position &&
+        layout.m_interaction->m_id == m_overlay_interaction) {
+      position = *m_overlay_position;
+    }
+    boxes.push_back(Rect(layout.m_origin.m_x + position.m_x,
+      layout.m_origin.m_y + position.m_y, layout.m_size.m_width,
+      layout.m_size.m_height));
+  }
+  return boxes;
+}
+
+std::optional<Point> PrototypeTool::get_overlay_handle(
+    const ToolContext& context) const {
+  if(find_selected(context).size() != 1) {
+    return std::nullopt;
+  }
+  auto boxes = get_overlay_boxes(context);
+  if(boxes.size() != 1) {
+    return std::nullopt;
+  }
+  auto top_left = context.to_view(boxes.front().get_top_left());
+  auto bottom_right = context.to_view(boxes.front().get_bottom_right());
+  auto width = bottom_right.m_x - top_left.m_x;
+  auto height = bottom_right.m_y - top_left.m_y;
+  if(width < 2 * OVERLAY_HANDLE_RADIUS || height < 2 * OVERLAY_HANDLE_RADIUS) {
+    return std::nullopt;
+  }
+  return Point(std::round(top_left.m_x + width / 2),
+    std::round(top_left.m_y + height / 2));
+}
+
 NodeId PrototypeTool::find_destination(
     const ToolContext& context, Point position) const {
   auto& document = context.get_document();
@@ -1352,6 +1438,14 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
   auto& document = context.get_document();
   auto& selection = editor.get_selection();
   auto& edit = editor.get_context();
+  if(auto handle = get_overlay_handle(context); handle && std::hypot(
+      event.m_position.m_x - handle->m_x, event.m_position.m_y - handle->m_y) <=
+        OVERLAY_HANDLE_RADIUS) {
+    m_overlay_interaction = find_selected(context).front()->m_id;
+    m_overlay_press = context.to_document(event.m_position);
+    m_overlay_position.reset();
+    return;
+  }
   if(auto layout = layout_offset(context);
       layout && layout->m_handle.contains(event.m_position)) {
     editor.get_history().seal();
@@ -1488,6 +1582,17 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
 }
 
 void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
+  if(!m_overlay_interaction.is_nil()) {
+    for(auto& layout : layout_overlays(context)) {
+      if(layout.m_interaction->m_id == m_overlay_interaction) {
+        auto& original =
+          std::get<Overlay>(layout.m_interaction->m_action).m_position;
+        m_overlay_position = clamp_overlay(layout,
+          original + context.to_document(event.m_position) - m_overlay_press);
+      }
+    }
+    return;
+  }
   if(!m_offset_interaction.is_nil()) {
     auto layout = layout_offset(context);
     if(!layout || layout->m_interaction != m_offset_interaction) {
@@ -1569,6 +1674,31 @@ void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
 
 void PrototypeTool::release(
     ToolContext& context, const PointerEvent& event) {
+  if(!m_overlay_interaction.is_nil()) {
+    auto position = m_overlay_position;
+    auto id = m_overlay_interaction;
+    cancel(context);
+    if(!position) {
+      return;
+    }
+    for(auto& interaction :
+        context.get_document().get_prototype().m_interactions) {
+      if(interaction.m_id != id) {
+        continue;
+      }
+      auto changed = interaction;
+      std::get<Overlay>(changed.m_action).m_position = *position;
+      if(changed != interaction) {
+        auto commands = std::vector<std::unique_ptr<Command>>();
+        commands.push_back(
+          std::make_unique<SetInteractionCommand>(std::move(changed)));
+        context.get_editor().execute(
+          std::make_unique<CompositeCommand>("Move", std::move(commands)));
+      }
+      break;
+    }
+    return;
+  }
   if(!m_offset_interaction.is_nil()) {
     context.get_editor().get_history().seal();
     m_offset_interaction = InteractionId();
@@ -1651,6 +1781,8 @@ bool PrototypeTool::key_press(ToolContext& context, const KeyEvent& event) {
 }
 
 void PrototypeTool::cancel(ToolContext& context) {
+  m_overlay_interaction = InteractionId();
+  m_overlay_position.reset();
   if(!m_offset_interaction.is_nil()) {
     if(m_is_offset_applied) {
       context.get_editor().undo();
@@ -1667,7 +1799,7 @@ void PrototypeTool::cancel(ToolContext& context) {
 
 bool PrototypeTool::is_busy() const {
   return !m_source.is_nil() || !m_dragged.empty() ||
-    !m_offset_interaction.is_nil();
+    !m_offset_interaction.is_nil() || !m_overlay_interaction.is_nil();
 }
 
 ToolCursor PrototypeTool::get_cursor() const {
@@ -1752,6 +1884,25 @@ void PrototypeTool::draw(
     wire_hover = WireHover(true, m_hover_owner, m_hover_destination, *knob);
   }
   draw_wires(context, wires, wire_hover, m_images, overlay);
+  for(auto& box : get_overlay_boxes(context)) {
+    auto corners = to_view(context, std::array{box.get_top_left(),
+      Point(box.get_right(), box.m_y), box.get_bottom_right(),
+      Point(box.m_x, box.get_bottom())});
+    add_outline(overlay, corners, 1, OVERLAY_COLOR);
+    add_line(overlay, corners[0], corners[2], 1, OVERLAY_COLOR);
+    add_line(overlay, corners[1], corners[3], 1, OVERLAY_COLOR);
+  }
+  if(auto handle = get_overlay_handle(context)) {
+    auto circle = OverlayShape();
+    circle.m_center = *handle;
+    circle.m_size =
+      Size(2 * OVERLAY_HANDLE_RADIUS, 2 * OVERLAY_HANDLE_RADIUS);
+    circle.m_radius = OVERLAY_HANDLE_RADIUS;
+    circle.m_fill = OVERLAY_COLOR;
+    circle.m_stroke = Color(255, 255, 255, 255);
+    circle.m_stroke_width = 1;
+    overlay.m_shapes.push_back(circle);
+  }
   if(m_is_dragged && m_wire_end) {
     draw_drag(context, overlay);
   }
