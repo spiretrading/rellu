@@ -197,7 +197,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
         event.m_position, ANCHOR_REACH)) {
       m_anchor = handle->m_anchor.m_anchor;
       m_handle = handle->m_side;
-      m_is_linked = is_smooth(anchors[m_anchor]);
+      m_is_linked = is_symmetric(anchors[m_anchor]);
       return;
     }
     if(auto index = find_anchor(context, *path, event.m_position,

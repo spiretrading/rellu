@@ -14,8 +14,9 @@ namespace Rellu {
    * Edits the points of the single selected shape as Adobe XD's path editing
    * mode does. A click selects a point, Shift toggles it, and a drag over
    * empty canvas selects the points within a marquee; dragging moves the
-   * selected points, or a handle of one, which also turns the opposite
-   * handle of a smooth point unless Alt is held. The point or handle
+   * selected points, or a handle of one, which also mirrors the opposite
+   * handle of a point whose handles mirror each other unless Alt is held,
+   * as the arrow keys moving a selected handle do. The point or handle
    * dragged snaps through the context's snap service. Clicking a segment adds a
    * point, a double click on a point toggles it between corner and smooth,
    * Delete removes the selected points and the arrow keys nudge them. The
@@ -96,7 +97,7 @@ namespace Rellu {
       std::vector<AnchorIndex> m_base_selection;
       std::optional<HandleIndex> m_handle;
       std::optional<AnchorIndex> m_anchor;
-      bool m_is_smooth;
+      bool m_is_symmetric;
       bool m_is_applied;
       bool m_is_marquee_pending;
       Rect m_marquee;

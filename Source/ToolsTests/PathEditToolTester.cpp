@@ -263,20 +263,21 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(anchors[0].m_point == Point(100, 50));
     REQUIRE(is_smooth(anchors[0]));
     auto handle = anchors[0].m_out + Point(400, 200);
-    auto opposite = distance(anchors[0].m_in, anchors[0].m_point);
     drag(tools, handle, Point(540, 250));
     anchors = setup.get_contours(setup.m_ellipse).front().m_anchors;
     REQUIRE(anchors[0].m_out == Point(140, 50));
-    REQUIRE(is_smooth(anchors[0]));
-    REQUIRE(anchors[0].m_in.m_x == doctest::Approx(100 - opposite));
-    REQUIRE(anchors[0].m_in.m_y == doctest::Approx(50));
+    REQUIRE(anchors[0].m_in == Point(60, 50));
     drag(tools, Point(540, 250), Point(540, 200), Qt::AltModifier);
     anchors = setup.get_contours(setup.m_ellipse).front().m_anchors;
     REQUIRE(anchors[0].m_out == Point(140, 0));
-    REQUIRE(anchors[0].m_in.m_x == doctest::Approx(100 - opposite));
-    REQUIRE(anchors[0].m_in.m_y == doctest::Approx(50));
+    REQUIRE(anchors[0].m_in == Point(60, 50));
     REQUIRE(!is_smooth(anchors[0]));
     REQUIRE(setup.m_editor.get_history().get_undo_count() == 2);
+    drag(tools, Point(540, 200), Point(580, 250), Qt::AltModifier);
+    drag(tools, Point(580, 250), Point(580, 270));
+    anchors = setup.get_contours(setup.m_ellipse).front().m_anchors;
+    REQUIRE(anchors[0].m_out == Point(180, 70));
+    REQUIRE(anchors[0].m_in == Point(60, 50));
   }
 
   TEST_CASE("decorations") {
@@ -333,7 +334,6 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(setup.get_tool().get_selection() == std::vector{first});
     REQUIRE(count(Size(8, 8)) == 0);
     REQUIRE(count(Size(6, 6)) == 1);
-    auto in_length = distance(anchors[0].m_in, anchors[0].m_point);
     REQUIRE(tools.key_press(KeyEvent(Qt::Key_Down, Qt::NoModifier)));
     tools.key_release(KeyEvent(Qt::Key_Down, Qt::NoModifier));
     auto moved = setup.get_contours(setup.m_ellipse).front().m_anchors;
@@ -341,9 +341,10 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(moved[0].m_out.m_x == doctest::Approx(anchors[0].m_out.m_x));
     REQUIRE(
       moved[0].m_out.m_y == doctest::Approx(anchors[0].m_out.m_y + 1));
-    REQUIRE(distance(moved[0].m_in, moved[0].m_point) ==
-      doctest::Approx(in_length));
-    REQUIRE(is_smooth(moved[0]));
+    REQUIRE(moved[0].m_in.m_x ==
+      doctest::Approx(2 * moved[0].m_point.m_x - moved[0].m_out.m_x));
+    REQUIRE(moved[0].m_in.m_y ==
+      doctest::Approx(2 * moved[0].m_point.m_y - moved[0].m_out.m_y));
     auto& history = setup.m_editor.get_history();
     REQUIRE(history.get_undo_label() == "Move Control Point");
     REQUIRE(tools.key_press(KeyEvent(Qt::Key_Delete, Qt::NoModifier)));

@@ -65,7 +65,7 @@ PathEditTool::PathEditTool() noexcept
   : m_gesture(Gesture::NONE),
     m_press(0, 0),
     m_press_document(0, 0),
-    m_is_smooth(false),
+    m_is_symmetric(false),
     m_is_applied(false),
     m_is_marquee_pending(false),
     m_marquee(0, 0, 0, 0),
@@ -124,7 +124,7 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
     m_handle = handle;
     m_selected_handle = handle;
     m_selection = std::vector{handle->m_anchor};
-    m_is_smooth = is_smooth(get_local(*path, handle->m_anchor));
+    m_is_symmetric = is_symmetric(get_local(*path, handle->m_anchor));
     m_gesture = Gesture::HANDLE;
     return;
   }
@@ -313,7 +313,7 @@ bool PathEditTool::key_press(ToolContext& context, const KeyEvent& event) {
     auto local = inverse->map(path->m_transform.map(
       get_handle(anchor, handle->m_side)) + delta);
     move_handle(anchor, handle->m_side, local,
-      is_smooth(anchor) && !is_alt(event.m_modifiers));
+      is_symmetric(anchor) && !is_alt(event.m_modifiers));
     context.get_editor().merge(
       make_path_command("Move Control Point", *path));
     return true;
@@ -515,7 +515,7 @@ void PathEditTool::update_handle(
       handle, SnapAxes::BOTH, event.m_modifiers);
   }
   move_handle(anchor, m_handle->m_side, inverse->map(handle),
-    m_is_smooth && !is_alt(event.m_modifiers));
+    m_is_symmetric && !is_alt(event.m_modifiers));
   m_is_applied = static_cast<bool>(context.get_editor().merge(
     make_path_command("Move Control Point", edited)));
 }

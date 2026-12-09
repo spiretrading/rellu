@@ -23,7 +23,8 @@ namespace Rellu {
    * other handle within six degrees of it. While a path is drawn, pressing
    * one of its other points selects it, showing its handles, and dragging
    * moves it, labelled Move Anchor Point, and dragging a handle shown moves
-   * it, turning the other handle of a smooth point unless Alt is held,
+   * it, mirroring the other handle of a point whose handles mirror each
+   * other unless Alt is held,
    * labelled Move Control Point, Alt changing nothing else; the next point
    * placed follows the last one. Clicking the first point closes
    * the path, clicking one of its segments adds a point there, with no

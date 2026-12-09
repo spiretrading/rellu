@@ -13,6 +13,7 @@ using namespace Rellu;
 namespace {
   constexpr auto PATH_COLOR = make_color(38, 128, 235);
   constexpr auto WHITE = make_color(255, 255, 255);
+  constexpr auto SYMMETRY_TOLERANCE = 1e-3;
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto FLATNESS = 0.25;
 
@@ -175,19 +176,22 @@ std::optional<SegmentPosition> Rellu::find_segment(const ToolContext& context,
   return nearest;
 }
 
+bool Rellu::is_symmetric(const Anchor& anchor) {
+  if(!is_smooth(anchor)) {
+    return false;
+  }
+  auto in = distance(anchor.m_point, anchor.m_in);
+  auto out = distance(anchor.m_point, anchor.m_out);
+  return std::abs(in - out) <= SYMMETRY_TOLERANCE * std::max(in, out);
+}
+
 void Rellu::move_handle(
     Anchor& anchor, HandleSide side, Point point, bool is_linked) {
   auto& handle = side == HandleSide::IN ? anchor.m_in : anchor.m_out;
   handle = point;
-  if(!is_linked) {
-    return;
-  }
-  auto& opposite = side == HandleSide::IN ? anchor.m_out : anchor.m_in;
-  auto vector = anchor.m_point - point;
-  auto magnitude = length(vector);
-  if(magnitude != 0) {
-    opposite = anchor.m_point +
-      vector * (distance(anchor.m_point, opposite) / magnitude);
+  if(is_linked) {
+    auto& opposite = side == HandleSide::IN ? anchor.m_out : anchor.m_in;
+    opposite = anchor.m_point * 2 - point;
   }
 }
 

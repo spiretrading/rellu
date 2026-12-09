@@ -211,9 +211,8 @@ TEST_SUITE("PenTool") {
     auto anchors = setup.get_contours(id).front().m_anchors;
     REQUIRE(anchors.size() == 2);
     REQUIRE(anchors[1].m_point == Point(150, 50));
-    REQUIRE(anchors[1].m_in.m_x == doctest::Approx(150 - 50 / std::sqrt(2)));
-    REQUIRE(anchors[1].m_in.m_y == doctest::Approx(50 - 50 / std::sqrt(2)));
-    drag(tools, Point(215, 115), Point(200, 200), Qt::AltModifier);
+    REQUIRE(anchors[1].m_in == Point(100, 0));
+    drag(tools, Point(200, 100), Point(200, 200), Qt::AltModifier);
     anchors = setup.get_contours(id).front().m_anchors;
     REQUIRE(anchors[1].m_in == Point(100, 100));
     REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);

@@ -138,12 +138,19 @@ namespace Rellu {
     const EditablePath& path, Point position, double reach);
 
   /**
+   * Tests whether an anchor's handles mirror each other, pointing in
+   * opposite directions at equal lengths.
+   * @param anchor The anchor to test.
+   */
+  bool is_symmetric(const Anchor& anchor);
+
+  /**
    * Moves a handle of an anchor.
    * @param anchor The anchor.
    * @param side The side of the handle moved.
    * @param point The handle's new position in the anchor's space.
-   * @param is_linked Whether the opposite handle turns to point away from
-   *        the moved one, keeping its length.
+   * @param is_linked Whether the opposite handle moves to mirror the moved
+   *        one.
    */
   void move_handle(
     Anchor& anchor, HandleSide side, Point point, bool is_linked);
