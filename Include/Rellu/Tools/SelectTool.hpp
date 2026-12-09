@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
+#include "Rellu/Geometry/Color.hpp"
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
@@ -34,9 +35,10 @@ namespace Rellu {
    * artboard also keeps the selection, and when only artboards are
    * selected, a release without a drag then selects the node clicked. The
    * selection lists nodes in the order they were
-   * clicked or reached by the marquee. The pointer hovering an unlocked
-   * node outlines it, a shape by its own outline and anything else by its
-   * box. The selection
+   * clicked or reached by the marquee. The pointer hovering a node
+   * outlines it, a shape by its own outline and anything else by its box,
+   * in grey when it is locked, and outlines in pale blue the child of a
+   * hovered group under the pointer, even when the group is selected. The selection
    * is drawn and edited through SelectionHandles, and hidden while a drag
    * moves it, keeping it on the canvas as keep_on_canvas does. A click on
    * the lock badge SelectionHandles shows unlocks its node, labelled
@@ -153,7 +155,10 @@ namespace Rellu {
       SelectionHandles m_handles;
       LayoutHandles m_layout_handles;
       ArtboardGuides m_guides;
+      NodeId m_inner_hover;
+      NodeId m_locked_hover;
       mutable CachedBox m_hover_box;
+      mutable CachedBox m_inner_box;
       mutable std::array<CachedBox, 4> m_context_boxes;
       mutable CachedBox m_content_box;
 
@@ -172,7 +177,7 @@ namespace Rellu {
       void drop(ToolContext& context, const PointerEvent& event);
       void finish(ToolContext& context);
       void draw_hover(const ToolContext& context, const NodeId& hover,
-        CanvasOverlay& overlay) const;
+        CachedBox& cache, Color color, CanvasOverlay& overlay) const;
       void draw_context(
         const ToolContext& context, CanvasOverlay& overlay) const;
   };

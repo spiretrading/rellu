@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -1072,6 +1073,39 @@ TEST_SUITE("SelectTool") {
       std::vector{board.m_locked});
   }
 
+  TEST_CASE("hover_colors") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto snap = SnapService();
+    tools.get_context().set_snap_service(snap);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto count = [&] (Color color) {
+      auto overlay = tools.draw();
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == color;
+        });
+    };
+    auto inner = make_color(38, 128, 235, 0.36);
+    auto grey = make_color(162, 162, 162);
+    hover(tools, Point(160, 160));
+    REQUIRE(editor.get_context().get_hover() == board.m_group);
+    REQUIRE(count(inner) == 4);
+    editor.get_selection().select(board.m_group);
+    hover(tools, Point(161, 160));
+    REQUIRE(count(inner) == 4);
+    hover(tools, Point(161, 160), Qt::ControlModifier);
+    REQUIRE(count(inner) == 0);
+    hover(tools, Point(420, 320));
+    REQUIRE(editor.get_context().get_hover().is_nil());
+    REQUIRE(count(grey) == 4);
+    hover(tools, Point(450, 175));
+    REQUIRE(count(grey) == 0);
+    REQUIRE(count(inner) == 0);
+  }
+
   TEST_CASE("hover_outline") {
     auto document = Document();
     auto transaction = Transaction(document);
@@ -1138,7 +1172,7 @@ TEST_SUITE("SelectTool") {
     tools.set_view(Matrix(), 1, Size(1000, 800));
     hover(tools, Point(160, 160));
     overlay = tools.draw();
-    REQUIRE(overlay.m_shapes.size() == 24);
+    REQUIRE(overlay.m_shapes.size() == 28);
     tools.press(make_event(
       Point(160, 160), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
     drag_to(tools, Point(160, 160), Point(170, 160));
@@ -1956,6 +1990,6 @@ TEST_SUITE("SelectTool") {
         REQUIRE(shape.m_size.m_height == 1);
       }
     }
-    REQUIRE(overlay.m_shapes.size() == 4 + get_pills().size());
+    REQUIRE(overlay.m_shapes.size() == 8 + get_pills().size());
   }
 }

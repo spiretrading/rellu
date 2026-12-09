@@ -31,6 +31,8 @@ namespace {
   constexpr auto LOCKED_CONTEXT_COLOR = make_color(162, 162, 162, 0.3);
   constexpr auto CONTEXT_WIDTH = 4.0;
   constexpr auto MINIMUM_NUDGED_SIZE = 0.5;
+  constexpr auto INNER_HOVER_COLOR = make_color(38, 128, 235, 0.36);
+  constexpr auto LOCKED_HOVER_COLOR = make_color(162, 162, 162);
   constexpr auto MARQUEE_FILL = make_color(38, 128, 235, 0.2);
   constexpr auto MARQUEE_STROKE = make_color(255, 255, 255);
   constexpr auto LINE_WIDTH = 1.0;
@@ -408,6 +410,28 @@ namespace {
       return hits.front();
     }
     return *std::next(i);
+  }
+
+  NodeId find_inner_hover(
+      const Document& document, const NodeId& hover, const NodeId& hit) {
+    auto node = document.find(hover);
+    if(!node || !node->get_group()) {
+      return NodeId();
+    }
+    auto is_grid = is_repeat_grid(document, hover);
+    auto current = hit;
+    auto previous = NodeId();
+    while(auto ancestor = document.find(current)) {
+      if(ancestor->m_parent == hover) {
+        if(is_grid) {
+          return previous;
+        }
+        return current;
+      }
+      previous = current;
+      current = ancestor->m_parent;
+    }
+    return NodeId();
   }
 
   Rect make_rect(Point first, Point second) {
@@ -848,6 +872,8 @@ void SelectTool::leave(ToolContext& context) {
   if(m_gesture == Gesture::NONE) {
     context.get_snap_service().measure(std::nullopt, Rect());
     context.get_editor().get_context().set_hover(NodeId());
+    m_inner_hover = NodeId();
+    m_locked_hover = NodeId();
     m_guides.cancel(context);
     m_handles.leave();
     m_cursor = ToolCursor();
@@ -1096,9 +1122,19 @@ void SelectTool::draw(
   auto is_dragging = m_gesture == Gesture::MOVE ||
     (m_gesture == Gesture::HANDLE && m_handles.is_transforming());
   auto& hover = edit.get_hover();
-  if(!is_dragging && m_gesture != Gesture::MARQUEE && !hover.is_nil() &&
-      !selection.contains(hover) && !is_artboard(document, hover)) {
-    draw_hover(context, hover, overlay);
+  auto is_hovering = !is_dragging && m_gesture != Gesture::MARQUEE;
+  if(is_hovering && !hover.is_nil() && !selection.contains(hover) &&
+      !is_artboard(document, hover)) {
+    draw_hover(context, hover, m_hover_box, SELECTION_COLOR, overlay);
+  }
+  if(is_hovering && hover.is_nil() && document.find(m_locked_hover) &&
+      !selection.contains(m_locked_hover)) {
+    draw_hover(
+      context, m_locked_hover, m_hover_box, LOCKED_HOVER_COLOR, overlay);
+  }
+  if(is_hovering && document.find(m_inner_hover)) {
+    draw_hover(
+      context, m_inner_hover, m_inner_box, INNER_HOVER_COLOR, overlay);
   }
   if(m_gesture != Gesture::MOVE && m_gesture != Gesture::GUIDE) {
     m_handles.draw(context, overlay, m_gesture != Gesture::MARQUEE);
@@ -1372,6 +1408,8 @@ void SelectTool::update_hover(
   }
   auto hover = context.get_titles().find(event.m_position);
   auto measured = hover;
+  m_inner_hover = NodeId();
+  m_locked_hover = NodeId();
   if(hover.is_nil()) {
     auto point = context.to_document(event.m_position);
     auto hit = find_hit(context, point);
@@ -1383,9 +1421,13 @@ void SelectTool::update_hover(
       }
       hover = resolve_target(context, hit, event.m_modifiers, false);
       measured = hover;
+      if(!is_control(event.m_modifiers)) {
+        m_inner_hover = find_inner_hover(context.get_document(), hover, hit);
+      }
     }
   }
   if(is_locked_node(context.get_document(), hover)) {
+    m_locked_hover = hover;
     edit.set_hover(NodeId());
   } else {
     edit.set_hover(hover);
@@ -1526,16 +1568,15 @@ void SelectTool::draw_context(
 }
 
 void SelectTool::draw_hover(const ToolContext& context, const NodeId& hover,
-    CanvasOverlay& overlay) const {
-  auto& box = get_box(context, hover, m_hover_box);
+    CachedBox& cache, Color color, CanvasOverlay& overlay) const {
+  auto& box = get_box(context, hover, cache);
   auto& view = context.get_view();
-  if(m_hover_box.m_outline && add_path_outline(
-      overlay, *m_hover_box.m_outline, view, SELECTION_COLOR)) {
+  if(cache.m_outline &&
+      add_path_outline(overlay, *cache.m_outline, view, color)) {
     return;
   }
   if(box) {
     add_box_outline(
-      overlay, inset_outline(to_view(view, box->get_corners())),
-      SELECTION_COLOR);
+      overlay, inset_outline(to_view(view, box->get_corners())), color);
   }
 }
