@@ -232,6 +232,10 @@ TEST_SUITE("RepeatGridCommands") {
       auto text = *document.get(board.m_text).get_text();
       text.m_repeat_data = {u"Label", u"Second", u"Third"};
       transaction.replace_payload(board.m_text, Box<Text>(std::move(text)));
+      auto header = document.get(board.m_text).m_header;
+      header.m_name = "Label";
+      header.m_has_custom_name = false;
+      transaction.replace_header(header);
       transaction.commit();
     }
     auto history = History(document);
@@ -248,6 +252,13 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(get_content(1) == u"Second");
     REQUIRE(get_content(2) == u"Third");
     REQUIRE(get_content(3) == u"Label");
+    auto get_name = [&] (std::size_t index) {
+      auto& cell = document.get(cells[index]);
+      return document.get(cell.m_children.back()).m_header.m_name;
+    };
+    REQUIRE(get_name(1) == "Second");
+    REQUIRE(get_name(2) == "Third");
+    REQUIRE(get_name(3) == "Label");
     auto& copy = *document.get(
       document.get(cells[1]).m_children.back()).get_text();
     REQUIRE(copy.m_runs.size() == 1);
@@ -263,6 +274,9 @@ TEST_SUITE("RepeatGridCommands") {
       auto header = document.get(board.m_rectangle).m_header;
       header.m_has_custom_name = false;
       transaction.replace_header(header);
+      auto label = document.get(board.m_text).m_header;
+      label.m_has_custom_name = false;
+      transaction.replace_header(label);
       transaction.commit();
       document.clear_history();
     }
@@ -284,6 +298,7 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(content(0) == u"A");
     REQUIRE(content(1) == u"B");
     REQUIRE(content(2) == u"A");
+    REQUIRE(document.get(child(1, 1)).m_header.m_name == "B");
     REQUIRE(document.get(child(2, 1)).get_text()->m_repeat_data ==
       std::vector<std::u16string>{u"A", u"B"});
     auto make_image = [] (std::byte value) {

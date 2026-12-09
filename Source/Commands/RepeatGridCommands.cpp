@@ -7,6 +7,7 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 
 using namespace Rellu;
@@ -39,6 +40,19 @@ namespace {
       return is_tree_root(document, id);
     });
     return nodes;
+  }
+
+  void name_after_content(const Document& document, Transaction& transaction,
+      const NodeId& id, const std::u16string& content) {
+    auto header = document.get(id).m_header;
+    if(header.m_has_custom_name || header.m_is_naming_disabled) {
+      return;
+    }
+    auto name = make_text_name(content);
+    if(name != header.m_name) {
+      header.m_name = std::move(name);
+      transaction.replace_header(std::move(header));
+    }
   }
 
   void continue_series(const Document& document, Transaction& transaction,
@@ -78,6 +92,7 @@ namespace {
       }
       copy.m_layout = std::nullopt;
       transaction.replace_payload(id, Box<Text>(std::move(copy)));
+      name_after_content(document, transaction, id, value);
     }
   }
 
@@ -447,6 +462,7 @@ void TextSeriesCommand::apply(
   if(is_in_instance(document, m_text)) {
     transaction.replace_payload(m_text,
       Box<Text>(show_line(*node->get_text(), lines.front())));
+    name_after_content(document, transaction, m_text, lines.front());
     return;
   }
   for(auto& counterpart : find_counterparts(document, m_text)) {
@@ -454,11 +470,12 @@ void TextSeriesCommand::apply(
     if(!text) {
       continue;
     }
-    auto copy =
-      show_line(*text, lines[counterpart.m_index % lines.size()]);
+    auto& line = lines[counterpart.m_index % lines.size()];
+    auto copy = show_line(*text, line);
     copy.m_repeat_data = lines;
     transaction.replace_payload(
       counterpart.m_node, Box<Text>(std::move(copy)));
+    name_after_content(document, transaction, counterpart.m_node, line);
   }
 }
 
