@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Fixture.hpp"
 
@@ -205,17 +207,78 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(is_congruent(-60, document.get(turned).m_header.m_transform));
   }
 
+  TEST_CASE("mask_with_shape") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto top = NodeId();
+    auto far = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto shape = make_rectangle_shape(30, 30);
+      shape.m_style.m_fill = SolidFill(make_color(0, 0, 255));
+      top = transaction.append(scene.m_artboard,
+        make_header("Top", make_translation(20, 15)), shape);
+      far = transaction.append(scene.m_artboard,
+        make_header("Far", make_translation(300, 200)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    REQUIRE(!make_mask_command(document, {scene.m_rectangle}));
+    REQUIRE(!make_mask_command(document, {scene.m_rectangle, far}));
+    auto before = get_world_transform(document, scene.m_rectangle);
+    auto mask_world = get_world_transform(document, top);
+    auto command = make_mask_command(document, {top, scene.m_rectangle});
+    REQUIRE(command);
+    auto recorded = require_undoable(history, std::move(command));
+    REQUIRE(history.get_undo_label() == "Mask with Shape");
+    auto group = static_cast<const MaskCommand*>(recorded)->get_group();
+    REQUIRE(recorded->get_selection() == std::vector{group});
+    REQUIRE(!document.find(top));
+    auto& node = document.get(group);
+    REQUIRE(node.m_header.m_name == "Mask Group 1");
+    REQUIRE(node.m_children == std::vector{scene.m_rectangle});
+    auto& mask = *node.get_group()->m_mask;
+    REQUIRE(mask.m_shapes.size() == 1);
+    auto& shape = mask.m_shapes.front();
+    REQUIRE(shape.m_id == top);
+    REQUIRE(shape.m_name == "Top");
+    REQUIRE(shape.m_style->m_fill == Fill(SolidFill(make_color(0, 0, 255))));
+    REQUIRE(shape.m_geometry ==
+      ShapeGeometry(RectangleShape(Rect(0, 0, 30, 30))));
+    require_near(get_world_transform(document, group) * shape.m_transform,
+      mask_world);
+    require_near(get_world_transform(document, scene.m_rectangle), before);
+    auto registry = CommandRegistry();
+    add_standard_commands(registry);
+    auto ungroup = registry.make("object.ungroup", document, {group});
+    REQUIRE(ungroup->get_label() == "Ungroup Mask");
+    REQUIRE(registry.make("object.mask", document,
+      {scene.m_mask, scene.m_rectangle}) == nullptr);
+    require_undoable(history, std::move(ungroup));
+    REQUIRE(!document.find(group));
+    auto& restored = document.get(top);
+    REQUIRE(restored.m_header.m_name == "Top");
+    REQUIRE(restored.get_shape()->m_style.m_fill ==
+      Fill(SolidFill(make_color(0, 0, 255))));
+    require_near(get_world_transform(document, top), mask_world);
+    auto children = document.get_children(scene.m_artboard);
+    REQUIRE(std::find(children.begin(), children.end(), top) ==
+      std::find(children.begin(), children.end(), scene.m_rectangle) + 1);
+  }
+
   TEST_CASE("ungroupable") {
     auto document = Document();
     auto scene = build_scene(document);
     auto history = History(document);
     REQUIRE(is_ungroupable(document, scene.m_group));
-    REQUIRE(!is_ungroupable(document, scene.m_mask));
+    REQUIRE(is_ungroupable(document, scene.m_mask));
     REQUIRE(!is_ungroupable(document, scene.m_instance));
     REQUIRE(!is_ungroupable(document, scene.m_master));
     REQUIRE(!is_ungroupable(document, scene.m_rectangle));
     REQUIRE(!history.execute(std::make_unique<UngroupCommand>(
-      std::vector{scene.m_mask, scene.m_instance})));
+      std::vector{scene.m_instance})));
   }
 
   TEST_CASE("group_ungroup") {

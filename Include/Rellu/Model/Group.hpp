@@ -1,6 +1,8 @@
 #ifndef RELLU_MODEL_GROUP_HPP
 #define RELLU_MODEL_GROUP_HPP
 #include <map>
+#include <optional>
+#include <string>
 #include <vector>
 #include "Rellu/Geometry/Equality.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
@@ -11,10 +13,14 @@
 #include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
+#include "Rellu/Model/Style.hpp"
 
 namespace Rellu {
 
-  /** A shape whose region contributes to a mask. */
+  /**
+   * A shape whose region contributes to a mask, keeping what Adobe XD keeps
+   * of the layer it is: its id, name and style.
+   */
   struct MaskShape {
 
     /** The transform from the shape's space to the group's. */
@@ -22,6 +28,18 @@ namespace Rellu {
 
     /** The outline. */
     ShapeGeometry m_geometry;
+
+    /** The id of the layer, nil if it has none. */
+    NodeId m_id;
+
+    /** The layer's name, empty if it has none. */
+    std::string m_name;
+
+    /** Whether the layer's name was given by the user. */
+    bool m_has_custom_name = false;
+
+    /** The layer's style, if it has one. */
+    std::optional<Style> m_style;
 
     bool operator ==(const MaskShape&) const = default;
   };

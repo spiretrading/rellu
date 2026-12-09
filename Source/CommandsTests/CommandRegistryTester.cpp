@@ -16,7 +16,7 @@ TEST_SUITE("CommandRegistry") {
     REQUIRE(registry.get_names() == std::vector<std::string>{
       "arrange.bring_forward", "arrange.bring_to_front",
       "arrange.send_backward", "arrange.send_to_back", "edit.delete",
-      "edit.duplicate", "object.group", "object.nudge_down",
+      "edit.duplicate", "object.group", "object.mask", "object.nudge_down",
       "object.nudge_down_large", "object.nudge_left",
       "object.nudge_left_large", "object.nudge_right",
       "object.nudge_right_large", "object.nudge_up", "object.nudge_up_large",

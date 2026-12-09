@@ -169,6 +169,14 @@ namespace Rellu {
   std::optional<Stroke> read_stroke(XdObject& stroke);
 
   /**
+   * Reads a style's fill, stroke and effects.
+   * @param json The style's JSON.
+   * @param style The style to set what is read in.
+   * @param import The import the style belongs to.
+   */
+  void read_style(XdObject& json, Style& style, XdImport& import);
+
+  /**
    * Reads a list of filters, keeping only the first drop shadow and making
    * each inner shadow its own effect.
    * @param filters The filters' JSON.

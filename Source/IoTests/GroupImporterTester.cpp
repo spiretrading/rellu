@@ -44,13 +44,22 @@ TEST_SUITE("GroupImporter") {
       "type": "clipPath", "children": [{"type": "shape", "name": "Mask",
       "id": "9fac4ba0-f4aa-4529-ae35-4f279c49c1bd", "meta": {"ux": {
       "nameL10N": "SHAPE_RECTANGLE"}}, "transform": {"a": 1, "b": 0, "c": 0,
-      "d": 1, "tx": 5, "ty": 6}, "style": {"fill": {"type": "solid"}},
+      "d": 1, "tx": 5, "ty": 6}, "style": {"fill": {"type": "solid",
+      "color": {"mode": "RGB", "value": {"r": 255, "g": 0, "b": 0}}}},
       "shape": {"type": "rect", "x": 0, "y": 0, "width": 10,
       "height": 20}}]}})", &report);
     REQUIRE(report.m_unconsumed.empty());
-    REQUIRE(group.m_mask == Mask(std::vector<MaskShape>({
-      MaskShape(make_translation(5, 6),
-      RectangleShape(Rect(0, 0, 10, 20), CornerRadii(0, 0, 0, 0)))})));
+    REQUIRE(group.m_mask);
+    REQUIRE(group.m_mask->m_shapes.size() == 1);
+    auto& shape = group.m_mask->m_shapes.front();
+    REQUIRE(shape.m_transform == make_translation(5, 6));
+    REQUIRE(shape.m_geometry == ShapeGeometry(
+      RectangleShape(Rect(0, 0, 10, 20), CornerRadii(0, 0, 0, 0))));
+    REQUIRE(shape.m_id ==
+      *parse_node_id("9fac4ba0-f4aa-4529-ae35-4f279c49c1bd"));
+    REQUIRE(shape.m_name == "Mask");
+    REQUIRE(!shape.m_has_custom_name);
+    REQUIRE(shape.m_style->m_fill == Fill(SolidFill(make_color(255, 0, 0))));
   }
 
   TEST_CASE("repeat_grid") {

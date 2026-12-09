@@ -36,8 +36,19 @@ namespace {
         shape.m_transform = *matrix;
       }
     }
+    auto& object = json.get_json();
+    if(auto id = object.value("id"_L1).toString(); !id.isEmpty()) {
+      shape.m_id = to_node_id(id);
+    }
+    shape.m_name = object.value("name"_L1).toString().toStdString();
+    shape.m_has_custom_name = object.value("meta"_L1).toObject().value(
+      "ux"_L1).toObject().value("hasCustomName"_L1).toBool();
+    if(auto style = json.get_object("style"_L1)) {
+      read_style(*style, shape.m_style.emplace(), import);
+      style->consume_all();
+    }
     json.consume("type"_L1);
-    json.ignore({"id"_L1, "name"_L1, "style"_L1, "meta"_L1, "visualBounds"_L1});
+    json.ignore({"id"_L1, "name"_L1, "meta"_L1, "visualBounds"_L1});
     return shape;
   }
 

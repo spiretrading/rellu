@@ -251,8 +251,12 @@ namespace {
       transaction.append(built.m_artboard, make_header("Scroll"), scroll);
     auto mask = Group();
     mask.m_mask = Mask();
-    mask.m_mask->m_shapes.push_back(
-      MaskShape(Matrix(), EllipseShape(Point(10, 10), 10, 10)));
+    auto mask_shape = MaskShape(Matrix(), EllipseShape(Point(10, 10), 10, 10));
+    mask_shape.m_id = *parse_node_id("9fac4ba0-f4aa-4529-ae35-4f279c49c1bd");
+    mask_shape.m_name = "Ellipse 4";
+    mask_shape.m_style = Style();
+    mask_shape.m_style->m_fill = SolidFill(make_color(255, 0, 0));
+    mask.m_mask->m_shapes.push_back(std::move(mask_shape));
     built.m_mask =
       transaction.append(built.m_artboard, make_header("Mask"), mask);
     transaction.append(
@@ -628,6 +632,12 @@ TEST_SUITE("XdWriter") {
       "clipPathResources"_L1).toObject();
     REQUIRE(mask.value("type"_L1) == "clipPath"_L1);
     REQUIRE(mask.value("children"_L1).toArray().size() == 1);
+    auto clip = mask.value("children"_L1).toArray().first().toObject();
+    REQUIRE(clip.value("name"_L1) == "Ellipse 4"_L1);
+    REQUIRE(clip.value("id"_L1) == "9fac4ba0-f4aa-4529-ae35-4f279c49c1bd"_L1);
+    REQUIRE(clip.value("meta"_L1).toObject().value("ux"_L1).toObject().value(
+      "nameL10N"_L1) == "SHAPE_ELLIPSE"_L1);
+    REQUIRE(clip.value("style"_L1).toObject().contains("fill"_L1));
   }
 
   TEST_CASE("components") {

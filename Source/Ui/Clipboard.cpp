@@ -113,6 +113,11 @@ namespace {
       if(group->m_stack) {
         remap_keys(group->m_stack->m_spacing, mapping);
       }
+      if(group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          shape.m_id = NodeId();
+        }
+      }
       if(auto& instance = group->m_component_instance) {
         remap(instance->m_component, mapping);
         remap(instance->m_sync_map, mapping);

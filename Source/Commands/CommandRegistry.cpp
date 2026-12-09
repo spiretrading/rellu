@@ -109,9 +109,19 @@ namespace {
       return command;
     }
     auto nodes = get_top_level(document, targets);
-    if(std::none_of(nodes.begin(), nodes.end(),
-        [&] (const auto& id) { return is_ungroupable(document, id); })) {
+    auto ungroupable = std::count_if(nodes.begin(), nodes.end(),
+      [&] (const auto& id) { return is_ungroupable(document, id); });
+    if(ungroupable == 0) {
       return make_ungroup_component(document, nodes);
+    }
+    auto masks = std::count_if(nodes.begin(), nodes.end(),
+      [&] (const auto& id) {
+        auto group = document.get(id).get_group();
+        return group && group->m_mask && is_ungroupable(document, id);
+      });
+    if(masks == ungroupable) {
+      return std::make_unique<UngroupCommand>(
+        std::move(nodes), masks > 1 ? "Ungroup Masks" : "Ungroup Mask");
     }
     return std::make_unique<UngroupCommand>(std::move(nodes));
   }
@@ -206,6 +216,9 @@ void Rellu::add_standard_commands(
     CommandRegistry& registry, TextMeasurer measurer) {
   registry.add("edit.delete", make_delete);
   registry.add("edit.duplicate", make_duplicate);
+  registry.add("object.mask", [=] (const auto& document, const auto& targets) {
+    return make_mask_command(document, targets, measurer);
+  }, CommandScope::EDITABLE);
   registry.add("object.group", make_group_factory(std::move(measurer)));
   registry.add("object.ungroup", make_ungroup);
   registry.add("object.toggle_lock", make_lock_toggle,

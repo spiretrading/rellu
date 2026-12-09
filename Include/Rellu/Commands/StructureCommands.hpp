@@ -1,6 +1,7 @@
 #ifndef RELLU_COMMANDS_STRUCTURE_COMMANDS_HPP
 #define RELLU_COMMANDS_STRUCTURE_COMMANDS_HPP
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -132,8 +133,54 @@ namespace Rellu {
   };
 
   /**
-   * Tests whether a node is a group or boolean group that ungrouping
-   * dissolves, which excludes masks and component instances.
+   * Masks nodes with one of them, labelled Mask with Shape, as Adobe XD
+   * does: the nodes are grouped in a new Mask Group N whose mask is the
+   * mask node's shape, keeping its id, name and style, and the mask node is
+   * removed.
+   */
+  class MaskCommand : public Command {
+    public:
+
+      /**
+       * Constructs a MaskCommand.
+       * @param nodes The nodes to group, the mask among them.
+       * @param mask The shape to mask with.
+       * @param measurer The function measuring text.
+       */
+      MaskCommand(std::vector<NodeId> nodes, const NodeId& mask,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
+
+      /** Returns the mask group made by the last application, or nil. */
+      const NodeId& get_group() const;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+      std::optional<std::vector<NodeId>> get_selection() const override;
+
+    private:
+      std::vector<NodeId> m_nodes;
+      NodeId m_mask;
+      TextMeasurer m_measurer;
+      NodeId m_group;
+  };
+
+  /**
+   * Makes the command Adobe XD's Mask with Shape applies to nodes: at least
+   * two of them, the topmost being a shape other than a line, an image, a
+   * video or a boolean group that overlaps another of them on its artboard,
+   * or, of a shape under an image, the shape.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes.
+   * @param measurer The function measuring text.
+   * @return The command, or <code>nullptr</code> if masking does not apply.
+   */
+  std::unique_ptr<Command> make_mask_command(const Document& document,
+    const std::vector<NodeId>& nodes,
+    const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Tests whether a node is a group, mask or boolean group that ungrouping
+   * dissolves, which excludes component instances.
    * @param document The document holding the node.
    * @param id The node's id.
    */
@@ -142,17 +189,25 @@ namespace Rellu {
   /**
    * Dissolves groups into their parents, labelled Ungroup. The children keep
    * where they appear on the canvas and their own opacity, visibility and
-   * lock, those of a boolean group being shown. Nodes that are not
-   * ungroupable are left unchanged.
+   * lock, those of a boolean group being shown. A mask's shapes become
+   * layers again above its children, as Adobe XD restores them. Nodes that
+   * are not ungroupable are left unchanged.
    */
   class UngroupCommand : public Command {
     public:
 
       /**
-       * Constructs an UngroupCommand.
+       * Constructs an UngroupCommand labelled Ungroup.
        * @param nodes The groups to dissolve.
        */
       explicit UngroupCommand(std::vector<NodeId> nodes) noexcept;
+
+      /**
+       * Constructs an UngroupCommand.
+       * @param nodes The groups to dissolve.
+       * @param label The label, such as Ungroup Mask.
+       */
+      UngroupCommand(std::vector<NodeId> nodes, std::string label) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -165,6 +220,7 @@ namespace Rellu {
 
     private:
       std::vector<NodeId> m_nodes;
+      std::string m_label;
       std::vector<NodeId> m_selection;
   };
 

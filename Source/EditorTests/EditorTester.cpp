@@ -40,6 +40,7 @@ TEST_SUITE("Editor") {
     REQUIRE(editor.execute(registry, "object.ungroup"));
     REQUIRE(selection.get_nodes() ==
       std::vector{scene.m_rectangle, scene.m_mask});
+    selection.select({scene.m_rectangle});
     REQUIRE(!editor.execute(registry, "object.ungroup"));
   }
 

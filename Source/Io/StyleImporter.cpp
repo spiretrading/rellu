@@ -253,6 +253,10 @@ namespace {
   }
 }
 
+void Rellu::read_style(XdObject& json, Style& style, XdImport& import) {
+  import_style(json, style, import);
+}
+
 std::optional<Fill> Rellu::read_fill(XdObject& fill, XdImport& import) {
   auto& json = fill.get_json();
   auto type = json.value("type"_L1).toString();

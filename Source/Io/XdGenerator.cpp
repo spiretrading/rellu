@@ -789,16 +789,6 @@ namespace {
     return json;
   }
 
-  XdValue make_mask_shape(const MaskShape& shape) {
-    auto json = XdValue::make_object();
-    json.set("type", "shape");
-    if(!shape.m_transform.is_identity()) {
-      json.set("transform", make_matrix(shape.m_transform));
-    }
-    json.set("shape", make_geometry(shape.m_geometry, 0));
-    return json;
-  }
-
   bool has_number(std::string_view name, std::string_view prefix) {
     if(!name.starts_with(prefix) || name.size() == prefix.size()) {
       return false;
@@ -878,6 +868,42 @@ namespace {
       return "SHAPE_GROUP";
     }
     return {};
+  }
+
+  XdValue make_mask_shape(const MaskShape& shape) {
+    auto json = XdValue::make_object();
+    json.set("type", "shape");
+    if(!shape.m_name.empty()) {
+      json.set("name", shape.m_name);
+      auto ux = XdValue::make_object();
+      if(shape.m_has_custom_name) {
+        ux.set("hasCustomName", true);
+      } else if(auto key = get_shape_name_key(
+          Shape(shape.m_geometry), shape.m_name); !key.empty()) {
+        ux.set("nameL10N", key);
+      }
+      if(!ux.get_members().empty()) {
+        json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
+      }
+    }
+    if(!shape.m_id.is_nil()) {
+      json.set("id", to_id(shape.m_id));
+    }
+    if(!shape.m_transform.is_identity()) {
+      json.set("transform", make_matrix(shape.m_transform));
+    }
+    if(auto& style = shape.m_style) {
+      auto& style_json = json.set("style", XdValue::make_object());
+      style_json.set("fill", make_fill(style->m_fill));
+      if(style->m_stroke) {
+        style_json.set("stroke", make_stroke(*style->m_stroke));
+      }
+      if(!style->m_effects.empty()) {
+        style_json.set("filters", make_filters(style->m_effects));
+      }
+    }
+    json.set("shape", make_geometry(shape.m_geometry, 0));
+    return json;
   }
 
   void add_constraints(

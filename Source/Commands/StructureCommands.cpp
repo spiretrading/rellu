@@ -192,6 +192,11 @@ namespace {
       if(group->m_stack) {
         remap_keys(group->m_stack->m_spacing, mapping);
       }
+      if(group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          shape.m_id = NodeId();
+        }
+      }
       if(auto& instance = group->m_component_instance) {
         remap(instance->m_sync_map, mapping);
         remap(instance->m_overrides, mapping);
@@ -405,6 +410,96 @@ std::optional<std::vector<NodeId>> GroupCommand::get_selection() const {
   return std::vector{m_group};
 }
 
+MaskCommand::MaskCommand(std::vector<NodeId> nodes, const NodeId& mask,
+  TextMeasurer measurer) noexcept
+  : m_nodes(std::move(nodes)),
+    m_mask(mask),
+    m_measurer(std::move(measurer)) {}
+
+const NodeId& MaskCommand::get_group() const {
+  return m_group;
+}
+
+std::string MaskCommand::get_label() const {
+  return "Mask with Shape";
+}
+
+void MaskCommand::apply(const Document& document, Transaction& transaction) {
+  auto node = document.find(m_mask);
+  if(!node || !node->get_shape() ||
+      std::find(m_nodes.begin(), m_nodes.end(), m_mask) == m_nodes.end()) {
+    throw std::invalid_argument("There is no shape to mask with.");
+  }
+  auto group = GroupCommand(m_nodes, make_node_name(document,
+    std::string(localize("name", "Mask Group")) + ' '), m_measurer);
+  group.apply(document, transaction);
+  m_group = group.get_group();
+  auto& mask_node = document.get(m_mask);
+  auto& source = *mask_node.get_shape();
+  auto shape = MaskShape();
+  shape.m_transform = mask_node.m_header.m_transform;
+  shape.m_geometry = source.m_geometry;
+  shape.m_id = m_mask;
+  shape.m_name = mask_node.m_header.m_name;
+  shape.m_has_custom_name = mask_node.m_header.m_has_custom_name;
+  shape.m_style = source.m_style;
+  transaction.remove(m_mask);
+  auto payload = *document.get(m_group).get_group();
+  auto mask = Mask();
+  mask.m_shapes.push_back(std::move(shape));
+  payload.m_mask = std::move(mask);
+  transaction.replace_payload(m_group, std::move(payload));
+}
+
+std::optional<std::vector<NodeId>> MaskCommand::get_selection() const {
+  return std::vector{m_group};
+}
+
+std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
+    const std::vector<NodeId>& nodes, const TextMeasurer& measurer) {
+  auto items = get_top_level(document, nodes);
+  std::erase_if(items, [&] (const auto& id) {
+    return !document.find(id) || is_tree_root(document, id);
+  });
+  if(items.size() < 2 || std::any_of(items.begin(), items.end(),
+      [&] (const auto& id) { return document.get(id).get_artboard(); })) {
+    return nullptr;
+  }
+  sort_by_z_order(document, items);
+  auto is_media = [&] (const NodeId& id) {
+    auto shape = document.get(id).get_shape();
+    return shape && (shape->m_video ||
+      std::holds_alternative<ImageFill>(shape->m_style.m_fill));
+  };
+  auto mask = items.back();
+  if(items.size() == 2 && !is_media(items.front()) && is_media(items.back())) {
+    mask = items.front();
+  }
+  auto shape = document.get(mask).get_shape();
+  if(!shape || is_media(mask) ||
+      std::holds_alternative<LineShape>(shape->m_geometry) ||
+      std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+    return nullptr;
+  }
+  auto bounds = get_world_bounds(
+    document, mask, BoundsType::GEOMETRY, measurer);
+  if(!bounds) {
+    return nullptr;
+  }
+  auto artboard = find_artboard(document, mask);
+  if(std::none_of(items.begin(), items.end(), [&] (const auto& id) {
+      if(id == mask || find_artboard(document, id) != artboard) {
+        return false;
+      }
+      auto other =
+        get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
+      return other && other->intersects(*bounds);
+    })) {
+    return nullptr;
+  }
+  return std::make_unique<MaskCommand>(std::move(items), mask, measurer);
+}
+
 bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
   auto node = document.find(id);
   if(!node) {
@@ -415,15 +510,20 @@ bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
       !node->m_children.empty() && !is_tree_root(document, id);
   }
   auto group = node->get_group();
-  return group && !group->m_mask && !group->m_component_instance &&
+  return group && !group->m_component_instance &&
     !is_tree_root(document, id);
 }
 
 UngroupCommand::UngroupCommand(std::vector<NodeId> nodes) noexcept
-  : m_nodes(std::move(nodes)) {}
+  : UngroupCommand(std::move(nodes), "Ungroup") {}
+
+UngroupCommand::UngroupCommand(
+  std::vector<NodeId> nodes, std::string label) noexcept
+  : m_nodes(std::move(nodes)),
+    m_label(std::move(label)) {}
 
 std::string UngroupCommand::get_label() const {
-  return "Ungroup";
+  return m_label;
 }
 
 void UngroupCommand::apply(const Document& document, Transaction& transaction) {
@@ -439,6 +539,10 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
     auto children = group.m_children;
     auto parent = group.m_parent;
     auto is_compound = static_cast<bool>(group.get_shape());
+    auto masks = std::vector<MaskShape>();
+    if(auto payload = group.get_group(); payload && payload->m_mask) {
+      masks = payload->m_mask->m_shapes;
+    }
     auto index = get_index(document, id);
     for(auto i = std::size_t(0); i != children.size(); ++i) {
       auto& child = children[i];
@@ -454,6 +558,23 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
         transaction.replace_header(std::move(child_header));
       }
       m_selection.push_back(child);
+    }
+    for(auto i = std::size_t(0); i != masks.size(); ++i) {
+      auto& mask = masks[i];
+      auto mask_header = NodeHeader();
+      if(!document.find(mask.m_id)) {
+        mask_header.m_id = mask.m_id;
+      }
+      mask_header.m_name = mask.m_name;
+      mask_header.m_has_custom_name = mask.m_has_custom_name;
+      mask_header.m_transform = header.m_transform * mask.m_transform;
+      auto shape = Shape();
+      shape.m_geometry = mask.m_geometry;
+      if(mask.m_style) {
+        shape.m_style = *mask.m_style;
+      }
+      m_selection.push_back(transaction.insert(
+        parent, index + children.size() + i, std::move(mask_header), shape));
     }
     transaction.remove(id);
   }
