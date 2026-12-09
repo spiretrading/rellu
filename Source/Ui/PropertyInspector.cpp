@@ -740,6 +740,9 @@ namespace {
     layout->addWidget(line, 1);
     auto is_integer = std::holds_alternative<int>(property->m_value);
     auto shown = std::make_shared<QString>();
+    auto is_mixed = std::make_shared<bool>(false);
+    auto is_stepped_when_mixed = !path.starts_with("transform.") &&
+      !path.starts_with("layout.");
     auto scale = display.m_scale;
     auto suffix = display.m_suffix;
     auto minimum = editor ? editor->m_minimum : std::nullopt;
@@ -793,7 +796,17 @@ namespace {
       }
       bind_field_keys(*line, cancel, binding.m_release);
       line->m_step = [=] (int steps) {
-        auto base = parse(line->text()).value_or(0);
+        if(*is_mixed && !is_stepped_when_mixed) {
+          return;
+        }
+        auto base = 0.0;
+        if(!line->text().trimmed().isEmpty()) {
+          if(auto number = parse(line->text())) {
+            base = *number;
+          } else {
+            return;
+          }
+        }
         if(auto number = parse(QString::number(base * scale + steps))) {
           commit(*number);
         }
@@ -805,6 +818,7 @@ namespace {
     binding.m_register(path, line, static_cast<bool>(editor),
       [=] (const PropertyDescriptor& property) {
         auto text = QString();
+        *is_mixed = property.m_is_mixed;
         if(property.m_is_mixed) {
           line->setPlaceholderText(EM_DASH);
         } else if(auto number = std::get_if<double>(&property.m_value)) {

@@ -30,6 +30,7 @@
 #include "Rellu/Prototype/KeyNames.hpp"
 #include "Rellu/Prototype/StageDocument.hpp"
 #include "Rellu/Ui/FeatureCards.hpp"
+#include "Rellu/Ui/NumberFields.hpp"
 #include "Rellu/Ui/PrototypeInspector.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "FieldKeys.hpp"
@@ -40,6 +41,8 @@ using namespace Rellu;
 
 namespace {
   constexpr auto SIDE_MARGIN = 16;
+  constexpr auto MAXIMUM_DURATION = 5.0;
+  constexpr auto MAXIMUM_DELAY = 30.0;
 
   class ChoiceBox : public QComboBox {
     public:
@@ -134,20 +137,12 @@ namespace {
     return QString::number(seconds, 'g', 6) + translate("prototype", " s");
   }
 
-  std::optional<double> parse_seconds(QString text) {
-    text = text.trimmed();
-    if(auto suffix = translate("prototype", " s").trimmed();
-        text.endsWith(suffix)) {
-      text.chop(suffix.size());
-    } else if(text.endsWith('s')) {
-      text.chop(1);
-    }
-    auto is_valid = false;
-    auto value = text.trimmed().toDouble(&is_valid);
-    if(!is_valid || value < 0) {
+  std::optional<double> parse_seconds(const QString& text, double maximum) {
+    auto value = evaluate_number(text, translate("prototype", " s"));
+    if(!value) {
       return std::nullopt;
     }
-    return value;
+    return std::clamp(*value, 0.0, maximum);
   }
 
   QLabel* make_label(const QString& text, const char* name = "field_label") {
@@ -1066,7 +1061,7 @@ void PrototypeInspector::rebuild() {
       auto delay = make_seconds_combo(std::to_array({0.0, 0.5, 1.0, 2.0, 3.0,
         5.0, 10.0}), time->m_delay);
       auto commit = [this, base, delay] {
-        if(auto seconds = parse_seconds(delay->currentText())) {
+        if(auto seconds = parse_seconds(delay->currentText(), MAXIMUM_DELAY)) {
           auto changed = base;
           changed.m_trigger = TimeTrigger(*seconds);
           apply(std::move(changed), "Delay");
@@ -1181,17 +1176,14 @@ void PrototypeInspector::rebuild() {
     if(auto scroll = std::get_if<ScrollTransition>(&action)) {
       auto offset = new QLineEdit();
       offset->setObjectName("number_field");
-      auto validator = new QDoubleValidator(offset);
-      validator->setLocale(QLocale::c());
-      offset->setValidator(validator);
       offset->setText(QString::number(scroll->m_offset, 'g', 10));
       QObject::connect(offset, &QLineEdit::textEdited, this,
         [this, base] (const QString& text) {
-          auto is_valid = false;
-          auto value = text.toDouble(&is_valid);
-          if(!is_valid) {
+          auto evaluated = evaluate_number(text);
+          if(!evaluated) {
             return;
           }
+          auto value = *evaluated;
           auto changed = base;
           auto& transition = std::get<ScrollTransition>(changed.m_action);
           transition.m_offset = clamp_scroll_offset(
@@ -1200,12 +1192,12 @@ void PrototypeInspector::rebuild() {
         });
       QObject::connect(offset, &QLineEdit::editingFinished, this,
         [this, base, offset] {
-          auto is_valid = false;
-          auto value = offset->text().toDouble(&is_valid);
-          if(!is_valid) {
+          auto evaluated = evaluate_number(offset->text());
+          if(!evaluated) {
             discard_preview();
             return;
           }
+          auto value = *evaluated;
           auto changed = base;
           auto& transition = std::get<ScrollTransition>(changed.m_action);
           if(value != transition.m_offset) {
@@ -1345,7 +1337,8 @@ void PrototypeInspector::rebuild() {
       auto duration = make_seconds_combo(std::to_array({0.2, 0.3, 0.4, 0.6,
         0.8, 1.0, 2.0}), animation->m_duration);
       auto commit = [this, base, duration] {
-        auto seconds = parse_seconds(duration->currentText());
+        auto seconds =
+          parse_seconds(duration->currentText(), MAXIMUM_DURATION);
         auto changed = base;
         auto animation = get_animation(changed.m_action);
         if(!seconds ||
@@ -1639,7 +1632,7 @@ void PrototypeInspector::build_mixed(
       delay->lineEdit()->setPlaceholderText(get_mixed_text());
     }
     auto commit = [this, delay] {
-      if(auto seconds = parse_seconds(delay->currentText())) {
+      if(auto seconds = parse_seconds(delay->currentText(), MAXIMUM_DELAY)) {
         apply_all("Delay", [&] (Interaction interaction) {
           interaction.m_trigger = TimeTrigger(*seconds);
           return interaction;
@@ -1815,7 +1808,8 @@ void PrototypeInspector::build_mixed(
         }
         duration->setEnabled(is_timed);
         auto commit = [this, duration] {
-          if(auto seconds = parse_seconds(duration->currentText())) {
+          if(auto seconds =
+              parse_seconds(duration->currentText(), MAXIMUM_DURATION)) {
             apply_all("Duration", [&] (Interaction interaction) {
               get_animation(interaction.m_action)->m_duration =
                 to_stored_seconds(*seconds);

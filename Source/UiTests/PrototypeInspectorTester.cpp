@@ -615,6 +615,18 @@ TEST_SUITE("PrototypeInspector") {
       Action(ScrollTransition(scene.m_box, -100,
         Animation(Transition::DISSOLVE, Easing::EASE_IN, 0.6000000238418579))));
     REQUIRE(editor.get_history().get_undo_label() == "Duration");
+    auto duration = [&] {
+      return std::get<ScrollTransition>(
+        get_first(document, scene.m_button).m_action).m_animation.m_duration;
+    };
+    enter(get<QComboBox>(inspector, "duration"), "0.3s");
+    REQUIRE(duration() == doctest::Approx(0.6));
+    enter(get<QComboBox>(inspector, "duration"), "2*0,4");
+    REQUIRE(duration() == doctest::Approx(0.8));
+    enter(get<QComboBox>(inspector, "duration"), "12 s");
+    REQUIRE(duration() == doctest::Approx(5));
+    enter(get<QComboBox>(inspector, "duration"), "0.6 s");
+    REQUIRE(duration() == doctest::Approx(0.6));
     auto& stored = get<QLineEdit>(inspector, "y_offset");
     stored.setText("150");
     stored.editingFinished();
@@ -632,7 +644,7 @@ TEST_SUITE("PrototypeInspector") {
     REQUIRE(get_scroll(document, scene.m_button).m_offset == 150);
     REQUIRE(editor.get_history().get_undo_count() == count);
     auto& clamped = get<QLineEdit>(inspector, "y_offset");
-    clamped.setText("140");
+    clamped.setText("100+40");
     clamped.editingFinished();
     QApplication::processEvents();
     REQUIRE(get_scroll(document, scene.m_button).m_offset == 100);

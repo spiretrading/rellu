@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -447,6 +448,44 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(columns);
     REQUIRE(columns->m_maximum == 9999);
     REQUIRE(columns->m_decimals == 0);
+  }
+
+  TEST_CASE("arrow_steps") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    auto press = [&] (const char* path, int key, Qt::KeyboardModifiers
+        modifiers = Qt::NoModifier) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, modifiers);
+      QApplication::sendEvent(&get_line(inspector, path), &event);
+    };
+    press("transform.width", Qt::Key_Up);
+    REQUIRE(get_text(inspector, "transform.width") == "101");
+    press("transform.width", Qt::Key_Up, Qt::ShiftModifier);
+    REQUIRE(get_text(inspector, "transform.width") == "111");
+    press("transform.width", Qt::Key_Down);
+    REQUIRE(get_text(inspector, "transform.width") == "110");
+    get_line(inspector, "transform.width").setText("100/2");
+    press("transform.width", Qt::Key_Up);
+    REQUIRE(get_text(inspector, "transform.width") == "51");
+    get_line(inspector, "transform.width").setText("wide");
+    press("transform.width", Qt::Key_Up);
+    REQUIRE(get_text(inspector, "transform.width") == "51");
+    press("appearance.opacity", Qt::Key_Up);
+    REQUIRE(document.get(ids.m_background).m_header.m_opacity == 1);
+    press("appearance.opacity", Qt::Key_Down, Qt::ShiftModifier);
+    REQUIRE(document.get(ids.m_background).m_header.m_opacity ==
+      doctest::Approx(0.9));
+    editor.get_selection().select(
+      std::vector{ids.m_background, ids.m_ellipse});
+    REQUIRE(is_mixed(inspector, "transform.width"));
+    auto count = editor.get_history().get_undo_count();
+    press("transform.width", Qt::Key_Up);
+    REQUIRE(is_mixed(inspector, "transform.width"));
+    REQUIRE(editor.get_history().get_undo_count() == count);
   }
 
   TEST_CASE("corner_count_fractions") {
