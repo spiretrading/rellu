@@ -317,6 +317,7 @@ namespace Rellu {
       bool m_is_rebuild_pending;
       bool m_is_locked;
       bool m_is_corner_split;
+      bool m_is_padding_split;
       bool m_is_reusable;
       QScrollArea* m_scroll;
       QWidget* m_content;

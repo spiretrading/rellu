@@ -880,6 +880,32 @@ namespace {
     }
   }
 
+  void set_padding_mode(PropertyDescriptor& layout) {
+    for(auto& padding : layout.m_children) {
+      if(padding.m_path != "layout.padding") {
+        continue;
+      }
+      auto shown = std::vector<std::optional<PropertyValue>>();
+      auto mode = static_cast<PropertyDescriptor*>(nullptr);
+      for(auto& side : padding.m_children) {
+        if(side.m_path == "layout.padding.mode") {
+          mode = &side;
+        } else if(side.m_path != "layout.padding.all") {
+          shown.push_back(side.m_is_mixed ? std::nullopt :
+            std::optional(side.m_value));
+        }
+      }
+      auto choice = mode ? std::get_if<Choice>(&mode->m_value) : nullptr;
+      if(!choice) {
+        continue;
+      }
+      auto is_uniform = std::adjacent_find(shown.begin(), shown.end(),
+        std::not_equal_to<>()) == shown.end();
+      choice->m_index = is_uniform ? 0 : 1;
+      mode->m_is_mixed = false;
+    }
+  }
+
   void set_corner_mode(PropertyDescriptor& geometry) {
     for(auto& radii : geometry.m_children) {
       auto choice = std::get_if<Choice>(&radii.m_value);
@@ -1231,6 +1257,8 @@ std::vector<PropertyDescriptor> Rellu::extract_common_properties(
       clear_scroll(section);
     } else if(section.m_path == "geometry") {
       set_corner_mode(section);
+    } else if(section.m_path == "layout") {
+      set_padding_mode(section);
     } else if(section.m_path == "component") {
       section.m_label = "Component";
       section.m_children.clear();

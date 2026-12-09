@@ -119,14 +119,15 @@ namespace {
     return NodeId();
   }
 
-  void split_corners(std::vector<PropertyDescriptor>& properties) {
+  void split_corners(std::vector<PropertyDescriptor>& properties,
+      std::string_view path = "geometry.radii") {
     for(auto& property : properties) {
       if(auto choice = std::get_if<Choice>(&property.m_value);
-          choice && property.m_path == "geometry.radii") {
+          choice && property.m_path == path) {
         choice->m_index = 1;
         property.m_is_mixed = false;
       }
-      split_corners(property.m_children);
+      split_corners(property.m_children, path);
     }
   }
 
@@ -137,7 +138,8 @@ namespace {
   }
 
   bool is_structural(const std::string& path) {
-    return path == "geometry.radii" || path == "stroke.enabled" ||
+    return path == "geometry.radii" || path == "layout.padding.mode" ||
+      path == "stroke.enabled" ||
       path == "grid.visible" || path == "grid.type" ||
       path == "grid.linked_margins" || path == "scrolling.type" ||
       path == "effects.inner_shadow" || path == "effects.drop_shadow" ||
@@ -1721,11 +1723,22 @@ namespace {
       if(std::string_view(path) == "layout.padding" &&
           binding.m_find("layout.padding.top")) {
         auto sides = make_row(layout, 10);
-        for(auto [side, letter] : {std::pair("layout.padding.top", "T"),
-            std::pair("layout.padding.right", "R"),
-            std::pair("layout.padding.bottom", "B"),
-            std::pair("layout.padding.left", "L")}) {
-          layout->addWidget(make_number(binding, side, letter), 1);
+        auto mode = binding.m_find("layout.padding.mode");
+        if(mode) {
+          layout->addWidget(make_segments(binding, "layout.padding.mode", {
+            Segment(0, Glyph::PADDING_SAME, "Padding"),
+            Segment(1, Glyph::PADDING_SIDES, "All Padding Values")}));
+        }
+        auto choice = mode ? std::get_if<Choice>(&mode->m_value) : nullptr;
+        if(choice && choice->m_index == 0 && !mode->m_is_mixed) {
+          layout->addWidget(make_number(binding, "layout.padding.all"), 1);
+        } else {
+          for(auto [side, letter] : {std::pair("layout.padding.top", "T"),
+              std::pair("layout.padding.right", "R"),
+              std::pair("layout.padding.bottom", "B"),
+              std::pair("layout.padding.left", "L")}) {
+            layout->addWidget(make_number(binding, side, letter), 1);
+          }
         }
         frame.m_layout->addWidget(sides);
       } else if(std::string_view(path) == "layout.stack" &&
@@ -2284,6 +2297,7 @@ PropertyInspector::PropertyInspector(QWidget* parent)
       m_is_rebuild_pending(false),
       m_is_locked(false),
       m_is_corner_split(false),
+      m_is_padding_split(false),
       m_is_reusable(false),
       m_scroll(new OverlayScrollArea()),
       m_content(nullptr),
@@ -2467,6 +2481,7 @@ const std::vector<NodeId>& PropertyInspector::get_nodes() const {
 void PropertyInspector::set_nodes(std::vector<NodeId> nodes) {
   if(nodes != m_nodes) {
     m_is_corner_split = false;
+    m_is_padding_split = false;
     if(m_picker->isVisible()) {
       m_picker->hide();
     }
@@ -2611,6 +2626,9 @@ void PropertyInspector::refresh() {
     properties = extract();
     if(m_is_corner_split) {
       split_corners(properties);
+    }
+    if(m_is_padding_split) {
+      split_corners(properties, "layout.padding.mode");
     }
     show_grid_settings(properties);
     for(auto& id : m_nodes) {
@@ -2994,11 +3012,14 @@ void PropertyInspector::apply(
     m_edited_path = path;
   }
   auto is_corner_mode = path == "geometry.radii";
+  auto is_padding_mode = path == "layout.padding.mode";
   if(auto choice = std::get_if<Choice>(&value); choice && is_corner_mode) {
     m_is_corner_split = choice->m_index == 1;
+  } else if(choice && is_padding_mode) {
+    m_is_padding_split = choice->m_index == 1;
   }
   auto command = editor->m_setter(m_editor->get_document(), m_nodes, value);
-  if(is_corner_mode && !command) {
+  if((is_corner_mode || is_padding_mode) && !command) {
     refresh();
     return;
   }

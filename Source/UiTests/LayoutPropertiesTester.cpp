@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QToolButton>
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
@@ -326,5 +327,57 @@ TEST_SUITE("LayoutProperties") {
     import_xd(package, reopened);
     reopened.set_opaque(document.get_opaque());
     REQUIRE(is_equal(document, reopened));
+  }
+
+  TEST_CASE("padding_mode") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto padded = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding();
+      group.m_padding->m_padding = Margins(20, 10, 20, 10);
+      group.m_padding->m_has_background = true;
+      padded = transaction.append(
+        board.m_artboard, make_header("Padded", 100, 200), group);
+      transaction.append(padded, make_header("Background"), make_box(120, 80));
+      transaction.append(
+        padded, make_header("Content", 10, 20), make_box(100, 40));
+      transaction.commit();
+    }
+    auto modes = QStringList({"Same", "Different"});
+    REQUIRE(get_property(document, padded, "layout.padding.mode").m_value ==
+      PropertyValue(Choice(1, modes)));
+    auto editors = make_editors();
+    auto history = History(document);
+    apply(history, editors, "layout.padding.mode", {padded}, Choice(0, modes));
+    REQUIRE(get_padding(document, padded) == Margins(20, 20, 20, 20));
+    REQUIRE(history.get_undo_label() == "Padding");
+    REQUIRE(get_property(document, padded, "layout.padding.mode").m_value ==
+      PropertyValue(Choice(0, modes)));
+    apply(history, editors, "layout.padding.all", {padded}, 15.0);
+    REQUIRE(get_padding(document, padded) == Margins(15, 15, 15, 15));
+    REQUIRE(history.get_undo_label() == "Top Padding Value");
+    REQUIRE(!editors.find("layout.padding.mode")->m_setter(
+      document, {padded}, Choice(1, modes)));
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    inspector.set_property_editors(make_editors());
+    inspector.set_editor(&editor);
+    editor.get_selection().select(padded);
+    REQUIRE(inspector.find_field("layout.padding.all"));
+    REQUIRE(!inspector.find_field("layout.padding.left"));
+    auto split = static_cast<QToolButton*>(nullptr);
+    for(auto button : inspector.findChildren<QToolButton*>()) {
+      if(button->toolTip() == "All Padding Values") {
+        split = button;
+      }
+    }
+    REQUIRE(split);
+    split->click();
+    REQUIRE(inspector.find_field("layout.padding.left"));
+    REQUIRE(!inspector.find_field("layout.padding.all"));
+    REQUIRE(get_padding(document, padded) == Margins(15, 15, 15, 15));
   }
 }

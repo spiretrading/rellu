@@ -686,6 +686,17 @@ namespace {
         stroke_rect(painter, color, QRectF(4.75, 4.75, 14.5, 14.5));
         stroke_rect(painter, color, QRectF(8.75, 8.75, 6.5, 6.5));
         break;
+      case Glyph::PADDING_SAME:
+        stroke_rect(painter, color, QRectF(4.75, 4.75, 14.5, 14.5));
+        fill_rect(painter, color, QRectF(9, 9, 6, 6));
+        break;
+      case Glyph::PADDING_SIDES:
+        stroke_rect(painter, color, QRectF(4.75, 4.75, 14.5, 14.5));
+        fill_rect(painter, color, QRectF(10, 7.5, 4, 1.5));
+        fill_rect(painter, color, QRectF(15, 10, 1.5, 4));
+        fill_rect(painter, color, QRectF(10, 15, 4, 1.5));
+        fill_rect(painter, color, QRectF(7.5, 10, 1.5, 4));
+        break;
       case Glyph::LAYER_ARTBOARD:
         painter.setPen(make_pen(color, 1.5, Qt::FlatCap, Qt::MiterJoin));
         painter.setBrush(Qt::NoBrush);

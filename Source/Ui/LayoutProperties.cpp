@@ -15,6 +15,7 @@ using namespace Rellu;
 
 namespace {
   const auto ORIENTATIONS = QStringList({"Horizontal", "Vertical"});
+  const auto PADDING_MODES = QStringList({"Same", "Different"});
   constexpr auto MAXIMUM_SPACING = 10000.0;
   constexpr auto MAXIMUM_PADDING = 25000.0;
 
@@ -106,10 +107,43 @@ namespace {
     if(!padding) {
       return;
     }
+    auto is_uniform = padding->m_top == padding->m_right &&
+      padding->m_top == padding->m_bottom && padding->m_top == padding->m_left;
+    add(property, "mode", "Padding", Choice(is_uniform ? 0 : 1, PADDING_MODES));
+    add(property, "all", "Padding", padding->m_top);
     add(property, "top", "Top", padding->m_top);
     add(property, "right", "Right", padding->m_right);
     add(property, "bottom", "Bottom", padding->m_bottom);
     add(property, "left", "Left", padding->m_left);
+  }
+
+  std::unique_ptr<Command> set_padding_mode(const Document& document,
+      const std::vector<NodeId>& nodes, const PropertyValue& value,
+      const TextMeasurer& measurer) {
+    auto choice = std::get_if<Choice>(&value);
+    if(!choice || choice->m_index != 0 || nodes.empty()) {
+      return nullptr;
+    }
+    auto top = std::optional<double>();
+    auto is_uniform = true;
+    for(auto& id : nodes) {
+      auto padding = get_padding(document, id);
+      if(!padding) {
+        continue;
+      }
+      if(!top) {
+        top = padding->m_top;
+      } else if(*top != padding->m_top) {
+        return nullptr;
+      }
+      is_uniform = is_uniform && padding->m_right == *top &&
+        padding->m_bottom == *top && padding->m_left == *top;
+    }
+    if(!top || is_uniform) {
+      return nullptr;
+    }
+    return std::make_unique<SetPaddingValueCommand>(
+      nodes, PaddingSide::ALL, *top, measurer);
   }
 
   void add_stack(PropertyDescriptor& section, const Stack* stack) {
@@ -288,7 +322,13 @@ void Rellu::add_layout_property_editors(
     }
     return std::make_unique<SetPaddingCommand>(nodes, *is_enabled, measurer);
   }));
-  for(auto [path, side] : {std::pair("layout.padding.top", PaddingSide::TOP),
+  editors.add("layout.padding.mode", PropertyEditor([=] (
+      const Document& document, const std::vector<NodeId>& nodes,
+      const PropertyValue& value) {
+    return set_padding_mode(document, nodes, value, measurer);
+  }));
+  for(auto [path, side] : {std::pair("layout.padding.all", PaddingSide::ALL),
+      std::pair("layout.padding.top", PaddingSide::TOP),
       std::pair("layout.padding.right", PaddingSide::RIGHT),
       std::pair("layout.padding.bottom", PaddingSide::BOTTOM),
       std::pair("layout.padding.left", PaddingSide::LEFT)}) {
@@ -339,6 +379,8 @@ void Rellu::add_layout_property_editors(
     make_grid_spacing_setter(Orientation::VERTICAL)));
   for(auto [path, label] : {
       std::pair("layout.padding", "Enable/Disable Padding"),
+      std::pair("layout.padding.mode", "Padding"),
+      std::pair("layout.padding.all", "Top Padding Value"),
       std::pair("layout.padding.top", "Top Padding Value"),
       std::pair("layout.padding.right", "Right Padding Value"),
       std::pair("layout.padding.bottom", "Bottom Padding Value"),
