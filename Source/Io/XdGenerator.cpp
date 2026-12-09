@@ -878,6 +878,16 @@ namespace {
         }
         return "SHAPE_COMPONENT";
       }
+      for(auto [prefix, key] : {
+          std::pair("Repeat Grid ", "SHAPE_REPEAT_GRID"),
+          std::pair("Scroll Group ", "SHAPE_SCROLLABLE_GROUP"),
+          std::pair("Mask Group ", "SHAPE_MASK"),
+          std::pair("Component ", "SHAPE_COMPONENT"),
+          std::pair("Symbol ", "SHAPE_SYMBOL")}) {
+        if(has_default_name(name, prefix)) {
+          return key;
+        }
+      }
       return "SHAPE_GROUP";
     }
     return {};

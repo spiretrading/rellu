@@ -1548,6 +1548,10 @@ TEST_SUITE("XdWriter") {
     auto group = transaction.append(NodeId(), make_default("Group 2"), Group());
     transaction.append(
       group, make_default("Path 1"), make_rectangle_shape(5, 5));
+    auto ungrouped_grid =
+      transaction.append(NodeId(), make_default("Repeat Grid 4"), Group());
+    auto ungrouped_scroll =
+      transaction.append(NodeId(), make_default("Scroll Group 2"), Group());
     auto text = transaction.append(
       NodeId(), make_default("Hello"), make_text_payload(u"Hello"));
     auto renamed_header = make_default("Title");
@@ -1626,6 +1630,8 @@ TEST_SUITE("XdWriter") {
     REQUIRE(get_key(localized_group) == "SHAPE_GROUP");
     REQUIRE(get_key(ellipse_id) == "SHAPE_ELLIPSE");
     REQUIRE(get_key(group) == "SHAPE_GROUP");
+    REQUIRE(get_key(ungrouped_grid) == "SHAPE_REPEAT_GRID");
+    REQUIRE(get_key(ungrouped_scroll) == "SHAPE_SCROLLABLE_GROUP");
     REQUIRE(get_key(text) == "SHAPE_GROUP");
     REQUIRE(get_key(renamed).empty());
     REQUIRE(is_custom(renamed));
