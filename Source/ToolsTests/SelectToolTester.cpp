@@ -779,6 +779,36 @@ TEST_SUITE("SelectTool") {
     REQUIRE(get_bounds(document, board.m_group) == Rect(150, 150, 100, 40));
   }
 
+  TEST_CASE("select_through") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 400, 300);
+    auto board =
+      transaction.append(NodeId(), make_header("Board"), artboard);
+    auto lower = transaction.append(board, make_header("Lower",
+      make_translation(100, 100)), make_rectangle_shape(50, 50));
+    auto upper = transaction.append(board, make_header("Upper",
+      make_translation(120, 120)), make_rectangle_shape(50, 50));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& selection = editor.get_selection();
+    click(tools, Point(130, 130));
+    REQUIRE(selection.get_nodes() == std::vector{upper});
+    tools.move(make_event(
+      Point(130, 130), Qt::NoButton, Qt::NoButton, Qt::ControlModifier));
+    REQUIRE(editor.get_context().get_hover() == lower);
+    click(tools, Point(130, 130), Qt::ControlModifier);
+    REQUIRE(selection.get_nodes() == std::vector{lower});
+    click(tools, Point(130, 130), Qt::ControlModifier);
+    REQUIRE(selection.get_nodes() == std::vector{upper});
+    click(tools, Point(160, 160), Qt::ControlModifier);
+    REQUIRE(selection.get_nodes() == std::vector{upper});
+  }
+
   TEST_CASE("corner_radius") {
     auto document = Document();
     auto board = build_board(document);
@@ -796,7 +826,7 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_history().get_undo_label() == "Corner Radius");
     REQUIRE(editor.get_selection().get_nodes() ==
       std::vector{board.m_rectangle});
-    drag(tools, Point(476, 176), Point(474, 175), Qt::AltModifier);
+    drag(tools, Point(476, 176), Point(473, 175), Qt::AltModifier);
     REQUIRE(get_radii() == CornerRadii(24, 24, 25, 24));
     REQUIRE(editor.get_history().get_undo_count() == 2);
     drag(tools, Point(424, 174), Point(300, 100));

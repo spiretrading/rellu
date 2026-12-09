@@ -1508,8 +1508,8 @@ void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
     m_is_over_offset = false;
   }
   if(!m_source.is_nil() || !m_dragged.empty()) {
-    if(!m_is_dragged && std::hypot(event.m_position.m_x - m_press.m_x,
-        event.m_position.m_y - m_press.m_y) < DRAG_THRESHOLD) {
+    if(!m_is_dragged &&
+        !is_dragged(m_press, event.m_position, DRAG_THRESHOLD)) {
       return;
     }
     m_is_dragged = true;

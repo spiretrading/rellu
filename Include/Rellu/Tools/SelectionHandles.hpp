@@ -92,6 +92,12 @@ namespace Rellu {
       /** The radius in logical units rounding a scroll group's handles. */
       static constexpr auto SCROLL_HANDLE_RADIUS = 3.0;
 
+      /**
+       * The distance in logical units along either axis a press on a handle
+       * moves before it drags the handle.
+       */
+      static constexpr auto DRAG_THRESHOLD = 3.0;
+
       /** Constructs a SelectionHandles without a drag in progress. */
       SelectionHandles();
 
@@ -220,6 +226,7 @@ namespace Rellu {
       Gesture m_gesture;
       std::optional<Point> m_hover;
       Point m_press_document;
+      Point m_press_view;
       std::vector<NodeId> m_nodes;
       SelectionBox m_box;
       Handle m_handle;

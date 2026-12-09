@@ -397,6 +397,7 @@ namespace {
 SelectionHandles::SelectionHandles()
   : m_gesture(Gesture::NONE),
     m_press_document(0, 0),
+    m_press_view(0, 0),
     m_handle(Handle::TOP_LEFT),
     m_grab_offset(0, 0),
     m_resized(0, 0, 0, 0),
@@ -452,6 +453,7 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
   auto& document = context.get_document();
   auto position = event.m_position;
   m_press_document = context.to_document(position);
+  m_press_view = position;
   m_is_applied = false;
   m_is_moved = false;
   if(auto endpoint = find_endpoint(context, position)) {
@@ -521,6 +523,10 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
 }
 
 void SelectionHandles::move(ToolContext& context, const PointerEvent& event) {
+  if(m_gesture != Gesture::NONE && !m_is_moved &&
+      !is_dragged(m_press_view, event.m_position, DRAG_THRESHOLD)) {
+    return;
+  }
   m_is_moved = m_gesture != Gesture::NONE;
   if(m_gesture == Gesture::RESIZE) {
     update_resize(context, event);

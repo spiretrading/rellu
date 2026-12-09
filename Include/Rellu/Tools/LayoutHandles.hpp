@@ -41,6 +41,12 @@ namespace Rellu {
       /** The largest spacing a stack's gap is dragged to. */
       static constexpr auto MAXIMUM_SPACING = 10000.0;
 
+      /**
+       * The distance in logical units along either axis a press on a handle
+       * moves before it drags the handle.
+       */
+      static constexpr auto DRAG_THRESHOLD = 3.0;
+
       /** Constructs a LayoutHandles without a gesture in progress. */
       LayoutHandles();
 
@@ -148,6 +154,8 @@ namespace Rellu {
       Target m_target;
       Target m_hover;
       Point m_press;
+      Point m_press_view;
+      bool m_is_dragging;
       double m_initial;
       double m_spacing;
       bool m_is_applied;

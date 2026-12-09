@@ -182,7 +182,7 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
     }
     return;
   }
-  if(!m_is_dragged && distance(event.m_position, m_press) < DRAG_THRESHOLD) {
+  if(!m_is_dragged && !is_dragged(m_press, event.m_position, DRAG_THRESHOLD)) {
     return;
   }
   m_is_dragged = true;

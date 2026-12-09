@@ -131,6 +131,22 @@ TEST_SUITE("HitTester") {
     REQUIRE(tester.hit(Point(310, 310), 0).is_nil());
   }
 
+  TEST_CASE("hit_all") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = add_artboard(transaction, Rect(100, 100, 200, 200));
+    auto group = transaction.append(artboard,
+      make_header("Group", make_translation(20, 20)), Group());
+    auto inner = add_rectangle(transaction, group, Rect(0, 0, 30, 30));
+    auto top = add_rectangle(transaction, artboard, Rect(30, 30, 30, 30));
+    transaction.commit();
+    auto tester = HitTester(document);
+    REQUIRE(tester.hit_all(Point(135, 135), 0) == std::vector{top, inner});
+    REQUIRE(tester.hit_all(Point(125, 125), 0) == std::vector{inner});
+    REQUIRE(tester.hit_all(Point(105, 105), 0).empty());
+    REQUIRE(tester.hit(Point(135, 135), 0) == top);
+  }
+
   TEST_CASE("hidden") {
     auto document = Document();
     auto transaction = Transaction(document);

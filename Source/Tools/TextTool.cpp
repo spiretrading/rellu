@@ -373,7 +373,7 @@ void TextTool::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   if(m_gesture == Gesture::PENDING) {
-    if(distance(event.m_position, m_press) < DRAG_THRESHOLD) {
+    if(!is_dragged(m_press, event.m_position, DRAG_THRESHOLD)) {
       return;
     }
     m_gesture = Gesture::FRAME;

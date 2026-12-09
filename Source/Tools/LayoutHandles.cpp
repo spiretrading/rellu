@@ -239,6 +239,8 @@ LayoutHandles::LayoutHandles()
   : m_target(Part::NONE, 0, NodeId()),
     m_hover(Part::NONE, 0, NodeId()),
     m_press(0, 0),
+    m_press_view(0, 0),
+    m_is_dragging(false),
     m_initial(0),
     m_spacing(0),
     m_is_applied(false),
@@ -323,6 +325,8 @@ bool LayoutHandles::press(
   m_node = target->m_node;
   m_target = *target;
   m_press = inverse->map(event.m_position);
+  m_press_view = event.m_position;
+  m_is_dragging = false;
   m_item = NodeId();
   m_is_all = false;
   if(m_target.m_part == Part::STACK_GAP) {
@@ -351,9 +355,11 @@ bool LayoutHandles::press(
 void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
   auto& document = context.get_document();
   auto inverse = invert(get_view_transform(context, m_node));
-  if(!inverse || m_target.m_part == Part::NONE) {
+  if(!inverse || m_target.m_part == Part::NONE || (!m_is_dragging &&
+      !is_dragged(m_press_view, event.m_position, DRAG_THRESHOLD))) {
     return;
   }
+  m_is_dragging = true;
   m_is_shift = event.m_modifiers.testFlag(Qt::ShiftModifier);
   auto delta = inverse->map(event.m_position) - m_press;
   auto& editor = context.get_editor();

@@ -78,6 +78,20 @@ namespace Rellu {
         bool is_locked_hit = false) const;
 
       /**
+       * Finds every node drawn at a point other than artboards and groups,
+       * as hit finds the top-most of them, a reference counting as one
+       * node.
+       * @param point The point in document space.
+       * @param tolerance The distance in document units within which an
+       *        outline counts as hit.
+       * @param is_locked_hit Whether locked nodes and their descendants can
+       *        be hit.
+       * @return The nodes from the top-most down.
+       */
+      std::vector<NodeId> hit_all(
+        Point point, double tolerance, bool is_locked_hit = false) const;
+
+      /**
        * Lists the visible children of a container, locked ones included,
        * whose drawing meets a region, a group's being the drawing of its
        * children unless it masks or scrolls them.
@@ -138,6 +152,7 @@ namespace Rellu {
       std::size_t m_next_root;
       NodeId m_revealed;
       Subscription m_subscription;
+      mutable std::vector<NodeId>* m_hits;
 
       HitTester(const HitTester&) = delete;
       HitTester& operator =(const HitTester&) = delete;

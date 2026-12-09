@@ -45,7 +45,7 @@ void ZoomTool::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   m_position = event.m_position;
-  if(distance(m_position, m_press) >= DRAG_THRESHOLD) {
+  if(is_dragged(m_press, m_position, DRAG_THRESHOLD)) {
     m_is_dragging = true;
   }
 }
@@ -55,17 +55,17 @@ void ZoomTool::release(ToolContext& context, const PointerEvent& event) {
     return;
   }
   m_position = event.m_position;
-  if(distance(m_position, m_press) >= DRAG_THRESHOLD) {
+  if(is_dragged(m_press, m_position, DRAG_THRESHOLD)) {
     m_is_dragging = true;
   }
   auto is_dragging = m_is_dragging;
   m_is_pressed = false;
   m_is_dragging = false;
-  if(is_dragging) {
+  if(event.m_modifiers.testFlag(Qt::AltModifier)) {
+    context.zoom(1 / ZOOM_STEP, m_position);
+  } else if(is_dragging) {
     context.zoom_to(make_rect(
       context.to_document(m_press), context.to_document(m_position)));
-  } else if(event.m_modifiers.testFlag(Qt::AltModifier)) {
-    context.zoom(1 / ZOOM_STEP, m_position);
   } else {
     context.zoom(ZOOM_STEP, m_position);
   }
@@ -100,7 +100,7 @@ ToolCursor ZoomTool::get_cursor() const {
 }
 
 void ZoomTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
-  if(!m_is_dragging) {
+  if(!m_is_dragging || m_is_zooming_out) {
     return;
   }
   auto rect = make_rect(m_press, m_position);

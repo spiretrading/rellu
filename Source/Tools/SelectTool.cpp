@@ -384,6 +384,31 @@ namespace {
     return clipped;
   }
 
+  NodeId cycle_hit(const ToolContext& context, Point point, const NodeId& hit) {
+    auto& document = context.get_document();
+    auto& nodes = context.get_editor().get_selection().get_nodes();
+    if(hit.is_nil() || nodes.size() != 1) {
+      return hit;
+    }
+    auto bounds = get_world_bounds(document, nodes.front(),
+      BoundsType::GEOMETRY, context.get_text_measurer());
+    if(!bounds || point.m_x < bounds->get_left() ||
+        point.m_x > bounds->get_right() || point.m_y < bounds->get_top() ||
+        point.m_y > bounds->get_bottom()) {
+      return hit;
+    }
+    auto hits = context.get_hit_tester().hit_all(
+      point, SelectTool::HIT_TOLERANCE / context.get_zoom(), true);
+    if(hits.size() <= 1) {
+      return hit;
+    }
+    auto i = std::find(hits.begin(), hits.end(), nodes.front());
+    if(i == hits.end() || std::next(i) == hits.end()) {
+      return hits.front();
+    }
+    return *std::next(i);
+  }
+
   Rect make_rect(Point first, Point second) {
     auto left = std::min(first.m_x, second.m_x);
     auto top = std::min(first.m_y, second.m_y);
@@ -594,6 +619,9 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
   }
   auto stashed = selection.get_nodes();
   if(!hit.is_nil()) {
+    if(is_control(modifiers)) {
+      hit = cycle_hit(context, m_press_document, hit);
+    }
     auto target = resolve_target(context, hit, modifiers, true);
     if(!target.is_nil()) {
       select(target, hit);
@@ -659,7 +687,7 @@ void SelectTool::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   if(m_gesture == Gesture::PENDING) {
-    if(distance(event.m_position, m_press) < DRAG_THRESHOLD) {
+    if(!is_dragged(m_press, event.m_position, DRAG_THRESHOLD)) {
       return;
     }
     begin_drag(context, event);
@@ -1230,8 +1258,12 @@ void SelectTool::update_hover(
   }
   auto hover = context.get_titles().find(event.m_position);
   if(hover.is_nil()) {
-    auto hit = find_hit(context, context.to_document(event.m_position));
+    auto point = context.to_document(event.m_position);
+    auto hit = find_hit(context, point);
     if(!hit.is_nil() && !is_artboard(context.get_document(), hit)) {
+      if(is_control(event.m_modifiers)) {
+        hit = cycle_hit(context, point, hit);
+      }
       hover = resolve_target(context, hit, event.m_modifiers, false);
     }
   }

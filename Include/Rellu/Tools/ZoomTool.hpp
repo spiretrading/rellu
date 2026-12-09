@@ -7,8 +7,9 @@ namespace Rellu {
 
   /**
    * Zooms the view as Adobe XD's zoom tool does: a click zooms in about the
-   * pointer, a click with Alt zooms out, and a drag zooms to the rectangle
-   * dragged. The pointer is a magnifier showing whether a click zooms in or
+   * pointer, a click or drag released with Alt zooms out about the pointer,
+   * and a drag zooms to the rectangle dragged, which is hidden while Alt is
+   * held. The pointer is a magnifier showing whether a click zooms in or
    * out. Escape abandons a drag and otherwise returns to the select tool.
    */
   class ZoomTool : public Tool {

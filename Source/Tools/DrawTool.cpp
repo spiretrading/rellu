@@ -288,7 +288,7 @@ void DrawTool::redraw(ToolContext& context) {
 
 void DrawTool::update(ToolContext& context, const PointerEvent& event) {
   m_last = event;
-  if(!m_is_applied && distance(event.m_position, m_press) < DRAG_THRESHOLD) {
+  if(!m_is_applied && !is_dragged(m_press, event.m_position, DRAG_THRESHOLD)) {
     return;
   }
   if(!m_header) {

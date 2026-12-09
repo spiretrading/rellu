@@ -1,5 +1,6 @@
 #ifndef RELLU_TOOLS_TOOL_HPP
 #define RELLU_TOOLS_TOOL_HPP
+#include <cmath>
 #include <string>
 #include <Qt>
 #include "Rellu/Geometry/Point.hpp"
@@ -197,6 +198,21 @@ namespace Rellu {
       Tool(const Tool&) = delete;
       Tool& operator =(const Tool&) = delete;
   };
+
+  /**
+   * Returns <code>true</code> iff the pointer moved far enough from where it
+   * was pressed to drag, as Adobe XD tests it: by at least a distance along
+   * either axis.
+   * @param press The position pressed.
+   * @param position The position reached.
+   * @param threshold The distance, in the same units.
+   */
+  bool is_dragged(Point press, Point position, double threshold);
+
+  inline bool is_dragged(Point press, Point position, double threshold) {
+    return std::abs(position.m_x - press.m_x) >= threshold ||
+      std::abs(position.m_y - press.m_y) >= threshold;
+  }
 
   inline void Tool::press(ToolContext& context, const PointerEvent& event) {}
 

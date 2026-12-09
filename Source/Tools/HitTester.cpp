@@ -262,7 +262,8 @@ HitTester::HitTester(Document& document)
 HitTester::HitTester(Document& document, TextMeasurer measurer)
     : m_document(&document),
       m_measurer(std::move(measurer)),
-      m_next_root(0) {
+      m_next_root(0),
+      m_hits(nullptr) {
   m_subscription = document.subscribe([this] (const ChangeSet& changes) {
     on_change(changes);
   });
@@ -286,6 +287,16 @@ NodeId HitTester::hit_within(const NodeId& id, Point point,
   }
   return hit(id, point, get_world_transform(*m_document, node->m_parent),
     tolerance, is_locked_hit, 0);
+}
+
+std::vector<NodeId> HitTester::hit_all(
+    Point point, double tolerance, bool is_locked_hit) const {
+  auto hits = std::vector<NodeId>();
+  m_hits = &hits;
+  hit_children(m_document->get_canvas(), point, Matrix(), Matrix(),
+    tolerance, is_locked_hit, 0);
+  m_hits = nullptr;
+  return hits;
 }
 
 std::vector<NodeId> HitTester::query(
@@ -530,11 +541,17 @@ NodeId HitTester::hit(const NodeId& id, Point point, const Matrix& parent,
     return id;
   } else if(auto shape = source.get_shape()) {
     if(hit_shape(*shape, local, local_tolerance)) {
+      if(m_hits) {
+        m_hits->push_back(id);
+      }
       return id;
     }
     return NodeId();
   } else if(auto text = source.get_text()) {
     if(is_inside(inflate(m_measurer(*text), local_tolerance), local)) {
+      if(m_hits) {
+        m_hits->push_back(id);
+      }
       return id;
     }
     return NodeId();
@@ -547,10 +564,18 @@ NodeId HitTester::hit(const NodeId& id, Point point, const Matrix& parent,
         viewport && id != m_revealed && !is_inside(*viewport, local)) {
       return NodeId();
     }
+    auto hits = m_hits;
+    if(!placement->m_owns_children) {
+      m_hits = nullptr;
+    }
     auto child = hit_children(*placement->m_children, point, world, *inverse,
       tolerance, is_locked_hit, depth + 1);
+    m_hits = hits;
     if(child.is_nil() || placement->m_owns_children) {
       return child;
+    }
+    if(m_hits) {
+      m_hits->push_back(id);
     }
     return id;
   }
@@ -562,6 +587,7 @@ NodeId HitTester::hit_children(const std::vector<NodeId>& children,
     bool is_locked_hit, int depth) const {
   auto local = inverse.map(point);
   auto local_tolerance = tolerance * get_scale(inverse);
+  auto first = NodeId();
   for(auto i = children.rbegin(); i != children.rend(); ++i) {
     auto& extent = measure(*i, depth);
     if(!extent.m_parent ||
@@ -569,11 +595,13 @@ NodeId HitTester::hit_children(const std::vector<NodeId>& children,
       continue;
     }
     auto result = hit(*i, point, world, tolerance, is_locked_hit, depth);
-    if(!result.is_nil()) {
+    if(!result.is_nil() && !m_hits) {
       return result;
+    } else if(!result.is_nil() && first.is_nil()) {
+      first = result;
     }
   }
-  return NodeId();
+  return first;
 }
 
 void HitTester::on_change(const ChangeSet& changes) {

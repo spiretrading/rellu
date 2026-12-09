@@ -66,6 +66,30 @@ TEST_SUITE("ZoomTool") {
     REQUIRE(tools.draw().m_shapes.empty());
   }
 
+  TEST_CASE("alt_drag") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.set_tool("zoom");
+    auto& context = tools.get_context();
+    tools.press(make_event(Point(300, 200), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(100, 100), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(tools.draw().m_shapes.size() == 1);
+    tools.move(make_event(
+      Point(100, 100), Qt::NoButton, Qt::LeftButton, Qt::AltModifier));
+    REQUIRE(tools.draw().m_shapes.empty());
+    tools.release(make_event(
+      Point(100, 100), Qt::LeftButton, Qt::NoButton, Qt::AltModifier));
+    REQUIRE(context.get_zoom() == doctest::Approx(1 / ZoomTool::ZOOM_STEP));
+    require_near(context.to_view(Point(100, 100)), Point(100, 100));
+    tools.press(make_event(Point(300, 200), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(302, 202), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(tools.draw().m_shapes.empty());
+    tools.release(make_event(Point(302, 202), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(context.get_zoom() == doctest::Approx(1));
+  }
+
   TEST_CASE("navigator") {
     auto document = Document();
     auto editor = Editor(document);

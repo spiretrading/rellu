@@ -788,6 +788,33 @@ TEST_SUITE("SmartGuides") {
       Rect(100, 220, 47, 47));
   }
 
+  TEST_CASE("drag_threshold") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.press(make_event(
+      Point(205, 205), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(
+      Point(207.5, 207.5), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(200, 200, 10, 10));
+    tools.move(make_event(
+      Point(205, 208.5), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(200, 204, 10, 10));
+    tools.release(make_event(
+      Point(205, 208.5), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    editor.get_selection().select(board.m_left);
+    tools.press(make_event(
+      Point(150, 125), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(
+      Point(152, 127), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, board.m_left) == Rect(100, 100, 50, 50));
+    tools.release(make_event(
+      Point(152, 127), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, board.m_left) == Rect(100, 100, 50, 50));
+  }
+
   TEST_CASE("performance") {
     auto document = Document();
     auto transaction = Transaction(document);
