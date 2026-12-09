@@ -2,6 +2,7 @@
 #include <charconv>
 #include <cstdint>
 #include <stdexcept>
+#include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 
 using namespace Rellu;
@@ -83,6 +84,11 @@ void InsertNodeCommand::apply(
   }
   if(!m_parent.is_nil() && !document.find(m_parent)) {
     throw std::invalid_argument("Unknown parent.");
+  }
+  if(m_parent.is_nil() && get_kind(m_payload) == NodeKind::ARTBOARD) {
+    transaction.insert(
+      NodeId(), get_artboard_index(document), m_header, m_payload);
+    return;
   }
   transaction.append(m_parent, m_header, m_payload);
 }

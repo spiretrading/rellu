@@ -33,7 +33,9 @@ namespace Rellu {
   std::string make_node_name(const Document& document, std::string_view prefix);
 
   /**
-   * Inserts a node as the topmost child of a parent and selects it. Applied
+   * Inserts a node as the topmost child of a parent, or an artboard on the
+   * canvas as the topmost artboard, beneath the pasteboard's layers as
+   * Adobe XD keeps them, and selects it. Applied
    * to a document already holding the node, it replaces the node's header
    * and payload instead, so that a node is reshaped while it is drawn by
    * merging commands inserting it.

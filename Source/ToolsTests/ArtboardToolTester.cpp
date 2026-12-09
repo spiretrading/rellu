@@ -185,7 +185,7 @@ TEST_SUITE("ArtboardTool") {
     auto& nodes = editor.get_selection().get_nodes();
     REQUIRE(nodes.size() == 1);
     auto drawn = nodes.front();
-    REQUIRE(document.get_canvas() == std::vector{existing, outside, drawn});
+    REQUIRE(document.get_canvas() == std::vector{existing, drawn, outside});
     REQUIRE(document.get(drawn).m_children ==
       std::vector{inside, partial, hidden, locked});
     REQUIRE(*get_world_bounds(document, inside) == Rect(520, 120, 40, 40));

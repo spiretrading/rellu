@@ -65,6 +65,19 @@ TEST_SUITE("CreationCommands") {
     REQUIRE(!generated.get_node().is_nil());
   }
 
+  TEST_CASE("insert_artboard") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(500, 0, 100, 100);
+    auto header = make_header("Artboard 1");
+    require_undoable(history, std::make_unique<InsertNodeCommand>(
+      "Artboard", NodeId(), header, artboard));
+    REQUIRE(document.get_canvas() ==
+      std::vector{scene.m_artboard, header.m_id, scene.m_loose});
+  }
+
   TEST_CASE("insert_merge") {
     auto document = Document();
     auto scene = build_scene(document);
