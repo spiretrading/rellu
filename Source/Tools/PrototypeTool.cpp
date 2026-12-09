@@ -1623,10 +1623,9 @@ void PrototypeTool::move(ToolContext& context, const PointerEvent& event) {
       return;
     }
     try {
-      if(context.get_editor().merge(std::make_unique<SetScrollOffsetCommand>(
-          m_offset_interaction, offset))) {
-        m_is_offset_applied = true;
-      }
+      m_is_offset_applied = static_cast<bool>(context.get_editor().merge(
+        std::make_unique<SetScrollOffsetCommand>(
+          m_offset_interaction, offset)));
     } catch(const std::invalid_argument&) {}
     return;
   }

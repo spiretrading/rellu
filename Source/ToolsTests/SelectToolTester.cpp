@@ -1012,6 +1012,24 @@ TEST_SUITE("SelectTool") {
       doctest::Approx(47.2135955));
   }
 
+  TEST_CASE("unchanged_cancel") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_rectangle);
+    drag(tools, Point(450, 175), Point(460, 175));
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    REQUIRE(get_bounds(document, board.m_rectangle).m_x == 410);
+    tools.press(make_event(
+      Point(424, 164), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    drag_to(tools, Point(424, 164), Point(380, 120));
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    REQUIRE(get_bounds(document, board.m_rectangle).m_x == 410);
+  }
+
   TEST_CASE("copy_drag") {
     auto document = Document();
     auto board = build_board(document);

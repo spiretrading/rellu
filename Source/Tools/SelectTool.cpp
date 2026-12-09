@@ -1356,10 +1356,9 @@ void SelectTool::update_move(ToolContext& context, const PointerEvent& event) {
   if(step == Point(0, 0)) {
     return;
   }
-  context.get_editor().merge(
-    std::make_unique<TranslateCommand>(m_nodes, step, "Move Object"));
+  m_is_applied = static_cast<bool>(context.get_editor().merge(
+    std::make_unique<TranslateCommand>(m_nodes, step, "Move Object")));
   m_delta = delta;
-  m_is_applied = true;
 }
 
 void SelectTool::update_marquee(

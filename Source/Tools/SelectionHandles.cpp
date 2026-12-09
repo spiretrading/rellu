@@ -1328,8 +1328,8 @@ void SelectionHandles::update_polygon(
     auto offset = local.m_y - inverse->map(m_press_document).m_y;
     auto radius = std::round(std::min(m_polygon->m_maximum,
       std::max(m_radius + offset * factor, 0.0)));
-    context.get_editor().merge(
-      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius));
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius)));
   } else {
     auto direction = m_polygon->m_middle - m_polygon->m_center;
     auto squared = dot(direction, direction);
@@ -1347,10 +1347,9 @@ void SelectionHandles::update_polygon(
         ratio = *snap;
       }
     }
-    context.get_editor().merge(
-      std::make_unique<SetStarRatioCommand>(std::move(nodes), ratio));
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      std::make_unique<SetStarRatioCommand>(std::move(nodes), ratio)));
   }
-  m_is_applied = true;
 }
 
 void SelectionHandles::draw_dragged_polygon(
@@ -1691,9 +1690,9 @@ void SelectionHandles::update_rotate(
     }
     command->set_adjustments(std::move(adjustments));
   }
-  context.get_editor().merge(std::move(command));
+  m_is_applied = static_cast<bool>(context.get_editor().merge(
+    std::move(command)));
   m_angle = angle;
-  m_is_applied = true;
 }
 
 void SelectionHandles::update_radius(
@@ -1710,13 +1709,13 @@ void SelectionHandles::update_radius(
       offset.m_y * inward.m_y), 0.0)));
   auto nodes = std::vector{m_radius_handles->m_id};
   if(is_alt(event.m_modifiers)) {
-    context.get_editor().merge(std::make_unique<SetCornerRadiusCommand>(
-      std::move(nodes), static_cast<Corner>(m_corner), radius));
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      std::make_unique<SetCornerRadiusCommand>(
+        std::move(nodes), static_cast<Corner>(m_corner), radius)));
   } else {
-    context.get_editor().merge(
-      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius));
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius)));
   }
-  m_is_applied = true;
 }
 
 void SelectionHandles::update_endpoint(

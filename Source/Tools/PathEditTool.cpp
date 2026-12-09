@@ -179,8 +179,8 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
     auto edited = *path;
     auto inserted = split_segment(edited.m_contours[position->m_contour],
       position->m_position.m_segment, position->m_position.m_t);
-    context.get_editor().merge(make_path_command("Add Anchor Point", edited));
-    m_is_applied = true;
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      make_path_command("Add Anchor Point", edited)));
     m_base = edited;
     m_selection = std::vector{AnchorIndex(position->m_contour, inserted)};
     m_selected_handle = std::nullopt;
@@ -504,8 +504,8 @@ void PathEditTool::move_points(ToolContext& context, Point delta) {
     anchor.m_in = anchor.m_in + local;
     anchor.m_out = anchor.m_out + local;
   }
-  context.get_editor().merge(make_path_command("Move Anchor Point", edited));
-  m_is_applied = true;
+  m_is_applied = static_cast<bool>(context.get_editor().merge(
+    make_path_command("Move Anchor Point", edited)));
 }
 
 void PathEditTool::update_handle(
@@ -529,9 +529,8 @@ void PathEditTool::update_handle(
   }
   move_handle(anchor, m_handle->m_side, inverse->map(handle),
     m_is_smooth && !is_alt(event.m_modifiers));
-  context.get_editor().merge(
-    make_path_command("Move Control Point", edited));
-  m_is_applied = true;
+  m_is_applied = static_cast<bool>(context.get_editor().merge(
+    make_path_command("Move Control Point", edited)));
 }
 
 void PathEditTool::update_marquee(

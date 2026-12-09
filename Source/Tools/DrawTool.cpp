@@ -305,9 +305,8 @@ void DrawTool::update(ToolContext& context, const PointerEvent& event) {
   if(!command) {
     return;
   }
-  if(context.get_editor().merge(std::move(command))) {
-    m_is_applied = true;
-  }
+  m_is_applied = static_cast<bool>(context.get_editor().merge(
+    std::move(command)));
   if(auto bounds = get_world_bounds(context.get_document(), m_header->m_id,
       BoundsType::GEOMETRY, context.get_text_measurer())) {
     context.get_snap_service().place(*bounds);
