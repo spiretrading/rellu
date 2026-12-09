@@ -1170,8 +1170,12 @@ void SelectTool::draw(
       context, m_locked_hover, m_hover_box, LOCKED_HOVER_COLOR, overlay);
   }
   if(is_hovering && document.find(m_inner_hover)) {
-    draw_hover(
-      context, m_inner_hover, m_inner_box, INNER_HOVER_COLOR, overlay);
+    auto color = INNER_HOVER_COLOR;
+    if(is_locked_node(document, m_inner_hover) ||
+        has_locked_container(document, m_inner_hover)) {
+      color = LOCKED_HOVER_COLOR;
+    }
+    draw_hover(context, m_inner_hover, m_inner_box, color, overlay);
   }
   if(m_gesture != Gesture::MOVE && m_gesture != Gesture::GUIDE) {
     m_handles.draw(context, overlay, m_gesture != Gesture::MARQUEE);

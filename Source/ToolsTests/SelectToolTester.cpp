@@ -1106,6 +1106,17 @@ TEST_SUITE("SelectTool") {
     hover(tools, Point(450, 175));
     REQUIRE(count(grey) == 0);
     REQUIRE(count(inner) == 0);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_group).m_header;
+      header.m_is_locked = true;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    editor.get_selection().clear();
+    hover(tools, Point(160, 160));
+    REQUIRE(count(grey) == 8);
+    REQUIRE(count(inner) == 0);
   }
 
   TEST_CASE("hover_outline") {
