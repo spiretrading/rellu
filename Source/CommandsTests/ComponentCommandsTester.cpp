@@ -7,6 +7,7 @@
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -909,6 +910,46 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!document.find(state_rectangle));
     REQUIRE(!components.at(component).m_states.front().m_overrides.
       m_properties.contains(state_rectangle));
+  }
+
+  TEST_CASE("moved_instance_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto component = ComponentId();
+    auto instance = NodeId();
+    auto holder = NodeId();
+    {
+      auto history = History(document);
+      component = make_component(history, parts.m_group);
+      auto transaction = Transaction(document);
+      holder = transaction.append(parts.m_artboard,
+        make_header("Holder", make_translation(200, 20)), Group());
+      transaction.commit();
+      instance = add_instance(history, component, holder, 0, 0);
+    }
+    auto transaction = Transaction(document);
+    auto loose = transaction.append(parts.m_artboard,
+      make_header("Loose", make_translation(10, 200)),
+      make_rectangle_shape(10, 10));
+    auto target = transaction.append(parts.m_artboard,
+      make_header("Target", make_translation(300, 200)), Group());
+    auto payload = *document.get(instance).get_group();
+    payload.m_component_instance->m_overrides.m_properties[loose] =
+      {"fill"};
+    transaction.replace_payload(instance, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    commands.push_back(
+      std::make_unique<DeleteCommand>(std::vector{loose}));
+    commands.push_back(
+      std::make_unique<ReparentCommand>(std::vector{holder}, target, 0));
+    history.execute(
+      std::make_unique<CompositeCommand>("Edit", std::move(commands)));
+    REQUIRE(document.get(holder).m_parent == target);
+    REQUIRE(!get_role(document, instance).m_overrides.m_properties.contains(
+      loose));
   }
 
   TEST_CASE("state_override_carry") {

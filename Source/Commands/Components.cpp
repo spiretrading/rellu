@@ -3099,6 +3099,21 @@ bool Rellu::refresh_component_sizes(Document& document,
       current = node->m_parent;
     }
   }
+  auto pending = std::vector<NodeId>(
+    changes.m_moved.begin(), changes.m_moved.end());
+  while(!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    auto node = document.find(id);
+    if(!node) {
+      continue;
+    }
+    if(get_instance_role(*node) && visited.insert(id).second) {
+      instances.push_back(id);
+    }
+    pending.insert(
+      pending.end(), node->m_children.begin(), node->m_children.end());
+  }
   if(instances.empty() && roots.empty() && trees.empty()) {
     return false;
   }
