@@ -167,7 +167,7 @@ TEST_SUITE("XdMenus") {
       "Libraries  Shift+Ctrl+Y [ ]", "Layers  Ctrl+Y [ ]",
       "Plugins  Shift+Ctrl+P [ ]", "-", "Guides >", "-",
       "Show Layout Grid  Shift+Ctrl+'", "Show Square Grid  Ctrl+'", "-",
-      "Show 3D Transforms  Ctrl+T", "-", "Hide Live Cursors"}));
+      "Show 3D Transforms  Ctrl+T"}));
     REQUIRE(fixture.get({"View", "Guides"}) == std::vector<QString>({
       "Copy Guides", "Paste Guides  Ctrl+V", "Clear Guides",
       "Hide All Guides  Ctrl+;", "Lock All Guides  Shift+Ctrl+;"}));
