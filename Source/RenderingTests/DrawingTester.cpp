@@ -39,6 +39,16 @@ namespace {
 }
 
 TEST_SUITE("Drawing") {
+  TEST_CASE("huge_pixels") {
+    auto region = DrawRegion(Rect(-1e12, -1e12, 2e12, 2e12), 4);
+    auto pixels = to_pixels(region, make_scale(8, 8));
+    REQUIRE(pixels.width() > 0);
+    REQUIRE(pixels.height() > 0);
+    auto frame = QRect(0, 0, 100, 100);
+    REQUIRE((pixels & frame) == frame);
+    REQUIRE(pixels.intersects(frame));
+  }
+
   TEST_CASE("query") {
     auto first = make_list({make_fill(Rect(0, 0, 10, 10)),
       make_fill(Rect(100, 0, 10, 10)), make_shadow(Point(0, 40), 2),

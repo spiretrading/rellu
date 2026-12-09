@@ -16,7 +16,7 @@ namespace {
   constexpr auto BLUR_MARGIN = 66.0;
   constexpr auto LEAF_SIZE = std::size_t(16);
   constexpr auto MAXIMUM_DAMAGE = std::size_t(64);
-  constexpr auto MAXIMUM_COORDINATE = double(1 << 30);
+  constexpr auto MAXIMUM_COORDINATE = double(1 << 29);
 
   struct Extent {
     Rect m_bounds;
