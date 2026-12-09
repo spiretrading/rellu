@@ -675,6 +675,29 @@ TEST_SUITE("XdWriter") {
       toArray().at(0).toObject().value("name"_L1) == "Hooked"_L1);
   }
 
+  TEST_CASE("layer_hook") {
+    auto document = Document();
+    auto built = build(document);
+    auto hooked = std::vector<NodeId>();
+    auto options = XdWriteOptions();
+    options.m_hook = [&] (const NodeId& id, XdValue& json) {
+      hooked.push_back(id);
+      json.set("name", "Hooked");
+    };
+    auto text = write_xd_nodes(document, {built.m_stack}, options);
+    auto& children = document.get(built.m_stack).m_children;
+    REQUIRE(hooked.size() >= children.size() + 1);
+    REQUIRE(hooked.front() == built.m_stack);
+    REQUIRE(std::ranges::all_of(children, [&] (const auto& child) {
+      return std::ranges::contains(hooked, child);
+    }));
+    auto written = QJsonDocument::fromJson(QByteArray::fromStdString(text)).
+      array().at(0).toObject();
+    REQUIRE(written.value("name"_L1) == "Hooked"_L1);
+    REQUIRE(written.value("group"_L1).toObject().value("children"_L1).
+      toArray().at(0).toObject().value("name"_L1) == "Hooked"_L1);
+  }
+
   TEST_CASE("components") {
     auto document = Document();
     auto built = build(document);
