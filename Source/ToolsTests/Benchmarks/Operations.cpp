@@ -551,6 +551,13 @@ void Rellu::run_operations(const std::filesystem::path& path,
   stage.get_scene().update();
   std::printf("  conversion of the canvas: %.1f ms\n",
     to_milliseconds(Clock::now() - start));
+  if(phase == "open") {
+    start = Clock::now();
+    stage.look_at(stage.get_scene().get_drawing()->get_bounds());
+    std::printf("  first settled drawing of the whole canvas: %.1f ms\n",
+      to_milliseconds(Clock::now() - start));
+    return;
+  }
   start = Clock::now();
   stage.look_at(*artboard_bounds);
   std::printf("  first drawing of the largest artboard (%zu nodes): %.1f "
