@@ -1,6 +1,7 @@
 #ifndef RELLU_TOOLS_SELECT_TOOL_HPP
 #define RELLU_TOOLS_SELECT_TOOL_HPP
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -156,6 +157,7 @@ namespace Rellu {
       Point m_delta;
       std::optional<bool> m_is_horizontal;
       bool m_is_applied;
+      std::size_t m_drag_depth;
       bool m_is_copied;
       NodeId m_scope;
       std::vector<NodeId> m_stashed;
@@ -186,6 +188,7 @@ namespace Rellu {
       void begin_drag(ToolContext& context, const PointerEvent& event);
       void copy(ToolContext& context);
       void uncopy(ToolContext& context);
+      void revert(ToolContext& context);
       void record_stack_origins(ToolContext& context);
       void draw_stack_preview(
         const ToolContext& context, CanvasOverlay& overlay) const;

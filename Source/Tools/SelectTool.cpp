@@ -639,6 +639,7 @@ SelectTool::SelectTool()
     m_is_marquee_pending(false),
     m_delta(0, 0),
     m_is_applied(false),
+    m_drag_depth(0),
     m_is_copied(false),
     m_marquee(0, 0, 0, 0),
     m_is_nudging(false),
@@ -1120,8 +1121,8 @@ void SelectTool::cancel(ToolContext& context) {
     m_guides.cancel(context);
   } else if(m_gesture == Gesture::VIEWPORT) {
     m_viewport.cancel(context);
-  } else if(m_gesture == Gesture::MOVE && m_is_applied) {
-    editor.undo();
+  } else if(m_gesture == Gesture::MOVE) {
+    revert(context);
   } else if(m_gesture == Gesture::MARQUEE) {
     if(m_stashed_artboards.empty()) {
       editor.get_selection().select(m_stashed);
@@ -1266,6 +1267,7 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
   m_is_copied = false;
   m_originals = m_nodes;
   context.get_editor().get_history().seal();
+  m_drag_depth = context.get_editor().get_history().get_undo_count();
   if(is_alt(event.m_modifiers)) {
     copy(context);
   }
@@ -1286,10 +1288,7 @@ void SelectTool::copy(ToolContext& context) {
     return;
   }
   auto& editor = context.get_editor();
-  if(m_is_applied) {
-    editor.undo();
-    m_is_applied = false;
-  }
+  revert(context);
   m_delta = Point(0, 0);
   if(editor.execute(std::make_unique<DragCopyCommand>(m_nodes))) {
     m_nodes = get_top_level(document, editor.get_selection().get_nodes());
@@ -1298,16 +1297,22 @@ void SelectTool::copy(ToolContext& context) {
   record_stack_origins(context);
 }
 
+void SelectTool::revert(ToolContext& context) {
+  auto& editor = context.get_editor();
+  if(m_is_applied &&
+      editor.get_history().get_undo_count() > m_drag_depth) {
+    editor.undo();
+  }
+  m_is_applied = false;
+}
+
 void SelectTool::uncopy(ToolContext& context) {
   m_is_copied = false;
   if(m_nodes == m_originals) {
     return;
   }
   auto& editor = context.get_editor();
-  if(m_is_applied) {
-    editor.undo();
-    m_is_applied = false;
-  }
+  revert(context);
   m_delta = Point(0, 0);
   m_nodes = m_originals;
   if(editor.get_selection().get_nodes() != m_originals) {
