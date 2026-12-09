@@ -381,9 +381,13 @@ TEST_SUITE("ComponentCommands") {
     auto master_rectangle =
       get_master_node(document, parts.m_group, parts.m_rectangle);
     auto copy = find_copy(document, instance, master_rectangle);
+    edit(history, copy, make_fill(copy, make_color(0, 255, 0)));
+    REQUIRE(get_role(document, instance).m_overrides.m_properties.contains(
+      copy));
     history.execute(std::make_unique<DeleteCommand>(std::vector{copy}));
     auto& overrides = get_role(document, instance).m_overrides;
     REQUIRE(overrides.m_removed == std::vector{master_rectangle});
+    REQUIRE(!overrides.m_properties.contains(copy));
     auto command = history.execute(std::make_unique<InsertNodeCommand>(
       "Rectangle", instance, make_header("Extra"),
       make_rectangle_shape(4, 4)));

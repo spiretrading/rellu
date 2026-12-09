@@ -2956,14 +2956,20 @@ bool Rellu::refresh_component_sizes(Document& document,
     };
     for(auto& id : instances) {
       auto size = measure(id);
-      auto& node = document.get(id);
-      if(!size || *size == get_instance_role(node)->m_size) {
-        continue;
+      auto group = *document.get(id).get_group();
+      auto& role = *group.m_component_instance;
+      auto is_edited = std::erase_if(role.m_overrides.m_properties,
+        [&] (const auto& entry) {
+          return !document.find(entry.first);
+        }) != 0;
+      if(size && *size != role.m_size) {
+        role.m_size = *size;
+        is_edited = true;
       }
-      auto group = *node.get_group();
-      group.m_component_instance->m_size = *size;
-      transaction.replace_payload(id, std::move(group));
-      is_changed = true;
+      if(is_edited) {
+        transaction.replace_payload(id, std::move(group));
+        is_changed = true;
+      }
     }
     for(auto& id : roots) {
       auto size = measure(id);
