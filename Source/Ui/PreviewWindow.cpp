@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QScreen>
@@ -170,6 +171,24 @@ PreviewWindow::PreviewWindow(QWidget* parent)
   auto layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->addWidget(m_view);
+  m_empty = new QWidget();
+  m_empty->setObjectName("preview_empty");
+  auto empty_layout = new QVBoxLayout(m_empty);
+  empty_layout->addStretch(1);
+  auto title = new QLabel(translate("preview", "Preview"));
+  title->setObjectName("preview_empty_title");
+  title->setAlignment(Qt::AlignCenter);
+  empty_layout->addWidget(title);
+  auto description = new QLabel(translate("preview", "View designs and test "
+    "interactions here. To get started, go to Design mode to create some "
+    "artboards."));
+  description->setObjectName("preview_empty_description");
+  description->setAlignment(Qt::AlignCenter);
+  description->setWordWrap(true);
+  empty_layout->addWidget(description);
+  empty_layout->addStretch(1);
+  m_empty->hide();
+  layout->addWidget(m_empty);
   m_view->get_renderer().set_background(BACKGROUND);
   m_frames.setInterval(FRAME_INTERVAL);
   m_frames.setTimerType(Qt::PreciseTimer);
@@ -195,6 +214,8 @@ PreviewWindow::~PreviewWindow() {
 
 void PreviewWindow::play(Document& document, const NodeId& artboard) {
   stop();
+  m_empty->hide();
+  m_view->show();
   m_document = &document;
   m_subscription = document.subscribe([this] (const auto& changes) {
     m_changes.start();
@@ -215,6 +236,17 @@ void PreviewWindow::stop() {
   m_document = nullptr;
   m_shown = NodeId();
   m_view->update();
+}
+
+void PreviewWindow::show_empty() {
+  stop();
+  m_view->hide();
+  m_empty->show();
+  setWindowTitle(translate("preview", "Preview"));
+}
+
+bool PreviewWindow::is_empty_shown() const {
+  return !m_empty->isHidden();
 }
 
 Document* PreviewWindow::get_document() const {

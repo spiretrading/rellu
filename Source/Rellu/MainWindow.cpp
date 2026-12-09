@@ -1376,7 +1376,7 @@ void MainWindow::toggle_preview() {
     start =
       find_preview_start(m_session->get_document(), get_preview_focus());
   }
-  if(start.is_nil()) {
+  if(!m_session) {
     action.setChecked(false);
     return;
   }
@@ -1390,9 +1390,13 @@ void MainWindow::toggle_preview() {
       handle_preview_activation(is_active);
     });
   }
-  m_preview->setWindowTitle(
-    translate("preview", "Preview : ") + m_session->get_name());
-  m_preview->play(m_session->get_document(), start);
+  if(start.is_nil()) {
+    m_preview->show_empty();
+  } else {
+    m_preview->setWindowTitle(
+      translate("preview", "Preview : ") + m_session->get_name());
+    m_preview->play(m_session->get_document(), start);
+  }
   m_preview->show();
   m_preview->raise();
   m_preview->activateWindow();
@@ -1427,6 +1431,8 @@ void MainWindow::handle_preview_activation(bool is_active) {
   if(previous && *previous != artboard) {
     auto start = find_preview_start(document, get_preview_focus());
     if(!start.is_nil()) {
+      m_preview->setWindowTitle(
+        translate("preview", "Preview : ") + m_session->get_name());
       m_preview->play(document, start);
     }
   }

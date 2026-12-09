@@ -74,6 +74,19 @@ TEST_SUITE("PreviewWindow") {
     REQUIRE(!window.get_view().get_renderer().get_draw_list());
   }
 
+  TEST_CASE("empty") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto window = PreviewWindow();
+    window.show_empty();
+    REQUIRE(window.is_empty_shown());
+    REQUIRE(!window.get_player());
+    REQUIRE(window.windowTitle() == "Preview");
+    window.play(document, scene.m_home);
+    REQUIRE(!window.is_empty_shown());
+    REQUIRE(window.get_player());
+  }
+
   TEST_CASE("activation") {
     auto window = PreviewWindow();
     auto calls = std::vector<bool>();

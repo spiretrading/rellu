@@ -62,6 +62,15 @@ namespace Rellu {
       /** Stops playing, releasing the document. */
       void stop();
 
+      /**
+       * Stops playing and shows the page Adobe XD's Preview shows for a
+       * document without artboards.
+       */
+      void show_empty();
+
+      /** Returns whether the page for a document without artboards shows. */
+      bool is_empty_shown() const;
+
       /** Returns the document played, or <code>nullptr</code> if none. */
       Document* get_document() const;
 
@@ -116,6 +125,7 @@ namespace Rellu {
       std::unique_ptr<PreviewPlayer> m_player;
       std::unique_ptr<PreviewComposer> m_composer;
       View* m_view;
+      QWidget* m_empty;
       Subscription m_subscription;
       QTimer m_frames;
       QTimer m_changes;
