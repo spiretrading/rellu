@@ -306,6 +306,12 @@ namespace {
     if(!(left <= right) || !(top <= bottom)) {
       return Rect(0, 0, 0, 0);
     }
+    auto full_top = top;
+    auto full_bottom = bottom;
+    add_points(before, 0, before.size(), fill->m_transform, left, full_top,
+      right, full_bottom);
+    add_points(after, 0, after.size(), fill->m_transform, left, full_top,
+      right, full_bottom);
     auto bounds = Rect(left, top, right - left, bottom - top);
     if(fill->m_clip) {
       bounds = intersect(bounds, *fill->m_clip);

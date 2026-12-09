@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -285,6 +286,48 @@ TEST_SUITE("TileCache") {
       tiled.m_renderer.invalidate(drawing->set_lists(
         {drawing->get_lists()[0], make_list(width)}));
       REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+    }
+  }
+
+  TEST_CASE("contour_damage") {
+    auto make_list = [] (double top, FillRule rule, bool has_hole) {
+      auto path = Path(rule);
+      auto add = [&] (const Rect& rect, bool is_reversed) {
+        auto corners = std::vector<Point>({rect.get_top_left(),
+          Point(rect.get_right(), rect.get_top()), rect.get_bottom_right(),
+          Point(rect.get_left(), rect.get_bottom())});
+        if(is_reversed) {
+          std::reverse(corners.begin(), corners.end());
+        }
+        path.move_to(corners[0]);
+        for(auto i = std::size_t(1); i != corners.size(); ++i) {
+          path.line_to(corners[i]);
+        }
+        path.close();
+      };
+      add(Rect(8.5, top, 180, 6), false);
+      if(has_hole) {
+        add(Rect(120.25, top + 1.5, 14, 3), true);
+      }
+      auto list = std::make_shared<DrawList>();
+      list->push_back(FillCommand(
+        share(std::move(path)), Matrix(), SolidPaint(make_color(20, 20, 20))));
+      return list;
+    };
+    for(auto rule : {FillRule::NON_ZERO, FillRule::EVEN_ODD}) {
+      for(auto top : {40.0, 40.3, 41.6, 42.85, 43.1}) {
+        CAPTURE(top);
+        auto drawing = std::make_shared<Drawing>();
+        drawing->set_lists({make_background(), make_list(top, rule, true)});
+        auto tiled = Harness(drawing, 16, Matrix());
+        tiled.render();
+        tiled.m_renderer.invalidate(drawing->set_lists(
+          {drawing->get_lists()[0], make_list(top, rule, false)}));
+        REQUIRE(tiled.render() == Harness(drawing, 4096, Matrix()).render());
+        tiled.m_renderer.invalidate(drawing->set_lists(
+          {drawing->get_lists()[0], make_list(top, rule, true)}));
+        REQUIRE(tiled.render() == Harness(drawing, 4096, Matrix()).render());
+      }
     }
   }
 
