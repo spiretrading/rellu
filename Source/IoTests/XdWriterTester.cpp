@@ -634,6 +634,22 @@ TEST_SUITE("XdWriter") {
     REQUIRE(!ux.contains("hasContentBackground"_L1));
   }
 
+  TEST_CASE("inactive_zero_padding") {
+    auto document = Document();
+    auto built = build(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(built.m_padding).get_group();
+      group.m_padding = Padding(Margins(), false, false);
+      transaction.replace_payload(built.m_padding, group);
+      transaction.commit();
+    }
+    auto package = XdPackage(write_xd(document));
+    auto ux = get_ux(find_written(package, built.m_padding));
+    REQUIRE(!ux.contains("isContentAware"_L1));
+    REQUIRE(ux.contains("contentPadding"_L1));
+  }
+
   TEST_CASE("groups") {
     auto document = Document();
     auto built = build(document);
