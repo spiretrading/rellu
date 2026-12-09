@@ -456,6 +456,34 @@ TEST_SUITE("Undo") {
     REQUIRE(document.get(sample.m_text).m_header.m_name == "Renamed");
   }
 
+  TEST_CASE("reverted_commit") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto rename = [&] (const std::string& name, bool is_amended) {
+      auto transaction = Transaction(document);
+      auto header = document.get(sample.m_text).m_header;
+      header.m_name = name;
+      transaction.replace_header(header);
+      return is_amended ? transaction.amend() : transaction.commit();
+    };
+    REQUIRE(rename("First", false));
+    REQUIRE(rename("Second", false));
+    REQUIRE(document.undo());
+    auto count = document.get_undo_count();
+    REQUIRE(rename("Third", false));
+    REQUIRE(!document.can_redo());
+    REQUIRE(!rename("First", true));
+    REQUIRE(document.get_undo_count() == count);
+    REQUIRE(document.can_redo());
+    REQUIRE(document.redo());
+    REQUIRE(document.get(sample.m_text).m_header.m_name == "Second");
+    REQUIRE(document.undo());
+    REQUIRE(rename("Third", false));
+    REQUIRE(rename("Fourth", true));
+    REQUIRE(!rename("First", true));
+    REQUIRE(!document.can_redo());
+  }
+
   TEST_CASE("published") {
     auto document = Document();
     auto sample = build_sample(document);

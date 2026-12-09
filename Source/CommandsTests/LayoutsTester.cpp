@@ -530,6 +530,21 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_b, Rect(25, 50, 100, 30));
   }
 
+  TEST_CASE("reverted_stack_move") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto history = History(document);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{scene.m_a}, false));
+    REQUIRE(history.undo());
+    REQUIRE(!history.execute(std::make_unique<TranslateCommand>(
+      std::vector{scene.m_b}, Point(0, 3))));
+    require_frame(document, scene.m_b, Rect(0, 50, 100, 30));
+    REQUIRE(history.can_redo());
+    REQUIRE(history.redo());
+    REQUIRE(!document.get(scene.m_a).m_header.m_is_visible);
+  }
+
   TEST_CASE("stack_snap") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

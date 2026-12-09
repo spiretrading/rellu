@@ -197,6 +197,7 @@ namespace Rellu {
       OpaqueData m_opaque;
       std::vector<Revision> m_undo;
       std::vector<Revision> m_redo;
+      std::vector<Revision> m_discarded_redo;
       std::shared_ptr<Observers> m_observers;
       std::deque<ChangeSet> m_pending;
       std::uint64_t m_transactions;

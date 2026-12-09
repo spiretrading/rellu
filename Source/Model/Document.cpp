@@ -156,6 +156,7 @@ bool Document::undo() {
   auto revision = std::move(m_undo.back());
   m_undo.pop_back();
   swap(revision);
+  m_discarded_redo.clear();
   m_redo.push_back(std::move(revision));
   publish(reverse(m_redo.back().m_changes));
   return true;
@@ -172,6 +173,7 @@ bool Document::redo() {
   auto revision = std::move(m_redo.back());
   m_redo.pop_back();
   swap(revision);
+  m_discarded_redo.clear();
   m_undo.push_back(std::move(revision));
   publish(m_undo.back().m_changes);
   return true;
@@ -180,6 +182,7 @@ bool Document::redo() {
 void Document::clear_history() {
   m_undo.clear();
   m_redo.clear();
+  m_discarded_redo.clear();
 }
 
 Subscription Document::subscribe(

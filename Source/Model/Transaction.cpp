@@ -907,6 +907,7 @@ bool Transaction::record() {
   auto& document = *m_document;
   m_revision.m_changes = std::move(changes);
   document.m_undo.push_back(std::move(m_revision));
+  document.m_discarded_redo = std::move(document.m_redo);
   document.m_redo.clear();
   document.publish(document.m_undo.back().m_changes);
   return true;
@@ -938,10 +939,12 @@ bool Transaction::amend() {
   if(is_recorded) {
     revision.m_changes = ChangeSet();
     revision.m_deferred_moves = std::move(moves);
+    document.m_redo.clear();
   } else {
     document.m_undo.pop_back();
+    document.m_redo = std::move(document.m_discarded_redo);
   }
-  document.m_redo.clear();
+  document.m_discarded_redo.clear();
   document.publish(changes);
   return is_recorded;
 }
