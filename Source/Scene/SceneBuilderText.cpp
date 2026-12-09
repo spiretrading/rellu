@@ -411,7 +411,10 @@ const std::vector<SceneBuilder::TextLevel>* SceneBuilder::find_rasters(
 const std::vector<SceneBuilder::TextLevel>& SceneBuilder::add_rasters(
     TextOutline& outline, const Matrix& transform, bool is_referenced) {
   if(!is_referenced) {
-    outline.m_rasters.clear();
+    if(outline.m_rasters.size() > 1) {
+      outline.m_rasters.erase(
+        outline.m_rasters.begin(), outline.m_rasters.end() - 1);
+    }
   } else if(!m_is_text_deferred) {
     std::erase_if(outline.m_rasters, [&] (const auto& rasters) {
       return !is_similar(rasters.first, transform);

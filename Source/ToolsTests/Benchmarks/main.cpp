@@ -392,6 +392,26 @@ namespace {
       to_milliseconds(Clock::now() - start));
   }
 
+  void time_rasterized_redraw(const char* name, Scene& scene,
+      CanvasRenderer& renderer, Harness& harness, const Rect& region,
+      Clock::time_point start, Clock::time_point handled) {
+    auto scene_time = 0.0;
+    auto render_time = 0.0;
+    auto frames = 0;
+    do {
+      auto update_start = Clock::now();
+      renderer.invalidate(scene.update_rasterized(region, RESCALE_BUDGET));
+      scene_time += to_milliseconds(Clock::now() - update_start);
+      render_time += harness.render();
+      ++frames;
+    } while(frames != MAXIMUM_FRAMES && (!scene.is_current() ||
+      !renderer.get_tiles().is_view_complete()));
+    std::printf("  %s: %.2f ms, until drawn %.2f ms in %d "
+      "frames (scene %.2f, render %.2f)\n", name,
+      to_milliseconds(handled - start), to_milliseconds(Clock::now() - start),
+      frames, scene_time, render_time);
+  }
+
   void resize_group(const char* name, Editor& editor, Scene& scene,
       CanvasRenderer& renderer, Harness& harness, const NodeId& group) {
     auto& document = editor.get_document();
@@ -406,7 +426,10 @@ namespace {
         -extent.get_center().m_x, -extent.get_center().m_y);
     renderer.set_view(view);
     tools.set_view(view, 1, Size(SIZE.width(), SIZE.height()));
-    settle(scene, renderer, harness);
+    auto region = get_view_region(view);
+    scene.set_text_transform(make_scale(fit, fit));
+    scene.set_text_region(inflate(region, region.m_width, region.m_height));
+    rasterize(scene, renderer, harness);
     while(!editor.get_context().get_container().is_nil()) {
       editor.get_context().exit();
     }
@@ -422,7 +445,6 @@ namespace {
       make_event(handle, Qt::NoButton, Qt::NoButton, Qt::NoModifier));
     tools.press(
       make_event(handle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
-    auto region = get_view_region(view);
     auto tool_times = std::vector<double>();
     auto scene_times = std::vector<double>();
     auto render_times = std::vector<double>();
@@ -453,16 +475,20 @@ namespace {
       tool.m_median, tool.m_maximum, get_statistics(scene_times).m_median,
       get_statistics(render_times).m_median);
     rasterize(scene, renderer, harness);
-    auto undo_start = Clock::now();
-    editor.undo();
-    time_redraw("undo of the resize", scene, renderer, harness, region,
-      undo_start, Clock::now());
-    rasterize(scene, renderer, harness);
-    auto redo_start = Clock::now();
-    editor.redo();
-    time_redraw("redo of the resize", scene, renderer, harness, region,
-      redo_start, Clock::now());
-    rasterize(scene, renderer, harness);
+    for(auto i = 0; i != 2; ++i) {
+      auto undo_start = Clock::now();
+      editor.undo();
+      time_rasterized_redraw("undo of the resize", scene, renderer, harness,
+        region, undo_start, Clock::now());
+      rasterize(scene, renderer, harness);
+      auto redo_start = Clock::now();
+      editor.redo();
+      time_rasterized_redraw("redo of the resize", scene, renderer, harness,
+        region, redo_start, Clock::now());
+      rasterize(scene, renderer, harness);
+    }
+    scene.set_text_transform(std::nullopt);
+    scene.set_text_region(std::nullopt);
     editor.undo();
     editor.get_selection().clear();
     settle(scene, renderer, harness);

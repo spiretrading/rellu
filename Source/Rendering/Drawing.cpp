@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <execution>
 #include <limits>
 #include <unordered_map>
 #include <utility>
@@ -570,6 +571,16 @@ std::vector<DrawRegion> Drawing::set_lists(
       previous_start = previous_end + 1;
     }
   }
+  auto created = std::vector<std::size_t>();
+  for(auto i = std::size_t(0); i != lists.size(); ++i) {
+    if(matches[i] == none) {
+      created.push_back(i);
+    }
+  }
+  std::for_each(std::execution::par, created.begin(), created.end(),
+    [&] (const auto& i) {
+      entries[i] = std::make_unique<Entry>(lists[i]);
+    });
   for(auto i = std::size_t(0); i != lists.size(); ++i) {
     if(matches[i] != none) {
       entries[i] = std::move(previous[matches[i]]);
@@ -578,7 +589,6 @@ std::vector<DrawRegion> Drawing::set_lists(
       }
       continue;
     }
-    entries[i] = std::make_unique<Entry>(lists[i]);
     if(pairs[i] == none) {
       damage.push_back(entries[i]->get_region());
       continue;

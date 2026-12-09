@@ -105,6 +105,7 @@ DocumentView::DocumentView(QWidget* parent)
       m_is_rescaled(false),
       m_is_text_reached(false),
       m_is_rendering(false),
+      m_is_key_pressed(false),
       m_level(1),
       m_text_scale(0),
       m_is_text_settled(false),
@@ -190,7 +191,8 @@ void DocumentView::set_document(std::unique_ptr<Document> document) {
     m_scene->update();
     get_renderer().set_drawing(m_scene->get_drawing());
     m_subscription = m_document->subscribe([this] (const auto& changes) {
-      if(is_moving(changes)) {
+      if(is_moving(changes) &&
+          (m_is_key_pressed || (m_tools && m_tools->is_busy()))) {
         m_is_text_settled = false;
         m_text_timer.start();
       }
@@ -322,7 +324,12 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
         m_is_text_reached = m_is_text_reached && !is_current;
       }
     } else if(!m_scene->is_current()) {
-      get_renderer().invalidate(m_scene->update(region, SCENE_BUDGET));
+      if(m_is_text_settled) {
+        get_renderer().invalidate(
+          m_scene->update_rasterized(region, RESCALE_BUDGET));
+      } else {
+        get_renderer().invalidate(m_scene->update(region, SCENE_BUDGET));
+      }
     } else if(m_is_text_settled && !m_scene->is_rasterized()) {
       get_renderer().invalidate(m_scene->rasterize(region, RESCALE_BUDGET));
     }
@@ -497,7 +504,10 @@ void DocumentView::keyPressEvent(QKeyEvent* event) {
     event->accept();
     return;
   }
-  if(m_tools && m_tools->key_press(to_key_event(*event))) {
+  m_is_key_pressed = true;
+  auto is_handled = m_tools && m_tools->key_press(to_key_event(*event));
+  m_is_key_pressed = false;
+  if(is_handled) {
     update_cursor();
     update();
     update_text_editing();

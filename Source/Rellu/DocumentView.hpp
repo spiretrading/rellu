@@ -154,6 +154,7 @@ namespace Rellu {
       bool m_is_rescaled;
       bool m_is_text_reached;
       bool m_is_rendering;
+      bool m_is_key_pressed;
       double m_level;
       double m_text_scale;
       bool m_is_text_settled;

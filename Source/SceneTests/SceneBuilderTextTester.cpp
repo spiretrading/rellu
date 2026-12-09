@@ -179,6 +179,37 @@ TEST_SUITE("SceneBuilder") {
       make_translation(5, 30));
   }
 
+  TEST_CASE("restored_text_placement") {
+    auto document = Document();
+    auto transaction = std::optional<Transaction>(std::in_place, document);
+    auto group = transaction->append(
+      NodeId(), make_header(make_translation(5, 30)), Group());
+    transaction->append(
+      group, make_header(Matrix()), make_text(make_color(0, 0, 0)));
+    transaction->commit();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.set_text_transform(make_scale(2, 2));
+    auto dependencies = SceneDependencies();
+    auto place = [&] (const Matrix& transform) {
+      auto header = document.get(group).m_header;
+      header.m_transform = transform;
+      transaction.emplace(document);
+      transaction->replace_header(header);
+      transaction->commit();
+      builder.invalidate(group);
+      return get_fill(*builder.build_lists(group, dependencies).at(0), 0).
+        m_path;
+    };
+    auto original = get_fill(
+      *builder.build_lists(group, dependencies).at(0), 0).m_path;
+    auto scaled = place(Matrix(1.5, 0, 0, 1, 5, 30));
+    REQUIRE(scaled != original);
+    REQUIRE(place(make_translation(5, 30)) == original);
+    REQUIRE(place(Matrix(1.5, 0, 0, 1, 5, 30)) == scaled);
+    REQUIRE(place(make_translation(5.25, 30)) != original);
+    REQUIRE(place(make_translation(5, 30)) != original);
+  }
+
   TEST_CASE("deferred_text") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);
