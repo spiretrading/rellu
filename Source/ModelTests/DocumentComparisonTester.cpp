@@ -1,4 +1,5 @@
 #include <array>
+#include <utility>
 #include <cstdint>
 #include <string>
 #include <doctest/doctest.h>
@@ -54,6 +55,33 @@ TEST_SUITE("DocumentComparison") {
     REQUIRE(find_differences(left, right).empty());
     REQUIRE(is_equal(left, right));
     REQUIRE(is_equal(Document(), Document()));
+  }
+
+  TEST_CASE("flow_order") {
+    auto left = Document();
+    build(left);
+    auto right = Document();
+    build(right);
+    auto add_flows = [] (Document& document, bool is_reversed) {
+      auto transaction = Transaction(document);
+      auto other = transaction.append(NodeId(), make_header(4, "Other"),
+        Artboard(Rect(200, 0, 100, 100)));
+      auto flows = std::vector<Flow>({Flow(make_id(1), "Flow 1"),
+        Flow(other, "Flow 2")});
+      if(is_reversed) {
+        std::swap(flows[0], flows[1]);
+      }
+      transaction.set_flows(std::move(flows));
+      transaction.commit();
+    };
+    add_flows(left, false);
+    add_flows(right, true);
+    REQUIRE(find_differences(left, right).empty());
+    auto transaction = Transaction(right);
+    transaction.set_flows(std::vector<Flow>({Flow(make_id(1), "Flow 1"),
+      Flow(make_id(4), "Renamed")}));
+    transaction.commit();
+    REQUIRE(contains(find_differences(left, right), "flows differ"));
   }
 
   TEST_CASE("header_difference") {

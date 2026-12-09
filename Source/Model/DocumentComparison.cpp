@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -340,7 +341,14 @@ std::vector<std::string> Rellu::find_differences(
   if(left_prototype.m_home_artboard != right_prototype.m_home_artboard) {
     collector.add("home artboard differs");
   }
-  if(left_prototype.m_flows != right_prototype.m_flows) {
+  auto sort_flows = [] (std::vector<Flow> flows) {
+    std::sort(flows.begin(), flows.end(), [] (const auto& a, const auto& b) {
+      return a.m_artboard < b.m_artboard;
+    });
+    return flows;
+  };
+  if(sort_flows(left_prototype.m_flows) !=
+      sort_flows(right_prototype.m_flows)) {
     collector.add("flows differ");
   }
   if(left.get_opaque() != right.get_opaque()) {
