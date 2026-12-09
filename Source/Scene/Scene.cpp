@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <utility>
+#include <variant>
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Scene/Scene.hpp"
 
@@ -47,6 +50,61 @@ namespace {
     return std::nullopt;
   }
 
+  bool translate(double& value, double offset) {
+    auto moved = value + offset;
+    if(moved - offset != value || moved - value != offset) {
+      return false;
+    }
+    value = moved;
+    return true;
+  }
+
+  bool translate(Matrix& matrix, Point offset) {
+    return translate(matrix.m_tx, offset.m_x) &&
+      translate(matrix.m_ty, offset.m_y);
+  }
+
+  bool translate(std::optional<Rect>& clip, Point offset) {
+    return !clip ||
+      (translate(clip->m_x, offset.m_x) && translate(clip->m_y, offset.m_y));
+  }
+
+  bool is_projected(const Paint& paint) {
+    if(auto gradient = std::get_if<GradientPaint>(&paint)) {
+      return static_cast<bool>(gradient->m_projection);
+    } else if(auto image = std::get_if<ImagePaint>(&paint)) {
+      return static_cast<bool>(image->m_projection);
+    }
+    return false;
+  }
+
+  std::shared_ptr<const DrawList> translate_content(
+      const DrawList& list, Point offset) {
+    auto moved = list;
+    for(auto i = std::size_t(1); i + 1 < moved.size(); ++i) {
+      auto& command = moved[i];
+      if(auto fill = std::get_if<FillCommand>(&command)) {
+        if(is_projected(fill->m_paint) ||
+            !translate(fill->m_transform, offset) ||
+            !translate(fill->m_clip, offset)) {
+          return nullptr;
+        }
+      } else if(auto layer = std::get_if<BeginLayerCommand>(&command)) {
+        if((layer->m_mask &&
+            !translate(layer->m_mask->m_transform, offset)) ||
+            !translate(layer->m_clip, offset)) {
+          return nullptr;
+        }
+      } else if(auto blur = std::get_if<BackdropBlurCommand>(&command)) {
+        if(!translate(blur->m_transform, offset) ||
+            !translate(blur->m_clip, offset)) {
+          return nullptr;
+        }
+      }
+    }
+    return std::make_shared<const DrawList>(std::move(moved));
+  }
+
   bool is_inside(const Rect& bounds, const Rect& frame) {
     return bounds.is_empty() || (bounds.m_x >= frame.get_left() &&
       bounds.m_y >= frame.get_top() &&
@@ -81,6 +139,7 @@ void Scene::set_tolerance(double tolerance) {
     return;
   }
   m_builder.set_tolerance(tolerance);
+  m_ghost_contents.clear();
   for(auto& entry : m_fragments) {
     auto& dependencies = entry.second.m_dependencies;
     if(tolerance < dependencies.m_minimum_tolerance ||
@@ -100,6 +159,7 @@ void Scene::set_text_transform(const std::optional<Matrix>& transform) {
     return;
   }
   m_text_transform = transform;
+  m_ghost_contents.clear();
   mark_text();
 }
 
@@ -112,6 +172,7 @@ void Scene::set_text_region(const std::optional<Rect>& region) {
     return;
   }
   m_text_region = region;
+  m_ghost_contents.clear();
   for(auto& id : m_builder.set_text_region(region)) {
     mark(id, false);
     m_is_changed = true;
@@ -228,8 +289,30 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
     }
   }
   m_ghost_records.erase(id);
+  if(auto cached = m_ghost_contents.find(id); world &&
+      cached != m_ghost_contents.end() && m_builder.is_text_deferred() &&
+      cached->second.m_frame == frame) {
+    auto& previous = cached->second.m_world;
+    auto offset =
+      Point(world->m_tx - previous.m_tx, world->m_ty - previous.m_ty);
+    if(world->m_a == previous.m_a && world->m_b == previous.m_b &&
+        world->m_c == previous.m_c && world->m_d == previous.m_d) {
+      if(is_inside(make_translation(offset.m_x, offset.m_y).map(
+          cached->second.m_bounds), frame)) {
+        m_is_ghost_estimated = true;
+        return Ghost();
+      }
+      if(auto list =
+          translate_content(*cached->second.m_ghost.m_list, offset)) {
+        m_is_ghost_estimated = true;
+        return Ghost(artboard->get_id(), std::move(list));
+      }
+    }
+  }
+  m_ghost_contents.erase(id);
   auto content = m_builder.build_unclipped(id);
-  if(auto bounds = get_region(content).m_bounds; is_inside(bounds, frame)) {
+  auto bounds = get_region(content).m_bounds;
+  if(is_inside(bounds, frame)) {
     if(world) {
       m_ghost_records.insert_or_assign(id, GhostRecord(*world, bounds, frame));
     }
@@ -250,8 +333,13 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
     list.push_back(std::move(command));
   }
   list.push_back(EndLayerCommand());
-  return Ghost(
+  auto ghost = Ghost(
     artboard->get_id(), std::make_shared<const DrawList>(std::move(list)));
+  if(world) {
+    m_ghost_contents.insert_or_assign(
+      id, GhostContent(*world, bounds, frame, ghost));
+  }
+  return ghost;
 }
 
 const std::shared_ptr<const Drawing>& Scene::get_drawing() const {
@@ -324,6 +412,16 @@ void Scene::mark_rasterized(std::chrono::nanoseconds budget) {
 
 void Scene::on_change(const ChangeSet& changes) {
   m_is_changed = true;
+  if(!m_ghost_contents.empty() && (!changes.m_inserted.empty() ||
+      !changes.m_removed.empty() || !changes.m_moved.empty() ||
+      !changes.m_images.empty() || !changes.m_components.empty() ||
+      !std::all_of(changes.m_modified.begin(), changes.m_modified.end(),
+        [&] (const auto& change) {
+          return change.m_mask == ChangeMask::TRANSFORM &&
+            m_ghost_contents.contains(change.m_id);
+        }))) {
+    m_ghost_contents.clear();
+  }
   if(!m_ghost_records.empty() && (!changes.m_inserted.empty() ||
       !changes.m_removed.empty() || !changes.m_moved.empty() ||
       !changes.m_images.empty() || !changes.m_components.empty() ||
@@ -609,6 +707,7 @@ void Scene::settle_ghosts() {
   }
   m_is_ghost_estimated = false;
   m_ghost_records.clear();
+  m_ghost_contents.clear();
   m_ghost_drawings.clear();
   m_is_ghost_dirty = true;
   m_is_changed = true;

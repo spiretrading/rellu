@@ -543,6 +543,50 @@ TEST_SUITE("Scene") {
     }
   }
 
+  TEST_CASE("moved_ghosts") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto group = transaction.append(
+      board, make_header(make_translation(80, 10)), Group());
+    transaction.append(group, make_header(),
+      make_shape(Rect(0, 0, 40, 20), make_color(255, 0, 0)));
+    transaction.append(group, make_header(make_translation(5, 30)),
+      make_text(u"Outside"));
+    transaction.commit();
+    auto device = make_scale(1.5, 1.5);
+    auto region = Rect(0, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(device);
+    scene.set_ghosts({group});
+    scene.update();
+    REQUIRE(scene.get_drawing()->get_lists().size() == 2);
+    auto ghost = scene.get_drawing()->get_lists()[0];
+    auto offset = Point(7, 3);
+    displace(document, group, offset);
+    scene.update(region, std::chrono::hours(1));
+    auto moved = scene.get_drawing()->get_lists()[0];
+    REQUIRE(moved != ghost);
+    REQUIRE(moved->size() == ghost->size());
+    for(auto i = std::size_t(1); i + 1 < ghost->size(); ++i) {
+      auto& before = std::get<FillCommand>((*ghost)[i]);
+      auto& after = std::get<FillCommand>((*moved)[i]);
+      REQUIRE(after.m_path == before.m_path);
+      REQUIRE(after.m_transform ==
+        make_translation(offset.m_x, offset.m_y) * before.m_transform);
+    }
+    do {
+      scene.update(region, std::chrono::hours(1));
+      scene.rasterize(region, std::chrono::hours(1));
+    } while(!scene.is_current() || !scene.is_rasterized());
+    auto fresh = Scene(document, TOLERANCE);
+    fresh.set_text_transform(device);
+    fresh.set_ghosts({group});
+    fresh.update();
+    REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+  }
+
   TEST_CASE("revealed") {
     auto document = Document();
     auto transaction = Transaction(document);

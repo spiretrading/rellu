@@ -276,6 +276,28 @@ TEST_SUITE("TileCache") {
     REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
   }
 
+  TEST_CASE("prefetching") {
+    auto drawing = make_drawing();
+    auto view = make_translation(-40, -30) * make_scale(1.5, 1.5);
+    auto tiled = Harness(drawing, 16, view);
+    auto& tiles = tiled.m_renderer.get_tiles();
+    REQUIRE(tiles.is_prefetching());
+    tiles.set_prefetching(false);
+    REQUIRE(!tiles.is_prefetching());
+    auto image = tiled.render();
+    REQUIRE(tiles.is_view_complete());
+    REQUIRE(tiled.m_renderer.is_complete());
+    REQUIRE(image == Harness(drawing, 4096, view).render());
+    auto panned = make_translation(-56, -30) * make_scale(1.5, 1.5);
+    tiled.m_renderer.set_view(panned);
+    tiles.set_budget(std::chrono::nanoseconds(0));
+    tiles.set_batch_size(1);
+    tiled.m_offscreen.render(SIZE, 1);
+    REQUIRE(!tiled.m_renderer.is_complete());
+    tiles.set_prefetching(true);
+    REQUIRE(tiled.render() == Harness(drawing, 4096, panned).render());
+  }
+
   TEST_CASE("transient_zoom") {
     auto drawing = make_drawing();
     auto tiled = Harness(drawing, 16, make_scale(1, 1));

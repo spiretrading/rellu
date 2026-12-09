@@ -93,6 +93,20 @@ namespace Rellu {
       void set_transient(bool is_transient);
 
       /**
+       * Returns <code>true</code> iff frames render the margin around the
+       * view once the view is drawn.
+       */
+      bool is_prefetching() const;
+
+      /**
+       * Sets whether frames render the margin around the view once the view
+       * is drawn, a frame needing no further frame once the view is drawn
+       * while they do not.
+       * @param is_prefetching <code>true</code> iff frames render the margin.
+       */
+      void set_prefetching(bool is_prefetching);
+
+      /**
        * Returns <code>true</code> iff the most recent frame drew every tile
        * of the view at the final scale and position.
        */
@@ -165,6 +179,7 @@ namespace Rellu {
       std::size_t m_batch_size;
       std::chrono::nanoseconds m_budget;
       bool m_is_transient;
+      bool m_is_prefetching;
       bool m_is_view_complete;
       bool m_is_complete;
       std::uint64_t m_frame;

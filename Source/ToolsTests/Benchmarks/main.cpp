@@ -99,6 +99,7 @@ namespace {
     if(!selected.is_nil()) {
       size = count_nodes(document, selected);
     }
+    scene.set_ghosts(selection.get_nodes());
     auto tool_times = std::vector<double>();
     auto scene_times = std::vector<double>();
     auto render_times = std::vector<double>();
@@ -124,6 +125,7 @@ namespace {
     tools.release(make_event(start + Point(3 * DRAG_FRAMES, 2 * DRAG_FRAMES),
       Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
     auto release = to_milliseconds(Clock::now() - release_start);
+    scene.set_ghosts({});
     auto tool = get_statistics(tool_times);
     auto update = get_statistics(scene_times);
     auto render = get_statistics(render_times);

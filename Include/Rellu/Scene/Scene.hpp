@@ -195,6 +195,12 @@ namespace Rellu {
         Rect m_bounds;
         Rect m_frame;
       };
+      struct GhostContent {
+        Matrix m_world;
+        Rect m_bounds;
+        Rect m_frame;
+        Ghost m_ghost;
+      };
       const Document* m_document;
       SceneBuilder m_builder;
       std::optional<Matrix> m_text_transform;
@@ -213,6 +219,7 @@ namespace Rellu {
       std::shared_ptr<const DrawList> m_reveal_list;
       std::unordered_map<NodeId, Ghost> m_ghost_drawings;
       std::unordered_map<NodeId, GhostRecord> m_ghost_records;
+      std::unordered_map<NodeId, GhostContent> m_ghost_contents;
       bool m_is_ghost_dirty;
       bool m_is_ghost_estimated;
       bool m_is_changed;

@@ -334,6 +334,8 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
       get_renderer().invalidate(m_scene->rasterize(region, RESCALE_BUDGET));
     }
     get_renderer().get_tiles().set_transient(m_is_zooming || m_is_rescaled);
+    get_renderer().get_tiles().set_prefetching(
+      !m_tools || !m_tools->is_busy());
     if(m_is_rescaled || m_is_text_reached || !m_scene->is_current() ||
         (m_is_text_settled && !m_scene->is_rasterized())) {
       update();

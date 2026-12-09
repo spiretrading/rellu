@@ -88,6 +88,7 @@ TileCache::TileCache()
     m_batch_size(DEFAULT_BATCH_SIZE),
     m_budget(DEFAULT_BUDGET),
     m_is_transient(false),
+    m_is_prefetching(true),
     m_is_view_complete(false),
     m_is_complete(false),
     m_frame(0),
@@ -137,6 +138,14 @@ bool TileCache::is_transient() const {
 
 void TileCache::set_transient(bool is_transient) {
   m_is_transient = is_transient;
+}
+
+bool TileCache::is_prefetching() const {
+  return m_is_prefetching;
+}
+
+void TileCache::set_prefetching(bool is_prefetching) {
+  m_is_prefetching = is_prefetching;
 }
 
 bool TileCache::is_view_complete() const {
@@ -380,7 +389,8 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
     auto index = std::size_t(0);
     auto used = std::size_t(0);
     auto commands = DrawSequence();
-    auto is_prefetching = merged.empty() || merged.front().m_priority >= 2;
+    auto is_prefetching = m_is_prefetching &&
+      (merged.empty() || merged.front().m_priority >= 2);
     auto budget = m_budget;
     auto renderers = MAXIMUM_RENDERERS;
     if((m_placeholders.empty() || is_hidden) && !is_prefetching) {
@@ -476,7 +486,8 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
       [] (const auto& need) {
         return need.m_priority >= 2;
       });
-    m_is_complete = index == merged.size();
+    m_is_complete = index == merged.size() ||
+      (!m_is_prefetching && m_is_view_complete);
     is_shown = m_is_view_complete || !is_hidden;
     auto capacity =
       static_cast<std::size_t>(2 * ring.width() * ring.height());
