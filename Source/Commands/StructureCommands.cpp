@@ -10,6 +10,7 @@
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
@@ -460,6 +461,7 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
   if(origin) {
     header.m_transform = make_translation(origin->m_x, origin->m_y);
   }
+  header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   m_group = transaction.insert(parent, index, std::move(header), Group());
   reparent(document, transaction, nodes, m_group, 0, false);
 }

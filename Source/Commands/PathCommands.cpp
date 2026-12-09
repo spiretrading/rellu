@@ -7,6 +7,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -447,6 +448,7 @@ void BooleanCommand::apply(
   kind.pop_back();
   header.m_name =
     make_node_name(document, std::string(localize("name", kind)) + ' ');
+  header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   auto shape = Shape(CompoundShape(m_operation, Shared(Path())));
   if(auto style = find_style_source(document, nodes)) {
     shape.m_style = *style;

@@ -3,10 +3,12 @@
 #include <exception>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -21,6 +23,7 @@ namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto DEFAULT_MARGIN = 10.0;
+  constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto LAYOUT_CHANGES = ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::VISIBILITY | ChangeMask::ROLES | ChangeMask::REFERENCE;
@@ -242,19 +245,38 @@ namespace {
       const MarginPlan& plan, std::map<NodeId, double>& spacing) {
     auto& document = *context.m_document;
     auto get = [&] (const NodeId& item) {
-      auto entry = spacing.find(item);
-      return entry == spacing.end() ?
-        std::optional<double>() : std::optional(entry->second);
+      if(auto entry = spacing.find(item); entry != spacing.end()) {
+        return std::optional(entry->second);
+      }
+      if(auto reference = document.get(item).get_reference()) {
+        return get_item_margin(document, reference->m_source);
+      }
+      return std::optional<double>();
+    };
+    auto mark = [&] (const NodeId& item) {
+      if(set_property_overridden(document, *context.m_transaction, item,
+          MARGIN_PROPERTY, true)) {
+        context.m_is_changed = true;
+      }
     };
     auto set = [&] (const NodeId& item, std::optional<double> margin,
         bool is_forced) {
-      if(!is_forced && spacing.contains(item)) {
+      if(!is_forced && get(item)) {
         return;
       }
-      if(margin) {
-        spacing[item] = *margin;
-      } else {
+      if(!margin) {
         spacing.erase(item);
+        return;
+      }
+      if(auto source = find_mirrored_node(document, item); !source.is_nil()) {
+        if(auto value = get_item_margin(document, source)) {
+          spacing[item] = *value;
+        } else {
+          spacing[item] = *margin;
+          mark(item);
+        }
+      } else {
+        spacing[item] = *margin;
       }
     };
     for(auto& entry : entries) {
@@ -290,7 +312,16 @@ namespace {
       auto& new_last = entries.back();
       if(kept != initial && old_last != new_last &&
           members.contains(old_last) && !plan.m_arrivals.contains(new_last)) {
-        set(old_last, get(new_last), true);
+        if(auto margin = get(new_last)) {
+          spacing[old_last] = *margin;
+        } else {
+          spacing.erase(old_last);
+        }
+        if(!find_mirrored_node(document, old_last).is_nil() &&
+            (is_property_overridden(document, new_last, MARGIN_PROPERTY) ||
+              find_mirrored_node(document, new_last).is_nil())) {
+          mark(old_last);
+        }
       }
     }
     auto count = entries.size();
@@ -401,6 +432,10 @@ namespace {
     for(auto i = std::size_t(0); i != items.size(); ++i) {
       if(i + 1 == items.size()) {
         spacing.erase(items[i]);
+        if(set_property_overridden(document, *context.m_transaction, items[i],
+            MARGIN_PROPERTY, false)) {
+          context.m_is_changed = true;
+        }
       } else if(!spacing.contains(items[i]) &&
           !document.get(items[i]).get_reference()) {
         spacing.emplace(items[i], common);
@@ -1290,6 +1325,42 @@ double Rellu::get_stack_margin(
     node = source;
   }
   return 0;
+}
+
+std::optional<double> Rellu::get_item_margin(
+    const Document& document, const NodeId& id) {
+  auto node = document.find(id);
+  for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+    auto parent = document.find(node->m_parent);
+    auto group = parent ? parent->get_group() : nullptr;
+    if(group && group->m_stack) {
+      auto& spacing = group->m_stack->m_spacing;
+      if(auto entry = spacing.find(node->get_id()); entry != spacing.end()) {
+        return entry->second;
+      }
+    } else if(node->m_header.m_stack_margin) {
+      return node->m_header.m_stack_margin;
+    }
+    auto reference = node->get_reference();
+    if(!reference) {
+      return std::nullopt;
+    }
+    node = document.find(reference->m_source);
+  }
+  return std::nullopt;
+}
+
+std::optional<double> Rellu::get_wrapper_margin(const Document& document,
+    const NodeId& parent, const std::vector<NodeId>& nodes) {
+  auto container = document.find(parent);
+  auto group = container ? container->get_group() : nullptr;
+  if(!group || !group->m_stack || nodes.empty() ||
+      container->m_children.empty() ||
+      std::find(nodes.begin(), nodes.end(), container->m_children.front()) !=
+        nodes.end()) {
+    return std::nullopt;
+  }
+  return get_item_margin(document, nodes.front());
 }
 
 void Rellu::layout_stack(const Document& document, Transaction& transaction,

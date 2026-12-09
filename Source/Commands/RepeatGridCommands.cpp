@@ -244,6 +244,15 @@ void RepeatGridCommand::apply(
       document, std::string(localize("name", "Repeat Grid")) + ' ');
   }
   header.m_transform = make_translation(bounds->m_x, bounds->m_y);
+  if(is_cell) {
+    if(auto container = document.find(parent)) {
+      if(auto stack = container->get_group(); stack && stack->m_stack) {
+        header.m_stack_margin = get_item_margin(document, nodes.front());
+      }
+    }
+  } else {
+    header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
+  }
   auto group = Group();
   group.m_repeat_grid = RepeatGrid(bounds->get_size(), DEFAULT_REPEAT_SPACING,
     DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());

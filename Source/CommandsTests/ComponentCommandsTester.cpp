@@ -9,6 +9,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -1429,6 +1430,60 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(spacing.begin()->second == 12);
     REQUIRE(std::ranges::contains(
       document.get(instance).m_children, spacing.begin()->first));
+  }
+
+  TEST_CASE("margin_overrides") {
+    auto document = Document();
+    auto group = NodeId();
+    auto a = NodeId();
+    auto b = NodeId();
+    auto c = NodeId();
+    auto artboard = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      group = transaction.append(artboard,
+        make_header("List", make_translation(20, 20)), Group());
+      a = transaction.append(group, make_header("A"),
+        make_rectangle_shape(80, 20));
+      b = transaction.append(group,
+        make_header("B", make_translation(0, 30)),
+        make_rectangle_shape(80, 20));
+      c = transaction.append(group,
+        make_header("C", make_translation(0, 60)),
+        make_rectangle_shape(80, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::VERTICAL, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto copy_a = find_copy(
+      document, instance, get_master_node(document, group, a));
+    auto copy_b = find_copy(
+      document, instance, get_master_node(document, group, b));
+    auto copy_c = find_copy(
+      document, instance, get_master_node(document, group, c));
+    edit(history, copy_b, std::make_unique<SetStackSpacingCommand>(
+      instance, copy_b, 25, estimate_text_bounds));
+    REQUIRE(get_overridden(document, instance, copy_b) ==
+      std::vector<std::string>{"contentStackMarginAfter"});
+    REQUIRE(get_overridden(document, instance, copy_a).empty());
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      std::vector{group}, 30, estimate_text_bounds));
+    REQUIRE(get_item_margin(document, copy_a) == 30);
+    REQUIRE(get_item_margin(document, copy_b) == 25);
+    edit(history, copy_b, std::make_unique<ArrangeCommand>(
+      std::vector{copy_b}, Arrangement::SEND_TO_BACK));
+    REQUIRE(get_item_margin(document, copy_c) == 25);
+    REQUIRE(!get_item_margin(document, copy_b));
+    REQUIRE(get_overridden(document, instance, copy_c) ==
+      std::vector<std::string>{"contentStackMarginAfter"});
+    REQUIRE(get_overridden(document, instance, copy_b).empty());
   }
 
   TEST_CASE("sizes") {

@@ -20,6 +20,7 @@
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/LabeledCommand.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -30,6 +31,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
+  constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto PROPERTY_CHANGES = ChangeMask::NAME |
     ChangeMask::VISIBILITY | ChangeMask::LOCK | ChangeMask::TRANSFORM |
     ChangeMask::OPACITY | ChangeMask::BLEND_MODE | ChangeMask::ISOLATION |
@@ -1028,6 +1030,69 @@ NodeId Rellu::find_instance(const Document& document, const NodeId& id) {
   return NodeId();
 }
 
+NodeId Rellu::find_mirrored_node(const Document& document, const NodeId& id) {
+  auto node = document.find(id);
+  if(!node) {
+    return NodeId();
+  }
+  auto owner = find_instance(document, node->m_parent);
+  if(owner.is_nil()) {
+    return NodeId();
+  }
+  auto role = get_instance_role(document.get(owner));
+  if(role->m_is_main) {
+    return NodeId();
+  }
+  if(auto entry = role->m_sync_map.find(id); entry != role->m_sync_map.end()) {
+    return entry->second;
+  }
+  if(auto reference = node->get_reference()) {
+    return reference->m_source;
+  }
+  return NodeId();
+}
+
+bool Rellu::is_property_overridden(
+    const Document& document, const NodeId& id, std::string_view name) {
+  auto node = document.find(id);
+  if(!node) {
+    return false;
+  }
+  auto owner = find_instance(document, node->m_parent);
+  if(owner.is_nil()) {
+    return false;
+  }
+  auto& properties =
+    get_instance_role(document.get(owner))->m_overrides.m_properties;
+  auto names = properties.find(id);
+  return names != properties.end() && std::find(names->second.begin(),
+    names->second.end(), name) != names->second.end();
+}
+
+bool Rellu::set_property_overridden(const Document& document,
+    Transaction& transaction, const NodeId& id, std::string_view name,
+    bool is_overridden) {
+  if(is_property_overridden(document, id, name) == is_overridden) {
+    return false;
+  }
+  auto owner = find_instance(document, document.get(id).m_parent);
+  if(owner.is_nil() || get_instance_role(document.get(owner))->m_is_main) {
+    return false;
+  }
+  edit_role(document, transaction, owner, [&] (auto& role) {
+    auto& properties = role.m_overrides.m_properties;
+    if(is_overridden) {
+      add_name(properties[id], name);
+    } else if(auto names = properties.find(id); names != properties.end()) {
+      std::erase(names->second, name);
+      if(names->second.empty()) {
+        properties.erase(names);
+      }
+    }
+  });
+  return true;
+}
+
 std::vector<NodeId> Rellu::find_instances(
     const Document& document, const ComponentId& component) {
   auto instances = std::vector<NodeId>();
@@ -1991,9 +2056,38 @@ namespace {
             }
           }
         }
+        if(is_set(mask, ChangeMask::ROLES)) {
+          record_margins(context, id);
+        }
         if(is_set(mask, ChangeMask::CHILDREN)) {
           record_structure(context, id, source);
         }
+      }
+
+      void record_margins(const Context& context, const NodeId& id) {
+        auto node = m_document->find(id);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_stack) {
+          return;
+        }
+        auto changed = std::vector<NodeId>();
+        for(auto& child : node->m_children) {
+          auto source = get_source(context, child);
+          if(!source.is_nil() && !contains(
+              get_overridden(context, child), MARGIN_PROPERTY) &&
+              get_item_margin(*m_document, child) !=
+                get_item_margin(*m_document, source)) {
+            changed.push_back(child);
+          }
+        }
+        if(changed.empty()) {
+          return;
+        }
+        edit_overrides(context, [&] (auto& overrides) {
+          for(auto& child : changed) {
+            add_name(overrides.m_properties[child], MARGIN_PROPERTY);
+          }
+        });
       }
 
       void record_structure(
@@ -2323,8 +2417,12 @@ namespace {
           auto target = *node;
           if(values && assign(target, *values, mask & PROPERTY_CHANGES,
               id == context.m_root, get_overridden(context, id), false)) {
-            write(*m_document, *m_transaction, id, target);
-            is_changed = true;
+            keep_margins(context, *node, target);
+            if(target.m_header != node->m_header ||
+                target.m_payload != node->m_payload) {
+              write(*m_document, *m_transaction, id, target);
+              is_changed = true;
+            }
           }
         }
         if(is_set(mask, ChangeMask::CHILDREN)) {
@@ -2332,6 +2430,28 @@ namespace {
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
+        }
+      }
+
+      void keep_margins(
+          const Context& context, const Node& node, Node& target) {
+        auto group = node.get_group();
+        auto target_group = std::get_if<Group>(&target.m_payload);
+        if(!group || !group->m_stack || !target_group ||
+            !target_group->m_stack) {
+          return;
+        }
+        auto& spacing = target_group->m_stack->m_spacing;
+        for(auto& child : target.m_children) {
+          if(!contains(get_overridden(context, child), MARGIN_PROPERTY)) {
+            continue;
+          }
+          auto& kept = group->m_stack->m_spacing;
+          if(auto entry = kept.find(child); entry != kept.end()) {
+            spacing[child] = entry->second;
+          } else {
+            spacing.erase(child);
+          }
         }
       }
 

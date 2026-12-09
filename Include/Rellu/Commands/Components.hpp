@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
@@ -34,6 +35,39 @@ namespace Rellu {
    *         instance, or nil if there is none.
    */
   NodeId find_instance(const Document& document, const NodeId& id);
+
+  /**
+   * Finds the node a node within a component instance mirrors.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @return The mirrored node, or nil if the node is not within a component
+   *         instance other than a main component or mirrors no node.
+   */
+  NodeId find_mirrored_node(const Document& document, const NodeId& id);
+
+  /**
+   * Tests whether a property of a node within a component instance is
+   * recorded as overridden.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @param name The property, as Adobe XD names overridden properties.
+   */
+  bool is_property_overridden(
+    const Document& document, const NodeId& id, std::string_view name);
+
+  /**
+   * Records or clears a property of a node within a component instance as
+   * overridden, leaving nodes outside instances unchanged.
+   * @param document The document holding the node.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param id The node's id.
+   * @param name The property, as Adobe XD names overridden properties.
+   * @param is_overridden Whether the property is recorded as overridden.
+   * @return <code>true</code> iff the record changed.
+   */
+  bool set_property_overridden(const Document& document,
+    Transaction& transaction, const NodeId& id, std::string_view name,
+    bool is_overridden);
 
   /**
    * Finds the instances of a component, its main component among them.

@@ -1,5 +1,6 @@
 #ifndef RELLU_COMMANDS_LAYOUTS_HPP
 #define RELLU_COMMANDS_LAYOUTS_HPP
+#include <optional>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Model/ChangeSet.hpp"
@@ -105,6 +106,30 @@ namespace Rellu {
    */
   double get_stack_margin(
     const Document& document, const Stack& stack, const NodeId& item);
+
+  /**
+   * Returns the space Adobe XD keeps after a node as a stack item: the
+   * space its parent stack keeps after it, or for a node outside a stack,
+   * the space it keeps on its own, or for a reference without either, its
+   * source's.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @return The space, or none.
+   */
+  std::optional<double> get_item_margin(
+    const Document& document, const NodeId& id);
+
+  /**
+   * Returns the space Adobe XD gives a new group wrapping nodes within a
+   * stack: the space after the bottom-most node, unless the nodes include
+   * the bottom-most child of the parent.
+   * @param document The document holding the nodes.
+   * @param parent The parent the group is placed in.
+   * @param nodes The nodes wrapped, bottom-most first.
+   * @return The space, or none.
+   */
+  std::optional<double> get_wrapper_margin(const Document& document,
+    const NodeId& parent, const std::vector<NodeId>& nodes);
 
   /**
    * Arranges the visible items of a stack one after another from the start

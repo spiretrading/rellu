@@ -337,6 +337,32 @@ TEST_SUITE("Layouts") {
     REQUIRE(!document.get(copy).m_header.m_stack_margin);
   }
 
+  TEST_CASE("stack_margin_wrappers") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(scene.m_stack).get_group();
+      payload.m_stack->m_spacing[scene.m_b] = 20;
+      transaction.replace_payload(scene.m_stack, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto command = history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_c, scene.m_b}));
+    auto group = static_cast<const GroupCommand&>(*command).get_group();
+    auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(stack.m_spacing.at(group) == 20);
+    REQUIRE(!document.get(group).m_header.m_stack_margin);
+    history.undo();
+    auto last = history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_b, scene.m_a}));
+    auto bottom = static_cast<const GroupCommand&>(*last).get_group();
+    REQUIRE(!get_item_margin(document, bottom));
+    REQUIRE(get_item_margin(document, scene.m_c) == 10);
+  }
+
   TEST_CASE("stack_margin_clearing") {
     auto document = Document();
     auto group = NodeId();
