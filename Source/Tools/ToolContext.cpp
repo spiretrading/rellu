@@ -19,7 +19,8 @@ ToolContext::ToolContext(
       m_rich_text_encoder(encode_known_code_page),
       m_scale(1),
       m_size(0, 0),
-      m_revision(0) {
+      m_revision(0),
+      m_is_zooming(false) {
   m_subscription = editor.get_document().subscribe([this] (const auto&) {
     ++m_revision;
   });
@@ -209,4 +210,20 @@ const std::optional<GuideReference>& ToolContext::get_dragged_guide() const {
 
 void ToolContext::set_dragged_guide(std::optional<GuideReference> guide) {
   m_dragged_guide = std::move(guide);
+}
+
+const std::optional<PaddingSide>& ToolContext::get_focused_padding() const {
+  return m_focused_padding;
+}
+
+void ToolContext::set_focused_padding(std::optional<PaddingSide> side) {
+  m_focused_padding = side;
+}
+
+bool ToolContext::is_zooming() const {
+  return m_is_zooming;
+}
+
+void ToolContext::set_zooming(bool is_zooming) {
+  m_is_zooming = is_zooming;
 }

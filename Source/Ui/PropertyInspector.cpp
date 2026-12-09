@@ -2310,6 +2310,24 @@ PropertyInspector::PropertyInspector(QWidget* parent)
   m_picker->set_add_handler([this] (const Color& color) {
     add_swatch(color);
   });
+  connect(qApp, &QApplication::focusChanged, this,
+    [this] (QWidget*, QWidget* now) {
+      auto path = std::string();
+      for(auto& field : m_fields) {
+        if(now && field->m_input &&
+            (field->m_input == now || field->m_input->isAncestorOf(now))) {
+          path = field->m_path;
+          break;
+        }
+      }
+      if(path == m_focused_path) {
+        return;
+      }
+      m_focused_path = std::move(path);
+      if(m_focus_handler) {
+        m_focus_handler(m_focused_path);
+      }
+    });
   m_scroll->setObjectName("inspector_scroll");
   m_scroll->setFrameShape(QFrame::NoFrame);
   m_scroll->setWidgetResizable(true);
@@ -3067,6 +3085,14 @@ void PropertyInspector::discard_preview() {
 
 void PropertyInspector::set_edit_end_handler(EditEndHandler handler) {
   m_edit_end_handler = std::move(handler);
+}
+
+void PropertyInspector::set_focus_handler(FocusHandler handler) {
+  m_focus_handler = std::move(handler);
+}
+
+const std::string& PropertyInspector::get_focused_path() const {
+  return m_focused_path;
 }
 
 void PropertyInspector::release() {

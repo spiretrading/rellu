@@ -176,6 +176,12 @@ namespace Rellu {
        */
       bool is_transforming() const;
 
+      /**
+       * Returns <code>true</code> iff a drag resizing has changed the
+       * selection.
+       */
+      bool is_resizing() const;
+
       /** Returns the pointer to show during the drag. */
       ToolCursor get_cursor() const;
 

@@ -360,6 +360,22 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
     }
   };
   m_inspector->set_edit_end_handler(end_editing);
+  m_inspector->set_focus_handler([this] (const auto& path) {
+    auto side = std::optional<PaddingSide>();
+    if(path == "layout.padding.top") {
+      side = PaddingSide::TOP;
+    } else if(path == "layout.padding.right") {
+      side = PaddingSide::RIGHT;
+    } else if(path == "layout.padding.bottom") {
+      side = PaddingSide::BOTTOM;
+    } else if(path == "layout.padding.left") {
+      side = PaddingSide::LEFT;
+    }
+    if(auto tools = m_view->get_tools()) {
+      tools->get_context().set_focused_padding(side);
+      m_view->update();
+    }
+  });
   m_prototype_inspector->set_release_handler(release);
   auto bar = make_layout();
   add_xd_menus(m_actions);

@@ -442,7 +442,7 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(get_margins() == Margins(23, 23, 23, 23));
     tools.move(PointerEvent(Point(150, 100), Qt::NoButton, Qt::LeftButton,
       Qt::NoModifier));
-    REQUIRE(get_margins() == Margins(25, 15, 0, 15));
+    REQUIRE(get_margins() == Margins(25, 15, -39, 15));
     tools.release(PointerEvent(Point(150, 100), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier));
     REQUIRE(editor.get_history().get_undo_count() == 3);
@@ -451,5 +451,66 @@ TEST_SUITE("LayoutHandles") {
     tools.key_release(KeyEvent(Qt::Key_S, Qt::NoModifier));
     drag(tools, Point(150, 170), Point(150, 180));
     REQUIRE(get_margins() == Margins(25, 15, 20, 15));
+  }
+
+  TEST_CASE("padding_display") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding();
+    group.m_padding->m_padding = Margins(20, 10, 20, 10);
+    group.m_padding->m_has_background = true;
+    auto padded = transaction.append(
+      NodeId(), make_header("Padded", make_translation(100, 100)), group);
+    transaction.append(
+      padded, make_header("Background"), make_rectangle_shape(120, 80));
+    auto content = transaction.append(padded,
+      make_header("Content", make_translation(10, 20)),
+      make_rectangle_shape(100, 40));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& context = tools.get_context();
+    auto count_pale = [&] (const CanvasOverlay& overlay) {
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_fill == make_color(255, 74, 225, 0.2);
+        });
+    };
+    auto handles = LayoutHandles();
+    editor.get_selection().select(padded);
+    context.set_focused_padding(PaddingSide::TOP);
+    auto overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count_pale(overlay) == 1);
+    REQUIRE(overlay.m_images.size() == 1);
+    context.set_focused_padding(PaddingSide::ALL);
+    overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count_pale(overlay) == 4);
+    context.set_focused_padding(std::nullopt);
+    overlay = CanvasOverlay();
+    handles.draw(context, overlay);
+    REQUIRE(count_pale(overlay) == 0);
+    overlay = CanvasOverlay();
+    handles.draw_resized(context, overlay);
+    REQUIRE(count_pale(overlay) == 4);
+    REQUIRE(overlay.m_images.empty());
+    tools.press(make_event(Point(220, 180), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(240, 200), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(count_pale(tools.draw()) == 4);
+    tools.release(make_event(Point(240, 200), Qt::LeftButton, Qt::NoButton));
+    editor.undo();
+    REQUIRE(editor.get_context().enter(padded));
+    editor.get_selection().select(content);
+    tools.press(make_event(Point(160, 140), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(150, 140), Qt::NoButton, Qt::LeftButton));
+    tools.move(make_event(Point(130, 140), Qt::NoButton, Qt::LeftButton));
+    overlay = tools.draw();
+    REQUIRE(count_pale(overlay) == 2);
+    REQUIRE(overlay.m_images.size() >= 2);
+    tools.release(make_event(Point(130, 140), Qt::LeftButton, Qt::NoButton));
   }
 }

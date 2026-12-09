@@ -7,6 +7,7 @@
 #include <string>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/RichText.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
@@ -228,6 +229,27 @@ namespace Rellu {
        */
       void set_dragged_guide(std::optional<GuideReference> guide);
 
+      /**
+       * Returns the padding side whose field has the keyboard focus, ALL for
+       * every side, or none.
+       */
+      const std::optional<PaddingSide>& get_focused_padding() const;
+
+      /**
+       * Sets the padding side whose field has the keyboard focus.
+       * @param side The side, or none.
+       */
+      void set_focused_padding(std::optional<PaddingSide> side);
+
+      /** Returns <code>true</code> iff the view is zooming. */
+      bool is_zooming() const;
+
+      /**
+       * Sets whether the view is zooming.
+       * @param is_zooming Whether the view is zooming.
+       */
+      void set_zooming(bool is_zooming);
+
     private:
       Editor* m_editor;
       HitTester* m_hit_tester;
@@ -248,6 +270,8 @@ namespace Rellu {
       GuideSettings m_guide_settings;
       GridSettings m_grid_settings;
       std::optional<GuideReference> m_dragged_guide;
+      std::optional<PaddingSide> m_focused_padding;
+      bool m_is_zooming;
       Subscription m_subscription;
 
       ToolContext(const ToolContext&) = delete;

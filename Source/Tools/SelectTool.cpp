@@ -1143,6 +1143,10 @@ void SelectTool::draw(
   }
   if(!is_dragging && m_gesture != Gesture::MARQUEE) {
     m_layout_handles.draw(context, overlay);
+  } else if(m_gesture == Gesture::MOVE) {
+    m_layout_handles.draw_moved(context, overlay, m_nodes);
+  } else if(m_gesture == Gesture::HANDLE && m_handles.is_resizing()) {
+    m_layout_handles.draw_resized(context, overlay);
   }
   if(m_gesture == Gesture::MARQUEE) {
     auto corners = std::array<Point, 4>({m_marquee.get_top_left(),
@@ -1223,6 +1227,7 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
     copy(context);
   }
   context.get_editor().get_history().hold_layout(m_nodes);
+  m_layout_handles.begin_move(context);
   context.get_snap_service().begin(
     get_container(context.get_document(), m_nodes), m_nodes);
 }

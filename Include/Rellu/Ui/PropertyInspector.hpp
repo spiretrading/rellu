@@ -60,6 +60,13 @@ namespace Rellu {
       /** The type of function ending the editing of text in place. */
       using EditEndHandler = std::function<void ()>;
 
+      /**
+       * The type of function called as the keyboard focus moves among the
+       * fields.
+       * @param path The path of the field focused, empty for none.
+       */
+      using FocusHandler = std::function<void (const std::string& path)>;
+
       /** The width of the inspector in device independent pixels. */
       static constexpr auto WIDTH = 290;
 
@@ -246,6 +253,16 @@ namespace Rellu {
        */
       void set_edit_end_handler(EditEndHandler handler);
 
+      /**
+       * Sets the function called as the keyboard focus moves among the
+       * fields.
+       * @param handler The function to call.
+       */
+      void set_focus_handler(FocusHandler handler);
+
+      /** Returns the path of the field focused, empty for none. */
+      const std::string& get_focused_path() const;
+
     private:
       struct Field;
       struct Extraction {
@@ -291,6 +308,8 @@ namespace Rellu {
       std::vector<Node> m_preview_nodes;
       ReleaseHandler m_release_handler;
       EditEndHandler m_edit_end_handler;
+      FocusHandler m_focus_handler;
+      std::string m_focused_path;
       std::string m_picked_path;
       int m_generation;
       int m_last_generation;

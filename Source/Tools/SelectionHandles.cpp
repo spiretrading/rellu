@@ -589,6 +589,10 @@ bool SelectionHandles::is_transforming() const {
     m_gesture == Gesture::ENDPOINT;
 }
 
+bool SelectionHandles::is_resizing() const {
+  return m_gesture == Gesture::RESIZE && m_is_applied;
+}
+
 ToolCursor SelectionHandles::get_cursor() const {
   return m_cursor;
 }

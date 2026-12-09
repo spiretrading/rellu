@@ -224,6 +224,11 @@ namespace {
     return PaddingSide::LEFT;
   }
 
+  bool is_padded(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    return node && !node->m_header.m_transform_3d && get_padding(document, id);
+  }
+
   bool is_activation_key(int key) {
     return key == Qt::Key_S || key == Qt::Key_QuoteLeft ||
       key == Qt::Key_AsciiTilde;
@@ -281,7 +286,9 @@ LayoutHandles::LayoutHandles()
     m_is_all(false),
     m_is_activated(false),
     m_is_shift(false),
-    m_is_alt(false) {}
+    m_is_alt(false),
+    m_reference(0, 0, 0, 0),
+    m_modified() {}
 
 NodeId LayoutHandles::get_grid(const ToolContext& context) const {
   auto id = get_selected(context);
@@ -312,20 +319,98 @@ NodeId LayoutHandles::get_padded(const ToolContext& context) const {
     return NodeId();
   }
   auto& document = context.get_document();
-  auto is_padded = [&] (const NodeId& id) {
-    auto node = document.find(id);
-    return node && !node->m_header.m_transform_3d &&
-      get_padding(document, id) && !is_locked(document, id);
-  };
   auto& container = context.get_editor().get_context().get_container();
-  if(!container.is_nil() && is_padded(container)) {
+  if(!container.is_nil() && is_padded(document, container) &&
+      !is_locked(document, container)) {
     return container;
   }
   auto selected = get_selected(context);
-  if(!selected.is_nil() && is_padded(selected)) {
+  if(!selected.is_nil() && is_padded(document, selected)) {
     return selected;
   }
   return NodeId();
+}
+
+void LayoutHandles::begin_move(const ToolContext& context) {
+  auto& document = context.get_document();
+  auto& container = context.get_editor().get_context().get_container();
+  m_moved = NodeId();
+  m_modified = {false, false, false, false};
+  if(container.is_nil() || !is_padded(document, container)) {
+    return;
+  }
+  if(auto bounds = get_local_bounds(document, container, BoundsType::GEOMETRY,
+      context.get_text_measurer())) {
+    m_moved = container;
+    m_reference = *bounds;
+  }
+}
+
+void LayoutHandles::draw_moved(const ToolContext& context,
+    CanvasOverlay& overlay, const std::vector<NodeId>& nodes) const {
+  auto& document = context.get_document();
+  auto padding = get_padding(document, m_moved);
+  auto& measurer = context.get_text_measurer();
+  auto bounds = get_local_bounds(
+    document, m_moved, BoundsType::GEOMETRY, measurer);
+  if(!padding || !bounds) {
+    return;
+  }
+  auto edges = std::array<std::pair<double, double>, 4>({
+    std::pair(bounds->get_top(), m_reference.get_top()),
+    std::pair(bounds->get_right(), m_reference.get_right()),
+    std::pair(bounds->get_bottom(), m_reference.get_bottom()),
+    std::pair(bounds->get_left(), m_reference.get_left())});
+  for(auto side = 0; side != 4; ++side) {
+    if(std::abs(edges[side].first - edges[side].second) > 1e-6) {
+      m_modified[side] = true;
+    }
+  }
+  auto& children = document.get(m_moved).m_children;
+  auto is_moved = [&] (const NodeId& id) {
+    return std::find(nodes.begin(), nodes.end(), id) != nodes.end();
+  };
+  auto selected = std::optional<Rect>();
+  auto rest = std::optional<Rect>();
+  auto is_all = !children.empty() && is_moved(children.front());
+  for(auto i = std::size_t(1); i < children.size(); ++i) {
+    if(!document.get(children[i]).m_header.m_is_visible) {
+      continue;
+    }
+    auto child = get_bounds(document, children[i],
+      get_transform(document, children[i]), BoundsType::GEOMETRY, measurer);
+    if(!child) {
+      continue;
+    }
+    auto& target = is_moved(children[i]) ? selected : rest;
+    target = target ? unite(*target, *child) : *child;
+  }
+  if(!selected) {
+    return;
+  }
+  is_all = is_all || !rest;
+  auto shown = std::array<bool, 4>({is_all || selected->get_top() <
+    rest->get_top(), is_all || selected->get_right() > rest->get_right(),
+    is_all || selected->get_bottom() > rest->get_bottom(),
+    is_all || selected->get_left() < rest->get_left()});
+  for(auto side = 0; side != 4; ++side) {
+    if(get_side(*padding, side) != 0 && m_modified[side] && shown[side]) {
+      draw_side(context, overlay, m_moved, side, true);
+    }
+  }
+}
+
+void LayoutHandles::draw_resized(
+    const ToolContext& context, CanvasOverlay& overlay) const {
+  auto& document = context.get_document();
+  auto id = get_selected(context);
+  if(id.is_nil() || !is_padded(document, id) ||
+      document.get(id).m_header.m_rotation != 0) {
+    return;
+  }
+  for(auto side = 0; side != 4; ++side) {
+    draw_side(context, overlay, id, side, false);
+  }
 }
 
 bool LayoutHandles::key_press(const KeyEvent& event) {
@@ -454,7 +539,6 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     } else {
       value = padding.m_left - offset.m_x;
     }
-    value = std::max(value, 0.0);
     get_side(padding, side) = value;
     if(m_is_shift) {
       padding = Margins(value, value, value, value);
@@ -469,6 +553,8 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
       m_is_applied = false;
     }
     m_padding = padding;
+    padding = limit_padding(document, m_node, padding, m_is_alt && !m_is_shift,
+      m_is_shift, context.get_text_measurer());
     auto commands = std::vector<std::unique_ptr<Command>>();
     for(auto i = 0; i != 4; ++i) {
       auto changed = get_side(padding, i);
@@ -575,6 +661,19 @@ bool LayoutHandles::is_active() const {
 
 void LayoutHandles::draw(
     const ToolContext& context, CanvasOverlay& overlay) const {
+  if(auto& focus = context.get_focused_padding()) {
+    auto& document = context.get_document();
+    auto& container = context.get_editor().get_context().get_container();
+    auto id = get_selected(context);
+    if(!id.is_nil() && is_padded(document, id) &&
+        (container.is_nil() || !is_padded(document, container))) {
+      for(auto side = 0; side != 4; ++side) {
+        if(*focus == PaddingSide::ALL || to_padding_side(side) == *focus) {
+          draw_side(context, overlay, id, side, true);
+        }
+      }
+    }
+  }
   auto shown = is_active() ? m_target : m_hover;
   if(shown.m_part == Part::PADDING &&
       (is_active() || get_padded(context) == shown.m_node)) {
@@ -903,4 +1002,22 @@ void LayoutHandles::draw_padding(const ToolContext& context,
   add_label(context, overlay, make_label(context, std::format("{}",
     std::lround(get_side(*padding, shown.m_index)))), matrix, *rect,
     is_vertical);
+}
+void LayoutHandles::draw_side(const ToolContext& context,
+    CanvasOverlay& overlay, const NodeId& id, int side,
+    bool is_labelled) const {
+  auto padding = get_padding(context.get_document(), id);
+  auto rect =
+    get_padding_rect(context, Target(Part::PADDING, side, id), false);
+  if(!padding || !rect) {
+    return;
+  }
+  auto matrix = get_view_transform(context, id);
+  overlay.m_shapes.push_back(
+    make_box(matrix, *rect, PALE_GAP_FILL, Color(0, 0, 0, 0), 0));
+  if(is_labelled) {
+    add_label(context, overlay, make_label(context,
+      std::format("{}", std::lround(get_side(*padding, side)))), matrix,
+      *rect, !is_horizontal_side(side));
+  }
 }

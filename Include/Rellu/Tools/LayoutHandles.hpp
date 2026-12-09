@@ -1,5 +1,6 @@
 #ifndef RELLU_TOOLS_LAYOUT_HANDLES_HPP
 #define RELLU_TOOLS_LAYOUT_HANDLES_HPP
+#include <array>
 #include <optional>
 #include <vector>
 #include "Rellu/Geometry/Point.hpp"
@@ -34,7 +35,11 @@ namespace Rellu {
    * along its length and labelled with its padding, Shift giving every
    * side the dragged side's padding and filling the others in pale pink,
    * and Alt giving the opposite side the same padding and filling it in
-   * pale pink. Each drag is one undoable step.
+   * pale pink. Each drag is one undoable step. The padding of a padded
+   * container selected alone is also shown in pale pink and labelled while
+   * its field has the keyboard focus, every side while it is resized, and
+   * the sides of the container entered whose background edges move while
+   * its content is dragged past the rest of the content.
    */
   class LayoutHandles {
     public:
@@ -79,6 +84,32 @@ namespace Rellu {
        * @param context The context worked in.
        */
       NodeId get_padded(const ToolContext& context) const;
+
+      /**
+       * Notes where the edges of the background of the container entered
+       * lie as a drag of its content begins.
+       * @param context The context worked in.
+       */
+      void begin_move(const ToolContext& context);
+
+      /**
+       * Draws the padding of the container entered whose background edges
+       * moved since begin_move while nodes are dragged.
+       * @param context The context worked in.
+       * @param overlay The overlay to draw into.
+       * @param nodes The nodes dragged.
+       */
+      void draw_moved(const ToolContext& context, CanvasOverlay& overlay,
+        const std::vector<NodeId>& nodes) const;
+
+      /**
+       * Draws every side of the padding of an unrotated padded container
+       * selected alone while it is resized.
+       * @param context The context worked in.
+       * @param overlay The overlay to draw into.
+       */
+      void draw_resized(
+        const ToolContext& context, CanvasOverlay& overlay) const;
 
       /**
        * Records a key pressed, the S, backtick and tilde keys activating
@@ -184,6 +215,9 @@ namespace Rellu {
       bool m_is_alt;
       Margins m_initial_padding;
       Margins m_padding;
+      NodeId m_moved;
+      Rect m_reference;
+      mutable std::array<bool, 4> m_modified;
 
       std::optional<Target> find(const ToolContext& context, Point position,
         bool is_handle_hit) const;
@@ -196,6 +230,8 @@ namespace Rellu {
         const Target& target, bool is_widened) const;
       void draw_padding(const ToolContext& context, CanvasOverlay& overlay,
         const Target& shown) const;
+      void draw_side(const ToolContext& context, CanvasOverlay& overlay,
+        const NodeId& id, int side, bool is_labelled) const;
   };
 }
 
