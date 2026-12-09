@@ -243,11 +243,38 @@ void PenTool::leave(ToolContext& context) {
 
 bool PenTool::key_press(ToolContext& context, const KeyEvent& event) {
   if(event.m_key == Qt::Key_Escape) {
-    if(load_drawing(context) || m_is_dragging) {
+    auto& editor = context.get_editor();
+    if(auto path = load_drawing(context); path || m_is_dragging) {
+      if(m_is_dragging) {
+        context.get_snap_service().end();
+      }
+      auto node = m_node;
       finish();
-      context.get_editor().get_history().seal();
+      editor.get_history().seal();
+      if(!context.get_document().find(node)) {
+        return true;
+      }
+      if(path && path->m_contours.size() == 1 &&
+          path->m_contours.front().m_anchors.size() == 1) {
+        auto commands = std::vector<std::unique_ptr<Command>>();
+        commands.push_back(
+          std::make_unique<DeleteCommand>(std::vector{node}));
+        editor.execute(std::make_unique<CompositeCommand>(
+          "Cancel Path Drawing", std::move(commands)));
+        editor.get_history().seal();
+        return true;
+      }
+      editor.get_selection().select(node);
+      context.request_tool("path_edit");
+      return true;
+    }
+    finish();
+    auto& edit = editor.get_context();
+    if(!edit.get_container().is_nil()) {
+      edit.exit();
+    } else if(!editor.get_selection().is_empty()) {
+      editor.get_selection().clear();
     } else {
-      finish();
       context.request_tool("select");
     }
     return true;

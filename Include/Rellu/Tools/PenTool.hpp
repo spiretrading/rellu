@@ -21,8 +21,11 @@ namespace Rellu {
    * handles about their point, keeping their length, to the nearest
    * multiple of fifteen degrees, or to the direction opposite the point's
    * other handle within six degrees of it. Clicking the first point closes
-   * the path and Enter or Escape finishes an open one, after which Escape
-   * returns to the select tool. A double click on a point toggles it
+   * the path and Enter finishes an open one. Escape finishes it too and
+   * hands it to the tool named path_edit, or removes it if it has a single
+   * point, labelled Cancel Path Drawing; otherwise Escape leaves the
+   * container entered, else clears the selection, else returns to the
+   * select tool. A double click on a point toggles it
    * between corner and smooth. Points placed snap through the snap
    * service's snap_line, as the end of a line from the previous point that
    * keeps its angle while Shift is held, and a path started while a group is

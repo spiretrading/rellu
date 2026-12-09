@@ -128,6 +128,32 @@ TEST_SUITE("PenTool") {
     REQUIRE(tools.get_tool_name() == "select");
   }
 
+  TEST_CASE("escape") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto& editor = setup.m_editor;
+    click(tools, Point(150, 150));
+    auto id = setup.get_drawn();
+    click(tools, Point(250, 150));
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{id});
+    tools.set_tool("pen");
+    click(tools, Point(400, 400));
+    auto single = setup.get_drawn();
+    REQUIRE(single != id);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(!setup.m_document.find(single));
+    REQUIRE(editor.get_history().get_undo_label() == "Cancel Path Drawing");
+    REQUIRE(tools.get_tool_name() == "pen");
+    editor.get_selection().select(id);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(editor.get_selection().is_empty());
+    REQUIRE(tools.get_tool_name() == "pen");
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "select");
+  }
+
   TEST_CASE("smooth_points") {
     auto setup = Setup();
     auto& tools = setup.m_tools;
@@ -290,7 +316,7 @@ TEST_SUITE("PenTool") {
     click(tools, Point(150, 150));
     auto id = setup.get_drawn();
     click(tools, Point(250, 150));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
     auto& history = setup.m_editor.get_history();
     auto count = history.get_undo_count();
     click(tools, Point(250, 150));
