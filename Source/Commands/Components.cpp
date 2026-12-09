@@ -1290,8 +1290,17 @@ std::vector<NodeId> Rellu::materialize_reference(
       transaction.move(own[i], holder, i);
     }
   }
+  auto interactions = std::vector<Interaction>();
+  for(auto& interaction : document.get_prototype().m_interactions) {
+    if(interaction.m_owner == id) {
+      interactions.push_back(interaction);
+    }
+  }
   transaction.remove(id);
   transaction.insert(parent, index, std::move(header), std::move(payload));
+  for(auto& interaction : interactions) {
+    transaction.add_interaction(std::move(interaction));
+  }
   if(!holder.is_nil()) {
     for(auto i = std::size_t(0); i != own.size(); ++i) {
       transaction.move(own[i], id, i);

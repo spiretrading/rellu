@@ -325,6 +325,38 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_role(document, edited).m_overrides == Overrides());
   }
 
+  TEST_CASE("editable_reference_interactions") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto master_rectangle =
+      get_master_node(document, parts.m_group, parts.m_rectangle);
+    auto copy = find_copy(document, instance, master_rectangle);
+    REQUIRE(document.get(copy).get_reference());
+    auto interaction = Interaction();
+    interaction.m_id = generate_node_id();
+    interaction.m_owner = copy;
+    interaction.m_trigger = TapTrigger();
+    interaction.m_action = ArtboardTransition();
+    std::get<ArtboardTransition>(interaction.m_action).m_destination =
+      parts.m_artboard;
+    auto id = interaction.m_id;
+    {
+      auto transaction = Transaction(document);
+      transaction.add_interaction(interaction);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{copy}, "Edit"));
+    REQUIRE(!document.get(copy).get_reference());
+    auto& interactions = document.get_prototype().m_interactions;
+    REQUIRE(std::ranges::any_of(interactions, [&] (const auto& interaction) {
+      return interaction.m_id == id && interaction.m_owner == copy;
+    }));
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);
