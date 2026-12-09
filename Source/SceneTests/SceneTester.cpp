@@ -500,6 +500,49 @@ TEST_SUITE("Scene") {
     }
   }
 
+  TEST_CASE("ghost_text_region") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto group = transaction.append(board, make_header(), Group());
+    transaction.append(group, make_header(make_translation(80, 10)),
+      make_text(u"Outside"));
+    auto far = transaction.append(NodeId(),
+      make_header(make_translation(5000, 0)),
+      make_shape(Rect(0, 0, 20, 20), make_color(0, 0, 255)));
+    transaction.commit();
+    auto device = make_scale(2, 2);
+    auto region = Rect(0, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(device);
+    scene.set_text_region(region);
+    scene.set_ghosts({group});
+    auto settle = [&] {
+      do {
+        scene.update(region, std::chrono::hours(1));
+        scene.rasterize(region, std::chrono::hours(1));
+      } while(!scene.is_current() || !scene.is_rasterized());
+    };
+    settle();
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : {group, far}) {
+        auto header = document.get(id).m_header;
+        header.m_transform = make_translation(2, 3) * header.m_transform;
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+    }
+    settle();
+    auto fresh = Scene(document, TOLERANCE);
+    fresh.set_text_transform(device);
+    fresh.set_text_region(region);
+    fresh.set_ghosts({group});
+    fresh.update();
+    REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+  }
+
   TEST_CASE("translated_ghosts") {
     auto document = Document();
     auto transaction = Transaction(document);
