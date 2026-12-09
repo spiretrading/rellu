@@ -205,6 +205,7 @@ namespace Rellu {
       Target m_hover;
       Point m_press;
       Point m_press_view;
+      Matrix m_press_transform;
       bool m_is_dragging;
       double m_initial;
       double m_spacing;

@@ -481,6 +481,7 @@ bool LayoutHandles::press(
   }
   auto& document = context.get_document();
   m_node = target->m_node;
+  m_press_transform = get_world_transform(document, m_node);
   m_target = *target;
   m_press = inverse->map(event.m_position);
   m_press_view = event.m_position;
@@ -515,7 +516,7 @@ bool LayoutHandles::press(
 
 void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
   auto& document = context.get_document();
-  auto inverse = invert(get_view_transform(context, m_node));
+  auto inverse = invert(context.get_view() * m_press_transform);
   if(!inverse || m_target.m_part == Part::NONE || (!m_is_dragging &&
       !is_dragged(m_press_view, event.m_position, DRAG_THRESHOLD))) {
     return;

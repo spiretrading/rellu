@@ -365,6 +365,54 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(editor.get_history().get_undo_label() == "Stack Spacing");
   }
 
+  TEST_CASE("nested_stack_gap") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto outer = Group();
+    outer.m_stack = Stack(Orientation::VERTICAL);
+    auto parent = transaction.append(
+      NodeId(), make_header("Outer", make_translation(100, 100)), outer);
+    auto inner = Group();
+    inner.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      parent, make_header("Inner", make_translation(0, 30)), inner);
+    auto top = transaction.append(
+      parent, make_header("Top"), make_rectangle_shape(100, 20));
+    auto last = transaction.append(stack,
+      make_header("Last", make_translation(0, -60)),
+      make_rectangle_shape(100, 20));
+    auto middle = transaction.append(stack,
+      make_header("Middle", make_translation(0, 50)),
+      make_rectangle_shape(100, 20));
+    auto first = transaction.append(
+      stack, make_header("First"), make_rectangle_shape(100, 40));
+    auto payload = *document.get(stack).get_group();
+    payload.m_stack->m_spacing.emplace(first, 10);
+    payload.m_stack->m_spacing.emplace(middle, 10);
+    transaction.replace_payload(stack, payload);
+    auto outer_payload = *document.get(parent).get_group();
+    outer_payload.m_stack->m_spacing.emplace(top, 10);
+    transaction.replace_payload(parent, outer_payload);
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(stack);
+    tools.key_press(KeyEvent(Qt::Key_QuoteLeft, Qt::NoModifier));
+    drag(tools, Point(150, 175), Point(150, 215));
+    REQUIRE(editor.get_history().get_undo_label() == "Stack Spacing");
+    auto gradual = std::tuple(get_transform(document, stack),
+      get_transform(document, middle), get_transform(document, last));
+    REQUIRE(editor.undo());
+    tools.press(make_event(Point(150, 175), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(150, 215), Qt::NoButton, Qt::LeftButton));
+    tools.release(make_event(Point(150, 215), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(std::tuple(get_transform(document, stack),
+      get_transform(document, middle), get_transform(document, last)) ==
+      gradual);
+  }
+
   TEST_CASE("padding") {
     auto document = Document();
     auto transaction = Transaction(document);
