@@ -8,6 +8,7 @@
 #include <QMimeData>
 #include <QGuiApplication>
 #include "Rellu/Text/TextEditing.hpp"
+#include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/TextTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
@@ -192,6 +193,37 @@ TEST_SUITE("TextTool") {
     REQUIRE(tools.get_tool_name() == "select");
     REQUIRE(editor.undo());
     REQUIRE(!document.find(id));
+  }
+
+  TEST_CASE("snapping") {
+    auto document = Document();
+    auto board = build_board(document, u"Hello world");
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto& tool = get_text_tool(tools);
+    tools.set_tool("text");
+    auto& guides =
+      dynamic_cast<SmartGuides&>(tools.get_context().get_snap_service());
+    tools.move(make_event(Point(103, 250), Qt::NoButton, Qt::NoButton));
+    REQUIRE(guides.get_lines() ==
+      std::vector{GuideLine(Point(100, 100), Point(100, 500))});
+    tools.move(make_event(Point(160, 460), Qt::NoButton, Qt::NoButton));
+    REQUIRE(guides.get_lines().empty());
+    auto is_hovered = false;
+    for(auto& shape : tools.draw().m_shapes) {
+      if(shape.m_fill == make_color(0x26, 0x80, 0xEB)) {
+        is_hovered = true;
+      }
+    }
+    REQUIRE(is_hovered);
+    click(tools, Point(403.4, 250.2));
+    REQUIRE(tool.is_editing(tools.get_context()));
+    auto id = get_selection(editor).get_node();
+    REQUIRE(document.get(id).m_parent == board.m_artboard);
+    REQUIRE(document.get(id).m_header.m_transform ==
+      make_translation(300, 150));
+    tools.leave();
+    REQUIRE(guides.get_lines().empty());
   }
 
   TEST_CASE("area_text") {

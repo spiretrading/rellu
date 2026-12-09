@@ -3,6 +3,7 @@
 #include <cmath>
 #include <memory>
 #include <utility>
+#include <vector>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -14,6 +15,8 @@
 #include "Rellu/Commands/RichText.hpp"
 #include "Rellu/Text/TextEditing.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
+#include "Rellu/Tools/SelectionBox.hpp"
+#include "Rellu/Tools/SelectionHandles.hpp"
 #include "Rellu/Tools/TextTool.hpp"
 
 using namespace Rellu;
@@ -152,6 +155,18 @@ namespace {
 
   NodeId find_parent(const ToolContext& context, Point point) {
     return find_drawing_parent(context, point);
+  }
+
+  NodeId find_hovered_text(const ToolContext& context, Point position) {
+    auto& document = context.get_document();
+    auto id = context.get_hit_tester().hit(
+      position, TextTool::HIT_TOLERANCE / context.get_zoom());
+    auto node = document.find(id);
+    if(!node || !node->get_text() ||
+        context.get_editor().get_selection().contains(id)) {
+      return NodeId();
+    }
+    return id;
   }
 }
 
@@ -356,6 +371,10 @@ void TextTool::press(ToolContext& context, const PointerEvent& event) {
     m_gesture = Gesture::SELECT;
     return;
   }
+  auto& snap = context.get_snap_service();
+  snap.begin(find_parent(context, position), std::vector<NodeId>());
+  position = snap.snap_point(position, SnapAxes::BOTH, event.m_modifiers);
+  m_hover = NodeId();
   m_gesture = Gesture::PENDING;
   m_press = event.m_position;
   m_press_document = position;
@@ -364,6 +383,7 @@ void TextTool::press(ToolContext& context, const PointerEvent& event) {
 
 void TextTool::move(ToolContext& context, const PointerEvent& event) {
   if(m_gesture == Gesture::NONE) {
+    update_hover(context, event);
     return;
   }
   if(!event.m_buttons.testFlag(Qt::LeftButton)) {
@@ -379,7 +399,10 @@ void TextTool::move(ToolContext& context, const PointerEvent& event) {
     m_gesture = Gesture::FRAME;
   }
   if(m_gesture == Gesture::FRAME) {
-    m_current_document = context.to_document(event.m_position);
+    auto& snap = context.get_snap_service();
+    m_current_document = snap.snap_point(context.to_document(
+      event.m_position), SnapAxes::BOTH, event.m_modifiers);
+    snap.place(make_rect(m_press_document, m_current_document));
   } else if(m_gesture == Gesture::SELECT && is_editing(context)) {
     auto& selection = context.get_editor().get_text_selection();
     select(context, selection.get_anchor(), hit(context, event.m_position),
@@ -394,13 +417,41 @@ void TextTool::release(ToolContext& context, const PointerEvent& event) {
   auto gesture = m_gesture;
   m_gesture = Gesture::NONE;
   if(gesture == Gesture::PENDING) {
+    context.get_snap_service().end();
     create(context, Rect(m_press_document.m_x, m_press_document.m_y, 0, 0),
       false);
   } else if(gesture == Gesture::FRAME) {
-    m_current_document = context.to_document(event.m_position);
+    auto& snap = context.get_snap_service();
+    m_current_document = snap.snap_point(context.to_document(
+      event.m_position), SnapAxes::BOTH, event.m_modifiers);
+    snap.end();
     auto frame = make_rect(m_press_document, m_current_document);
     create(context, frame, frame.m_width >= MINIMUM_FRAME);
   }
+}
+
+void TextTool::leave(ToolContext& context) {
+  if(m_gesture == Gesture::NONE) {
+    m_hover = NodeId();
+    context.get_snap_service().end();
+  }
+}
+
+void TextTool::update_hover(ToolContext& context, const PointerEvent& event) {
+  auto& snap = context.get_snap_service();
+  m_hover = NodeId();
+  if(find_text(context)) {
+    snap.end();
+    return;
+  }
+  auto position = context.to_document(event.m_position);
+  m_hover = find_hovered_text(context, position);
+  if(!m_hover.is_nil()) {
+    snap.end();
+    return;
+  }
+  snap.begin(find_parent(context, position), std::vector<NodeId>());
+  snap.snap_point(position, SnapAxes::BOTH, event.m_modifiers);
 }
 
 void TextTool::double_click(ToolContext& context, const PointerEvent& event) {
@@ -448,6 +499,7 @@ bool TextTool::key_press(ToolContext& context, const KeyEvent& event) {
       return false;
     }
     if(m_gesture != Gesture::NONE) {
+      context.get_snap_service().end();
       m_gesture = Gesture::NONE;
     } else {
       context.request_tool("select");
@@ -533,6 +585,10 @@ bool TextTool::key_press(ToolContext& context, const KeyEvent& event) {
 }
 
 void TextTool::cancel(ToolContext& context) {
+  if(m_gesture == Gesture::PENDING || m_gesture == Gesture::FRAME) {
+    context.get_snap_service().end();
+  }
+  m_gesture = Gesture::NONE;
   commit(context);
 }
 
@@ -546,6 +602,16 @@ ToolCursor TextTool::get_cursor() const {
 
 void TextTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
   auto& view = context.get_view();
+  if(m_gesture == Gesture::NONE && !m_hover.is_nil()) {
+    if(auto box = get_selection_box(context.get_document(),
+        std::vector{m_hover}, context.get_text_measurer())) {
+      auto corners = box->get_corners();
+      for(auto& corner : corners) {
+        corner = view.map(corner);
+      }
+      add_box_outline(overlay, inset_outline(corners), FRAME_COLOR);
+    }
+  }
   if(m_gesture == Gesture::FRAME) {
     add_outline(overlay, view, make_rect(m_press_document, m_current_document),
       FRAME_COLOR);

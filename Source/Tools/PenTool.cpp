@@ -172,6 +172,14 @@ void PenTool::move(ToolContext& context, const PointerEvent& event) {
   m_hover = event.m_position;
   m_modifiers = event.m_modifiers;
   if(!m_is_dragging) {
+    auto& snap = context.get_snap_service();
+    if(m_is_drawing) {
+      snap.end();
+    } else {
+      auto point = context.to_document(event.m_position);
+      snap.begin(find_drawing_parent(context, point), std::vector<NodeId>());
+      snap.snap_point(point, SnapAxes::BOTH, event.m_modifiers);
+    }
     return;
   }
   if(!event.m_buttons.testFlag(Qt::LeftButton)) {
@@ -228,6 +236,9 @@ void PenTool::double_click(ToolContext& context, const PointerEvent& event) {
 
 void PenTool::leave(ToolContext& context) {
   m_hover = std::nullopt;
+  if(!m_is_dragging) {
+    context.get_snap_service().end();
+  }
 }
 
 bool PenTool::key_press(ToolContext& context, const KeyEvent& event) {

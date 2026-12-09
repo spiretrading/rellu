@@ -63,7 +63,11 @@ namespace Rellu {
    * point text whose first baseline starts at the click and a drag creates
    * Auto Height text as wide as the drag, both taking the font, character
    * spacing, color and paragraph style of the text edited or styled most
-   * recently. A click on existing text edits it, or when the text lies in a
+   * recently. Where a click or drag creates text snaps through the
+   * context's snap service, which also shows what the pointer snaps to
+   * while it hovers away from text, and the pointer hovering text that is
+   * not selected outlines it. A click on existing text edits it, or when the
+   * text lies in a
    * container not entered and Ctrl is up, enters the container and selects
    * the text; Enter edits the selected text, all of it selected. While
    * editing, the pointer places the caret and selects by character, a
@@ -179,6 +183,7 @@ namespace Rellu {
       void release(ToolContext& context, const PointerEvent& event) override;
       void double_click(
         ToolContext& context, const PointerEvent& event) override;
+      void leave(ToolContext& context) override;
       bool key_press(ToolContext& context, const KeyEvent& event) override;
       void cancel(ToolContext& context) override;
       bool is_busy() const override;
@@ -227,6 +232,7 @@ namespace Rellu {
       std::optional<std::chrono::steady_clock::time_point> m_double_click;
       Point m_double_click_position;
       NodeId m_session;
+      NodeId m_hover;
       mutable Geometry m_geometry;
       mutable Highlight m_highlight;
       mutable bool m_has_foreign_formats;
@@ -253,6 +259,7 @@ namespace Rellu {
       void apply(ToolContext& context, Text text, std::size_t caret,
         EditKind kind);
       void create(ToolContext& context, Rect frame, bool is_area);
+      void update_hover(ToolContext& context, const PointerEvent& event);
       void end(ToolContext& context);
       void finish(ToolContext& context);
       void copy(const ToolContext& context) const;
