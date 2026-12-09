@@ -791,8 +791,7 @@ std::optional<MainWindow::GradientTarget>
     MainWindow::find_gradient_target() const {
   auto& picker = m_inspector->get_color_picker();
   if(!m_session || !picker.isVisible() ||
-      m_inspector->get_picked_path() != "fill.paint" ||
-      m_inspector->get_nodes().size() != 1) {
+      m_inspector->get_picked_path() != "fill.paint") {
     return std::nullopt;
   }
   auto gradient = std::get_if<GradientFill>(&picker.get_fill());
@@ -800,11 +799,16 @@ std::optional<MainWindow::GradientTarget>
     return std::nullopt;
   }
   auto& document = m_session->get_document();
-  auto& id = m_inspector->get_nodes().front();
-  auto node = document.find(id);
-  if(!node || !node->get_shape()) {
+  auto& nodes = m_inspector->get_nodes();
+  auto target = std::find_if(nodes.begin(), nodes.end(), [&] (const auto& id) {
+    auto node = document.find(id);
+    auto shape = node ? node->get_shape() : nullptr;
+    return shape && !std::holds_alternative<LineShape>(shape->m_geometry);
+  });
+  if(target == nodes.end()) {
     return std::nullopt;
   }
+  auto& id = *target;
   auto bounds =
     get_local_bounds(document, id, BoundsType::GEOMETRY, m_measurer);
   if(!bounds || !(bounds->m_width > 0) || !(bounds->m_height > 0)) {
