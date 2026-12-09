@@ -281,21 +281,6 @@ namespace {
         spacing[item] = *margin;
       }
     };
-    for(auto& entry : entries) {
-      auto& header = document.get(entry).m_header;
-      if(!header.m_stack_margin) {
-        continue;
-      }
-      auto arrival = plan.m_arrivals.find(entry);
-      if(arrival != plan.m_arrivals.end() && !arrival->second &&
-          !spacing.contains(entry)) {
-        spacing.emplace(entry, *header.m_stack_margin);
-      }
-      auto cleared = header;
-      cleared.m_stack_margin = std::nullopt;
-      context.m_transaction->replace_header(std::move(cleared));
-      context.m_is_changed = true;
-    }
     if(!plan.m_initial.empty() && !entries.empty()) {
       auto kept = std::vector<NodeId>();
       for(auto& entry : entries) {
@@ -428,6 +413,25 @@ namespace {
       return std::find(children.begin(), children.end(), entry.first) ==
         children.end();
     });
+    for(auto& entry : entries) {
+      auto& header = document.get(entry).m_header;
+      if(!header.m_stack_margin) {
+        continue;
+      }
+      auto is_stacked = false;
+      if(plan.m_margins) {
+        auto arrival = plan.m_margins->m_arrivals.find(entry);
+        is_stacked =
+          arrival != plan.m_margins->m_arrivals.end() && arrival->second;
+      }
+      if(!is_stacked && !spacing.contains(entry)) {
+        spacing.emplace(entry, *header.m_stack_margin);
+      }
+      auto cleared = header;
+      cleared.m_stack_margin = std::nullopt;
+      context.m_transaction->replace_header(std::move(cleared));
+      context.m_is_changed = true;
+    }
     if(plan.m_margins) {
       apply_margin_rules(context, entries, *plan.m_margins, spacing);
     }

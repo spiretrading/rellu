@@ -67,6 +67,39 @@ namespace {
     return scene;
   }
 
+  class InsertStackCommand : public Command {
+    public:
+      std::string get_label() const override {
+        return "Insert Stack";
+      }
+
+      void apply(const Document& document, Transaction& transaction) override {
+        auto group = Group();
+        group.m_stack = Stack(Orientation::VERTICAL);
+        m_stack = transaction.append(NodeId(), make_header("Stack"), group);
+        auto kept = make_header("Kept");
+        kept.m_stack_margin = 4;
+        m_kept = transaction.append(m_stack, kept,
+          make_rectangle_shape(10, 10));
+        auto taken = make_header("Taken", make_translation(0, 20));
+        taken.m_stack_margin = 6;
+        m_taken = transaction.append(m_stack, taken,
+          make_rectangle_shape(10, 10));
+        auto last = make_header("Last", make_translation(0, 40));
+        last.m_stack_margin = 8;
+        m_last = transaction.append(m_stack, last,
+          make_rectangle_shape(10, 10));
+        auto payload = *document.get(m_stack).get_group();
+        payload.m_stack->m_spacing.emplace(m_last, 2);
+        transaction.replace_payload(m_stack, payload);
+      }
+
+      NodeId m_stack;
+      NodeId m_kept;
+      NodeId m_taken;
+      NodeId m_last;
+  };
+
   Text make_cell_text(const std::u16string& content) {
     auto text = make_text(content);
     text.m_frame = AreaFrame(Size(40, 20));
@@ -416,6 +449,20 @@ TEST_SUITE("Layouts") {
     auto bottom = static_cast<const GroupCommand&>(*last).get_group();
     REQUIRE(!get_item_margin(document, bottom));
     REQUIRE(get_item_margin(document, scene.m_c) == 10);
+  }
+
+  TEST_CASE("new_stack_margins") {
+    auto document = Document();
+    auto history = History(document);
+    auto command = history.execute(std::make_unique<InsertStackCommand>());
+    auto& inserted = static_cast<const InsertStackCommand&>(*command);
+    auto& stack = *document.get(inserted.m_stack).get_group()->m_stack;
+    for(auto& id : {inserted.m_kept, inserted.m_taken, inserted.m_last}) {
+      REQUIRE(!document.get(id).m_header.m_stack_margin);
+    }
+    REQUIRE(stack.m_spacing.at(inserted.m_last) == 2);
+    REQUIRE(stack.m_spacing.at(inserted.m_taken) == 6);
+    REQUIRE(!stack.m_spacing.contains(inserted.m_kept));
   }
 
   TEST_CASE("stack_margin_clearing") {
