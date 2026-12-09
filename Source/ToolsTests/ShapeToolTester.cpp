@@ -491,6 +491,16 @@ TEST_SUITE("ShapeTool") {
     REQUIRE(!editor.get_history().can_undo());
     REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
     REQUIRE(tools.get_tool_name() == "select");
+    tools.set_tool("ellipse");
+    tools.press(make_event(Point(200, 200), Qt::LeftButton, Qt::LeftButton));
+    tools.move(make_event(Point(260, 240), Qt::NoButton, Qt::LeftButton));
+    tools.release(make_event(Point(260, 240), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(!editor.get_selection().is_empty());
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(editor.get_selection().is_empty());
+    REQUIRE(tools.get_tool_name() == "ellipse");
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "select");
   }
 
   TEST_CASE("click") {

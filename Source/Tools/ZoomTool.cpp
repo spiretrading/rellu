@@ -81,7 +81,7 @@ bool ZoomTool::key_press(ToolContext& context, const KeyEvent& event) {
   if(m_is_pressed) {
     cancel(context);
   } else {
-    context.request_tool("select");
+    context.cancel_editing();
   }
   return true;
 }

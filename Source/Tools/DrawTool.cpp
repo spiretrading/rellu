@@ -170,7 +170,7 @@ bool DrawTool::key_press(ToolContext& context, const KeyEvent& event) {
   if(is_busy()) {
     cancel(context);
   } else {
-    context.request_tool("select");
+    context.cancel_editing();
   }
   return true;
 }

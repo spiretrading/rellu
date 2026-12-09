@@ -1740,6 +1740,9 @@ TEST_SUITE("SelectTool") {
     REQUIRE(outlines.size() == 8);
     REQUIRE(outlines[0].m_fill == make_color(38, 128, 235, 0.2));
     REQUIRE(outlines[4].m_fill == make_color(30, 203, 64, 0.2));
+    type(tools, Qt::Key_Escape);
+    REQUIRE(editor.get_context().get_container().is_nil());
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{grid});
   }
 
   TEST_CASE("scroll_group_borders") {

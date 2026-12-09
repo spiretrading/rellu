@@ -190,6 +190,9 @@ TEST_SUITE("TextTool") {
     REQUIRE(get_selection(editor).get_range() == TextRange(0, 8));
     tool.commit(tools.get_context());
     REQUIRE(press_key(tools, Qt::Key_Escape));
+    REQUIRE(tools.get_tool_name() == "text");
+    REQUIRE(editor.get_selection().is_empty());
+    REQUIRE(press_key(tools, Qt::Key_Escape));
     REQUIRE(tools.get_tool_name() == "select");
     REQUIRE(editor.undo());
     REQUIRE(!document.find(id));

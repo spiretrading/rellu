@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/ToolContext.hpp"
 
@@ -152,6 +153,29 @@ void ToolContext::request_tool(std::string name) {
 
 std::optional<std::string> ToolContext::take_tool_request() {
   return std::exchange(m_tool_request, std::nullopt);
+}
+
+bool ToolContext::cancel_editing() {
+  auto& editor = get_editor();
+  auto& edit = editor.get_context();
+  if(!edit.get_container().is_nil()) {
+    auto container = edit.get_container();
+    edit.exit();
+    if(auto node = get_document().find(container); node &&
+        is_repeat_grid(get_document(), node->m_parent) &&
+        edit.get_container() == node->m_parent) {
+      container = node->m_parent;
+      edit.exit();
+    }
+    editor.get_selection().select(container);
+    return true;
+  }
+  if(!editor.get_selection().is_empty()) {
+    editor.get_selection().clear();
+    return true;
+  }
+  request_tool("select");
+  return false;
 }
 
 void ToolContext::update_titles() {

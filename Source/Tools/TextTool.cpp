@@ -502,7 +502,7 @@ bool TextTool::key_press(ToolContext& context, const KeyEvent& event) {
       context.get_snap_service().end();
       m_gesture = Gesture::NONE;
     } else {
-      context.request_tool("select");
+      context.cancel_editing();
     }
     return true;
   }

@@ -894,18 +894,7 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
       cancel(context);
       return true;
     }
-    auto& edit = editor.get_context();
-    if(!edit.get_container().is_nil()) {
-      auto container = edit.get_container();
-      edit.exit();
-      editor.get_selection().select(container);
-      return true;
-    }
-    if(!editor.get_selection().is_empty()) {
-      editor.get_selection().clear();
-      return true;
-    }
-    return false;
+    return context.cancel_editing();
   }
   if(event.m_key == Qt::Key_Return || event.m_key == Qt::Key_Enter) {
     auto& document = context.get_document();

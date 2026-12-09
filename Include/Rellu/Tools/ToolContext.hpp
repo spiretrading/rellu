@@ -179,6 +179,15 @@ namespace Rellu {
       /** Returns and clears the name of the tool requested, if any. */
       std::optional<std::string> take_tool_request();
 
+      /**
+       * Steps out of editing as Adobe XD's Escape does: leaves the container
+       * entered, and the repeat grid holding it, selecting what was left,
+       * or else clears the selection, or else asks for the select tool.
+       * @return <code>true</code> iff the container was left or the
+       *         selection cleared.
+       */
+      bool cancel_editing();
+
       /** Lays out the artboard titles again, as when the document changes. */
       void update_titles();
 
