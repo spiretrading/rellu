@@ -610,8 +610,26 @@ Margins Rellu::limit_padding(const Document& document, const NodeId& id,
       minimum.m_bottom, minimum.m_left});
     minimum = Margins(limit, limit, limit, limit);
   }
-  return Margins(std::max(minimum.m_top, padding.m_top),
+  auto limited = Margins(std::max(minimum.m_top, padding.m_top),
     std::max(minimum.m_right, padding.m_right),
     std::max(minimum.m_bottom, padding.m_bottom),
     std::max(minimum.m_left, padding.m_left));
+  if(content) {
+    auto keep = [] (double extent, double& start, double& end,
+        double current_start, double current_end) {
+      if(extent + start + end >= 1) {
+        return;
+      }
+      if(start != current_start) {
+        start = std::min(current_start, 1 - extent - end);
+      } else if(end != current_end) {
+        end = std::min(current_end, 1 - extent - start);
+      }
+    };
+    keep(content->m_width, limited.m_left, limited.m_right, current->m_left,
+      current->m_right);
+    keep(content->m_height, limited.m_top, limited.m_bottom, current->m_top,
+      current->m_bottom);
+  }
+  return limited;
 }

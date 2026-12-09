@@ -150,6 +150,30 @@ TEST_SUITE("StackCommands") {
     REQUIRE(hidden.m_spacing.at(box.m_c) == 8);
   }
 
+  TEST_CASE("opposite_negative_padding") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto background = transaction.append(
+      group, make_header("Background"), make_rectangle_shape(100, 60));
+    transaction.append(group, make_header("Content"),
+      make_rectangle_shape(100, 60));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::LEFT, -9, estimate_text_bounds));
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::RIGHT, -91, estimate_text_bounds));
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::RIGHT, 12, estimate_text_bounds));
+    REQUIRE(get_padding(document, group)->m_left == -9);
+    REQUIRE(get_padding(document, group)->m_right == 12);
+    require_frame(document, background, Rect(9, 0, 103, 60));
+  }
+
   TEST_CASE("padding") {
     auto document = Document();
     auto transaction = Transaction(document);
