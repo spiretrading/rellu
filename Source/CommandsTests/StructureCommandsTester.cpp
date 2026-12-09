@@ -168,7 +168,7 @@ TEST_SUITE("StructureCommands") {
         scene.m_mask, scene.m_instance});
     require_near(get_world_transform(document, scene.m_ellipse), ellipse);
     require_near(get_world_transform(document, scene.m_text), text);
-    REQUIRE(document.get(scene.m_ellipse).m_header.m_opacity == 0.5);
+    REQUIRE(document.get(scene.m_ellipse).m_header.m_opacity == 1);
     REQUIRE(command->get_selection() ==
       std::vector{scene.m_ellipse, scene.m_text, scene.m_loose});
   }

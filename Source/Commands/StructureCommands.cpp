@@ -448,12 +448,9 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       set_transform(
         document, transaction, child, header.m_transform * transform);
       set_rotation(document, transaction, child, rotation);
-      auto child_header = document.get(child).m_header;
-      child_header.m_opacity *= header.m_opacity;
-      child_header.m_is_visible = is_compound ||
-        (child_header.m_is_visible && header.m_is_visible);
-      child_header.m_is_locked = child_header.m_is_locked || header.m_is_locked;
-      if(child_header != document.get(child).m_header) {
+      if(is_compound && !document.get(child).m_header.m_is_visible) {
+        auto child_header = document.get(child).m_header;
+        child_header.m_is_visible = true;
         transaction.replace_header(std::move(child_header));
       }
       m_selection.push_back(child);

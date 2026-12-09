@@ -141,9 +141,9 @@ namespace Rellu {
 
   /**
    * Dissolves groups into their parents, labelled Ungroup. The children keep
-   * where they appear on the canvas and take on the group's opacity,
-   * visibility and lock, those of a boolean group being shown. Nodes that
-   * are not ungroupable are left unchanged.
+   * where they appear on the canvas and their own opacity, visibility and
+   * lock, those of a boolean group being shown. Nodes that are not
+   * ungroupable are left unchanged.
    */
   class UngroupCommand : public Command {
     public:
