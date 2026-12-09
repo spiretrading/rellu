@@ -446,6 +446,14 @@ void History::synchronize() {
 
 bool History::refresh() {
   auto changes = std::exchange(m_changes, ChangeSet());
+  auto count = m_document->get_undo_count();
+  auto is_reverted = [&] {
+    if(m_document->get_undo_count() >= count) {
+      return false;
+    }
+    m_changes = ChangeSet();
+    return true;
+  };
   auto guard = Guard(m_is_applying);
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   refresh_components(*m_document, changes);
@@ -453,14 +461,26 @@ bool History::refresh() {
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
+  if(is_reverted()) {
+    return false;
+  }
   if(refresh_layouts(*m_document, changes, m_layout)) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
+    if(is_reverted()) {
+      return false;
+    }
     refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();
+  if(is_reverted()) {
+    return false;
+  }
   refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
   m_changes = ChangeSet();
+  if(is_reverted()) {
+    return false;
+  }
   auto nodes = get_settled_nodes(*m_document, changes);
   if(m_settle_hold) {
     for(auto& id : nodes) {

@@ -220,6 +220,44 @@ TEST_SUITE("History") {
     REQUIRE(history.get_undo_count() == 5);
   }
 
+  TEST_CASE("layout_reverted_command") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto background = NodeId();
+    auto content = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(10, 10, 10, 10), false, true);
+      auto box = transaction.append(scene.m_master, make_header("Box"), group);
+      background = transaction.append(
+        box, make_header("Background"), make_rectangle_shape(40, 40));
+      content = transaction.append(box,
+        make_header("Content", make_translation(10, 10)),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    {
+      auto setup = History(document);
+      setup.execute(make_move(content, Point(1, 0)));
+    }
+    {
+      auto transaction = Transaction(document);
+      auto component = document.get_resources().m_components.at(
+        scene.m_component);
+      component.m_size = Size(1, 1);
+      transaction.replace_component(std::move(component));
+      transaction.commit();
+    }
+    document.clear_history();
+    auto history = History(document);
+    history.execute(make_rename(scene.m_rectangle, "Renamed"));
+    auto before = take_snapshot(document);
+    REQUIRE(!history.execute(make_move(background, Point(0, 1))));
+    REQUIRE(history.get_undo_count() == 1);
+    REQUIRE(take_snapshot(document) == before);
+  }
+
   TEST_CASE("merge_failure") {
     auto document = Document();
     auto scene = build_scene(document);
