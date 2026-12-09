@@ -38,7 +38,22 @@ namespace {
 
   struct OverrideScope {
     Overrides m_overrides;
+    bool m_is_main = false;
   };
+
+  void record_in_outer_scopes(XdNode* parent, const NodeId& id,
+      const Overrides& overrides) {
+    auto names = overrides.m_properties.find(id);
+    if(names == overrides.m_properties.end()) {
+      return;
+    }
+    for(; parent; parent = parent->m_parent) {
+      if(auto scope = parent->m_states.find<OverrideScope>();
+          scope && !scope->m_is_main) {
+        scope->m_overrides.m_properties.insert_or_assign(id, names->second);
+      }
+    }
+  }
 
   void ignore_component_keys(XdObject& ux) {
     ux.ignore({"componentType"_L1, "canonicalPaddingTop"_L1,
@@ -227,8 +242,12 @@ namespace {
     ignore_component_keys(ux);
     ignore_link_keys(ux);
     instance.m_states = import_states(ux, import);
+    if(!instance.m_is_main) {
+      record_in_outer_scopes(
+        node.m_parent, node.m_header.m_id, instance.m_overrides);
+    }
+    node.m_states.get<OverrideScope>().m_is_main = instance.m_is_main;
     group.m_component_instance = std::move(instance);
-    node.m_states.get<OverrideScope>();
   }
 
   void merge(Overrides source, Overrides& target) {
@@ -263,8 +282,8 @@ namespace {
       return;
     }
     auto scope = static_cast<OverrideScope*>(nullptr);
-    for(auto parent = node.m_parent; parent && !scope;
-        parent = parent->m_parent) {
+    auto parent = node.m_parent;
+    for(; parent && !scope; parent = parent->m_parent) {
       scope = parent->m_states.find<OverrideScope>();
     }
     if(!scope) {
@@ -273,6 +292,9 @@ namespace {
     }
     auto overrides = read_overrides(ux, node.m_header.m_id);
     record_owner(overrides, node.m_header.m_id);
+    if(!scope->m_is_main) {
+      record_in_outer_scopes(parent, node.m_header.m_id, overrides);
+    }
     merge(std::move(overrides), scope->m_overrides);
   }
 }

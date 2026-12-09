@@ -97,6 +97,62 @@ TEST_SUITE("ComponentImporter") {
       m_overrides.m_properties.contains(stale));
   }
 
+  TEST_CASE("nested_overrides") {
+    auto package = XdTestPackage();
+    package.m_resources = parse_json(R"({"symbols": [{"type": "group",
+      "name": "Inner", "id": "00000000-0000-0000-0000-0000000000a1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c1",
+      "width": 10, "height": 10}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000a2", "shape": {"type": "rect",
+      "x": 0, "y": 0, "width": 10, "height": 10}}]}},
+      {"type": "group", "name": "Outer",
+      "id": "00000000-0000-0000-0000-0000000000b1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c2",
+      "width": 10, "height": 10}},
+      "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000b2", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000a2":
+      "00000000-0000-0000-0000-0000000000b3"}}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000b3", "shape": {"type": "rect",
+      "x": 0, "y": 0, "width": 10, "height": 10}}]}}]}}]})");
+    package.m_pasteboard = parse_json_array(R"([{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d1", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c2", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000b2":
+      "00000000-0000-0000-0000-0000000000d2",
+      "00000000-0000-0000-0000-0000000000b3":
+      "00000000-0000-0000-0000-0000000000d3"}}},
+      "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d2", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000a2":
+      "00000000-0000-0000-0000-0000000000d3"},
+      "symbolOverrides": {"propertyNames": ["stateId"]}}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000d3", "meta": {"ux": {
+      "symbolOverrides": {"propertyNames": ["fill"]}}},
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 10,
+      "height": 10}}]}}]}}])");
+    auto document = Document();
+    import_package(package, document);
+    auto outer = id("00000000-0000-0000-0000-0000000000d1");
+    auto nested = id("00000000-0000-0000-0000-0000000000d2");
+    auto shape = id("00000000-0000-0000-0000-0000000000d3");
+    auto& outer_properties = document.get(outer).get_group()->
+      m_component_instance->m_overrides.m_properties;
+    REQUIRE(outer_properties.at(nested) ==
+      std::vector<std::string>({"stateId"}));
+    REQUIRE(outer_properties.at(shape) == std::vector<std::string>({"fill"}));
+    auto& nested_properties = document.get(nested).get_group()->
+      m_component_instance->m_overrides.m_properties;
+    REQUIRE(nested_properties.at(nested) ==
+      std::vector<std::string>({"stateId"}));
+    REQUIRE(nested_properties.at(shape) == std::vector<std::string>({"fill"}));
+  }
+
   TEST_CASE("component") {
     auto document = Document();
     auto report = import_package(make_package(), document);
