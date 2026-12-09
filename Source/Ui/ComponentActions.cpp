@@ -33,7 +33,10 @@ namespace {
     auto& component = document.get_resources().m_components.at(id);
     auto is_taken = [&] (const std::string& candidate) {
       return std::any_of(component.m_states.begin(), component.m_states.end(),
-        [&] (const auto& state) { return state.m_name == candidate; });
+        [&] (const auto& state) {
+          auto name = QString::fromStdString(state.m_name).trimmed();
+          return name.toStdString() == candidate;
+        });
     };
     if(kind == StateKind::NEW) {
       for(auto i = component.m_states.size() + 2;; ++i) {
@@ -43,19 +46,10 @@ namespace {
         }
       }
     }
-    auto name = std::string(localize("name", "Hover State"));
     if(kind == StateKind::TOGGLE) {
-      name = localize("name", "Toggle State");
+      return std::string(localize("name", "Toggle State"));
     }
-    if(!is_taken(name)) {
-      return name;
-    }
-    for(auto i = 2;; ++i) {
-      auto candidate = name + " " + std::to_string(i);
-      if(!is_taken(candidate)) {
-        return candidate;
-      }
-    }
+    return std::string(localize("name", "Hover State"));
   }
 }
 

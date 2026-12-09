@@ -151,8 +151,14 @@ TEST_SUITE("ComponentActions") {
     editor.get_selection().select(ids.m_instance);
     fixture.m_actions.trigger("object.edit_main_component");
     REQUIRE(fixture.m_actions.trigger("component.add_state"));
+    auto& states = document.get_resources().m_components.at(ids.m_component).
+      m_states;
+    REQUIRE(states.back().m_name == "State 2");
+    editor.execute(std::make_unique<RenameStateCommand>(
+      ids.m_component, states.back().m_id, " State 3 "));
+    REQUIRE(fixture.m_actions.trigger("component.add_state"));
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
-      m_states.back().m_name == "State 2");
+      m_states.back().m_name == "State 4");
   }
 
   TEST_CASE("linked") {
