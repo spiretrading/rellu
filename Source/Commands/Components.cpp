@@ -3005,7 +3005,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
   }
   auto captured = std::optional<ChangeSet>();
   {
-    auto transaction = Transaction(document);
+    auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto refresh = Refresh(document, transaction);
     refresh.run(changes);
     auto subscription = document.subscribe([&] (const ChangeSet& published) {
@@ -3083,7 +3083,7 @@ bool Rellu::refresh_component_sizes(Document& document,
   }
   auto is_changed = false;
   {
-    auto transaction = Transaction(document);
+    auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto measure = [&] (const NodeId& id) -> std::optional<Size> {
       if(auto bounds =
           get_local_bounds(document, id, BoundsType::GEOMETRY, measurer)) {

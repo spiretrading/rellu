@@ -114,6 +114,36 @@ namespace {
     transaction.commit();
     return id;
   }
+
+  void fade(Document& document, const NodeId& id) {
+    for(auto purpose : {TransactionPurpose::ANY, TransactionPurpose::AMEND}) {
+      auto transaction = Transaction(document, purpose);
+      auto header = document.get(id).m_header;
+      header.m_opacity /= 2;
+      transaction.replace_header(header);
+      if(purpose == TransactionPurpose::ANY) {
+        transaction.commit();
+      } else {
+        transaction.amend();
+      }
+    }
+  }
+
+  std::vector<NodeChange> undo_modifications(Document& document) {
+    auto published = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const ChangeSet& changes) {
+      published.push_back(changes);
+    });
+    REQUIRE(document.undo());
+    REQUIRE(published.size() == 1);
+    return published.front().m_modified;
+  }
+
+  void preview_rotation(PropertyInspector& inspector, const QString& text) {
+    auto& rotation = get_line(inspector, "transform.rotation");
+    rotation.setText(text);
+    Q_EMIT rotation.textEdited(text);
+  }
 }
 
 TEST_SUITE("PropertyInspector") {
@@ -315,6 +345,36 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(get_text(inspector, "fill.color") == "#0000FF");
     inspector.set_refresh_deferred(false);
     REQUIRE(get_text(inspector, "fill.color") == "#00FF00");
+  }
+
+  TEST_CASE("previews_after_amendment") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    fade(document, ids.m_background);
+    preview_rotation(inspector, "45");
+    REQUIRE(document.get(ids.m_background).m_header.m_rotation == 45);
+    REQUIRE(undo_modifications(document) ==
+      std::vector{NodeChange(ids.m_background, ChangeMask::OPACITY)});
+  }
+
+  TEST_CASE("discarded_previews_after_amendment") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    preview_rotation(inspector, "30");
+    REQUIRE(document.get(ids.m_background).m_header.m_rotation == 30);
+    fade(document, ids.m_background);
+    inspector.set_editor(nullptr);
+    REQUIRE(document.get(ids.m_background).m_header.m_rotation == 0);
+    REQUIRE(undo_modifications(document) ==
+      std::vector{NodeChange(ids.m_background, ChangeMask::OPACITY)});
   }
 
   TEST_CASE("ancestor_updates") {

@@ -152,6 +152,7 @@ bool Document::undo() {
   if(m_undo.empty()) {
     return false;
   }
+  make_changes();
   auto revision = std::move(m_undo.back());
   m_undo.pop_back();
   swap(revision);
@@ -167,6 +168,7 @@ bool Document::redo() {
   if(m_redo.empty()) {
     return false;
   }
+  make_changes();
   auto revision = std::move(m_redo.back());
   m_redo.pop_back();
   swap(revision);

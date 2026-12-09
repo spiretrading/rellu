@@ -204,7 +204,8 @@ const Command* History::merge(std::unique_ptr<Command> command) {
   auto is_recorded = [&] {
     auto guard = Guard(m_is_applying);
     try {
-      auto transaction = Transaction(*m_document);
+      auto transaction = Transaction(
+        *m_document, TransactionPurpose::AMEND);
       command->apply(*m_document, transaction);
       auto recording = Guard(m_is_recording);
       return transaction.amend();
@@ -487,7 +488,7 @@ bool History::settle(std::vector<NodeId> nodes) {
   if(nodes.empty()) {
     return false;
   }
-  auto transaction = Transaction(*m_document);
+  auto transaction = Transaction(*m_document, TransactionPurpose::AMEND);
   auto moved = settle_nodes(*m_document, transaction, nodes, m_pointer,
     m_layout.m_measurer, m_settle_exemption);
   if(moved.empty()) {

@@ -84,7 +84,93 @@ namespace {
   }
 }
 
+namespace {
+  struct ScrollScene {
+    PrototypeScene m_scene;
+    InteractionId m_id;
+  };
+
+  ScrollScene build_scroll_scene(Document& document) {
+    auto scene = ScrollScene();
+    scene.m_scene = build_prototype_scene(document);
+    auto transaction = Transaction(document);
+    scene.m_id = transaction.add_interaction(Interaction(InteractionId(),
+      scene.m_scene.m_button, TapTrigger(),
+      ScrollTransition(scene.m_scene.m_box, 10,
+        Animation(Transition::DISSOLVE, Easing::EASE_OUT, 0.3))));
+    transaction.commit();
+    return scene;
+  }
+
+  void set_offset(Document& document, const NodeId& owner, double offset) {
+    auto transaction = Transaction(document);
+    auto interaction = get_first(document, owner);
+    std::get<ScrollTransition>(interaction.m_action).m_offset = offset;
+    transaction.replace_interaction(std::move(interaction));
+    transaction.commit();
+    QApplication::processEvents();
+  }
+
+  void fade(Document& document, const NodeId& id) {
+    auto transaction = Transaction(document, TransactionPurpose::AMEND);
+    auto header = document.get(id).m_header;
+    header.m_opacity /= 2;
+    transaction.replace_header(header);
+    transaction.amend();
+  }
+
+  void preview_offset(PrototypeInspector& inspector, const QString& text) {
+    auto& field = get<QLineEdit>(inspector, "y_offset");
+    field.setText(text);
+    Q_EMIT field.textEdited(text);
+  }
+
+  std::vector<InteractionId> undo_interactions(Document& document) {
+    auto published = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const ChangeSet& changes) {
+      published.push_back(changes);
+    });
+    REQUIRE(document.undo());
+    REQUIRE(published.size() == 1);
+    return published.front().m_interactions;
+  }
+}
+
 TEST_SUITE("PrototypeInspector") {
+  TEST_CASE("previews_after_amendment") {
+    auto document = Document();
+    auto scene = build_scroll_scene(document);
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    editor.get_selection().select(scene.m_scene.m_button);
+    QApplication::processEvents();
+    set_offset(document, scene.m_scene.m_button, 20);
+    REQUIRE(get<QLineEdit>(inspector, "y_offset").text() == "20");
+    fade(document, scene.m_scene.m_box);
+    preview_offset(inspector, "10");
+    REQUIRE(get_scroll(document, scene.m_scene.m_button).m_offset == 10);
+    REQUIRE(undo_interactions(document) == std::vector{scene.m_id});
+  }
+
+  TEST_CASE("discarded_previews_after_amendment") {
+    auto document = Document();
+    auto scene = build_scroll_scene(document);
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    editor.get_selection().select(scene.m_scene.m_button);
+    QApplication::processEvents();
+    set_offset(document, scene.m_scene.m_button, 20);
+    REQUIRE(get<QLineEdit>(inspector, "y_offset").text() == "20");
+    preview_offset(inspector, "10");
+    REQUIRE(get_scroll(document, scene.m_scene.m_button).m_offset == 10);
+    fade(document, scene.m_scene.m_box);
+    inspector.set_editor(nullptr);
+    REQUIRE(get_scroll(document, scene.m_scene.m_button).m_offset == 20);
+    REQUIRE(undo_interactions(document).empty());
+  }
+
   TEST_CASE("hidden") {
     auto document = Document();
     auto scene = build_prototype_scene(document);

@@ -14,6 +14,16 @@
 
 namespace Rellu {
 
+  /** The ways a Transaction's changes may be committed. */
+  enum class TransactionPurpose {
+
+    /** By commit, amend or commit_unrecorded. */
+    ANY,
+
+    /** By amend alone. */
+    AMEND
+  };
+
   /**
    * A group of changes to a Document that is committed as a whole. Changes
    * apply to the document as they are made, so the transaction's owner reads
@@ -37,8 +47,10 @@ namespace Rellu {
        * Opens a transaction, throwing std::logic_error if the document
        * already has one open.
        * @param document The document to change.
+       * @param purpose The ways the changes may be committed.
        */
-      explicit Transaction(Document& document);
+      explicit Transaction(Document& document,
+        TransactionPurpose purpose = TransactionPurpose::ANY);
 
       /** Reverts every change if the transaction was not committed. */
       ~Transaction();
@@ -235,6 +247,7 @@ namespace Rellu {
       /**
        * Commits the changes as a new revision, recording them for undo and
        * publishing them to the document's observers if there are any.
+       * Throws std::logic_error if the transaction may only amend.
        * @return <code>true</code> iff there were changes to record.
        */
       bool commit();
@@ -251,7 +264,8 @@ namespace Rellu {
 
       /**
        * Commits the changes without recording them for undo, publishing
-       * them to the document's observers if there are any.
+       * them to the document's observers if there are any. Throws
+       * std::logic_error if the transaction may only amend.
        * @return <code>true</code> iff there were changes to publish.
        */
       bool commit_unrecorded();
@@ -266,11 +280,14 @@ namespace Rellu {
       std::vector<NodeId> m_moved;
       std::unordered_set<NodeId> m_touched_components;
       std::unordered_set<NodeId> m_touched_images;
+      TransactionPurpose m_purpose;
       bool m_is_open;
 
       Transaction(const Transaction&) = delete;
       Transaction& operator =(const Transaction&) = delete;
       void check_open() const;
+      void check_purpose() const;
+      bool record();
       NodeId add(const NodeId& parent, std::size_t index, NodeHeader header,
         Payload payload);
       std::size_t find_slot(const NodeId& id) const;

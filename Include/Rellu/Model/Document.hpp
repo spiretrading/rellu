@@ -187,6 +187,7 @@ namespace Rellu {
         std::optional<NodeId> m_home_artboard;
         std::optional<std::vector<Flow>> m_flows;
         ChangeSet m_changes;
+        std::optional<std::vector<NodeId>> m_deferred_moves;
       };
       struct Observers;
       NodeStore m_nodes;
@@ -210,6 +211,7 @@ namespace Rellu {
       void modify(const NodeId& id);
       void swap(Revision& revision);
       void publish(const ChangeSet& changes);
+      void make_changes();
   };
 
   inline const OpaqueData& Document::get_opaque() const {

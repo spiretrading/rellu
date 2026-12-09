@@ -1459,7 +1459,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
   auto originals = make_originals(document);
   auto floating = std::unordered_set<NodeId>(
     options.m_floating.begin(), options.m_floating.end());
-  auto transaction = Transaction(document);
+  auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &options.m_measurer, false);
   try {
     for(auto& id : cleared) {

@@ -1,4 +1,9 @@
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <random>
+#include <stdexcept>
+#include <vector>
 #include <doctest/doctest.h>
 #include "SampleDocument.hpp"
 
@@ -21,6 +26,32 @@ namespace {
     REQUIRE(take_snapshot(document) == after);
     REQUIRE(document.undo());
     REQUIRE(take_snapshot(document) == before);
+  }
+
+  struct Edit {
+    int m_kind;
+    NodeId m_id;
+    NodeId m_parent;
+    double m_opacity;
+  };
+
+  void apply(Document& document, Transaction& transaction, const Edit& edit) {
+    try {
+      if(edit.m_kind == 0) {
+        auto header = NodeHeader();
+        header.m_id = edit.m_id;
+        header.m_name = "Node";
+        transaction.append(edit.m_parent, header, Group());
+      } else if(edit.m_kind == 1) {
+        transaction.remove(edit.m_id);
+      } else if(edit.m_kind == 2) {
+        transaction.move(edit.m_id, edit.m_parent, 0);
+      } else if(auto node = document.find(edit.m_id)) {
+        auto header = node->m_header;
+        header.m_opacity = edit.m_opacity;
+        transaction.replace_header(header);
+      }
+    } catch(const std::invalid_argument&) {}
   }
 }
 
@@ -266,6 +297,104 @@ TEST_SUITE("Undo") {
     REQUIRE(document.get_undo_count() == 1);
     REQUIRE(document.redo());
     REQUIRE(take_snapshot(document) == after);
+  }
+
+  TEST_CASE("amend_purpose") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(sample.m_text).m_header;
+      header.m_name = "Renamed";
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document, TransactionPurpose::AMEND);
+      transaction.remove(sample.m_stack);
+      REQUIRE_THROWS_AS(transaction.commit(), std::logic_error);
+      REQUIRE_THROWS_AS(transaction.commit_unrecorded(), std::logic_error);
+      REQUIRE(transaction.amend());
+    }
+    REQUIRE(!document.find(sample.m_stack));
+    REQUIRE(document.get_undo_count() == 2);
+    REQUIRE(document.undo());
+    REQUIRE(document.find(sample.m_stack));
+    REQUIRE(document.get(sample.m_text).m_header.m_name == "Text");
+  }
+
+  TEST_CASE("deferred_amendments") {
+    auto documents = std::array<Document, 2>();
+    auto published = std::array<std::vector<ChangeSet>, 2>();
+    auto subscriptions = std::vector<Subscription>();
+    for(auto i = std::size_t(0); i != documents.size(); ++i) {
+      subscriptions.push_back(documents[i].subscribe(
+        [&published, i] (const ChangeSet& changes) {
+          published[i].push_back(changes);
+        }));
+    }
+    auto ids = std::vector<NodeId>();
+    auto random = std::mt19937(17);
+    auto pick = [&] {
+      if(ids.empty() || random() % 8 == 0) {
+        return NodeId();
+      }
+      return ids[random() % ids.size()];
+    };
+    for(auto step = 0; step != 3000; ++step) {
+      auto action = static_cast<int>(random() % 8);
+      auto edits = std::vector<Edit>();
+      auto count = 1 + random() % 3;
+      for(auto i = std::size_t(0); i != count; ++i) {
+        auto edit = Edit();
+        edit.m_kind = static_cast<int>(random() % 4);
+        if(action == 3) {
+          edit.m_kind = 3;
+        }
+        edit.m_id = pick();
+        if(edit.m_kind == 0 && (edit.m_id.is_nil() || random() % 3 != 0)) {
+          ids.push_back(generate_node_id());
+          edit.m_id = ids.back();
+        }
+        edit.m_parent = pick();
+        edit.m_opacity = static_cast<double>(random() % 5) / 4;
+        edits.push_back(edit);
+      }
+      for(auto i = std::size_t(0); i != documents.size(); ++i) {
+        auto& document = documents[i];
+        if(action == 5) {
+          document.undo();
+        } else if(action == 6) {
+          document.redo();
+        } else {
+          auto purpose = TransactionPurpose::ANY;
+          if(action == 1) {
+            purpose = TransactionPurpose::AMEND;
+          }
+          auto transaction = Transaction(document, purpose);
+          for(auto& edit : edits) {
+            apply(document, transaction, edit);
+          }
+          if(action == 0 || action == 7) {
+            transaction.commit();
+          } else if(action == 1 || action == 2) {
+            transaction.amend();
+          } else if(action == 3) {
+            transaction.commit_unrecorded();
+          }
+        }
+        if(i == 1 && action == 1) {
+          auto forced = Transaction(document);
+        }
+      }
+      REQUIRE(published[0] == published[1]);
+      REQUIRE(take_snapshot(documents[0]) == take_snapshot(documents[1]));
+      REQUIRE(
+        documents[0].get_undo_count() == documents[1].get_undo_count());
+      REQUIRE(
+        documents[0].get_redo_count() == documents[1].get_redo_count());
+    }
+    REQUIRE(published[0].size() > 400);
   }
 
   TEST_CASE("cancelled_amend") {

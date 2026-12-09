@@ -345,6 +345,92 @@ namespace {
     ids = std::move(sorted);
   }
 
+  void append_resource_changes(
+      const Document& document, const auto& revision, ChangeSet& changes) {
+    auto& resources = document.get_resources();
+    append_differences(
+      resources.m_components, revision.m_components, changes.m_components);
+    append_differences(
+      resources.m_images, revision.m_images, changes.m_images);
+    if(revision.m_swatches) {
+      append_differences(
+        *revision.m_swatches, resources.m_swatches, changes.m_swatches);
+    }
+    if(revision.m_character_styles) {
+      append_differences(*revision.m_character_styles,
+        resources.m_character_styles, changes.m_character_styles);
+    }
+    if(revision.m_asset_groups) {
+      changes.m_is_asset_group_changed =
+        *revision.m_asset_groups != resources.m_asset_groups;
+    }
+    if(revision.m_color_profile) {
+      changes.m_is_color_profile_changed =
+        *revision.m_color_profile != resources.m_color_profile;
+    }
+    if(revision.m_picker_swatches) {
+      changes.m_is_picker_swatch_changed =
+        *revision.m_picker_swatches != resources.m_picker_swatches;
+    }
+    auto& prototype = document.get_prototype();
+    if(revision.m_interactions) {
+      append_differences(*revision.m_interactions, prototype.m_interactions,
+        changes.m_interactions);
+    }
+    if(revision.m_flows) {
+      changes.m_is_flow_changed =
+        *revision.m_home_artboard != prototype.m_home_artboard ||
+        *revision.m_flows != prototype.m_flows;
+    }
+  }
+
+  std::vector<NodeId> filter_moves(const Document& document,
+      const auto& revision, const std::vector<NodeId>& moved) {
+    auto moves = std::vector<NodeId>();
+    if(moved.empty()) {
+      return moves;
+    }
+    auto& nodes = document.get_nodes();
+    auto inserted = std::unordered_set<NodeId>();
+    for(auto& entry : revision.m_nodes) {
+      if(!entry.second && nodes.contains(entry.first)) {
+        inserted.insert(entry.first);
+      }
+    }
+    auto listed = std::unordered_set<NodeId>();
+    for(auto& id : moved) {
+      if(nodes.contains(id) && !inserted.contains(id) &&
+          listed.insert(id).second) {
+        moves.push_back(id);
+      }
+    }
+    return moves;
+  }
+
+  bool has_changes(const Document& document, const auto& revision,
+      const std::vector<NodeId>& moves) {
+    auto& nodes = document.get_nodes();
+    for(auto& entry : revision.m_nodes) {
+      if(!entry.second) {
+        if(nodes.contains(entry.first)) {
+          return true;
+        }
+      } else if(auto current = nodes.find(entry.first)) {
+        if(diff(*entry.second, *current) != ChangeMask::NONE) {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
+    if(!moves.empty()) {
+      return true;
+    }
+    auto changes = ChangeSet();
+    append_resource_changes(document, revision, changes);
+    return !changes.is_empty();
+  }
+
   ChangeSet make_change_set(const Document& document, const auto& revision,
       const std::vector<NodeId>& moved, bool has_removals, bool has_moves) {
     auto changes = ChangeSet();
@@ -384,41 +470,7 @@ namespace {
         }
       }
     }
-    auto& resources = document.get_resources();
-    append_differences(
-      resources.m_components, revision.m_components, changes.m_components);
-    append_differences(
-      resources.m_images, revision.m_images, changes.m_images);
-    if(revision.m_swatches) {
-      append_differences(
-        *revision.m_swatches, resources.m_swatches, changes.m_swatches);
-    }
-    if(revision.m_character_styles) {
-      append_differences(*revision.m_character_styles,
-        resources.m_character_styles, changes.m_character_styles);
-    }
-    if(revision.m_asset_groups) {
-      changes.m_is_asset_group_changed =
-        *revision.m_asset_groups != resources.m_asset_groups;
-    }
-    if(revision.m_color_profile) {
-      changes.m_is_color_profile_changed =
-        *revision.m_color_profile != resources.m_color_profile;
-    }
-    if(revision.m_picker_swatches) {
-      changes.m_is_picker_swatch_changed =
-        *revision.m_picker_swatches != resources.m_picker_swatches;
-    }
-    auto& prototype = document.get_prototype();
-    if(revision.m_interactions) {
-      append_differences(*revision.m_interactions, prototype.m_interactions,
-        changes.m_interactions);
-    }
-    if(revision.m_flows) {
-      changes.m_is_flow_changed =
-        *revision.m_home_artboard != prototype.m_home_artboard ||
-        *revision.m_flows != prototype.m_flows;
-    }
+    append_resource_changes(document, revision, changes);
     return changes;
   }
 
@@ -463,13 +515,17 @@ namespace {
   }
 }
 
-Transaction::Transaction(Document& document)
+Transaction::Transaction(Document& document, TransactionPurpose purpose)
     : m_document(&document),
       m_mark(document.m_transactions + 1),
       m_indexed_count(0),
+      m_purpose(purpose),
       m_is_open(true) {
   if(document.m_has_transaction) {
     throw std::logic_error("A transaction is already open.");
+  }
+  if(m_purpose != TransactionPurpose::AMEND) {
+    document.make_changes();
   }
   document.m_has_transaction = true;
   document.m_transactions = m_mark;
@@ -837,6 +893,11 @@ void Transaction::set_flows(std::vector<Flow> flows) {
 
 bool Transaction::commit() {
   check_open();
+  check_purpose();
+  return record();
+}
+
+bool Transaction::record() {
   auto changes = make_change_set(*m_document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
   finish();
@@ -855,7 +916,7 @@ bool Transaction::amend() {
   check_open();
   auto& document = *m_document;
   if(document.m_undo.empty()) {
-    return commit();
+    return record();
   }
   auto changes = make_change_set(document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
@@ -865,11 +926,19 @@ bool Transaction::amend() {
   }
   auto& revision = document.m_undo.back();
   merge_revisions(revision, m_revision);
-  auto moved = std::move(revision.m_changes.m_moved);
+  auto moved = std::vector<NodeId>();
+  if(revision.m_deferred_moves) {
+    moved = std::move(*revision.m_deferred_moves);
+  } else {
+    moved = std::move(revision.m_changes.m_moved);
+  }
   moved.insert(moved.end(), m_moved.begin(), m_moved.end());
-  revision.m_changes = make_change_set(document, revision, moved, true, true);
-  auto is_recorded = !revision.m_changes.is_empty();
-  if(!is_recorded) {
+  auto moves = filter_moves(document, revision, moved);
+  auto is_recorded = has_changes(document, revision, moves);
+  if(is_recorded) {
+    revision.m_changes = ChangeSet();
+    revision.m_deferred_moves = std::move(moves);
+  } else {
     document.m_undo.pop_back();
   }
   document.m_redo.clear();
@@ -879,6 +948,7 @@ bool Transaction::amend() {
 
 bool Transaction::commit_unrecorded() {
   check_open();
+  check_purpose();
   auto changes = make_change_set(*m_document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
   finish();
@@ -893,6 +963,22 @@ void Transaction::check_open() const {
   if(!m_is_open) {
     throw std::logic_error("The transaction is not open.");
   }
+}
+
+void Transaction::check_purpose() const {
+  if(m_purpose == TransactionPurpose::AMEND) {
+    throw std::logic_error("The transaction may only amend.");
+  }
+}
+
+void Document::make_changes() {
+  if(m_undo.empty() || !m_undo.back().m_deferred_moves) {
+    return;
+  }
+  auto& revision = m_undo.back();
+  revision.m_changes =
+    make_change_set(*this, revision, *revision.m_deferred_moves, true, true);
+  revision.m_deferred_moves = std::nullopt;
 }
 
 NodeId Transaction::add(const NodeId& parent, std::size_t index,

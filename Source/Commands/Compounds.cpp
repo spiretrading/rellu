@@ -183,7 +183,7 @@ bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
     std::get<CompoundShape>(shape.m_geometry).m_path =
       Shared(std::move(*result));
     if(!transaction) {
-      transaction.emplace(document);
+      transaction.emplace(document, TransactionPurpose::AMEND);
     }
     transaction->replace_payload(entry.m_id, std::move(shape));
   }

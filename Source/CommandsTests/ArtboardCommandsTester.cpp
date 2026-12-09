@@ -7,6 +7,31 @@ using namespace Rellu;
 using namespace Rellu::Tests;
 
 TEST_SUITE("ArtboardCommands") {
+  TEST_CASE("grids_after_amendment") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    for(auto purpose : {TransactionPurpose::ANY, TransactionPurpose::AMEND}) {
+      auto transaction = Transaction(document, purpose);
+      auto header = document.get(scene.m_artboard).m_header;
+      header.m_opacity /= 2;
+      transaction.replace_header(header);
+      if(purpose == TransactionPurpose::ANY) {
+        transaction.commit();
+      } else {
+        transaction.amend();
+      }
+    }
+    REQUIRE(initialize_grids(document, std::vector{scene.m_artboard}));
+    auto published = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const ChangeSet& changes) {
+      published.push_back(changes);
+    });
+    REQUIRE(document.undo());
+    REQUIRE(published.size() == 1);
+    REQUIRE(published.front().m_modified ==
+      std::vector{NodeChange(scene.m_artboard, ChangeMask::OPACITY)});
+  }
+
   TEST_CASE("default_grid") {
     auto artboard = Artboard();
     artboard.m_frame = Rect(0, 0, 480, 360);
