@@ -95,6 +95,8 @@ namespace {
       subject, "fixed position");
     collector.check(
       left.m_aspect_lock == right.m_aspect_lock, subject, "aspect lock");
+    collector.check(
+      left.m_stack_margin == right.m_stack_margin, subject, "stack margin");
     collector.check(left.m_opaque == right.m_opaque, subject, "opaque data");
   }
 

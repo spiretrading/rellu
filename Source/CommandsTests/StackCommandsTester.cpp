@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/History.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Fixture.hpp"
 
 using namespace Rellu;
@@ -139,6 +141,13 @@ TEST_SUITE("StackCommands") {
     auto& stack = *get_group(document, box.m_group).m_stack;
     REQUIRE(stack.m_spacing.at(box.m_a) == 0);
     REQUIRE(stack.m_spacing.at(box.m_c) == 8);
+    history.execute(
+      std::make_unique<SetVisibilityCommand>(std::vector{box.m_c}, false));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      std::vector{box.m_group}, 12, estimate_text_bounds));
+    auto& hidden = *get_group(document, box.m_group).m_stack;
+    REQUIRE(hidden.m_spacing.at(box.m_a) == 12);
+    REQUIRE(hidden.m_spacing.at(box.m_c) == 8);
   }
 
   TEST_CASE("padding") {
@@ -209,6 +218,28 @@ TEST_SUITE("StackCommands") {
       std::vector{id}, std::nullopt, estimate_text_bounds));
     REQUIRE(get_group(document, id).m_padding ==
       Padding(Margins(5, 5, 5, 5), true, true));
+  }
+
+  TEST_CASE("kept_margins") {
+    auto document = Document();
+    auto box = build_box(document);
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box.m_group}, Orientation::VERTICAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box.m_group}, std::nullopt, estimate_text_bounds));
+    REQUIRE(document.get(box.m_a).m_header.m_stack_margin == 30);
+    REQUIRE(document.get(box.m_c).m_header.m_stack_margin == 10);
+    REQUIRE(!document.get(box.m_b).m_header.m_stack_margin);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{box.m_c}, Arrangement::SEND_TO_BACK));
+    REQUIRE(!document.get(box.m_c).m_header.m_stack_margin);
+    REQUIRE(document.get(box.m_a).m_header.m_stack_margin == 30);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box.m_group}, Orientation::VERTICAL, estimate_text_bounds));
+    REQUIRE(!document.get(box.m_a).m_header.m_stack_margin);
+    REQUIRE(get_group(document, box.m_group).m_stack->m_spacing.contains(
+      box.m_a));
   }
 
   TEST_CASE("background") {

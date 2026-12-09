@@ -147,13 +147,15 @@ namespace Rellu {
    * repeated in every other cell, except for text content and image fills,
    * which each cell keeps. A stack item that was only moved takes the place
    * in the stack order its position calls for, and a stack keeps its start
-   * as items are added, removed and resized. Inner layouts are recomputed
+   * as items are added, removed and resized. The space after each stack
+   * item is kept, carried over and cleared as Adobe XD keeps it as nodes
+   * are added, moved and reordered. Inner layouts are recomputed
    * before the layouts containing them, and the layouts are left unchanged
    * if they can not be recomputed.
    * @param document The document changed.
    * @param changes The changes the most recent revision made.
    * @param options The settings to lay out with.
-   * @return <code>true</code> iff a layout changed.
+   * @return <code>true</code> iff a layout or a stack margin changed.
    */
   bool refresh_layouts(Document& document, const ChangeSet& changes,
     const LayoutOptions& options);

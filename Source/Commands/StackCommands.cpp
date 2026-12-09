@@ -96,6 +96,13 @@ namespace {
     order.insert(order.end(), others.rbegin(), others.rend());
     order.insert(order.end(), items.rbegin(), items.rend());
     reorder_children(document, transaction, id, order);
+    for(auto& child : order) {
+      if(document.get(child).m_header.m_stack_margin) {
+        auto header = document.get(child).m_header;
+        header.m_stack_margin = std::nullopt;
+        transaction.replace_header(std::move(header));
+      }
+    }
     group.m_padding = std::nullopt;
     group.m_stack = std::move(stack);
     transaction.replace_payload(id, std::move(group));
@@ -168,6 +175,14 @@ void SetStackCommand::apply(
         group.m_padding = Padding(stack.m_padding, true, true);
       }
       transaction.replace_payload(id, std::move(group));
+      for(auto& entry : stack.m_spacing) {
+        if(auto child = document.find(entry.first);
+            child && child->m_parent == id) {
+          auto header = child->m_header;
+          header.m_stack_margin = entry.second;
+          transaction.replace_header(std::move(header));
+        }
+      }
     } else if(group.m_stack) {
       if(group.m_stack->m_orientation == *m_orientation) {
         continue;
@@ -219,7 +234,7 @@ void SetStackSpacingCommand::apply(
       auto last = std::find_if(items.rbegin(), items.rend(),
         [&] (const auto& item) { return is_visible(document, item); });
       for(auto& item : items) {
-        if(last == items.rend() || item != *last) {
+        if(is_visible(document, item) && item != *last) {
           spacing[item] = m_spacing;
         }
       }

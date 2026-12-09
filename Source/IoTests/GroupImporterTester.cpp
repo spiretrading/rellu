@@ -96,6 +96,7 @@ TEST_SUITE("GroupImporter") {
     REQUIRE(group.m_stack == Stack(Orientation::HORIZONTAL,
       std::map<NodeId, double>({{FIRST_ID, 8}}), Margins(1, 2, 3, 4), true));
     REQUIRE(!group.m_padding);
+    REQUIRE(!document.get(FIRST_ID).m_header.m_stack_margin);
   }
 
   TEST_CASE("padding") {
@@ -105,5 +106,6 @@ TEST_SUITE("GroupImporter") {
       "bottom": 7, "left": 8}})");
     REQUIRE(group.m_padding == Padding(Margins(5, 6, 7, 8), true, true));
     REQUIRE(!group.m_stack);
+    REQUIRE(document.get(FIRST_ID).m_header.m_stack_margin == 8);
   }
 }

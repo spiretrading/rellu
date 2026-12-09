@@ -1535,17 +1535,20 @@ XdValue XdGenerator::make_ux(const Node& node) const {
     center.set("x", transform->m_perspective_center.m_x);
     center.set("y", transform->m_perspective_center.m_y);
   }
+  auto is_stacked = false;
   if(!node.m_parent.is_nil()) {
     if(auto parent = m_document->find(node.m_parent)) {
-      if(auto group = parent->get_group()) {
-        if(group->m_stack) {
-          if(auto spacing = group->m_stack->m_spacing.find(id);
-              spacing != group->m_stack->m_spacing.end()) {
-            ux.set("contentStackMarginAfter", spacing->second);
-          }
+      if(auto group = parent->get_group(); group && group->m_stack) {
+        is_stacked = true;
+        if(auto spacing = group->m_stack->m_spacing.find(id);
+            spacing != group->m_stack->m_spacing.end()) {
+          ux.set("contentStackMarginAfter", spacing->second);
         }
       }
     }
+  }
+  if(!is_stacked && header.m_stack_margin) {
+    ux.set("contentStackMarginAfter", *header.m_stack_margin);
   }
   if(auto master = m_masters.find(id); master != m_masters.end()) {
     auto& component = *master->second;

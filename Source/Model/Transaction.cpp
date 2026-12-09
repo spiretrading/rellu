@@ -140,6 +140,7 @@ namespace {
     }
     if(previous.m_constraints != current.m_constraints ||
         previous.m_aspect_lock != current.m_aspect_lock ||
+        previous.m_stack_margin != current.m_stack_margin ||
         previous.m_is_fixed_position != current.m_is_fixed_position) {
       mask |= ChangeMask::CONSTRAINTS;
     }

@@ -199,6 +199,14 @@ namespace Rellu {
      */
     std::optional<Size> m_aspect_lock;
 
+    /**
+     * The space Adobe XD keeps after the node as an item of a stack, kept
+     * here while the node's parent is not a stack group, such as once its
+     * stack is turned off or within a component instance's reference, or
+     * none.
+     */
+    std::optional<double> m_stack_margin;
+
     /** The data a document format keeps for the node. */
     OpaqueData m_opaque;
 
@@ -281,7 +289,8 @@ namespace Rellu {
       m_constraints == header.m_constraints &&
       m_is_marked_for_export == header.m_is_marked_for_export &&
       m_is_fixed_position == header.m_is_fixed_position &&
-      m_aspect_lock == header.m_aspect_lock && m_opaque == header.m_opaque;
+      m_aspect_lock == header.m_aspect_lock &&
+      m_stack_margin == header.m_stack_margin && m_opaque == header.m_opaque;
   }
 }
 

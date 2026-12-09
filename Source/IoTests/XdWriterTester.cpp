@@ -253,7 +253,9 @@ namespace {
     photo.m_scale_behavior = ScaleBehavior::COVER;
     photos.m_style.m_fill = photo;
     photos.m_repeat_fills = {photo, photo};
-    transaction.append(built.m_cell, make_header("Photos"), photos);
+    auto photos_header = make_header("Photos");
+    photos_header.m_stack_margin = 12;
+    transaction.append(built.m_cell, photos_header, photos);
     auto scroll = Group();
     scroll.m_scroll_group =
       ScrollGroup(ScrollDirection::VERTICAL, Size(100, 200), Point(0, 10));

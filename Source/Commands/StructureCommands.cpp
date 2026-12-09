@@ -735,6 +735,14 @@ void DuplicateCommand::apply(
       index = get_artboard_index(document);
     }
     auto copy = make_copy(document, root, m_mapping);
+    if(auto container = document.find(parent)) {
+      if(auto group = container->get_group(); group && group->m_stack) {
+        if(auto margin = group->m_stack->m_spacing.find(root);
+            margin != group->m_stack->m_spacing.end()) {
+          copy.first.m_stack_margin = margin->second;
+        }
+      }
+    }
     m_copies.push_back(transaction.insert(
       parent, index, std::move(copy.first), std::move(copy.second)));
     insert_descendants(document, transaction, subtree, m_mapping);

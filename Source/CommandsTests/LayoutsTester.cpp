@@ -257,6 +257,118 @@ TEST_SUITE("Layouts") {
     REQUIRE(!stack.m_spacing.contains(scene.m_a));
   }
 
+  TEST_CASE("stack_margin_reorder") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(scene.m_stack).get_group();
+      payload.m_stack->m_spacing[scene.m_c] = 5;
+      payload.m_stack->m_spacing[scene.m_b] = 20;
+      transaction.replace_payload(scene.m_stack, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_c}, Arrangement::SEND_TO_BACK));
+    auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(stack.m_spacing ==
+      std::map<NodeId, double>{{scene.m_b, 20}, {scene.m_a, 5}});
+  }
+
+  TEST_CASE("stack_margin_arrival") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto d = NodeId();
+    auto e = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("D", make_translation(0, 400));
+      header.m_stack_margin = 7;
+      d = transaction.append(NodeId(), header, make_rectangle_shape(100, 5));
+      e = transaction.append(NodeId(),
+        make_header("E", make_translation(0, 500)),
+        make_rectangle_shape(100, 5));
+      transaction.commit();
+      document.clear_history();
+    }
+    {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(scene.m_stack).get_group();
+      payload.m_stack->m_spacing[scene.m_c] = 15;
+      transaction.replace_payload(scene.m_stack, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(
+      std::make_unique<ReparentCommand>(std::vector{d}, scene.m_stack, 1));
+    history.execute(
+      std::make_unique<ReparentCommand>(std::vector{e}, scene.m_stack, 3));
+    REQUIRE(document.get(scene.m_stack).m_children ==
+      std::vector{scene.m_a, d, scene.m_b, e, scene.m_c});
+    auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(stack.m_spacing.at(d) == 7);
+    REQUIRE(stack.m_spacing.at(e) == 15);
+    REQUIRE(!document.get(d).m_header.m_stack_margin);
+  }
+
+  TEST_CASE("stack_margin_duplicate") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(scene.m_stack).get_group();
+      payload.m_stack->m_spacing[scene.m_c] = 15;
+      transaction.replace_payload(scene.m_stack, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{scene.m_b}));
+    auto& children = document.get(scene.m_stack).m_children;
+    REQUIRE(children.size() == 4);
+    auto copy = children[2];
+    auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(stack.m_spacing.at(copy) == 10);
+    REQUIRE(stack.m_spacing.at(scene.m_c) == 15);
+    REQUIRE(!document.get(copy).m_header.m_stack_margin);
+  }
+
+  TEST_CASE("stack_margin_clearing") {
+    auto document = Document();
+    auto group = NodeId();
+    auto child = NodeId();
+    auto other = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("Group");
+      header.m_stack_margin = 4;
+      group = transaction.append(NodeId(), header, Group());
+      auto child_header = make_header("Child");
+      child_header.m_stack_margin = 3;
+      child = transaction.append(
+        group, child_header, make_rectangle_shape(10, 10));
+      transaction.append(
+        group, make_header("Sibling"), make_rectangle_shape(10, 10));
+      other = transaction.append(NodeId(), make_header("Other"), Group());
+      transaction.append(
+        other, make_header("Inner"), make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(
+      std::make_unique<ReparentCommand>(std::vector{group}, other, 0));
+    REQUIRE(!document.get(group).m_header.m_stack_margin);
+    REQUIRE(!document.get(child).m_header.m_stack_margin);
+    history.undo();
+    REQUIRE(document.get(group).m_header.m_stack_margin == 4);
+    REQUIRE(document.get(child).m_header.m_stack_margin == 3);
+  }
+
   TEST_CASE("stack_hidden_item") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

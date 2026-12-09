@@ -20,6 +20,7 @@ namespace {
   constexpr auto TOLERANCE = 1e-6;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
+  constexpr auto DEFAULT_MARGIN = 10.0;
   constexpr auto LAYOUT_CHANGES = ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::VISIBILITY | ChangeMask::ROLES | ChangeMask::REFERENCE;
@@ -42,8 +43,14 @@ namespace {
     const Node* m_background_record = nullptr;
   };
 
+  struct MarginPlan {
+    std::vector<NodeId> m_initial;
+    std::unordered_map<NodeId, bool> m_arrivals;
+  };
+
   struct StackPlan {
     std::optional<Baseline> m_baseline;
+    std::optional<MarginPlan> m_margins;
     std::unordered_set<NodeId> m_moved;
     std::unordered_set<NodeId> m_floating;
   };
@@ -231,6 +238,88 @@ namespace {
     return margin;
   }
 
+  void apply_margin_rules(Context& context, const std::vector<NodeId>& entries,
+      const MarginPlan& plan, std::map<NodeId, double>& spacing) {
+    auto& document = *context.m_document;
+    auto get = [&] (const NodeId& item) {
+      auto entry = spacing.find(item);
+      return entry == spacing.end() ?
+        std::optional<double>() : std::optional(entry->second);
+    };
+    auto set = [&] (const NodeId& item, std::optional<double> margin,
+        bool is_forced) {
+      if(!is_forced && spacing.contains(item)) {
+        return;
+      }
+      if(margin) {
+        spacing[item] = *margin;
+      } else {
+        spacing.erase(item);
+      }
+    };
+    for(auto& entry : entries) {
+      auto& header = document.get(entry).m_header;
+      if(!header.m_stack_margin) {
+        continue;
+      }
+      auto arrival = plan.m_arrivals.find(entry);
+      if(arrival != plan.m_arrivals.end() && !arrival->second &&
+          !spacing.contains(entry)) {
+        spacing.emplace(entry, *header.m_stack_margin);
+      }
+      auto cleared = header;
+      cleared.m_stack_margin = std::nullopt;
+      context.m_transaction->replace_header(std::move(cleared));
+      context.m_is_changed = true;
+    }
+    if(!plan.m_initial.empty() && !entries.empty()) {
+      auto kept = std::vector<NodeId>();
+      for(auto& entry : entries) {
+        if(!plan.m_arrivals.contains(entry)) {
+          kept.push_back(entry);
+        }
+      }
+      auto members = std::unordered_set<NodeId>(kept.begin(), kept.end());
+      auto initial = std::vector<NodeId>();
+      for(auto& entry : plan.m_initial) {
+        if(members.contains(entry)) {
+          initial.push_back(entry);
+        }
+      }
+      auto& old_last = plan.m_initial.back();
+      auto& new_last = entries.back();
+      if(kept != initial && old_last != new_last &&
+          members.contains(old_last) && !plan.m_arrivals.contains(new_last)) {
+        set(old_last, get(new_last), true);
+      }
+    }
+    auto count = entries.size();
+    for(auto i = std::size_t(0); i != count; ++i) {
+      auto arrival = plan.m_arrivals.find(entries[i]);
+      if(arrival == plan.m_arrivals.end()) {
+        continue;
+      }
+      auto is_forced = arrival->second;
+      auto& item = entries[i];
+      if(i + 1 == count) {
+        set(item, std::nullopt, is_forced);
+        if(count == 2) {
+          set(entries[0], DEFAULT_MARGIN, is_forced);
+        } else if(count > 2) {
+          set(entries[count - 2], get(entries[count - 3]), is_forced);
+        }
+      } else if(i == 0) {
+        if(count == 2) {
+          set(item, DEFAULT_MARGIN, is_forced);
+        } else {
+          set(item, get(entries[1]), is_forced);
+        }
+      } else {
+        set(item, get(entries[i - 1]), is_forced);
+      }
+    }
+  }
+
   void arrange_stack(Context& context, const NodeId& id,
       const StackPlan& plan) {
     auto& document = *context.m_document;
@@ -305,6 +394,9 @@ namespace {
       return std::find(children.begin(), children.end(), entry.first) ==
         children.end();
     });
+    if(plan.m_margins) {
+      apply_margin_rules(context, entries, *plan.m_margins, spacing);
+    }
     auto common = get_common_margin(spacing);
     for(auto i = std::size_t(0); i != items.size(); ++i) {
       if(i + 1 == items.size()) {
@@ -649,6 +741,75 @@ namespace {
       }
     }
     return baseline;
+  }
+
+  std::optional<MarginPlan> make_margin_plan(
+      const Context& context, const Originals& originals, const NodeId& id) {
+    auto record = find_original(context, originals, id);
+    auto group = record ? record->get_group() : nullptr;
+    if(!group || !group->m_stack) {
+      return std::nullopt;
+    }
+    auto children = record->m_children;
+    if(group->m_stack->m_has_background && !children.empty()) {
+      children.erase(children.begin());
+    }
+    auto plan = MarginPlan();
+    plan.m_initial.assign(children.rbegin(), children.rend());
+    auto members = std::unordered_set<NodeId>(
+      record->m_children.begin(), record->m_children.end());
+    for(auto& child : context.m_document->get(id).m_children) {
+      if(members.contains(child)) {
+        continue;
+      }
+      auto is_stacked = false;
+      if(auto original = find_original(context, originals, child)) {
+        if(auto parent = find_original(context, originals, original->m_parent);
+            parent && parent->get_group()) {
+          is_stacked = static_cast<bool>(parent->get_group()->m_stack);
+        }
+      }
+      plan.m_arrivals.emplace(child, is_stacked);
+    }
+    return plan;
+  }
+
+  std::vector<NodeId> find_cleared_margins(
+      const Document& document, const ChangeSet& changes) {
+    auto inserted = std::unordered_set<NodeId>(
+      changes.m_inserted.begin(), changes.m_inserted.end());
+    auto arrivals = changes.m_moved;
+    for(auto& id : changes.m_inserted) {
+      auto node = document.find(id);
+      if(node && !inserted.contains(node->m_parent)) {
+        arrivals.push_back(id);
+      }
+    }
+    auto cleared = std::vector<NodeId>();
+    for(auto& id : arrivals) {
+      auto node = document.find(id);
+      if(!node) {
+        continue;
+      }
+      if(auto parent = document.find(node->m_parent)) {
+        if(parent->get_reference() ||
+            (parent->get_group() && parent->get_group()->m_stack)) {
+          continue;
+        }
+      }
+      if(node->m_header.m_stack_margin) {
+        cleared.push_back(id);
+      }
+      auto group = node->get_group();
+      if(!node->get_reference() && (!group || !group->m_stack)) {
+        for(auto& child : node->m_children) {
+          if(document.get(child).m_header.m_stack_margin) {
+            cleared.push_back(child);
+          }
+        }
+      }
+    }
+    return cleared;
   }
 
   std::optional<Rect> get_original_first(const Context& context,
@@ -1156,8 +1317,9 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       changes.m_modified.empty()) {
     return false;
   }
+  auto cleared = find_cleared_margins(document, changes);
   auto analysis = analyze(document, changes);
-  if(analysis.m_entries.empty()) {
+  if(analysis.m_entries.empty() && cleared.empty()) {
     return false;
   }
   auto groups = std::vector<std::pair<int, NodeId>>();
@@ -1177,6 +1339,14 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
   auto transaction = Transaction(document);
   auto context = Context(&document, &transaction, &options.m_measurer, false);
   try {
+    for(auto& id : cleared) {
+      auto header = document.get(id).m_header;
+      if(header.m_stack_margin) {
+        header.m_stack_margin = std::nullopt;
+        transaction.replace_header(std::move(header));
+        context.m_is_changed = true;
+      }
+    }
     auto baselines = std::unordered_map<NodeId, Baseline>();
     auto firsts = std::unordered_map<NodeId, Rect>();
     for(auto& group : groups) {
@@ -1237,6 +1407,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           if(baseline != baselines.end()) {
             plan.m_baseline = baseline->second;
           }
+          plan.m_margins = make_margin_plan(context, originals, id);
           for(auto& item : entry.m_translated) {
             if(!entry.m_reshaped.contains(item)) {
               plan.m_moved.insert(item);

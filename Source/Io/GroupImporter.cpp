@@ -285,7 +285,20 @@ void Rellu::add_layout_importer(XdImporter& importer) {
     if(!ux) {
       return;
     }
-    ux->ignore({"contentStackMarginAfter"_L1});
+    if(auto margin = ux->get_json().value("contentStackMarginAfter"_L1);
+        margin.isDouble()) {
+      auto parent_type = QString();
+      if(node.m_parent) {
+        if(auto parent_ux = get_ux(*node.m_parent->m_json)) {
+          parent_type = parent_ux->get_json().value(
+            "contentStackType"_L1).toString();
+        }
+      }
+      if(parent_type != "horizontal"_L1 && parent_type != "vertical"_L1) {
+        node.m_header.m_stack_margin = margin.toDouble();
+      }
+      ux->consume("contentStackMarginAfter"_L1);
+    }
     auto group = get_group(node);
     if(!group) {
       return;

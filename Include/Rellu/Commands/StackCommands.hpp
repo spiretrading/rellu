@@ -69,7 +69,7 @@ namespace Rellu {
 
       /**
        * Constructs a SetStackSpacingCommand setting the space after every
-       * item but the last.
+       * shown item but the last.
        * @param nodes The stacks, other nodes being left unchanged.
        * @param spacing The space between items.
        * @param measurer The function measuring text.
