@@ -526,6 +526,34 @@ TEST_SUITE("PathCommands") {
       second)->get_compound()).m_header.m_name == "Union 2");
   }
 
+  TEST_CASE("boolean_ungroup") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_top).m_header;
+      header.m_is_visible = false;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto recorded = history.execute(registry.make("object.path.add",
+      document, std::vector{board.m_top, board.m_bottom}));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    auto command = registry.make("object.ungroup", document, std::vector{id});
+    REQUIRE(command);
+    REQUIRE(command->get_label() == "Ungroup");
+    require_undoable(history, std::move(command));
+    REQUIRE(!document.find(id));
+    REQUIRE(document.get(board.m_bottom).m_parent == board.m_artboard);
+    REQUIRE(document.get(board.m_top).m_parent == board.m_artboard);
+    REQUIRE(document.get(board.m_top).m_header.m_transform ==
+      make_translation(30, 30));
+    REQUIRE(document.get(board.m_top).m_header.m_is_visible);
+  }
+
   TEST_CASE("operations") {
     for(auto [name, operation, prefix, inside, outside] : {
         std::tuple("object.path.subtract", CompoundOperation::SUBTRACT,

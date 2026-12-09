@@ -410,6 +410,10 @@ bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
   if(!node) {
     return false;
   }
+  if(auto shape = node->get_shape()) {
+    return std::holds_alternative<CompoundShape>(shape->m_geometry) &&
+      !node->m_children.empty() && !is_tree_root(document, id);
+  }
   auto group = node->get_group();
   return group && !group->m_mask && !group->m_component_instance &&
     !is_tree_root(document, id);
@@ -434,6 +438,7 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
     auto header = group.m_header;
     auto children = group.m_children;
     auto parent = group.m_parent;
+    auto is_compound = static_cast<bool>(group.get_shape());
     auto index = get_index(document, id);
     for(auto i = std::size_t(0); i != children.size(); ++i) {
       auto& child = children[i];
@@ -445,8 +450,8 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       set_rotation(document, transaction, child, rotation);
       auto child_header = document.get(child).m_header;
       child_header.m_opacity *= header.m_opacity;
-      child_header.m_is_visible =
-        child_header.m_is_visible && header.m_is_visible;
+      child_header.m_is_visible = is_compound ||
+        (child_header.m_is_visible && header.m_is_visible);
       child_header.m_is_locked = child_header.m_is_locked || header.m_is_locked;
       if(child_header != document.get(child).m_header) {
         transaction.replace_header(std::move(child_header));

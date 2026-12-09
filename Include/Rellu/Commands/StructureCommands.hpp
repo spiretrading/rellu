@@ -132,8 +132,8 @@ namespace Rellu {
   };
 
   /**
-   * Tests whether a node is a group that ungrouping dissolves, which
-   * excludes masks and component instances.
+   * Tests whether a node is a group or boolean group that ungrouping
+   * dissolves, which excludes masks and component instances.
    * @param document The document holding the node.
    * @param id The node's id.
    */
@@ -142,7 +142,8 @@ namespace Rellu {
   /**
    * Dissolves groups into their parents, labelled Ungroup. The children keep
    * where they appear on the canvas and take on the group's opacity,
-   * visibility and lock. Nodes that are not ungroupable are left unchanged.
+   * visibility and lock, those of a boolean group being shown. Nodes that
+   * are not ungroupable are left unchanged.
    */
   class UngroupCommand : public Command {
     public:
