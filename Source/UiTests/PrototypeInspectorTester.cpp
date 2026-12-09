@@ -193,6 +193,12 @@ TEST_SUITE("PrototypeInspector") {
     REQUIRE(get<QComboBox>(inspector, "animation").isEnabled());
     REQUIRE(get<QComboBox>(inspector, "easing").currentText() == "Ease Out");
     REQUIRE(get<QComboBox>(inspector, "duration").currentText() == "0.3 s");
+    auto durations = QStringList();
+    for(auto i = 0; i != get<QComboBox>(inspector, "duration").count(); ++i) {
+      durations.push_back(get<QComboBox>(inspector, "duration").itemText(i));
+    }
+    REQUIRE(durations ==
+      QStringList({"0.2 s", "0.4 s", "0.6 s", "0.8 s", "1 s"}));
     enter(get<QComboBox>(inspector, "duration"), "0.3 s");
     REQUIRE(editor.get_history().get_undo_count() == 1);
     editor.get_selection().select(scene.m_home);

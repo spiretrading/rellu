@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <span>
 #include <array>
 #include <functional>
 #include <iterator>
@@ -43,6 +44,7 @@ namespace {
   constexpr auto SIDE_MARGIN = 16;
   constexpr auto MAXIMUM_DURATION = 5.0;
   constexpr auto MAXIMUM_DELAY = 30.0;
+  constexpr auto DURATIONS = std::to_array({0.2, 0.4, 0.6, 0.8, 1.0});
 
   class ChoiceBox : public QComboBox {
     public:
@@ -224,7 +226,7 @@ namespace {
   }
 
   QComboBox* make_seconds_combo(
-      const std::array<double, 7>& presets, double value) {
+      std::span<const double> presets, double value) {
     auto box = new ChoiceBox();
     box->setObjectName("choice_field");
     box->setEditable(true);
@@ -1334,8 +1336,7 @@ void PrototypeInspector::rebuild() {
     if(auto animation = get_animation(action);
         animation && !std::holds_alternative<DragTrigger>(base.m_trigger)) {
       auto is_timed = animation->m_transition != Transition::NONE;
-      auto duration = make_seconds_combo(std::to_array({0.2, 0.3, 0.4, 0.6,
-        0.8, 1.0, 2.0}), animation->m_duration);
+      auto duration = make_seconds_combo(DURATIONS, animation->m_duration);
       auto commit = [this, base, duration] {
         auto seconds =
           parse_seconds(duration->currentText(), MAXIMUM_DURATION);
@@ -1800,8 +1801,8 @@ void PrototypeInspector::build_mixed(
           return format_seconds(
             get_animation(interaction.m_action)->m_duration);
         });
-        auto duration = make_seconds_combo(std::to_array({0.2, 0.3, 0.4, 0.6,
-          0.8, 1.0, 2.0}), get_animation(base.m_action)->m_duration);
+        auto duration = make_seconds_combo(
+          DURATIONS, get_animation(base.m_action)->m_duration);
         if(!is_shared) {
           duration->setEditText(QString());
           duration->lineEdit()->setPlaceholderText(get_mixed_text());
