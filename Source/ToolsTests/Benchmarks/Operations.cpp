@@ -548,11 +548,17 @@ void Rellu::run_operations(const std::filesystem::path& path,
   auto clipboard = Clipboard(folder / "clipboard");
   auto layout = make_xd_text_layout(get_default_font_library());
   start = Clock::now();
+  stage.get_scene().update();
+  std::printf("  conversion of the canvas: %.1f ms\n",
+    to_milliseconds(Clock::now() - start));
+  start = Clock::now();
   stage.look_at(*artboard_bounds);
   std::printf("  first drawing of the largest artboard (%zu nodes): %.1f "
     "ms\n", largest_size, to_milliseconds(Clock::now() - start));
   if(!phase.empty() && phase != "edits") {
-    if(phase == "typing") {
+    if(phase == "memory") {
+      std::printf("  idle frame: %.1f ms\n", stage.draw());
+    } else if(phase == "typing") {
       time_typing(stage, editor, measurer);
     } else if(phase == "files") {
       time_files(document, path, folder, measurer);

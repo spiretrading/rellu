@@ -882,6 +882,7 @@ int main(int argc, char** argv) {
   arguments.push_back(nullptr);
   argv = arguments.data();
   auto application = QApplication(argc, argv);
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   auto paths = std::vector<std::filesystem::path>();
   auto folder = std::optional<std::filesystem::path>();
   auto is_layers = false;
@@ -900,7 +901,7 @@ int main(int argc, char** argv) {
   if(paths.empty()) {
     std::fprintf(stderr,
       "Usage: ToolsBenchmarks [--operations <folder> [--phase edits | "
-      "typing | files] | --layers] <xd file>...\n");
+      "typing | files | memory] | --layers] <xd file>...\n");
     return 2;
   }
   try {
