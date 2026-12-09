@@ -262,6 +262,8 @@ namespace {
       "grids"),
     Item(ACTION, "view.transforms_3d", "Show 3D Transforms", "Ctrl+T", "view",
       "transforms"),
+    Item(ACTION, "view.live_cursors", "Hide Live Cursors", "", "view",
+      "cursors"),
     Item(ACTION, "view.guides.copy", "Copy Guides", "", "view.guides",
       "guides"),
     Item(ACTION, "view.guides.paste", "Paste Guides", "Ctrl+V", "view.guides",
