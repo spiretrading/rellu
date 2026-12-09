@@ -1,5 +1,6 @@
 #ifndef RELLU_UI_CONTEXT_MENUS_HPP
 #define RELLU_UI_CONTEXT_MENUS_HPP
+#include <cstddef>
 #include <QMenu>
 #include <QWidget>
 #include "Rellu/Ui/ActionRegistry.hpp"
@@ -26,14 +27,15 @@ namespace Rellu {
    * Pixel Grid, in the Layers panel Export Batch... and Export Selected....
    * Only the enabled actions are listed, along with Paste and the export
    * commands; when none is enabled, the common commands are listed
-   * disabled.
+   * disabled. Rename applies only to a single node.
    * @param actions The registry holding Adobe XD's menus.
    * @param kind The place the menu is opened from.
+   * @param selection_size The number of nodes selected.
    * @param parent The menu's parent.
    * @return The menu.
    */
-  QMenu* make_context_menu(
-    const ActionRegistry& actions, ContextMenuKind kind, QWidget* parent);
+  QMenu* make_context_menu(const ActionRegistry& actions,
+    ContextMenuKind kind, std::size_t selection_size, QWidget* parent);
 }
 
 #endif

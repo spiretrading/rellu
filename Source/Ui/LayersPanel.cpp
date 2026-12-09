@@ -733,7 +733,12 @@ QMenu* LayersPanel::make_context_menu(QWidget* parent) {
   if(!m_actions) {
     return new QMenu(parent);
   }
-  return Rellu::make_context_menu(*m_actions, ContextMenuKind::LAYERS, parent);
+  auto size = std::size_t(0);
+  if(m_editor) {
+    size = m_editor->get_selection().get_size();
+  }
+  return Rellu::make_context_menu(
+    *m_actions, ContextMenuKind::LAYERS, size, parent);
 }
 
 void LayersPanel::show_context_menu(QTreeView& view, const QPoint& position) {

@@ -11,6 +11,7 @@ namespace {
     const char* m_text;
     bool m_is_shown_if_disabled;
     bool m_is_shown_if_nothing_enabled;
+    bool m_is_single = false;
   };
 
   const auto SEPARATOR = Entry(nullptr, nullptr, false, false);
@@ -40,7 +41,7 @@ namespace {
     }
     entries.push_back(Entry("edit.delete", nullptr, false, true));
     if(is_layers) {
-      entries.push_back(Entry("edit.rename", nullptr, false, true));
+      entries.push_back(Entry("edit.rename", "Rename", false, true, true));
     }
     entries.insert(entries.end(), {SEPARATOR,
       Entry("object.transform.reset_3d", nullptr, false, false), SEPARATOR,
@@ -87,28 +88,35 @@ namespace {
     return action && action->isEnabled() && action->isVisible();
   }
 
-  void add_entry(QMenu& menu, QAction& action, const char* text) {
+  bool is_enabled(
+      const Entry& entry, QAction* action, std::size_t selection_size) {
+    return is_enabled(action) && (!entry.m_is_single || selection_size == 1);
+  }
+
+  void add_entry(
+      QMenu& menu, QAction& action, const char* text, bool is_enabled) {
     if(!text) {
       menu.addAction(&action);
       return;
     }
     auto entry = menu.addAction(translate("menu", QString::fromUtf8(text)));
-    entry->setEnabled(action.isEnabled());
+    entry->setEnabled(is_enabled);
     QObject::connect(entry, &QAction::triggered, &action, [&action] {
       action.trigger();
     });
   }
 }
 
-QMenu* Rellu::make_context_menu(
-    const ActionRegistry& actions, ContextMenuKind kind, QWidget* parent) {
+QMenu* Rellu::make_context_menu(const ActionRegistry& actions,
+    ContextMenuKind kind, std::size_t selection_size, QWidget* parent) {
   actions.validate();
   auto menu = new QMenu(parent);
   menu->setObjectName("context_menu");
   auto entries = make_entries(actions, kind);
   auto is_any_enabled = false;
   for(auto& entry : entries) {
-    if(entry.m_name && is_enabled(actions.find(entry.m_name))) {
+    if(entry.m_name &&
+        is_enabled(entry, actions.find(entry.m_name), selection_size)) {
       is_any_enabled = true;
     }
   }
@@ -122,8 +130,9 @@ QMenu* Rellu::make_context_menu(
     if(!action || !action->isVisible()) {
       continue;
     }
+    auto is_entry_enabled = is_enabled(entry, action, selection_size);
     auto is_shown = is_any_enabled ?
-      action->isEnabled() || entry.m_is_shown_if_disabled :
+      is_entry_enabled || entry.m_is_shown_if_disabled :
       entry.m_is_shown_if_nothing_enabled;
     if(!is_shown) {
       continue;
@@ -132,7 +141,7 @@ QMenu* Rellu::make_context_menu(
       menu->addSeparator();
       is_separator_pending = false;
     }
-    add_entry(*menu, *action, entry.m_text);
+    add_entry(*menu, *action, entry.m_text, is_entry_enabled);
   }
   return menu;
 }

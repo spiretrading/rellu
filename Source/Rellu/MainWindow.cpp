@@ -679,7 +679,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       if(!select_for_context_menu(context->pos())) {
         return true;
       }
-      auto menu = make_context_menu(m_actions, ContextMenuKind::CANVAS, this);
+      auto menu = make_context_menu(m_actions, ContextMenuKind::CANVAS,
+        m_session->get_editor().get_selection().get_size(), this);
       menu->setAttribute(Qt::WA_DeleteOnClose);
       if(menu->isEmpty()) {
         menu->deleteLater();

@@ -558,14 +558,20 @@ TEST_SUITE("LayersPanel") {
     auto panel = LayersPanel();
     panel.set_actions(&actions);
     panel.set_editor(&editor);
-    auto menu = std::unique_ptr<QMenu>(panel.make_context_menu(nullptr));
-    auto texts = QStringList();
-    for(auto action : menu->actions()) {
-      if(!action->isSeparator()) {
-        texts.push_back(action->text());
+    auto get_texts = [&] {
+      auto menu = std::unique_ptr<QMenu>(panel.make_context_menu(nullptr));
+      auto texts = QStringList();
+      for(auto action : menu->actions()) {
+        if(!action->isSeparator()) {
+          texts.push_back(action->text());
+        }
       }
-    }
-    REQUIRE(texts == QStringList({"Copy", "Paste", "Rename",
+      return texts;
+    };
+    REQUIRE(get_texts() == QStringList({"Copy", "Paste", "Export Batch...",
+      "Export Selected..."}));
+    editor.get_selection().select(ids.m_ellipse);
+    REQUIRE(get_texts() == QStringList({"Copy", "Paste", "Rename",
       "Export Batch...", "Export Selected..."}));
   }
 

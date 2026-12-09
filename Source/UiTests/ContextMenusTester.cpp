@@ -38,20 +38,23 @@ TEST_SUITE("ContextMenus") {
       actions.set_handler(name, [] {});
     }
     auto menu = std::unique_ptr<QMenu>(
-      make_context_menu(actions, ContextMenuKind::CANVAS, nullptr));
+      make_context_menu(actions, ContextMenuKind::CANVAS, 1, nullptr));
     REQUIRE(get_texts(*menu) == QStringList({"Cut", "Copy", "Paste",
       "Paste Appearance", "Delete", "-", "Lock", "Hide", "Group", "Ungroup",
       "Outline Stroke", "-", "Make Component", "-", "Add Color to Assets",
       "-", "Mark for Export", "-", "Bring to Front", "Bring Forward",
       "Send Backward", "Send to Back", "-", "Align to Pixel Grid"}));
     auto layers = std::unique_ptr<QMenu>(
-      make_context_menu(actions, ContextMenuKind::LAYERS, nullptr));
+      make_context_menu(actions, ContextMenuKind::LAYERS, 1, nullptr));
     REQUIRE(get_texts(*layers) == QStringList({"Copy", "Paste",
       "Paste Appearance", "Duplicate", "Delete", "Rename", "-", "Lock",
       "Hide", "Group", "Ungroup", "Outline Stroke", "-", "Make Component",
       "-", "Add Color to Assets", "-", "Mark for Export", "-",
       "Export Batch...", "Export Selected..."}));
     REQUIRE(!layers->actions().back()->isEnabled());
+    auto multiple = std::unique_ptr<QMenu>(
+      make_context_menu(actions, ContextMenuKind::LAYERS, 2, nullptr));
+    REQUIRE(!get_texts(*multiple).contains("Rename"));
   }
 
   TEST_CASE("paste_only") {
@@ -60,7 +63,7 @@ TEST_SUITE("ContextMenus") {
     add_xd_menus(actions);
     actions.set_handler("edit.paste", [] {});
     auto menu = std::unique_ptr<QMenu>(
-      make_context_menu(actions, ContextMenuKind::CANVAS, nullptr));
+      make_context_menu(actions, ContextMenuKind::CANVAS, 1, nullptr));
     REQUIRE(get_texts(*menu) == QStringList({"Paste"}));
   }
 
@@ -69,7 +72,7 @@ TEST_SUITE("ContextMenus") {
     auto actions = ActionRegistry(window);
     add_xd_menus(actions);
     auto menu = std::unique_ptr<QMenu>(
-      make_context_menu(actions, ContextMenuKind::CANVAS, nullptr));
+      make_context_menu(actions, ContextMenuKind::CANVAS, 1, nullptr));
     REQUIRE(get_texts(*menu).mid(0, 4) ==
       QStringList({"Cut", "Copy", "Copy SVG Code", "Paste"}));
     for(auto action : menu->actions()) {
