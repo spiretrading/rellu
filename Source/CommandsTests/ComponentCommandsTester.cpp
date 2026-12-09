@@ -694,6 +694,41 @@ TEST_SUITE("ComponentCommands") {
       make_color(0, 0, 255));
   }
 
+  TEST_CASE("ungrouped_state_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{parts.m_rectangle}));
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto& components = document.get_resources().m_components;
+    auto state_group = document.get(
+      components.at(component).m_states.front().m_tree).m_children.front();
+    REQUIRE(document.get(state_group).m_children.size() == 1);
+    auto state_rectangle = document.get(state_group).m_children.front();
+    history.execute(make_fill(state_rectangle, make_color(0, 0, 255)));
+    auto& hover = components.at(component).m_states.front();
+    auto master_group = hover.m_sync_map.at(state_group);
+    auto master_rectangle = hover.m_sync_map.at(state_rectangle);
+    REQUIRE(hover.m_overrides.m_properties.at(state_rectangle) ==
+      std::vector<std::string>{"fill"});
+    require_undoable(history,
+      std::make_unique<UngroupCommand>(std::vector{master_group}));
+    auto& master = components.at(component).m_master;
+    REQUIRE(document.get(master).m_children.size() == 2);
+    REQUIRE(document.get(master).m_children.front() == master_rectangle);
+    auto& state = components.at(component).m_states.front();
+    auto& children = document.get(state.m_tree).m_children;
+    REQUIRE(children.size() == 2);
+    REQUIRE(children.front() == state_rectangle);
+    REQUIRE(state.m_sync_map.at(state_rectangle) == master_rectangle);
+    REQUIRE(state.m_overrides.m_properties.at(state_rectangle) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
+  }
+
   TEST_CASE("state_override_carry") {
     auto document = Document();
     auto parts = build_parts(document);

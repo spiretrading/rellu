@@ -2170,6 +2170,10 @@ namespace {
 
       void push_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
+        if(auto reference = m_document->get(id).get_reference();
+            reference && !reference->m_has_children) {
+          return;
+        }
         editable(source);
         auto children = m_document->get(id).m_children;
         auto is_changed = false;
