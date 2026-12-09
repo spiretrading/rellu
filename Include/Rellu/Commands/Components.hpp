@@ -296,8 +296,8 @@ namespace Rellu {
   /**
    * Updates the sizes Adobe XD records for the masters and component
    * instances containing the nodes the most recent revision changed, and
-   * drops those instances' property overrides of layers no longer present,
-   * as part of that revision.
+   * drops the property overrides those instances and the components'
+   * states keep of layers no longer present, as part of that revision.
    * @param document The document changed.
    * @param changes The changes the most recent revision made.
    * @param measurer The function measuring text.

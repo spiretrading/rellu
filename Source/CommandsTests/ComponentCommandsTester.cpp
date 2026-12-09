@@ -797,6 +797,28 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
   }
 
+  TEST_CASE("removed_state_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto& components = document.get_resources().m_components;
+    auto state_rectangle = document.get(
+      components.at(component).m_states.front().m_tree).m_children.front();
+    history.execute(make_fill(state_rectangle, make_color(0, 0, 255)));
+    REQUIRE(components.at(component).m_states.front().m_overrides.
+      m_properties.contains(state_rectangle));
+    auto master = components.at(component).m_master;
+    auto master_rectangle = document.get(master).m_children.front();
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(std::vector{master_rectangle}));
+    REQUIRE(!document.find(state_rectangle));
+    REQUIRE(!components.at(component).m_states.front().m_overrides.
+      m_properties.contains(state_rectangle));
+  }
+
   TEST_CASE("state_override_carry") {
     auto document = Document();
     auto parts = build_parts(document);

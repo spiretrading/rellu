@@ -3127,8 +3127,17 @@ bool Rellu::refresh_component_sizes(Document& document,
       auto resize = [&] (auto& candidates) {
         auto is_resized = false;
         for(auto& state : candidates) {
-          if(state.m_tree == id && state.m_size != *size) {
+          if(state.m_tree != id) {
+            continue;
+          }
+          if(state.m_size != *size) {
             state.m_size = *size;
+            is_resized = true;
+          }
+          if(std::erase_if(state.m_overrides.m_properties,
+              [&] (const auto& entry) {
+                return !document.find(entry.first);
+              }) != 0) {
             is_resized = true;
           }
         }
