@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <variant>
@@ -353,7 +354,7 @@ TEST_SUITE("PenTool") {
     auto get_ends = [&] {
       auto ends = std::vector<std::pair<Point, Color>>();
       for(auto& shape : tools.draw().m_shapes) {
-        if(shape.m_size == Size(7, 7)) {
+        if(shape.m_size == Size(8, 8)) {
           ends.emplace_back(shape.m_center, shape.m_fill);
         }
       }
@@ -397,10 +398,19 @@ TEST_SUITE("PenTool") {
     auto id = setup.get_drawn();
     click(tools, Point(350, 150));
     click(tools, Point(350, 300));
+    auto has_new_anchor = [&] {
+      auto overlay = tools.draw();
+      return std::any_of(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [] (const auto& shape) {
+          return shape.m_size == Size(8, 8) &&
+            shape.m_fill == make_color(38, 128, 235) &&
+            distance(shape.m_center, Point(250, 150)) < 1e-6;
+        });
+    };
     tools.move(make_event(Point(250, 151), Qt::NoButton, Qt::NoButton));
-    auto curves = tools.draw().m_shapes.size();
+    REQUIRE(has_new_anchor());
     tools.move(make_event(Point(250, 250), Qt::NoButton, Qt::NoButton));
-    REQUIRE(tools.draw().m_shapes.size() > curves);
+    REQUIRE(!has_new_anchor());
     click(tools, Point(250, 151));
     REQUIRE(
       setup.m_editor.get_history().get_undo_label() == "Add Anchor Point");

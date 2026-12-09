@@ -64,6 +64,7 @@ namespace Rellu {
 
       void press(ToolContext& context, const PointerEvent& event) override;
       void move(ToolContext& context, const PointerEvent& event) override;
+      void leave(ToolContext& context) override;
       void release(ToolContext& context, const PointerEvent& event) override;
       void double_click(
         ToolContext& context, const PointerEvent& event) override;
@@ -96,6 +97,7 @@ namespace Rellu {
       bool m_is_marquee_pending;
       Rect m_marquee;
       int m_nudge_key;
+      std::optional<Point> m_hover;
 
       std::optional<EditablePath> load(ToolContext& context);
       std::optional<EditablePath> load(const ToolContext& context) const;
@@ -106,6 +108,7 @@ namespace Rellu {
       void click_away(ToolContext& context);
       void remove_selection(ToolContext& context);
       void finish(ToolContext& context);
+      std::vector<AnchorIndex> get_handle_anchors() const;
   };
 }
 

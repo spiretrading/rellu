@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <variant>
 #include <vector>
 #include <doctest/doctest.h>
@@ -259,6 +260,38 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(anchors[0].m_in.m_y == doctest::Approx(50));
     REQUIRE(!is_smooth(anchors[0]));
     REQUIRE(setup.m_editor.get_history().get_undo_count() == 2);
+  }
+
+  TEST_CASE("decorations") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    setup.edit(setup.m_ellipse);
+    auto blue = make_color(38, 128, 235);
+    auto count = [&] (Size size, bool is_filled) {
+      auto overlay = tools.draw();
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_size == size && (!is_filled || shape.m_fill == blue);
+        });
+    };
+    auto hover = [&] (Point position) {
+      tools.move(make_event(position, Qt::NoButton, Qt::NoButton));
+    };
+    REQUIRE(count(Size(8, 8), false) == 4);
+    REQUIRE(count(Size(6, 6), false) == 0);
+    click(tools, Point(500, 250));
+    REQUIRE(count(Size(8, 8), true) == 1);
+    REQUIRE(count(Size(6, 6), false) == 2);
+    hover(Point(401, 250));
+    REQUIRE(count(Size(8, 8), true) == 2);
+    click(tools, Point(401, 250), Qt::ShiftModifier);
+    REQUIRE(setup.get_tool().get_selection().size() == 2);
+    REQUIRE(count(Size(6, 6), false) == 0);
+    hover(Point(485, 285));
+    REQUIRE(count(Size(8, 8), false) == 5);
+    REQUIRE(count(Size(8, 8), true) == 3);
+    hover(Point(600, 400));
+    REQUIRE(count(Size(8, 8), false) == 4);
   }
 
   TEST_CASE("toggle") {

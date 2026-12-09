@@ -14,8 +14,6 @@ namespace {
   constexpr auto PATH_COLOR = make_color(38, 128, 235);
   constexpr auto WHITE = make_color(255, 255, 255);
   constexpr auto LINE_WIDTH = 1.0;
-  constexpr auto ANCHOR_SIZE = 7.0;
-  constexpr auto HANDLE_SIZE = 7.0;
   constexpr auto FLATNESS = 0.25;
 
   bool is_locked(const Document& document, const NodeId& id) {
@@ -56,13 +54,20 @@ namespace {
     }
   }
 
-  void draw_handle(Point anchor, Point handle, CanvasOverlay& overlay) {
-    if(anchor == handle) {
+  bool is_on_anchor(Point anchor, Point handle) {
+    return std::abs(handle.m_x - anchor.m_x) <= PATH_HANDLE_SLOP &&
+      std::abs(handle.m_y - anchor.m_y) <= PATH_HANDLE_SLOP;
+  }
+
+  void draw_handle(
+      Point anchor, Point handle, bool is_hovered, CanvasOverlay& overlay) {
+    if(is_on_anchor(anchor, handle)) {
       return;
     }
     draw_path_line(anchor, handle, overlay);
     overlay.m_shapes.push_back(OverlayShape(handle,
-      Size(HANDLE_SIZE, HANDLE_SIZE), 0, HANDLE_SIZE / 2, WHITE, PATH_COLOR,
+      Size(2 * PATH_HANDLE_RADIUS, 2 * PATH_HANDLE_RADIUS), 0,
+      PATH_HANDLE_RADIUS, is_hovered ? PATH_COLOR : WHITE, PATH_COLOR,
       LINE_WIDTH));
   }
 }
@@ -138,11 +143,11 @@ std::optional<HandleIndex> Rellu::find_handle(const ToolContext& context,
     auto& anchor =
       path.m_contours[index.m_contour].m_anchors[index.m_anchor];
     for(auto side : {HandleSide::IN, HandleSide::OUT}) {
-      auto handle = get_handle(anchor, side);
-      if(handle == anchor.m_point) {
+      auto handle = view.map(get_handle(anchor, side));
+      if(is_on_anchor(view.map(anchor.m_point), handle)) {
         continue;
       }
-      auto d = distance(view.map(handle), position);
+      auto d = distance(handle, position);
       if(d <= nearest_distance) {
         nearest = HandleIndex(index, side);
         nearest_distance = d;
@@ -188,37 +193,58 @@ Point Rellu::constrain_to_45_degrees(Point delta) {
 
 void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
-    const std::vector<AnchorIndex>& handles, CanvasOverlay& overlay) {
+    const std::vector<AnchorIndex>& handles,
+    const std::optional<Point>& hover, double reach,
+    CanvasOverlay& overlay) {
   auto view = get_view_transform(context, path);
   auto contours = std::vector<Contour>();
   for(auto& contour : path.m_contours) {
     contours.push_back(transform(contour, view));
   }
   draw_polyline(to_path(contours, path.m_fill_rule), overlay);
+  auto hovered_handle = std::optional<HandleIndex>();
+  auto hovered_anchor = std::optional<AnchorIndex>();
+  if(hover) {
+    hovered_handle = find_handle(context, path, handles, *hover, reach);
+    if(!hovered_handle) {
+      hovered_anchor = find_anchor(context, path, *hover, reach);
+    }
+  }
   for(auto& index : handles) {
     if(index.m_contour >= contours.size() ||
         index.m_anchor >= contours[index.m_contour].m_anchors.size()) {
       continue;
     }
     auto& anchor = contours[index.m_contour].m_anchors[index.m_anchor];
-    draw_handle(anchor.m_point, anchor.m_in, overlay);
-    draw_handle(anchor.m_point, anchor.m_out, overlay);
+    for(auto side : {HandleSide::IN, HandleSide::OUT}) {
+      draw_handle(anchor.m_point, get_handle(anchor, side),
+        hovered_handle == HandleIndex(index, side), overlay);
+    }
   }
   for(auto i = std::size_t(0); i != contours.size(); ++i) {
     auto& anchors = contours[i].m_anchors;
     for(auto j = std::size_t(0); j != anchors.size(); ++j) {
-      auto is_selected = std::find(selection.begin(), selection.end(),
-        AnchorIndex(i, j)) != selection.end();
+      auto index = AnchorIndex(i, j);
+      auto is_selected = hovered_anchor == index ||
+        std::find(selection.begin(), selection.end(), index) !=
+          selection.end();
       draw_path_anchor(anchors[j].m_point, is_selected, overlay);
     }
   }
 }
 
+void Rellu::draw_new_anchor(
+    Point point, double radius, CanvasOverlay& overlay) {
+  radius = std::max(radius, PATH_ANCHOR_RADIUS);
+  overlay.m_shapes.push_back(OverlayShape(point, Size(2 * radius,
+    2 * radius), 0, radius, PATH_COLOR, PATH_COLOR, LINE_WIDTH));
+}
+
 void Rellu::draw_path_anchor(
     Point point, bool is_selected, CanvasOverlay& overlay) {
-  overlay.m_shapes.push_back(OverlayShape(point, Size(ANCHOR_SIZE,
-    ANCHOR_SIZE), 0, 0, is_selected ? PATH_COLOR : WHITE, PATH_COLOR,
-    LINE_WIDTH));
+  overlay.m_shapes.push_back(OverlayShape(point, Size(2 * PATH_ANCHOR_RADIUS,
+    2 * PATH_ANCHOR_RADIUS), 0, PATH_ANCHOR_RADIUS,
+    is_selected ? PATH_COLOR : WHITE, PATH_COLOR, LINE_WIDTH));
 }
 
 void Rellu::draw_path_line(Point start, Point end, CanvasOverlay& overlay) {

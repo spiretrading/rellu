@@ -117,8 +117,8 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
   context.get_snap_service().begin(
     get_parent(context.get_document(), path->m_node),
     std::vector{path->m_node});
-  if(auto handle = find_handle(context, *path, m_selection, event.m_position,
-      ANCHOR_REACH)) {
+  if(auto handle = find_handle(context, *path, get_handle_anchors(),
+      event.m_position, ANCHOR_REACH)) {
     m_handle = handle;
     m_is_smooth = is_smooth(get_local(*path, handle->m_anchor));
     m_gesture = Gesture::HANDLE;
@@ -167,6 +167,7 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
 }
 
 void PathEditTool::move(ToolContext& context, const PointerEvent& event) {
+  m_hover = event.m_position;
   if(m_gesture == Gesture::NONE) {
     return;
   }
@@ -325,7 +326,32 @@ void PathEditTool::draw(
   std::erase_if(selection, [&] (const auto& index) {
     return !is_valid(*path, index);
   });
-  draw_path(context, *path, selection, selection, overlay);
+  auto anchors = std::vector<AnchorIndex>();
+  if(selection.size() == 1) {
+    anchors = selection;
+  }
+  auto hover = std::optional<Point>();
+  if(m_gesture == Gesture::NONE) {
+    hover = m_hover;
+  }
+  draw_path(
+    context, *path, selection, anchors, hover, ANCHOR_REACH, overlay);
+  if(hover &&
+      !find_handle(context, *path, anchors, *hover, ANCHOR_REACH) &&
+      !find_anchor(context, *path, *hover, ANCHOR_REACH)) {
+    if(auto position = find_segment(context, *path, *hover, SEGMENT_REACH);
+        position && position->m_position.m_t > 0 &&
+          position->m_position.m_t < 1) {
+      auto width = 0.0;
+      if(auto shape = context.get_document().get(path->m_node).get_shape();
+          shape && shape->m_style.m_stroke &&
+            shape->m_style.m_stroke->m_is_enabled) {
+        width = shape->m_style.m_stroke->m_width;
+      }
+      draw_new_anchor(position->m_position.m_point,
+        width / 2 * context.get_zoom(), overlay);
+    }
+  }
   if(m_gesture == Gesture::MARQUEE) {
     auto start = context.to_view(m_marquee.get_top_left());
     auto end = context.to_view(m_marquee.get_bottom_right());
@@ -335,6 +361,17 @@ void PathEditTool::draw(
       Size(rect.m_width, rect.m_height), 0, 0, MARQUEE_FILL, MARQUEE_STROKE,
       1));
   }
+}
+
+void PathEditTool::leave(ToolContext& context) {
+  m_hover = std::nullopt;
+}
+
+std::vector<AnchorIndex> PathEditTool::get_handle_anchors() const {
+  if(m_selection.size() == 1) {
+    return m_selection;
+  }
+  return {};
 }
 
 std::optional<EditablePath> PathEditTool::load(ToolContext& context) {

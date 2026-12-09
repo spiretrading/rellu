@@ -155,17 +155,45 @@ namespace Rellu {
    */
   Point constrain_to_45_degrees(Point delta);
 
+  /** The radius in logical units of an anchor as draw_path draws one. */
+  constexpr auto PATH_ANCHOR_RADIUS = 4.0;
+
+  /** The radius in logical units of a handle as draw_path draws one. */
+  constexpr auto PATH_HANDLE_RADIUS = 3.0;
+
+  /**
+   * The distance in logical units along each axis within which a handle
+   * lies on its anchor, neither drawn nor found.
+   */
+  constexpr auto PATH_HANDLE_SLOP = 3.0;
+
   /**
    * Draws a path's outline, its anchors and the handles of some of them.
    * @param context The context worked in.
    * @param path The points to draw.
    * @param selection The anchors drawn as selected.
    * @param handles The anchors whose handles are drawn.
+   * @param hover The pointer's position in logical units, if over the
+   *        canvas, the handle or else the anchor under it drawn as
+   *        selected.
+   * @param reach The distance in logical units within which the pointer is
+   *        over an anchor or a handle.
    * @param overlay The overlay to draw into.
    */
   void draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
-    const std::vector<AnchorIndex>& handles, CanvasOverlay& overlay);
+    const std::vector<AnchorIndex>& handles,
+    const std::optional<Point>& hover, double reach,
+    CanvasOverlay& overlay);
+
+  /**
+   * Draws the point a click adds an anchor at.
+   * @param point The point in logical units.
+   * @param radius The radius in logical units, at least
+   *        PATH_ANCHOR_RADIUS.
+   * @param overlay The overlay to draw into.
+   */
+  void draw_new_anchor(Point point, double radius, CanvasOverlay& overlay);
 
   /**
    * Draws an anchor as draw_path draws one.

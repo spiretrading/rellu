@@ -385,10 +385,30 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
     if(m_is_dragging) {
       active = AnchorIndex(m_contour, m_anchor);
     }
+    auto hover = std::optional<Point>();
+    if(!m_is_dragging) {
+      hover = m_hover;
+    }
     draw_path(context, *path, std::vector{active}, std::vector{active},
-      overlay);
-    if(m_is_dragging || !m_hover || contour.m_is_closed ||
-        find_inner_segment(context, *path, *m_hover)) {
+      hover, ANCHOR_REACH, overlay);
+    if(m_is_dragging || !m_hover) {
+      return;
+    }
+    if(auto position = find_inner_segment(context, *path, *m_hover)) {
+      if(!find_anchor(context, *path, *m_hover, ANCHOR_REACH)) {
+        auto width = 0.0;
+        if(auto shape =
+            context.get_document().get(path->m_node).get_shape(); shape &&
+              shape->m_style.m_stroke &&
+              shape->m_style.m_stroke->m_is_enabled) {
+          width = shape->m_style.m_stroke->m_width;
+        }
+        draw_new_anchor(position->m_position.m_point,
+          width / 2 * context.get_zoom(), overlay);
+      }
+      return;
+    }
+    if(contour.m_is_closed) {
       return;
     }
     auto view = transform(contour, context.get_view() * path->m_transform);
@@ -408,7 +428,7 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
   auto selected = load_selected(context);
   if(selected) {
     draw_path(context, *selected, std::vector<AnchorIndex>(),
-      std::vector<AnchorIndex>(), overlay);
+      std::vector<AnchorIndex>(), std::nullopt, ANCHOR_REACH, overlay);
   }
   if(!m_hover) {
     return;
