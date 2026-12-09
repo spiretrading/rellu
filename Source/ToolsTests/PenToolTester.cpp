@@ -117,6 +117,9 @@ TEST_SUITE("PenTool") {
     tools.move(make_event(Point(300, 300), Qt::NoButton, Qt::NoButton));
     REQUIRE(!tools.draw().is_empty());
     REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    REQUIRE(!tools.draw().is_empty());
+    tools.cancel();
     REQUIRE(setup.get_pen().get_path(tools.get_context()).is_nil());
     REQUIRE(tools.get_tool_name() == "pen");
     click(tools, Point(600, 400));
@@ -255,7 +258,7 @@ TEST_SUITE("PenTool") {
     auto id = setup.get_drawn();
     click(tools, Point(250, 250));
     click(tools, Point(350, 150));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     tools.double_click(make_event(Point(250, 250), Qt::LeftButton,
       Qt::LeftButton));
     tools.release(make_event(Point(250, 250), Qt::LeftButton, Qt::NoButton));
@@ -317,7 +320,7 @@ TEST_SUITE("PenTool") {
     click(tools, Point(150, 150));
     auto id = setup.get_drawn();
     click(tools, Point(250, 150));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     auto& history = setup.m_editor.get_history();
     auto count = history.get_undo_count();
     click(tools, Point(250, 150));
@@ -326,11 +329,11 @@ TEST_SUITE("PenTool") {
     REQUIRE(history.get_undo_count() == count + 1);
     click(tools, Point(250, 250));
     REQUIRE(history.get_undo_label() == "Add Anchor Point");
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     click(tools, Point(150, 150));
     REQUIRE(history.get_undo_label() == "Extend Path");
     click(tools, Point(150, 250));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     auto contours = setup.get_contours(id);
     REQUIRE(contours.size() == 1);
     auto& anchors = contours.front().m_anchors;
@@ -348,7 +351,7 @@ TEST_SUITE("PenTool") {
     click(tools, Point(150, 150));
     auto id = setup.get_drawn();
     click(tools, Point(250, 150));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     setup.m_editor.get_selection().clear();
     tools.move(make_event(Point(250, 152), Qt::NoButton, Qt::NoButton));
     auto get_ends = [&] {
@@ -370,7 +373,7 @@ TEST_SUITE("PenTool") {
     REQUIRE(history.get_undo_label() == "Extend Path");
     click(tools, Point(250, 250));
     REQUIRE(history.get_undo_label() == "Add Anchor Point");
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     REQUIRE(setup.get_contours(id).front().m_anchors.size() == 3);
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
   }
@@ -381,7 +384,7 @@ TEST_SUITE("PenTool") {
     click(tools, Point(150, 150));
     auto id = setup.get_drawn();
     click(tools, Point(350, 150));
-    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    tools.cancel();
     click(tools, Point(250, 151));
     auto anchors = setup.get_contours(id).front().m_anchors;
     REQUIRE(anchors.size() == 3);

@@ -357,12 +357,7 @@ bool PenTool::key_press(ToolContext& context, const KeyEvent& event) {
     return true;
   }
   if(event.m_key == Qt::Key_Return || event.m_key == Qt::Key_Enter) {
-    if(!load_drawing(context)) {
-      return false;
-    }
-    finish();
-    context.get_editor().get_history().seal();
-    return true;
+    return static_cast<bool>(load_drawing(context));
   }
   return false;
 }

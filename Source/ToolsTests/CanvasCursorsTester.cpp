@@ -169,7 +169,7 @@ TEST_SUITE("CanvasCursors") {
       tools.press(make_event(point, Qt::LeftButton, Qt::LeftButton));
       tools.release(make_event(point, Qt::LeftButton, Qt::NoButton));
     }
-    tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier));
+    tools.cancel();
     REQUIRE(hover(Point(701, 600)).m_kind == CursorKind::PEN_EXTEND);
     REQUIRE(hover(Point(650, 650)).m_kind == CursorKind::PEN);
     tools.set_tool("path_edit");
