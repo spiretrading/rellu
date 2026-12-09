@@ -446,6 +446,36 @@ TEST_SUITE("AssetsPanel") {
       m_name == "Primary");
   }
 
+  TEST_CASE("component_selection") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto press = [&] (Qt::KeyboardModifiers modifiers) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      auto row = static_cast<QWidget*>(nullptr);
+      for(auto candidate : panel.findChildren<QWidget*>("asset_row")) {
+        if(candidate->toolTip() == "Button") {
+          row = candidate;
+        }
+      }
+      REQUIRE(row);
+      auto event = QMouseEvent(QEvent::MouseButtonPress, QPointF(5, 5),
+        QPointF(5, 5), Qt::LeftButton, Qt::LeftButton, modifiers);
+      QApplication::sendEvent(row, &event);
+      auto release = QMouseEvent(QEvent::MouseButtonRelease, QPointF(5, 5),
+        QPointF(5, 5), Qt::LeftButton, Qt::NoButton, modifiers);
+      QApplication::sendEvent(row, &release);
+      return row->property("highlighted").toBool();
+    };
+    auto count = editor.get_history().get_undo_count();
+    REQUIRE(press(Qt::NoModifier));
+    REQUIRE(editor.get_history().get_undo_count() == count);
+    REQUIRE(!press(Qt::ControlModifier));
+    REQUIRE(press(Qt::ControlModifier));
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

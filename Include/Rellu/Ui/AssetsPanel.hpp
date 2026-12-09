@@ -156,10 +156,11 @@ namespace Rellu {
    * by a click (a color to the border with Alt) unless Shift is held or the
    * asset was clicked less than half a second before, selected with Ctrl or
    * Shift, renamed by a double-click, edited, grouped, highlighted on the
-   * canvas and deleted, and components can be dragged onto the canvas,
-   * renamed, also by a double-click, grouped, moved to groups, deleted,
-   * swapped for the selected instances and their main components edited. Its search field searches
-   * the assets as typed, its clear button and Escape clearing the search.
+   * canvas and deleted, and components can be selected as they are,
+   * dragged onto the canvas, renamed, also by a double-click, grouped,
+   * moved to groups, deleted, swapped for the selected instances and their
+   * main components edited. Its search field searches the assets as typed,
+   * its clear button and Escape clearing the search.
    */
   class AssetsPanel : public QWidget {
     public:

@@ -934,7 +934,9 @@ namespace {
 
   class ComponentRow : public QWidget {
     public:
+      std::function<void (Qt::KeyboardModifiers)> m_click;
       std::function<void ()> m_double_click;
+      std::function<QMenu* (QWidget*)> m_menu;
 
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
           : m_panel(&panel),
@@ -951,6 +953,9 @@ namespace {
         if(event->button() == Qt::LeftButton) {
           m_press = event->position().toPoint();
           m_is_pressed = true;
+          if(m_click) {
+            m_click(event->modifiers());
+          }
         }
         QWidget::mousePressEvent(event);
       }
@@ -988,7 +993,8 @@ namespace {
       }
 
       void contextMenuEvent(QContextMenuEvent* event) override {
-        auto menu = m_panel->make_component_menu(m_component, this);
+        auto menu = m_menu ? m_menu(this) :
+          m_panel->make_component_menu(m_component, this);
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->popup(event->globalPos());
       }
@@ -3057,6 +3063,18 @@ QWidget* AssetsPanel::make_component_row(const Component& component) {
       start_component_rename(id);
     }
   };
+  auto master = component.m_master;
+  row->m_click = [this, master] (Qt::KeyboardModifiers modifiers) {
+    click_asset(master, modifiers);
+  };
+  row->m_menu = [this, id, master] (QWidget* parent) {
+    if(m_selected.size() > 1 && std::ranges::contains(m_selected, master)) {
+      return make_selection_menu(parent);
+    }
+    m_selected = {master};
+    update_selection();
+    return make_component_menu(id, parent);
+  };
   auto thumbnail = get_thumbnail(component.m_id);
   if(thumbnail.isNull()) {
     thumbnail = make_component_thumbnail();
@@ -3783,9 +3801,16 @@ bool AssetsPanel::delete_assets(const std::vector<NodeId>& assets) {
   auto commands = std::vector<std::unique_ptr<Command>>();
   auto colors = 0;
   auto styles = 0;
+  auto components = std::vector<ComponentId>();
   for(auto& asset : assets) {
     auto section = find_section(resources, asset);
-    if(section == COLOR_SECTION) {
+    if(section == COMPONENT_SECTION) {
+      for(auto& component : resources.m_components) {
+        if(component.second.m_master == asset) {
+          components.push_back(component.first);
+        }
+      }
+    } else if(section == COLOR_SECTION) {
       commands.push_back(std::make_unique<RemoveSwatchCommand>(asset));
       ++colors;
     } else if(section == CHARACTER_STYLE_SECTION) {
@@ -3794,10 +3819,11 @@ bool AssetsPanel::delete_assets(const std::vector<NodeId>& assets) {
       ++styles;
     }
   }
+  auto is_deleted = !components.empty() && delete_components(components);
   if(commands.empty()) {
-    return false;
+    return is_deleted;
   } else if(commands.size() == 1) {
-    return run(std::move(commands.front()));
+    return run(std::move(commands.front())) || is_deleted;
   }
   auto label = std::string("Delete Mixed Assets");
   if(styles == 0) {
@@ -3805,7 +3831,8 @@ bool AssetsPanel::delete_assets(const std::vector<NodeId>& assets) {
   } else if(colors == 0) {
     label = "Delete Character Styles";
   }
-  return run(std::make_unique<CompositeCommand>(label, std::move(commands)));
+  return run(std::make_unique<CompositeCommand>(label,
+    std::move(commands))) || is_deleted;
 }
 
 std::vector<QString> AssetsPanel::get_group_names(AssetSection section) const {
@@ -4000,8 +4027,17 @@ void AssetsPanel::click_asset(
     update_selection();
     return;
   } else if(modifiers & Qt::ShiftModifier && !m_selected.empty()) {
-    auto& order = m_document && find_section(m_document->get_resources(),
-      id) == COLOR_SECTION ? m_swatches : m_character_styles;
+    auto section = m_document ?
+      find_section(m_document->get_resources(), id) : std::string();
+    auto masters = std::vector<NodeId>();
+    if(section == COMPONENT_SECTION) {
+      for(auto& component : m_components) {
+        masters.push_back(
+          m_document->get_resources().m_components.at(component).m_master);
+      }
+    }
+    auto& order = section == COLOR_SECTION ? m_swatches :
+      section == COMPONENT_SECTION ? masters : m_character_styles;
     auto anchor = std::find(order.begin(), order.end(), m_selected.front());
     auto target = std::find(order.begin(), order.end(), id);
     if(anchor != order.end() && target != order.end()) {
@@ -4018,13 +4054,13 @@ void AssetsPanel::click_asset(
   }
   m_selected = {id};
   update_selection();
-  if(is_repeated || modifiers & Qt::ShiftModifier) {
+  if(is_repeated || modifiers & Qt::ShiftModifier || !m_document) {
     return;
   }
-  if(m_document && find_section(m_document->get_resources(), id) ==
-      COLOR_SECTION) {
+  auto section = find_section(m_document->get_resources(), id);
+  if(section == COLOR_SECTION) {
     apply_swatch(id, static_cast<bool>(modifiers & Qt::AltModifier));
-  } else {
+  } else if(section == CHARACTER_STYLE_SECTION) {
     apply_character_style(id);
   }
 }
@@ -4091,6 +4127,18 @@ void AssetsPanel::update_selection() {
     if(row.second) {
       set_highlighted(*row.second, std::find(m_selected.begin(),
         m_selected.end(), row.first) != m_selected.end());
+    }
+  }
+  if(!m_document) {
+    return;
+  }
+  auto& components = m_document->get_resources().m_components;
+  for(auto& row : m_component_rows) {
+    auto component = components.find(row.first);
+    if(row.second && component != components.end()) {
+      set_highlighted(*row.second, std::ranges::contains(m_selected,
+        row.first) || std::ranges::contains(m_selected,
+          component->second.m_master));
     }
   }
 }
