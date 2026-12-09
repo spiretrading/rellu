@@ -59,7 +59,8 @@ namespace Rellu {
    * in grey if locked, without handles. While a resize with Responsive
    * Resize moves, each child of a single unrotated node, or each of several
    * nodes, whose constraints apply shows a pink line from each pinned side
-   * to the matching edge of the resized bounds, and an outline if any
+   * to the matching edge of the resized bounds, the opposite side once
+   * the resize flips that way, and an outline if any
    * constraint is on, up to MAXIMUM_CONSTRAINED nodes. Each drag is one
    * undoable step.
    */

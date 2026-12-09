@@ -1618,17 +1618,23 @@ void SelectionHandles::draw_constraints(
     auto center = std::round(rect.m_x + rect.m_width / 2) - 0.5;
     auto is_row = constrained.m_cell == Orientation::HORIZONTAL;
     auto is_column = constrained.m_cell == Orientation::VERTICAL;
-    if(constraints.m_left && !is_row) {
+    auto is_flipped_x = m_resized.m_width < 0;
+    auto is_flipped_y = m_resized.m_height < 0;
+    auto left = is_flipped_x ? constraints.m_right : constraints.m_left;
+    auto right = is_flipped_x ? constraints.m_left : constraints.m_right;
+    auto top = is_flipped_y ? constraints.m_bottom : constraints.m_top;
+    auto bottom = is_flipped_y ? constraints.m_top : constraints.m_bottom;
+    if(left && !is_row) {
       add_line(Point(frame.m_x, middle), Point(rect.m_x, middle));
     }
-    if(constraints.m_right && !is_row) {
+    if(right && !is_row) {
       add_line(Point(frame.get_right(), middle), Point(rect.get_right(),
         middle));
     }
-    if(constraints.m_top && !is_column) {
+    if(top && !is_column) {
       add_line(Point(center, frame.m_y), Point(center, rect.m_y));
     }
-    if(constraints.m_bottom && !is_column) {
+    if(bottom && !is_column) {
       add_line(Point(center, frame.get_bottom()),
         Point(center, rect.get_bottom()));
     }

@@ -2147,4 +2147,38 @@ TEST_SUITE("SelectTool") {
       Qt::AltModifier));
     REQUIRE(preview(tools.draw()) == 0);
   }
+
+  TEST_CASE("constraint_flip") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(
+      NodeId(), make_header("Group", make_translation(200, 200)), Group());
+    add_rectangle(transaction, group, Rect(0, 0, 200, 100));
+    add_rectangle(transaction, group, Rect(10, 40, 20, 20));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(group);
+    auto lengths = [&] {
+      auto found = std::vector<double>();
+      for(auto& shape : tools.draw().m_shapes) {
+        if(shape.m_fill == make_color(255, 74, 225, 0.5)) {
+          found.push_back(shape.m_size.m_width);
+        }
+      }
+      return found;
+    };
+    tools.press(make_event(Point(400, 250), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier));
+    tools.move(make_event(Point(350, 250), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    REQUIRE(lengths() == std::vector<double>({10}));
+    tools.move(make_event(Point(0, 250), Qt::NoButton, Qt::LeftButton,
+      Qt::NoModifier));
+    REQUIRE(lengths() == std::vector<double>({10}));
+    tools.release(make_event(Point(0, 250), Qt::LeftButton, Qt::NoButton,
+      Qt::NoModifier));
+  }
 }
