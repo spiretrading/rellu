@@ -1159,6 +1159,25 @@ namespace {
         context.m_is_changed = true;
       }
     }
+    if(auto source_group = document.get(source).get_group();
+        source_group && source_group->m_stack &&
+        order.size() == children.size()) {
+      if(auto target_group = document.get(target).get_group();
+          target_group && target_group->m_stack) {
+        auto payload = *target_group;
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          auto entry = source_group->m_stack->m_spacing.find(children[i]);
+          if(!indexes.contains(children[i]) &&
+              entry != source_group->m_stack->m_spacing.end()) {
+            payload.m_stack->m_spacing[order[i]] = entry->second;
+          }
+        }
+        if(payload != *target_group) {
+          context.m_transaction->replace_payload(target, std::move(payload));
+          context.m_is_changed = true;
+        }
+      }
+    }
     for(auto& pair : pairs) {
       synchronize_node(
         context, analysis, originals, pair.first, pair.second, depth + 1);

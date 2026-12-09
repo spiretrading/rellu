@@ -811,6 +811,34 @@ TEST_SUITE("Layouts") {
     REQUIRE(document.get(scene.m_cells[1]).m_children.size() == 2);
   }
 
+  TEST_CASE("cell_stack_structure") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    {
+      auto transaction = Transaction(document);
+      for(auto i = std::size_t(0); i != scene.m_cells.size(); ++i) {
+        auto group = *document.get(scene.m_cells[i]).get_group();
+        group.m_stack = Stack(Orientation::VERTICAL);
+        group.m_stack->m_spacing.emplace(scene.m_texts[i], 0);
+        transaction.replace_payload(scene.m_cells[i], group);
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_texts[0]}));
+    for(auto& cell : scene.m_cells) {
+      auto& node = document.get(cell);
+      auto& spacing = node.get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.size() == 1);
+      auto& item = spacing.begin()->first;
+      REQUIRE(document.get(item).m_parent == cell);
+      REQUIRE(document.get(item).get_group());
+      REQUIRE(spacing.begin()->second == 0);
+    }
+  }
+
   TEST_CASE("unedited_layouts") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
