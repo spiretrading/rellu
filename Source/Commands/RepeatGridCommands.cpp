@@ -25,6 +25,13 @@ namespace {
       !group->m_component_instance;
   }
 
+  bool has_visual_styles(const NodeHeader& header) {
+    auto& transform = header.m_transform;
+    return header.m_opacity != 1 || header.m_blend_mode != BlendMode::NORMAL ||
+      header.m_transform_3d || transform.m_a != 1 || transform.m_b != 0 ||
+      transform.m_c != 0 || transform.m_d != 1;
+  }
+
   std::vector<NodeId> get_repeatable(
       const Document& document, const std::vector<NodeId>& targets) {
     auto nodes = get_top_level(document, targets);
@@ -101,6 +108,13 @@ void RepeatGridCommand::apply(
       throw std::invalid_argument("An artboard can not be repeated.");
     }
   }
+  for(auto& id : nodes) {
+    if(!document.get(id).m_header.m_is_visible) {
+      auto shown = document.get(id).m_header;
+      shown.m_is_visible = true;
+      transaction.replace_header(std::move(shown));
+    }
+  }
   sort_by_z_order(document, nodes);
   auto& topmost = nodes.back();
   auto parent = document.get(topmost).m_parent;
@@ -120,15 +134,23 @@ void RepeatGridCommand::apply(
   if(!bounds) {
     throw std::invalid_argument("There is nothing to repeat.");
   }
+  auto is_cell = nodes.size() == 1 &&
+    is_plain_group(document.get(nodes.front())) &&
+    !has_visual_styles(document.get(nodes.front()).m_header);
   auto header = NodeHeader();
-  header.m_name = make_node_name(
-    document, std::string(localize("name", "Repeat Grid")) + ' ');
+  if(is_cell && document.get(nodes.front()).m_header.m_has_custom_name) {
+    header.m_name = document.get(nodes.front()).m_header.m_name;
+    header.m_has_custom_name = true;
+  } else {
+    header.m_name = make_node_name(
+      document, std::string(localize("name", "Repeat Grid")) + ' ');
+  }
   header.m_transform = make_translation(bounds->m_x, bounds->m_y);
   auto group = Group();
   group.m_repeat_grid = RepeatGrid(bounds->get_size(), DEFAULT_REPEAT_SPACING,
     DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
-  if(nodes.size() == 1 && is_plain_group(document.get(nodes.front()))) {
+  if(is_cell) {
     ReparentCommand(nodes, m_grid, 0).apply(document, transaction);
     return;
   }

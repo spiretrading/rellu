@@ -90,6 +90,47 @@ TEST_SUITE("RepeatGridCommands") {
       Rect(300, 150, 30, 30));
   }
 
+  TEST_CASE("make_from_styled_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_group).m_header;
+      header.m_has_custom_name = true;
+      transaction.replace_header(header);
+      header = document.get(board.m_rectangle).m_header;
+      header.m_is_visible = false;
+      transaction.replace_header(header);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto named = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_group}))).
+        get_grid();
+    REQUIRE(document.get(named).m_header.m_name == "Card");
+    REQUIRE(document.get(named).m_header.m_has_custom_name);
+    REQUIRE(document.get(named).m_children == std::vector{board.m_group});
+    history.undo();
+    {
+      auto header = document.get(board.m_group).m_header;
+      header.m_opacity = 0.5;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto wrapped = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_group}))).
+        get_grid();
+    REQUIRE(document.get(wrapped).m_header.m_name == "Repeat Grid 1");
+    auto cell = document.get(wrapped).m_children.front();
+    REQUIRE(cell != board.m_group);
+    REQUIRE(document.get(cell).m_children == std::vector{board.m_group});
+    history.execute(std::make_unique<RepeatGridCommand>(
+      std::vector{board.m_rectangle}));
+    REQUIRE(document.get(board.m_rectangle).m_header.m_is_visible);
+  }
+
   TEST_CASE("resize") {
     auto document = Document();
     auto board = build_board(document);
