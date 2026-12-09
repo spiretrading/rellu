@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <stdexcept>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 #include <QByteArray>
@@ -21,6 +24,8 @@ namespace {
   const auto MINIMUM_UNIFORM_COUNT = 16;
   const auto MAXIMUM_SPARE_AREA = 24LL * 1024 * 1024;
   const auto MAXIMUM_SPARE_IMAGE_AREA = 32LL * 1024 * 1024;
+  const auto DOWNSAMPLE_BLOCK_ROWS = 32;
+  const auto PARALLEL_DOWNSAMPLE_AREA = 256 * 256;
 
   void create(auto& resource) {
     if(!resource.create()) {
@@ -101,46 +106,105 @@ namespace {
     return converted;
   }
 
-  QImage downsample(const QImage& source) {
-    auto width = source.width();
-    auto height = source.height();
-    auto result = QImage(std::max(1, width >> 1), std::max(1, height >> 1),
-      QImage::Format_RGBA8888_Premultiplied);
-    auto get_taps = [] (int size) {
-      if(size == 1) {
-        return 1;
-      } else if(size & 1) {
-        return 3;
-      }
-      return 2;
-    };
-    auto columns = get_taps(width);
-    auto rows = get_taps(height);
-    auto get_weight = [] (int taps, int index) {
-      if(taps == 3 && index == 1) {
-        return 2;
-      }
+  int get_taps(int size) {
+    if(size == 1) {
       return 1;
-    };
-    auto shift = (columns == 3 ? 2 : columns - 1) + (rows == 3 ? 2 : rows - 1);
-    for(auto y = 0; y != result.height(); ++y) {
-      auto output = result.scanLine(y);
-      for(auto x = 0; x != result.width(); ++x) {
+    } else if(size & 1) {
+      return 3;
+    }
+    return 2;
+  }
+
+  constexpr int get_weight(int taps, int index) {
+    if(taps == 3 && index == 1) {
+      return 2;
+    }
+    return 1;
+  }
+
+  template<int Columns, int Rows>
+  void downsample_rows(const QImage& source, uchar* bits, qsizetype stride,
+      int width, int first, int last) {
+    constexpr auto SHIFT =
+      (Columns == 3 ? 2 : Columns - 1) + (Rows == 3 ? 2 : Rows - 1);
+    for(auto y = first; y != last; ++y) {
+      auto output = bits + y * stride;
+      auto inputs = std::array<const uchar*, Rows>();
+      for(auto j = 0; j != Rows; ++j) {
+        inputs[j] = source.constScanLine(2 * y + j);
+      }
+      for(auto x = 0; x != width; ++x) {
         auto sum = std::array<int, 4>();
-        for(auto j = 0; j != rows; ++j) {
-          auto input = source.constScanLine(2 * y + j);
-          for(auto i = 0; i != columns; ++i) {
-            auto weight = get_weight(rows, j) * get_weight(columns, i);
-            auto pixel = input + 4 * (2 * x + i);
+        for(auto j = 0; j != Rows; ++j) {
+          for(auto i = 0; i != Columns; ++i) {
+            auto weight = get_weight(Rows, j) * get_weight(Columns, i);
+            auto pixel = inputs[j] + 4 * (2 * x + i);
             for(auto channel = 0; channel != 4; ++channel) {
               sum[channel] += weight * pixel[channel];
             }
           }
         }
         for(auto channel = 0; channel != 4; ++channel) {
-          output[4 * x + channel] = static_cast<uchar>(sum[channel] >> shift);
+          output[4 * x + channel] = static_cast<uchar>(sum[channel] >> SHIFT);
         }
       }
+    }
+  }
+
+  template<int Columns>
+  void downsample_rows(const QImage& source, uchar* bits, qsizetype stride,
+      int width, int first, int last) {
+    auto rows = get_taps(source.height());
+    if(rows == 1) {
+      downsample_rows<Columns, 1>(source, bits, stride, width, first, last);
+    } else if(rows == 2) {
+      downsample_rows<Columns, 2>(source, bits, stride, width, first, last);
+    } else {
+      downsample_rows<Columns, 3>(source, bits, stride, width, first, last);
+    }
+  }
+
+  void downsample_rows(const QImage& source, uchar* bits, qsizetype stride,
+      int width, int first, int last) {
+    auto columns = get_taps(source.width());
+    if(columns == 1) {
+      downsample_rows<1>(source, bits, stride, width, first, last);
+    } else if(columns == 2) {
+      downsample_rows<2>(source, bits, stride, width, first, last);
+    } else {
+      downsample_rows<3>(source, bits, stride, width, first, last);
+    }
+  }
+
+  QImage downsample(const QImage& source) {
+    auto result = QImage(std::max(1, source.width() >> 1),
+      std::max(1, source.height() >> 1),
+      QImage::Format_RGBA8888_Premultiplied);
+    auto width = result.width();
+    auto height = result.height();
+    auto bits = result.bits();
+    auto stride = result.bytesPerLine();
+    auto threads = static_cast<int>(std::thread::hardware_concurrency());
+    if(width * height < PARALLEL_DOWNSAMPLE_AREA || threads < 2) {
+      downsample_rows(source, bits, stride, width, 0, height);
+      return result;
+    }
+    auto blocks = (height + DOWNSAMPLE_BLOCK_ROWS - 1) / DOWNSAMPLE_BLOCK_ROWS;
+    auto next = std::atomic<int>(0);
+    auto work = [&] {
+      for(auto block = next++; block < blocks; block = next++) {
+        auto first = block * DOWNSAMPLE_BLOCK_ROWS;
+        downsample_rows(source, bits, stride, width, first,
+          std::min(height, first + DOWNSAMPLE_BLOCK_ROWS));
+      }
+    };
+    auto workers = std::vector<std::future<void>>();
+    for(auto i = 1; i < std::min(blocks, threads); ++i) {
+      workers.push_back(std::async(std::launch::async, work));
+    }
+    work();
+    for(auto& worker : workers) {
+      worker.get();
     }
     return result;
   }
