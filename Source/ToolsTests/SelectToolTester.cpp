@@ -149,6 +149,37 @@ TEST_SUITE("SelectTool") {
     REQUIRE(selection.get_nodes() == std::vector{board.m_locked});
   }
 
+  TEST_CASE("enter_edits") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 400, 300);
+    auto board =
+      transaction.append(NodeId(), make_header("Board"), artboard);
+    auto first = transaction.append(board, make_header("First",
+      make_translation(20, 20)), make_rectangle_shape(50, 50));
+    auto second = transaction.append(board, make_header("Second",
+      make_translation(120, 20)), make_rectangle_shape(50, 50));
+    auto label = transaction.append(board, make_header("Label",
+      make_translation(20, 120)), make_text(u"Label"));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& selection = editor.get_selection();
+    selection.select(std::vector{first, label});
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "text");
+    REQUIRE(selection.get_nodes() == std::vector{label});
+    REQUIRE(editor.get_text_selection().get_node() == label);
+    tools.set_tool("select");
+    selection.select(std::vector{second, first});
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Enter, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    REQUIRE(selection.get_nodes() == std::vector{second});
+  }
+
   TEST_CASE("double_click") {
     auto document = Document();
     auto board = build_board(document);

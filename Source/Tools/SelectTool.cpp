@@ -882,11 +882,36 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
     return false;
   }
   if(event.m_key == Qt::Key_Return || event.m_key == Qt::Key_Enter) {
-    auto& nodes = editor.get_selection().get_nodes();
-    if(m_gesture != Gesture::NONE || nodes.size() != 1 ||
-        !is_point_editable(context.get_document(), nodes.front())) {
+    auto& document = context.get_document();
+    auto nodes = editor.get_selection().get_nodes();
+    if(m_gesture != Gesture::NONE || nodes.empty()) {
       return false;
     }
+    auto text = std::find_if(nodes.begin(), nodes.end(), [&] (const auto& id) {
+      auto node = document.find(id);
+      return node && (node->get_text() || is_text_reference(document, id));
+    });
+    auto target = text == nodes.end() ? nodes.front() : *text;
+    if(is_locked_node(document, target)) {
+      return false;
+    }
+    if(text != nodes.end()) {
+      if(is_text_reference(document, target)) {
+        editor.execute(std::make_unique<MakeEditableCommand>(
+          std::vector{target}, "Edit Text"));
+      }
+      if(auto node = document.find(target); node && node->get_text()) {
+        editor.get_selection().select(target);
+        editor.get_text_selection().set(
+          target, 0, node->get_text()->m_content->size());
+        context.request_tool("text");
+        return true;
+      }
+      return false;
+    } else if(!is_point_editable(document, target)) {
+      return false;
+    }
+    editor.get_selection().select(target);
     context.request_tool("path_edit");
     return true;
   }
