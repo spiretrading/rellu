@@ -262,18 +262,44 @@ namespace {
   struct Thumbnail {
     QDateTime m_modified;
     QImage m_image;
+    bool m_is_readable = false;
   };
 
-  QImage get_thumbnail(const QString& path) {
+  Thumbnail get_thumbnail(const QString& path) {
     static auto cache = QHash<QString, Thumbnail>();
     auto modified = QFileInfo(path).lastModified();
     auto entry = cache.find(path);
     if(entry != cache.end() && entry->m_modified == modified) {
-      return entry->m_image;
+      return *entry;
     }
-    auto image = load_xd_thumbnail(path);
-    cache.insert(path, Thumbnail(modified, image));
-    return image;
+    auto thumbnail =
+      Thumbnail(modified, load_xd_thumbnail(path), is_xd_readable(path));
+    cache.insert(path, thumbnail);
+    return thumbnail;
+  }
+
+  void draw_file_icon(QPainter& painter, const QRectF& bounds) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto size = bounds.width() * 0.5;
+    auto page = QRectF(bounds.center().x() - size * 0.4,
+      bounds.center().y() - size / 2, size * 0.8, size);
+    auto fold = size * 0.2;
+    auto path = QPainterPath(page.topLeft());
+    path.lineTo(page.right() - fold, page.top());
+    path.lineTo(page.right(), page.top() + fold);
+    path.lineTo(page.bottomRight());
+    path.lineTo(page.bottomLeft());
+    path.closeSubpath();
+    painter.setPen(QPen(MARK_TEXT, size * 0.04));
+    painter.setBrush(MARK);
+    painter.drawPath(path);
+    auto font = make_font(1, QFont::Bold);
+    font.setPixelSize(std::max(1, static_cast<int>(size * 0.3)));
+    painter.setFont(font);
+    painter.setPen(MARK_TEXT);
+    painter.drawText(page, Qt::AlignCenter, "Rl");
+    painter.restore();
   }
 }
 
@@ -700,14 +726,17 @@ class HomeScreen::Card : public QWidget {
       draw_rounded(painter, frame, RADIUS, m_is_hovered ? CARD_HOVER : CARD);
       auto area = frame.adjusted(THUMBNAIL_INSET, THUMBNAIL_INSET,
         -THUMBNAIL_INSET, -THUMBNAIL_INSET);
-      if(m_thumbnail.isNull()) {
+      if(!m_thumbnail.m_is_readable) {
+        draw_file_icon(painter, area);
+      } else if(m_thumbnail.m_image.isNull()) {
         draw_default_thumbnail(painter, area);
       } else {
-        auto size = QSizeF(m_thumbnail.size()).scaled(area.size(),
-          Qt::KeepAspectRatio);
+        auto& image = m_thumbnail.m_image;
+        auto size =
+          QSizeF(image.size()).scaled(area.size(), Qt::KeepAspectRatio);
         auto target = QRectF(area.center().x() - size.width() / 2,
           area.center().y() - size.height() / 2, size.width(), size.height());
-        painter.drawImage(target, m_thumbnail);
+        painter.drawImage(target, image);
       }
       if(m_is_keyboard_focus && hasFocus()) {
         painter.setPen(QPen(FOCUS, FOCUS_WIDTH));
@@ -783,7 +812,7 @@ class HomeScreen::Card : public QWidget {
     QString m_path;
     QString m_title;
     QString m_folder;
-    QImage m_thumbnail;
+    Thumbnail m_thumbnail;
     QStringList m_lines;
     int m_size;
     bool m_is_hovered;
@@ -864,7 +893,7 @@ class HomeScreen::Content : public QWidget {
       painter.setPen(TEXT);
       painter.drawText(QRectF(inner.left(), TITLE_Y, inner.width(),
         TITLE_HEIGHT), Qt::AlignLeft | Qt::AlignVCenter,
-        translate(CONTEXT, "Design. Prototype. Share."));
+        m_screen->get_heading());
       draw_rounded(painter, QRectF(inner.left(), PRESETS_Y, inner.width(),
         PRESETS_HEIGHT), RADIUS, SURFACE);
       if(!m_cards.empty()) {
@@ -995,6 +1024,15 @@ QString Rellu::get_recent_folder(const QString& path) {
   return QDir::toNativeSeparators(QFileInfo(path).absolutePath());
 }
 
+bool Rellu::is_xd_readable(const QString& path) {
+  try {
+    auto package = XdPackage(std::filesystem::path(path.toStdU16String()));
+    return true;
+  } catch(const std::exception&) {
+    return false;
+  }
+}
+
 QImage Rellu::load_xd_thumbnail(const QString& path) {
   try {
     auto package = XdPackage(std::filesystem::path(path.toStdU16String()));
@@ -1096,6 +1134,13 @@ bool HomeScreen::is_back_enabled() const {
 
 void HomeScreen::set_back_enabled(bool is_enabled) {
   m_back->set_enabled(is_enabled);
+}
+
+QString HomeScreen::get_heading() const {
+  if(m_paths.isEmpty()) {
+    return translate(CONTEXT, "Welcome to Rellu");
+  }
+  return translate(CONTEXT, "Design. Prototype. Share.");
 }
 
 const QStringList& HomeScreen::get_recent_paths() const {

@@ -143,6 +143,15 @@ TEST_SUITE("HomeScreen") {
     write_package(bare, QImage());
     REQUIRE(load_xd_thumbnail(bare).isNull());
     REQUIRE(load_xd_thumbnail(directory.filePath("missing.xd")).isNull());
+    REQUIRE(is_xd_readable(path));
+    REQUIRE(is_xd_readable(bare));
+    REQUIRE(!is_xd_readable(directory.filePath("missing.xd")));
+    auto text = directory.filePath("text.xd");
+    auto file = QFile(text);
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    file.write("not a package");
+    file.close();
+    REQUIRE(!is_xd_readable(text));
   }
 
   TEST_CASE("home_selections") {
@@ -246,7 +255,9 @@ TEST_SUITE("HomeScreen") {
       opened.append(path);
     });
     REQUIRE(screen.findChildren<QWidget*>("recent").isEmpty());
+    REQUIRE(screen.get_heading() == "Welcome to Rellu");
     screen.set_recent_paths({first, second});
+    REQUIRE(screen.get_heading() == "Design. Prototype. Share.");
     REQUIRE(screen.get_recent_paths() == QStringList({first, second}));
     auto cards = screen.findChildren<QWidget*>("recent");
     REQUIRE(cards.size() == 2);

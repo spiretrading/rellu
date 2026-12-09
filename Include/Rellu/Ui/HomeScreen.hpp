@@ -99,6 +99,13 @@ namespace Rellu {
   QString get_recent_folder(const QString& path);
 
   /**
+   * Tests whether a file can be opened as an Adobe XD package, as the Home
+   * screen shows a file icon for a recent file that can not.
+   * @param path The path of the file.
+   */
+  bool is_xd_readable(const QString& path);
+
+  /**
    * Reads the thumbnail an Adobe XD file keeps of its content.
    * @param path The path of the .xd file.
    * @return The thumbnail, or a null image if the file has none or cannot
@@ -226,6 +233,12 @@ namespace Rellu {
        * @param is_enabled Whether it is offered.
        */
       void set_back_enabled(bool is_enabled);
+
+      /**
+       * Returns the heading above the presets: a welcome while no recent
+       * file is listed.
+       */
+      QString get_heading() const;
 
       /** Returns the paths of the recent files listed, newest first. */
       const QStringList& get_recent_paths() const;
