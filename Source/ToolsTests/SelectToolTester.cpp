@@ -490,7 +490,7 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.undo());
     drag(tools, Point(500, 200), Point(600, 210), Qt::ShiftModifier);
     require_near(
-      get_bounds(document, board.m_rectangle), Rect(400, 150, 200, 100));
+      get_bounds(document, board.m_rectangle), Rect(400, 150, 120, 60));
     REQUIRE(editor.undo());
     drag(tools, Point(500, 175), Point(520, 175), Qt::AltModifier);
     require_near(
@@ -509,7 +509,7 @@ TEST_SUITE("SelectTool") {
       get_bounds(document, board.m_rectangle), Rect(400, 150, 200, 60));
     tools.key_press(KeyEvent(Qt::Key_Shift, Qt::ShiftModifier));
     require_near(
-      get_bounds(document, board.m_rectangle), Rect(400, 150, 200, 100));
+      get_bounds(document, board.m_rectangle), Rect(400, 150, 120, 60));
     tools.release(make_event(
       Point(600, 210), Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier));
     REQUIRE(history.get_undo_count() == 1);

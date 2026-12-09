@@ -456,7 +456,7 @@ Rect Rellu::resize(const Rect& rect, Handle handle, Point point,
     } else if(fraction.m_y == 0.5) {
       y_factor = std::abs(x_factor);
     } else {
-      auto factor = std::max(std::abs(x_factor), std::abs(y_factor));
+      auto factor = std::min(std::abs(x_factor), std::abs(y_factor));
       x_factor = get_sign(x_factor) * factor;
       y_factor = get_sign(y_factor) * factor;
     }

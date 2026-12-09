@@ -85,7 +85,7 @@ TEST_SUITE("SelectionBox") {
     REQUIRE(resize(rect, Handle::RIGHT, Point(120, 500), false, false, true,
       1) == Rect(0, 0, 120, 50));
     REQUIRE(resize(rect, Handle::BOTTOM_RIGHT, Point(200, 60), true, false,
-      true, 1) == Rect(0, 0, 200, 100));
+      true, 1) == Rect(0, 0, 120, 60));
     REQUIRE(resize(rect, Handle::RIGHT, Point(200, 0), true, false, true, 1) ==
       Rect(0, -25, 200, 100));
     REQUIRE(resize(rect, Handle::RIGHT, Point(120, 0), false, true, true,
@@ -115,7 +115,7 @@ TEST_SUITE("SelectionBox") {
     REQUIRE(resize(rect, Handle::RIGHT, Point(20, 0), false, true, true, 1) ==
       Rect(80, 0, -60, 50));
     REQUIRE(resize(rect, Handle::BOTTOM_RIGHT, Point(-200, 25), true, false,
-      true, 1) == Rect(0, 0, -200, 100));
+      true, 1) == Rect(0, 0, -50, 25));
     REQUIRE(resize(rect, Handle::BOTTOM, Point(0, -50), true, false, true,
       1) == Rect(0, 0, 100, -50));
   }

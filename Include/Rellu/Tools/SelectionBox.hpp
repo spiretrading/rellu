@@ -256,7 +256,9 @@ namespace Rellu {
    * @param rect The rect before resizing.
    * @param handle The handle dragged.
    * @param point The point in the box's space the handle is dragged to.
-   * @param is_proportional Whether the aspect ratio is kept.
+   * @param is_proportional Whether the aspect ratio is kept, a corner
+   *        keeping the rect within the point as Adobe XD does and an edge
+   *        resizing the other direction alike.
    * @param is_centered Whether the rect is resized about its center.
    * @param is_flippable Whether dragging past the opposite side flips the
    *        rect rather than stopping at the smallest size.
