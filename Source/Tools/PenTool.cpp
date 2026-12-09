@@ -76,6 +76,54 @@ namespace {
     }
     return NodeId();
   }
+
+  struct PathEnd {
+    NodeId m_node;
+    AnchorIndex m_index;
+    Point m_position;
+  };
+
+  std::vector<PathEnd> get_ends(const ToolContext& context, Point point) {
+    auto& document = context.get_document();
+    auto ends = std::vector<PathEnd>();
+    auto parent = find_drawing_parent(context, point);
+    for(auto& id : document.get_children(parent)) {
+      auto& header = document.get(id).m_header;
+      if(!is_path(document, id) || !header.m_is_visible ||
+          header.m_is_locked) {
+        continue;
+      }
+      auto path = load_path(document, id);
+      if(!path || path->m_contours.empty()) {
+        continue;
+      }
+      auto contour = path->m_contours.size() - 1;
+      auto& anchors = path->m_contours.back().m_anchors;
+      if(path->m_contours.back().m_is_closed || anchors.empty()) {
+        continue;
+      }
+      auto add = [&] (std::size_t anchor) {
+        auto index = AnchorIndex(contour, anchor);
+        ends.push_back(PathEnd(id, index,
+          context.get_view().map(get_anchor(*path, index).m_point)));
+      };
+      add(0);
+      if(anchors.size() > 1) {
+        add(anchors.size() - 1);
+      }
+    }
+    return ends;
+  }
+
+  std::optional<PathEnd> find_end(
+      const std::vector<PathEnd>& ends, Point position, double reach) {
+    for(auto i = ends.rbegin(); i != ends.rend(); ++i) {
+      if(distance(i->m_position, position) <= reach) {
+        return *i;
+      }
+    }
+    return std::nullopt;
+  }
 }
 
 PenTool::PenTool() noexcept
@@ -141,21 +189,26 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
     return;
   }
   finish();
-  if(auto path = load_selected(context)) {
-    if(auto index = find_anchor(context, *path, event.m_position,
+  auto selected = load_selected(context);
+  if(selected) {
+    if(auto index = find_anchor(context, *selected, event.m_position,
         ANCHOR_REACH)) {
-      auto& contour = path->m_contours[index->m_contour];
+      auto& contour = selected->m_contours[index->m_contour];
       if(!contour.m_is_closed && (index->m_anchor == 0 ||
           index->m_anchor + 1 == contour.m_anchors.size())) {
-        m_is_drawing = true;
-        m_node = path->m_node;
-        m_contour = index->m_contour;
-        m_is_reversed =
-          index->m_anchor == 0 && contour.m_anchors.size() > 1;
-        editor.get_history().record("Extend Path", nullptr, nullptr);
+        extend(context, *selected, *index);
       }
       return;
     }
+  }
+  if(auto end = find_end(
+      get_ends(context, point), event.m_position, ANCHOR_REACH)) {
+    if(auto path = load_path(context.get_document(), end->m_node)) {
+      extend(context, *path, end->m_index);
+      return;
+    }
+  }
+  if(auto path = selected) {
     if(auto position = find_segment(context, *path, event.m_position,
         SEGMENT_REACH); position && position->m_position.m_t > 0 &&
         position->m_position.m_t < 1) {
@@ -330,9 +383,24 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
       end = view.m_anchors.front();
     }
     draw_path_curve(last, end, overlay);
-  } else if(auto path = load_selected(context)) {
-    draw_path(context, *path, std::vector<AnchorIndex>(),
+    return;
+  }
+  auto selected = load_selected(context);
+  if(selected) {
+    draw_path(context, *selected, std::vector<AnchorIndex>(),
       std::vector<AnchorIndex>(), overlay);
+  }
+  if(!m_hover) {
+    return;
+  }
+  auto ends = get_ends(context, context.to_document(*m_hover));
+  auto hovered = find_end(ends, *m_hover, ANCHOR_REACH);
+  for(auto& end : ends) {
+    if(!selected || end.m_node != selected->m_node) {
+      draw_path_anchor(end.m_position, hovered &&
+        hovered->m_node == end.m_node && hovered->m_index == end.m_index,
+        overlay);
+    }
   }
 }
 
@@ -385,6 +453,18 @@ void PenTool::apply(ToolContext& context, const EditablePath& path,
     }
   }
   context.get_editor().merge(make_path_command(label, path));
+}
+
+void PenTool::extend(ToolContext& context, const EditablePath& path,
+    const AnchorIndex& index) {
+  auto& editor = context.get_editor();
+  m_is_drawing = true;
+  m_node = path.m_node;
+  m_contour = index.m_contour;
+  m_is_reversed = index.m_anchor == 0 &&
+    path.m_contours[index.m_contour].m_anchors.size() > 1;
+  editor.get_selection().select(path.m_node);
+  editor.get_history().record("Extend Path", nullptr, nullptr);
 }
 
 void PenTool::start(ToolContext& context, Point point) {

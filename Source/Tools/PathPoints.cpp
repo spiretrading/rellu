@@ -209,11 +209,16 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     for(auto j = std::size_t(0); j != anchors.size(); ++j) {
       auto is_selected = std::find(selection.begin(), selection.end(),
         AnchorIndex(i, j)) != selection.end();
-      overlay.m_shapes.push_back(OverlayShape(anchors[j].m_point,
-        Size(ANCHOR_SIZE, ANCHOR_SIZE), 0, 0,
-        is_selected ? PATH_COLOR : WHITE, PATH_COLOR, LINE_WIDTH));
+      draw_path_anchor(anchors[j].m_point, is_selected, overlay);
     }
   }
+}
+
+void Rellu::draw_path_anchor(
+    Point point, bool is_selected, CanvasOverlay& overlay) {
+  overlay.m_shapes.push_back(OverlayShape(point, Size(ANCHOR_SIZE,
+    ANCHOR_SIZE), 0, 0, is_selected ? PATH_COLOR : WHITE, PATH_COLOR,
+    LINE_WIDTH));
 }
 
 void Rellu::draw_path_line(Point start, Point end, CanvasOverlay& overlay) {

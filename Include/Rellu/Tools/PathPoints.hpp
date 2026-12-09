@@ -168,6 +168,14 @@ namespace Rellu {
     const std::vector<AnchorIndex>& handles, CanvasOverlay& overlay);
 
   /**
+   * Draws an anchor as draw_path draws one.
+   * @param point The anchor's point in logical units.
+   * @param is_selected Whether the anchor is drawn as selected.
+   * @param overlay The overlay to draw into.
+   */
+  void draw_path_anchor(Point point, bool is_selected, CanvasOverlay& overlay);
+
+  /**
    * Draws a line of the color paths are drawn with.
    * @param start The start of the line in logical units.
    * @param end The end of the line in logical units.

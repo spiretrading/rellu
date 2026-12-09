@@ -30,8 +30,11 @@ namespace Rellu {
    * service's snap_line, as the end of a line from the previous point that
    * keeps its angle while Shift is held, and a path started while a group is
    * entered goes in that group, as find_drawing_parent finds. With a single
-   * path selected, clicking one of
-   * its open ends continues it and clicking a segment adds a point. Every
+   * path selected, clicking one of its open ends continues it and clicking
+   * a segment adds a point. While no path is drawn, the open ends of the
+   * last contour of each visible, unlocked path in the container
+   * find_drawing_parent finds under the pointer are shown, filled while
+   * hovered, and clicking one selects that path and continues it. Every
    * point is one undoable step, labelled as Adobe XD labels it: Draw Path,
    * Add Anchor Point, Close Path or Convert Point Type, continuing a path
    * is one labelled Extend Path, and abandoning the tool keeps the points
@@ -91,6 +94,8 @@ namespace Rellu {
         const ToolContext& context) const;
       void apply(ToolContext& context, const EditablePath& path,
         const std::string& label);
+      void extend(ToolContext& context, const EditablePath& path,
+        const AnchorIndex& index);
       void start(ToolContext& context, Point point);
       void drag(ToolContext& context, const PointerEvent& event);
       void finish();

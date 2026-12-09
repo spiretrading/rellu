@@ -341,6 +341,39 @@ TEST_SUITE("PenTool") {
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
   }
 
+  TEST_CASE("unselected_continuation") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    click(tools, Point(150, 150));
+    auto id = setup.get_drawn();
+    click(tools, Point(250, 150));
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    setup.m_editor.get_selection().clear();
+    tools.move(make_event(Point(250, 152), Qt::NoButton, Qt::NoButton));
+    auto get_ends = [&] {
+      auto ends = std::vector<std::pair<Point, Color>>();
+      for(auto& shape : tools.draw().m_shapes) {
+        if(shape.m_size == Size(7, 7)) {
+          ends.emplace_back(shape.m_center, shape.m_fill);
+        }
+      }
+      return ends;
+    };
+    REQUIRE(get_ends() == std::vector({
+      std::pair(Point(150, 150), make_color(255, 255, 255)),
+      std::pair(Point(250, 150), make_color(38, 128, 235))}));
+    click(tools, Point(250, 152));
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    REQUIRE(setup.get_drawn() == id);
+    auto& history = setup.m_editor.get_history();
+    REQUIRE(history.get_undo_label() == "Extend Path");
+    click(tools, Point(250, 250));
+    REQUIRE(history.get_undo_label() == "Add Anchor Point");
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    REQUIRE(setup.get_contours(id).front().m_anchors.size() == 3);
+    REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
+  }
+
   TEST_CASE("added_point") {
     auto setup = Setup();
     auto& tools = setup.m_tools;
