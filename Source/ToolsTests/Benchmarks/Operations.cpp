@@ -490,8 +490,8 @@ namespace {
   }
 }
 
-void Rellu::run_operations(
-    const std::filesystem::path& path, const std::filesystem::path& folder) {
+void Rellu::run_operations(const std::filesystem::path& path,
+    const std::filesystem::path& folder, const std::string& phase) {
   auto document = Document();
   auto start = Clock::now();
   import_xd(path, document);
@@ -547,6 +547,26 @@ void Rellu::run_operations(
   auto artboard_bounds = get_world_bounds(document, largest);
   auto clipboard = Clipboard(folder / "clipboard");
   auto layout = make_xd_text_layout(get_default_font_library());
+  start = Clock::now();
+  stage.look_at(*artboard_bounds);
+  std::printf("  first drawing of the largest artboard (%zu nodes): %.1f "
+    "ms\n", largest_size, to_milliseconds(Clock::now() - start));
+  if(!phase.empty() && phase != "edits") {
+    if(phase == "typing") {
+      time_typing(stage, editor, measurer);
+    } else if(phase == "files") {
+      time_files(document, path, folder, measurer);
+    }
+    return;
+  }
+  time_availability("the largest group", registry, document,
+    std::vector{group});
+  time_availability("the most children", registry, document, crowd_children);
+  editor.get_selection().select(std::vector{group});
+  stage.time("duplicate of the largest group", editor, [&] {
+    return editor.execute(std::make_unique<DuplicateCommand>(
+      std::vector{group}, Point(0, 0), DuplicateMode::DESIGN)) != nullptr;
+  });
   stage.time("copy of the largest group", editor, [&] {
     clipboard.copy(document, std::vector{group}, measurer, layout);
     return false;
@@ -608,6 +628,8 @@ void Rellu::run_operations(
   editor.get_selection().clear();
   time_component(stage, editor);
   time_repeat_grid(stage, editor);
-  time_typing(stage, editor, measurer);
-  time_files(document, path, folder, measurer);
+  if(phase.empty()) {
+    time_typing(stage, editor, measurer);
+    time_files(document, path, folder, measurer);
+  }
 }

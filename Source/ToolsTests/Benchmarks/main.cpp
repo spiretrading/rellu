@@ -885,9 +885,12 @@ int main(int argc, char** argv) {
   auto paths = std::vector<std::filesystem::path>();
   auto folder = std::optional<std::filesystem::path>();
   auto is_layers = false;
+  auto phase = std::string();
   for(auto i = 1; i < argc; ++i) {
     if(std::string_view(argv[i]) == "--operations" && i + 1 < argc) {
       folder = std::filesystem::path(argv[++i]);
+    } else if(std::string_view(argv[i]) == "--phase" && i + 1 < argc) {
+      phase = argv[++i];
     } else if(std::string_view(argv[i]) == "--layers") {
       is_layers = true;
     } else {
@@ -896,14 +899,14 @@ int main(int argc, char** argv) {
   }
   if(paths.empty()) {
     std::fprintf(stderr,
-      "Usage: ToolsBenchmarks [--operations <folder> | --layers] "
-      "<xd file>...\n");
+      "Usage: ToolsBenchmarks [--operations <folder> [--phase edits | "
+      "typing | files] | --layers] <xd file>...\n");
     return 2;
   }
   try {
     for(auto& path : paths) {
       if(folder) {
-        run_operations(path, *folder);
+        run_operations(path, *folder, phase);
       } else if(is_layers) {
         run_layers(path);
       } else {
