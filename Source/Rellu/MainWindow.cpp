@@ -802,7 +802,7 @@ std::optional<MainWindow::GradientTarget>
   auto& document = m_session->get_document();
   auto& id = m_inspector->get_nodes().front();
   auto node = document.find(id);
-  if(!node || (!node->get_shape() && !node->get_text())) {
+  if(!node || !node->get_shape()) {
     return std::nullopt;
   }
   auto bounds =

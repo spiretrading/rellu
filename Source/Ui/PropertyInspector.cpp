@@ -3102,7 +3102,12 @@ void PropertyInspector::open_picker(
   } else if(auto color = std::get_if<Color>(&property->m_value)) {
     fill = SolidFill(*color);
   }
-  m_picker->set_gradient_enabled(is_fill);
+  m_picker->set_gradient_enabled(is_fill && (m_nodes.empty() ||
+    !std::all_of(m_nodes.begin(), m_nodes.end(), [&] (const auto& id) {
+      auto node = m_editor->get_document().find(id);
+      return node && (node->get_text() ||
+        is_text_reference(m_editor->get_document(), id));
+    })));
   m_picker->set_fill(fill);
   m_picker->set_swatches(
     m_editor->get_document().get_resources().m_picker_swatches);

@@ -1356,6 +1356,15 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(editor.undo());
     REQUIRE(document.get(ids.m_background).get_shape()->m_style.m_fill ==
       Fill(SolidFill(make_color(255, 0, 0))));
+    editor.get_selection().select(ids.m_label);
+    REQUIRE(inspector.open_color_picker("fill.paint"));
+    REQUIRE(!picker.is_gradient_enabled());
+    picker.hide();
+    editor.get_selection().select(
+      std::vector<NodeId>({ids.m_label, ids.m_background}));
+    REQUIRE(inspector.open_color_picker("fill.paint"));
+    REQUIRE(picker.is_gradient_enabled());
+    picker.hide();
   }
 
   TEST_CASE("eyedropper") {
