@@ -11,6 +11,7 @@ namespace {
   constexpr auto HAS_PATCH = std::uint64_t(2);
   constexpr auto HAS_ORPHANS = std::uint64_t(4);
   constexpr auto HAS_PART = std::uint64_t(8);
+  constexpr auto IS_UNSCOPED = std::uint64_t(16);
 
   enum class Section : unsigned char {
     END,
@@ -62,6 +63,9 @@ std::string Rellu::encode_node_data(const XdNodeData& data) {
   if((flags & ~HAS_CACHE) == 0) {
     return std::string();
   }
+  if(data.m_is_unscoped) {
+    flags |= IS_UNSCOPED;
+  }
   auto out = std::string();
   out += NODE_VERSION;
   encode_varint(flags, out);
@@ -91,6 +95,7 @@ XdNodeData Rellu::decode_node_data(std::string_view bytes) {
   }
   bytes.remove_prefix(1);
   auto flags = decode_varint(bytes);
+  data.m_is_unscoped = (flags & IS_UNSCOPED) != 0;
   if(flags & HAS_CACHE) {
     data.m_has_cache = true;
     data.m_cache_hash = decode_fixed(bytes);

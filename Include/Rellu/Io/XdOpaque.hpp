@@ -25,6 +25,13 @@ namespace Rellu {
     /** The hash of the members the cached members derive from. */
     std::uint64_t m_cache_hash = 0;
 
+    /**
+     * Whether the node lay outside every component instance and state when
+     * the patch was made, so that the component overrides the patch keeps
+     * are not the node's.
+     */
+    bool m_is_unscoped = false;
+
     /** The patch of the node's JSON, empty if there is none. */
     std::string_view m_patch;
 

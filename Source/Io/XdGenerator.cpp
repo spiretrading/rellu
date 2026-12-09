@@ -1457,6 +1457,13 @@ void XdGenerator::find_inherited() {
   }
 }
 
+bool XdGenerator::is_in_scope(const Node& node) const {
+  if(auto group = node.get_group(); group && group->m_component_instance) {
+    return true;
+  }
+  return find_scope(node) != nullptr;
+}
+
 const Overrides* XdGenerator::find_scope(const Node& node) const {
   auto parent = node.m_parent;
   auto id = node.get_id();

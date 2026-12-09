@@ -28,6 +28,18 @@
 using namespace Rellu;
 
 namespace {
+  XdValue* find_ux(XdValue& object) {
+    auto meta = object.find("meta");
+    if(!meta || !meta->is_object()) {
+      return nullptr;
+    }
+    auto ux = meta->find("ux");
+    if(!ux || !ux->is_object()) {
+      return nullptr;
+    }
+    return ux;
+  }
+
   const auto MIMETYPE =
     std::string_view("application/vnd.adobe.sparkler.project+dcxucf");
   const auto METADATA = std::string_view("META-INF/metadata.xml");
@@ -547,7 +559,25 @@ namespace {
     if(!data.m_patch.empty()) {
       auto is_cache_valid = !data.m_has_cache ||
         XdGenerator::get_cache_hash(json) == data.m_cache_hash;
+      auto is_scoped = data.m_is_unscoped && m_generator.is_in_scope(node);
+      auto overrides = std::optional<XdValue>();
+      if(is_scoped) {
+        if(auto ux = find_ux(json)) {
+          if(auto generated = ux->find("symbolOverrides")) {
+            overrides = *generated;
+          }
+        }
+      }
       apply_patch(data.m_patch, json, is_cache_valid);
+      if(is_scoped) {
+        if(auto ux = find_ux(json)) {
+          if(overrides) {
+            ux->set("symbolOverrides", std::move(*overrides));
+          } else {
+            ux->erase("symbolOverrides");
+          }
+        }
+      }
     }
     if(m_options->m_hook) {
       m_options->m_hook(node.get_id(), json);

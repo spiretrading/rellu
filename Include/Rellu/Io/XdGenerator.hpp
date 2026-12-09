@@ -48,6 +48,13 @@ namespace Rellu {
       XdValue make_node(const Node& node) const;
 
       /**
+       * Tests whether a node's component overrides are written: whether it
+       * is a component instance or lies within one or within a state.
+       * @param node The node.
+       */
+      bool is_in_scope(const Node& node) const;
+
+      /**
        * Returns the component state trees written in a node's JSON.
        * @param node The node.
        * @return The roots of the trees, empty unless the node is a component

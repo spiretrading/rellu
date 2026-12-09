@@ -125,6 +125,7 @@ namespace {
           XdStructure::get_node(), get_root(record.m_json), &local);
         auto data = XdNodeData();
         data.m_patch = difference.m_patch;
+        data.m_is_unscoped = !generator.is_in_scope(*node);
         if(difference.m_has_cache) {
           data.m_has_cache = true;
           data.m_cache_hash = XdGenerator::get_cache_hash(json);

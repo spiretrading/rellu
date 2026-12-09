@@ -1,4 +1,6 @@
 #include <doctest/doctest.h>
+#include "Rellu/Io/XdWriter.hpp"
+#include "Rellu/Model/Transaction.hpp"
 #include "XdTestPackage.hpp"
 
 using namespace Rellu;
@@ -75,6 +77,26 @@ namespace {
 }
 
 TEST_SUITE("ComponentImporter") {
+  TEST_CASE("stale_overrides") {
+    auto stale = id("9d8aedae-2c61-4929-b5c8-90430c38cbc8");
+    auto document = Document();
+    import_package(make_package(), document);
+    auto kept = Document();
+    import_package(write_xd(document), kept);
+    REQUIRE(!kept.get(INSTANCE_ID).get_group()->m_component_instance->
+      m_overrides.m_properties.contains(stale));
+    {
+      auto transaction = Transaction(document);
+      transaction.move(stale, INSTANCE_ID, 1);
+      transaction.commit();
+    }
+    auto reopened = Document();
+    import_package(write_xd(document), reopened);
+    REQUIRE(reopened.get(stale).m_parent == INSTANCE_ID);
+    REQUIRE(!reopened.get(INSTANCE_ID).get_group()->m_component_instance->
+      m_overrides.m_properties.contains(stale));
+  }
+
   TEST_CASE("component") {
     auto document = Document();
     auto report = import_package(make_package(), document);
