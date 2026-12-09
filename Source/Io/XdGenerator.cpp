@@ -791,14 +791,25 @@ namespace {
     return json;
   }
 
-  bool has_number(std::string_view name, std::string_view prefix) {
-    if(!name.starts_with(prefix) || name.size() == prefix.size()) {
-      return false;
-    }
-    return std::all_of(name.begin() + prefix.size(), name.end(),
+  bool is_number(std::string_view text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(),
       [] (auto c) {
         return c >= '0' && c <= '9';
       });
+  }
+
+  bool has_number(std::string_view name, std::string_view prefix) {
+    if(!name.starts_with(prefix)) {
+      return false;
+    }
+    name.remove_prefix(prefix.size());
+    auto separator = std::string_view(" \xE2\x80\x93 ");
+    if(auto position = name.find(separator);
+        position != std::string_view::npos) {
+      return is_number(name.substr(0, position)) &&
+        is_number(name.substr(position + separator.size()));
+    }
+    return is_number(name);
   }
 
   bool has_default_name(std::string_view name, std::string_view prefix) {

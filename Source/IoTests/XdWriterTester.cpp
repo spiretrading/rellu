@@ -1605,6 +1605,7 @@ TEST_SUITE("XdWriter") {
     auto numbered = add_instance("Component 1 \xE2\x80\x93 2", false);
     auto plain = add_instance("Component 1", false);
     auto symbol = add_instance("Symbol 3", false);
+    auto numbered_symbol = add_instance("Symbol 3 \xE2\x80\x93 1", false);
     auto card = add_instance("Card \xE2\x80\x93 2", true);
     transaction.commit();
     auto package = XdPackage(write_xd(document));
@@ -1638,6 +1639,7 @@ TEST_SUITE("XdWriter") {
     REQUIRE(get_key(numbered) == "SHAPE_COMPONENT");
     REQUIRE(get_key(plain) == "SHAPE_COMPONENT");
     REQUIRE(get_key(symbol) == "SHAPE_SYMBOL");
+    REQUIRE(get_key(numbered_symbol) == "SHAPE_SYMBOL");
     REQUIRE(get_key(card).empty());
     REQUIRE(is_custom(card));
     REQUIRE(get_ux(find_written(package, card)).value(
