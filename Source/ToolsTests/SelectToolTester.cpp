@@ -107,6 +107,17 @@ namespace {
     REQUIRE(actual.m_y == doctest::Approx(expected.m_y));
   }
 
+  struct WideningSnap : SnapService {
+    std::vector<SnapSide> m_sides;
+
+    Rect snap_box(const Rect& box, SnapSide horizontal, SnapSide vertical,
+        const std::optional<Size>& aspect,
+        Qt::KeyboardModifiers modifiers) override {
+      m_sides.push_back(horizontal);
+      return Rect(box.m_x - 2, box.m_y, box.m_width + 4, box.m_height);
+    }
+  };
+
   std::vector<Point> get_handle_centers(const CanvasOverlay& overlay) {
     auto centers = std::vector<Point>();
     for(auto& shape : overlay.m_shapes) {
@@ -547,6 +558,43 @@ TEST_SUITE("SelectTool") {
     tools.release(make_event(
       Point(600, 210), Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier));
     REQUIRE(history.get_undo_count() == 1);
+  }
+
+  TEST_CASE("box_snapping") {
+    auto document = Document();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      rectangle =
+        add_rectangle(transaction, NodeId(), Rect(100, 100, 41, 40));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto snap = WideningSnap();
+    tools.get_context().set_snap_service(snap);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(rectangle);
+    drag(tools, Point(141, 120), Point(151, 120), Qt::AltModifier);
+    REQUIRE(get_bounds(document, rectangle) == Rect(88, 100, 65, 40));
+    REQUIRE(editor.undo());
+    snap.m_sides.clear();
+    drag(tools, Point(141, 120), Point(110, 120), Qt::AltModifier);
+    REQUIRE(snap.m_sides.back() == SnapSide::CENTER);
+    REQUIRE(get_bounds(document, rectangle) == Rect(108, 100, 25, 40));
+    REQUIRE(editor.undo());
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(rectangle).m_header;
+      header.m_aspect_lock = Size(80, 40);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto plain = SnapService();
+    tools.get_context().set_snap_service(plain);
+    drag(tools, Point(141, 140), Point(180, 180));
+    REQUIRE(get_bounds(document, rectangle) == Rect(100, 100, 80, 40));
   }
 
   TEST_CASE("clipped_click") {

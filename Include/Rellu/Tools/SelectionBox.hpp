@@ -264,13 +264,14 @@ namespace Rellu {
    *        rect rather than stopping at the smallest size.
    * @param minimum The smallest width and height resized to, unless the
    *        <i>rect</i> is already smaller along that axis.
+   * @param aspect The aspect ratio kept, the <i>rect</i>'s own if none.
    * @return The resized rect, whose width or height is negative where it is
    *         flipped, so that make_rect_mapping from the <i>rect</i> to it
    *         is the mapping resizing it.
    */
   Rect resize(const Rect& rect, Handle handle, Point point,
     bool is_proportional, bool is_centered, bool is_flippable,
-    double minimum);
+    double minimum, const std::optional<Size>& aspect = std::nullopt);
 
   /**
    * Constrains the displacement of a drag as Adobe XD does while Shift is

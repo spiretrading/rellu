@@ -442,15 +442,17 @@ HandleLayout Rellu::get_locked_handle_layout(Size size) {
 
 Rect Rellu::resize(const Rect& rect, Handle handle, Point point,
     bool is_proportional, bool is_centered, bool is_flippable,
-    double minimum) {
+    double minimum, const std::optional<Size>& aspect) {
   auto fraction = get_fraction(handle);
   auto width = stretch(rect.m_x, rect.m_width, point.m_x, fraction.m_x,
     is_centered, is_flippable, minimum);
   auto height = stretch(rect.m_y, rect.m_height, point.m_y, fraction.m_y,
     is_centered, is_flippable, minimum);
-  if(is_proportional && rect.m_width > 0 && rect.m_height > 0) {
-    auto x_factor = width / rect.m_width;
-    auto y_factor = height / rect.m_height;
+  auto ratio = aspect.value_or(rect.get_size());
+  if(is_proportional && ratio.m_width > 0 && ratio.m_height > 0 &&
+      rect.m_width > 0 && rect.m_height > 0) {
+    auto x_factor = width / ratio.m_width;
+    auto y_factor = height / ratio.m_height;
     if(fraction.m_x == 0.5) {
       x_factor = std::abs(y_factor);
     } else if(fraction.m_y == 0.5) {
@@ -460,8 +462,8 @@ Rect Rellu::resize(const Rect& rect, Handle handle, Point point,
       x_factor = get_sign(x_factor) * factor;
       y_factor = get_sign(y_factor) * factor;
     }
-    width = rect.m_width * x_factor;
-    height = rect.m_height * y_factor;
+    width = ratio.m_width * x_factor;
+    height = ratio.m_height * y_factor;
   }
   auto horizontal =
     place(rect.m_x, rect.m_width, width, fraction.m_x, is_centered);
