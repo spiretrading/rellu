@@ -454,6 +454,7 @@ namespace Rellu {
       std::unordered_map<NodeId, MaskOutline> m_masks;
       PaintConverter m_paints;
       std::unordered_map<NodeId, TextOutline> m_texts;
+      std::unordered_map<const std::u16string*, NodeId> m_text_owners;
       SceneDependencies* m_dependencies;
       std::unordered_map<NodeId, NodeId> m_roots;
       bool m_is_retaining;
@@ -503,6 +504,7 @@ namespace Rellu {
       void add_text(const Node& node, const Placement& placement,
         DrawList& list);
       TextOutline& get_text_outline(const Node& node);
+      const TextOutline* find_twin(const Node& node) const;
       const std::vector<TextLevel>* find_rasters(
         const TextOutline& outline, const Matrix& transform) const;
       const std::vector<TextLevel>& add_rasters(

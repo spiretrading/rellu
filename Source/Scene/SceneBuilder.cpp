@@ -617,6 +617,9 @@ DrawList SceneBuilder::build() {
   std::erase_if(m_backgrounds, is_stale);
   std::erase_if(m_masks, is_stale);
   std::erase_if(m_texts, is_stale);
+  std::erase_if(m_text_owners, [&] (const auto& entry) {
+    return !m_texts.contains(entry.second);
+  });
   return list;
 }
 

@@ -81,6 +81,37 @@ TEST_SUITE("SceneBuilder") {
     REQUIRE(drawn.get_bottom() <= 30 + bounds.get_bottom() + 0.5);
   }
 
+  TEST_CASE("copied_text") {
+    auto document = Document();
+    auto transaction = std::optional<Transaction>(std::in_place, document);
+    auto text = make_text(make_color(255, 0, 0));
+    text.m_is_flipped_vertically = true;
+    auto source = transaction->append(
+      NodeId(), make_header(make_translation(5, 30)), text);
+    transaction->commit();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    builder.build();
+    transaction.emplace(document);
+    auto copy = transaction->append(NodeId(),
+      make_header(make_translation(5.25, 80)),
+      document.get(source).m_payload);
+    transaction->commit();
+    auto list = builder.build();
+    auto fresh = SceneBuilder(document, TOLERANCE).build();
+    REQUIRE(list.size() == 2);
+    REQUIRE(fresh.size() == 2);
+    for(auto i = std::size_t(0); i != list.size(); ++i) {
+      auto& fill = get_fill(list, i);
+      auto& expected = get_fill(fresh, i);
+      REQUIRE(*fill.m_path == *expected.m_path);
+      REQUIRE(fill.m_transform == expected.m_transform);
+      REQUIRE(get_color(fill) == get_color(expected));
+    }
+    REQUIRE(get_fill(list, 0).m_path != get_fill(list, 1).m_path);
+    REQUIRE(builder.find_text(*get_fill(list, 0).m_path)->m_id == source);
+    REQUIRE(builder.find_text(*get_fill(list, 1).m_path)->m_id == copy);
+  }
+
   TEST_CASE("edited_text") {
     auto document = Document();
     auto transaction = Transaction(document);
