@@ -648,6 +648,30 @@ TEST_SUITE("ComponentCommands") {
       }));
   }
 
+  TEST_CASE("state_overrides_of_removed_layers") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    REQUIRE(command);
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto state_rectangle = document.get(tree).m_children.front();
+    auto main_rectangle = find_copy(document, parts.m_group, state_rectangle);
+    edit(history, main_rectangle,
+      make_fill(main_rectangle, make_color(0, 0, 255)));
+    REQUIRE(document.get_resources().m_components.at(component).m_states.
+      front().m_overrides.m_properties.contains(state_rectangle));
+    main_rectangle = find_copy(document, parts.m_group, state_rectangle);
+    edit(history, main_rectangle,
+      std::make_unique<DeleteCommand>(std::vector{main_rectangle}));
+    REQUIRE(!document.find(state_rectangle));
+    REQUIRE(!document.get_resources().m_components.at(component).m_states.
+      front().m_overrides.m_properties.contains(state_rectangle));
+  }
+
   TEST_CASE("state_copies_shown_state") {
     auto document = Document();
     auto parts = build_parts(document);
