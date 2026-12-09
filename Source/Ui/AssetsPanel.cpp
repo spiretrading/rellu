@@ -91,6 +91,21 @@ namespace {
   constexpr auto THUMBNAIL_SIZE = 24;
   constexpr auto REPEAT_CLICK_INTERVAL = std::chrono::milliseconds(500);
   constexpr auto TOOLTIP_WIDTH = 190;
+  constexpr auto GRID_PADDING = 4;
+  constexpr auto GRID_LEFT = 12;
+  constexpr auto GRID_RIGHT = 4;
+  constexpr auto GRID_MINIMUM_BREAKPOINT = 290;
+  constexpr auto GRID_BREAKPOINT = 110;
+  constexpr auto GRID_WIDE_HEIGHT = 54;
+  constexpr auto GRID_RADIUS = 4.0;
+  constexpr auto GRID_NAME_HEIGHT = 16;
+  constexpr auto GRID_TILE_PADDING = 6;
+  constexpr auto GRID_TEXT_LEFT = 6;
+  constexpr auto GRID_TEXT_BASELINE = 24;
+  constexpr auto GRID_SUBSCRIPT_BASELINE = 30;
+  constexpr auto MINIMUM_PREVIEW_SIZE = 11.0;
+  constexpr auto MAXIMUM_PREVIEW_SIZE = 20.0;
+  constexpr auto CHECKER_SIZE = 6;
   constexpr auto THUMBNAIL_RADIUS = 1.0;
   constexpr auto PANEL_BRIGHTNESS = 245.0;
   constexpr auto CONTRAST_THRESHOLD = 10.0;
@@ -232,6 +247,11 @@ namespace {
   const auto EM_DASH = QString(QChar(0x2014));
   const auto SELECTED_ROW = QColor(0xDE, 0xEB, 0xF4);
   const auto FOCUS_RING = QColor(0x37, 0x8E, 0xF0);
+  const auto GRID_BACKGROUND = QColor(0xD3, 0xD3, 0xD3);
+  const auto GRID_SELECTED = QColor(0x44, 0x91, 0xDA);
+  const auto GRID_HOVERED = QColor(0xB3, 0xB3, 0xB3);
+  const auto CHECKER_DARK = QColor(0xC4, 0xC4, 0xC4);
+  const auto CHECKER_LIGHT = QColor(0xF5, 0xF5, 0xF5);
   const auto HOVERED_ROW = QColor(0xE8, 0xF0, 0xF5);
 
   std::string get_section_id(AssetSection section) {
@@ -358,6 +378,14 @@ namespace {
     }, false);
   }
 
+  QRect get_rename_geometry(const QWidget& row, const QWidget& label) {
+    if(row.property("grid_cell").toBool()) {
+      return QRect(0, row.height() - GRID_NAME_HEIGHT, row.width(),
+        GRID_NAME_HEIGHT);
+    }
+    return label.geometry();
+  }
+
   QToolButton* make_tool_button(Glyph glyph, const QString& tip) {
     auto button = new QToolButton();
     button->setObjectName("panel_button");
@@ -456,6 +484,147 @@ namespace {
     return true;
   }
 
+  enum class GridSize : unsigned char {
+    SMALL,
+    WIDE,
+    LARGE
+  };
+
+  using CellPainter = std::function<void (QPainter&, const QRectF&)>;
+
+  void paint_checker(QPainter& painter, const QRectF& bounds) {
+    painter.fillRect(bounds, CHECKER_LIGHT);
+    for(auto y = 0; y < bounds.height(); y += CHECKER_SIZE / 2) {
+      for(auto x = (y / (CHECKER_SIZE / 2)) % 2 * (CHECKER_SIZE / 2);
+          x < bounds.width(); x += CHECKER_SIZE) {
+        painter.fillRect(QRectF(bounds.left() + x, bounds.top() + y,
+          CHECKER_SIZE / 2, CHECKER_SIZE / 2).intersected(bounds),
+          CHECKER_DARK);
+      }
+    }
+  }
+
+  void paint_grid_cell(QWidget& cell, const CellPainter& paint) {
+    auto painter = QPainter(&cell);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto bounds = QRectF(cell.rect());
+    auto clip = QPainterPath();
+    clip.addRoundedRect(bounds, GRID_RADIUS, GRID_RADIUS);
+    auto is_selected = cell.property("highlighted").toBool();
+    auto is_hovered = cell.underMouse();
+    painter.save();
+    painter.setClipPath(clip);
+    painter.fillRect(bounds, GRID_BACKGROUND);
+    paint(painter, bounds);
+    if(is_selected || is_hovered) {
+      auto bar = QRectF(bounds.left(), bounds.bottom() - GRID_NAME_HEIGHT,
+        bounds.width(), GRID_NAME_HEIGHT);
+      painter.fillRect(bar, Qt::white);
+      painter.setPen(Qt::black);
+      auto text = bar.adjusted(4, 0, -4, 0);
+      painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
+        cell.fontMetrics().elidedText(cell.property("asset_name").toString(),
+          Qt::ElideRight, static_cast<int>(text.width())));
+    }
+    painter.restore();
+    if(is_selected || is_hovered) {
+      painter.setPen(QPen(is_selected ? GRID_SELECTED : GRID_HOVERED, 1));
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5),
+        GRID_RADIUS, GRID_RADIUS);
+    }
+    if(cell.property("focused").toBool()) {
+      painter.setPen(QPen(FOCUS_RING, 2));
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(bounds.adjusted(1, 1, -1, -1), GRID_RADIUS,
+        GRID_RADIUS);
+    }
+  }
+
+  class GridBlock : public QWidget {
+    public:
+      GridBlock(GridSize size, int indent)
+          : m_size(size),
+            m_indent(indent) {
+        setObjectName("asset_grid");
+        auto policy = QSizePolicy(QSizePolicy::Preferred,
+          QSizePolicy::Preferred);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+      }
+
+      void add(QWidget& cell) {
+        cell.setParent(this);
+        m_cells.push_back(&cell);
+      }
+
+      bool hasHeightForWidth() const override {
+        return true;
+      }
+
+      int heightForWidth(int width) const override {
+        auto layout = get_layout(width);
+        return GRID_PADDING + layout.m_rows * (layout.m_height + GRID_PADDING);
+      }
+
+      QSize sizeHint() const override {
+        return QSize(GRID_MINIMUM_BREAKPOINT,
+          heightForWidth(GRID_MINIMUM_BREAKPOINT));
+      }
+
+    protected:
+      void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        auto layout = get_layout(width());
+        for(auto i = 0; i != static_cast<int>(m_cells.size()); ++i) {
+          auto column = i % layout.m_columns;
+          auto row = i / layout.m_columns;
+          m_cells[i]->setGeometry(
+            m_indent + GRID_LEFT + column * (layout.m_width + GRID_PADDING),
+            GRID_PADDING + row * (layout.m_height + GRID_PADDING),
+            layout.m_width, layout.m_height);
+        }
+      }
+
+    private:
+      struct Layout {
+        int m_columns;
+        int m_width;
+        int m_height;
+        int m_rows;
+      };
+      GridSize m_size;
+      int m_indent;
+      std::vector<QWidget*> m_cells;
+
+      Layout get_layout(int width) const {
+        auto available = width - m_indent - 2 * GRID_LEFT - GRID_RIGHT;
+        auto steps = std::max(0, static_cast<int>(std::ceil(
+          (width - GRID_MINIMUM_BREAKPOINT) / static_cast<double>(
+            GRID_BREAKPOINT))));
+        auto layout = Layout();
+        if(m_size == GridSize::SMALL) {
+          layout.m_columns = 4 + 2 * steps;
+        } else if(m_size == GridSize::WIDE) {
+          layout.m_columns = 1 + steps / 2;
+        } else {
+          layout.m_columns = 2 + steps;
+        }
+        layout.m_width = std::max(1,
+          (available + GRID_PADDING) / layout.m_columns - GRID_PADDING);
+        if(m_size == GridSize::SMALL) {
+          layout.m_height = layout.m_width;
+        } else if(m_size == GridSize::WIDE) {
+          layout.m_height = GRID_WIDE_HEIGHT;
+        } else {
+          layout.m_height = static_cast<int>(std::floor(0.8 * layout.m_width));
+        }
+        auto count = static_cast<int>(m_cells.size());
+        layout.m_rows = (count + layout.m_columns - 1) / layout.m_columns;
+        return layout;
+      }
+  };
+
   class AssetRow : public QWidget {
     public:
       std::function<void (Qt::KeyboardModifiers)> m_click;
@@ -463,6 +632,7 @@ namespace {
       std::function<QMenu* (QWidget*)> m_menu;
       std::function<QString ()> m_tooltip;
       std::function<void ()> m_drag;
+      CellPainter m_cell;
 
       AssetRow() {
         setAttribute(Qt::WA_Hover);
@@ -475,7 +645,11 @@ namespace {
       }
 
       void paintEvent(QPaintEvent*) override {
-        paint_row_state(*this);
+        if(m_cell) {
+          paint_grid_cell(*this, m_cell);
+        } else {
+          paint_row_state(*this);
+        }
       }
 
       void mousePressEvent(QMouseEvent* event) override {
@@ -1036,6 +1210,7 @@ namespace {
       std::function<QMenu* (QWidget*)> m_menu;
       std::function<QString ()> m_tooltip;
       std::function<QByteArray ()> m_assets;
+      CellPainter m_cell;
 
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
           : m_panel(&panel),
@@ -1050,7 +1225,11 @@ namespace {
       }
 
       void paintEvent(QPaintEvent*) override {
-        paint_row_state(*this);
+        if(m_cell) {
+          paint_grid_cell(*this, m_cell);
+        } else {
+          paint_row_state(*this);
+        }
       }
 
       void mousePressEvent(QMouseEvent* event) override {
@@ -1965,6 +2144,8 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_filter_popup(nullptr),
       m_sort_popup(nullptr),
       m_sort_order(AssetSort::CUSTOM),
+      m_is_grid(false),
+      m_view_button(nullptr),
       m_is_sort_reversed(false),
       m_drop_indicator(nullptr),
       m_recent(nullptr),
@@ -2114,17 +2295,21 @@ AssetsPanel::AssetsPanel(QWidget* parent)
   });
   controls_layout->addWidget(m_sort);
   controls_layout->addStretch(1);
-  for(auto [glyph, tip] : {std::pair(Glyph::LIST_VIEW, "List View"),
-      std::pair(Glyph::GRID_VIEW, "Grid View")}) {
-    if(glyph == Glyph::GRID_VIEW) {
-      controls_layout->addSpacing(VIEW_GAP);
-    }
-    auto button = make_tool_button(glyph, tip);
-    button->setIcon(make_inert_icon(glyph, DARK_ICON, CONTROL_ICON_SIZE));
-    button->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
-    button->setEnabled(false);
-    controls_layout->addWidget(button);
-  }
+  auto list = make_tool_button(Glyph::LIST_VIEW, "List View");
+  list->setIcon(
+    make_inert_icon(Glyph::LIST_VIEW, DARK_ICON, CONTROL_ICON_SIZE));
+  list->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
+  list->setEnabled(false);
+  controls_layout->addWidget(list);
+  controls_layout->addSpacing(VIEW_GAP);
+  m_view_button = make_tool_button(Glyph::GRID_VIEW, "Grid view");
+  m_view_button->setIconSize(QSize(CONTROL_ICON_SIZE, CONTROL_ICON_SIZE));
+  m_view_button->setFixedSize(24, 24);
+  QObject::connect(m_view_button, &QToolButton::clicked, this, [this] {
+    set_grid_view(!m_is_grid);
+  });
+  controls_layout->addWidget(m_view_button);
+  update_view_button();
   layout->addWidget(controls);
   auto missing = new QWidget();
   m_missing_layout = new QVBoxLayout(missing);
@@ -2585,6 +2770,163 @@ QToolButton& AssetsPanel::get_sort_button() {
   return *m_sort;
 }
 
+bool AssetsPanel::is_grid_view() const {
+  return m_is_grid;
+}
+
+void AssetsPanel::set_grid_view(bool is_grid) {
+  if(is_grid == m_is_grid) {
+    return;
+  }
+  m_is_grid = is_grid;
+  update_view_button();
+  if(m_view_handler) {
+    m_view_handler(m_is_grid);
+  }
+  rebuild();
+}
+
+void AssetsPanel::set_view_handler(std::function<void (bool is_grid)> handler) {
+  m_view_handler = std::move(handler);
+}
+
+QToolButton& AssetsPanel::get_view_button() {
+  return *m_view_button;
+}
+
+void AssetsPanel::update_view_button() {
+  auto glyph = m_is_grid ? Glyph::LIST_VIEW : Glyph::GRID_VIEW;
+  m_view_button->setIcon(get_icon(glyph));
+  m_view_button->setToolTip(m_is_grid ? translate("assets", "List view") :
+    translate("assets", "Grid view"));
+  m_view_button->setAccessibleName(m_view_button->toolTip());
+}
+
+QPixmap AssetsPanel::get_tile(const ComponentId& component, QSize size) {
+  if(auto tile = m_tiles.find(component); tile != m_tiles.end() &&
+      tile->second.deviceIndependentSize().toSize() == size) {
+    return tile->second;
+  }
+  auto image = QImage();
+  if(m_thumbnailer && m_document && !size.isEmpty()) {
+    try {
+      image = m_thumbnailer(*m_document, component, static_cast<int>(
+        std::max(size.width(), size.height()) * THUMBNAIL_RATIO));
+    } catch(const std::exception&) {}
+  }
+  auto tile = QPixmap();
+  if(!image.isNull()) {
+    tile = QPixmap(size * THUMBNAIL_RATIO);
+    tile.setDevicePixelRatio(THUMBNAIL_RATIO);
+    tile.fill(Qt::transparent);
+    auto painter = QPainter(&tile);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    auto fitted =
+      QSizeF(image.size()).scaled(QSizeF(size), Qt::KeepAspectRatio);
+    painter.drawImage(QRectF(QPointF((size.width() - fitted.width()) / 2,
+      (size.height() - fitted.height()) / 2), fitted), image);
+  }
+  m_tiles.insert_or_assign(component, tile);
+  return tile;
+}
+
+void AssetsPanel::make_grid_cell(
+    QWidget& row, AssetSection section, const NodeId& asset) {
+  for(auto child : row.findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+    child->hide();
+  }
+  row.setMinimumHeight(0);
+  row.setMaximumHeight(QWIDGETSIZE_MAX);
+  row.setProperty("grid_cell", true);
+  auto& resources = m_document->get_resources();
+  auto painter = CellPainter();
+  if(section == AssetSection::COLORS) {
+    for(auto& swatch : resources.m_swatches) {
+      if(swatch.m_id != asset) {
+        continue;
+      }
+      row.setProperty("asset_name", get_swatch_label(swatch));
+      painter = [swatch] (QPainter& painter, const QRectF& bounds) {
+        if(!swatch.m_gradient.empty() || swatch.m_color.m_alpha < 1) {
+          paint_checker(painter, bounds);
+        }
+        if(swatch.m_gradient.empty()) {
+          painter.fillRect(bounds, to_qcolor(swatch.m_color));
+          return;
+        }
+        auto brush = QBrush();
+        if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+          auto gradient =
+            QRadialGradient(bounds.center(), bounds.width() / 2);
+          for(auto& stop : swatch.m_gradient) {
+            gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
+              to_qcolor(stop.m_color));
+          }
+          brush = QBrush(gradient);
+        } else {
+          auto gradient =
+            QLinearGradient(bounds.topLeft(), bounds.topRight());
+          for(auto& stop : swatch.m_gradient) {
+            gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
+              to_qcolor(stop.m_color));
+          }
+          brush = QBrush(gradient);
+        }
+        painter.fillRect(bounds, brush);
+      };
+    }
+  } else if(section == AssetSection::CHARACTER_STYLES) {
+    for(auto& style : resources.m_character_styles) {
+      if(style.m_id != asset) {
+        continue;
+      }
+      auto name = style.m_name.empty() ? get_character_style_label(style) :
+        QString::fromStdString(style.m_name);
+      row.setProperty("asset_name", name);
+      painter = [style, name] (QPainter& painter, const QRectF& bounds) {
+        painter.fillRect(bounds, Qt::white);
+        auto& face = style.m_style.m_font;
+        auto font = QFont(QString::fromStdString(face.m_family));
+        font.setStyleName(QString::fromStdString(face.m_style));
+        font.setPixelSize(static_cast<int>(std::clamp(
+          face.m_size, MINIMUM_PREVIEW_SIZE, MAXIMUM_PREVIEW_SIZE)));
+        font.setUnderline(style.m_style.m_is_underlined);
+        font.setStrikeOut(style.m_style.m_is_struck_through);
+        painter.setFont(font);
+        painter.setPen(to_qcolor(style.m_style.m_color));
+        auto baseline = style.m_style.m_script == TextScript::SUBSCRIPT ?
+          GRID_SUBSCRIPT_BASELINE : GRID_TEXT_BASELINE;
+        auto width = static_cast<int>(bounds.width()) - 2 * GRID_TEXT_LEFT;
+        painter.drawText(QPointF(bounds.left() + GRID_TEXT_LEFT,
+          bounds.top() + baseline),
+          QFontMetrics(font).elidedText(name, Qt::ElideRight, width));
+      };
+    }
+  } else {
+    for(auto& component : resources.m_components) {
+      if(component.second.m_master != asset) {
+        continue;
+      }
+      row.setProperty("asset_name",
+        QString::fromStdString(component.second.m_name));
+      auto id = component.first;
+      painter = [this, id] (QPainter& painter, const QRectF& bounds) {
+        auto inner = bounds.adjusted(GRID_TILE_PADDING, GRID_TILE_PADDING,
+          -GRID_TILE_PADDING, -GRID_TILE_PADDING);
+        auto tile = get_tile(id, inner.size().toSize());
+        if(!tile.isNull()) {
+          painter.drawPixmap(inner.topLeft(), tile);
+        }
+      };
+    }
+  }
+  if(auto cell = dynamic_cast<AssetRow*>(&row)) {
+    cell->m_cell = std::move(painter);
+  } else if(auto cell = dynamic_cast<ComponentRow*>(&row)) {
+    cell->m_cell = std::move(painter);
+  }
+}
+
 void AssetsPanel::show_sort_popup() {
   fill_sort_popup();
   auto bottom = m_sort->mapToGlobal(QPoint(0, m_sort->height()));
@@ -2989,7 +3331,7 @@ bool AssetsPanel::navigate(int key, Qt::KeyboardModifiers modifiers) {
     return true;
   }
   if(modifiers & Qt::AltModifier) {
-    reorder_selection(is_forward);
+    reorder_selection(key);
     return true;
   }
   auto index = [&] (const NodeId& id) {
@@ -3014,7 +3356,7 @@ bool AssetsPanel::navigate(int key, Qt::KeyboardModifiers modifiers) {
         index(m_focused) != std::ssize(order)) {
       pivot = index(m_focused);
     }
-    next = pivot + (is_forward ? 1 : -1);
+    next = find_next(order, pivot, key);
     if(next < 0 || next >= std::ssize(order)) {
       return true;
     }
@@ -3172,7 +3514,10 @@ std::optional<AssetsPanel::AssetDrop> AssetsPanel::find_drop(
     }
     auto members = get_members(group);
     auto top = widget->mapTo(m_content, QPoint(0, 0));
-    auto is_below = position.y() >= top.y() + widget->height() / 2;
+    auto is_cell = widget->property("grid_cell").toBool();
+    auto is_below = is_cell ?
+      position.x() >= top.x() + widget->width() / 2 :
+      position.y() >= top.y() + widget->height() / 2;
     auto index = std::ranges::find(members, asset) - members.begin() +
       (is_below ? 1 : 0);
     if(moved.size() == 1 && (index > 0 && members[index - 1] == moved[0] ||
@@ -3194,8 +3539,14 @@ std::optional<AssetsPanel::AssetDrop> AssetsPanel::find_drop(
         break;
       }
     }
-    auto y = top.y() + (is_below ? widget->height() : 0);
-    drop.m_indicator = QRect(top.x(), y - 1, widget->width(), 2);
+    if(is_cell) {
+      auto x = top.x() + (is_below ? widget->width() + GRID_PADDING / 2 :
+        -GRID_PADDING / 2);
+      drop.m_indicator = QRect(x - 1, top.y(), 2, widget->height());
+    } else {
+      auto y = top.y() + (is_below ? widget->height() : 0);
+      drop.m_indicator = QRect(top.x(), y - 1, widget->width(), 2);
+    }
     return drop;
   }
   return std::nullopt;
@@ -3252,7 +3603,62 @@ bool AssetsPanel::eventFilter(QObject* watched, QEvent* event) {
   return true;
 }
 
-void AssetsPanel::reorder_selection(bool is_forward) {
+std::ptrdiff_t AssetsPanel::find_next(const std::vector<NodeId>& order,
+    std::ptrdiff_t pivot, int key) const {
+  if(key == Qt::Key_Left || !m_is_grid && key == Qt::Key_Up) {
+    return pivot - 1;
+  } else if(key == Qt::Key_Right || !m_is_grid) {
+    return pivot + 1;
+  }
+  auto positions = std::vector<QPoint>();
+  auto& components = m_document->get_resources().m_components;
+  for(auto& id : order) {
+    auto row = static_cast<QWidget*>(nullptr);
+    if(auto entry = m_asset_rows.find(id); entry != m_asset_rows.end()) {
+      row = entry->second;
+    }
+    for(auto& entry : m_component_rows) {
+      if(auto component = components.find(entry.first);
+          component != components.end() && component->second.m_master == id) {
+        row = entry.second;
+      }
+    }
+    positions.push_back(row ? row->mapTo(m_content, QPoint(0, 0)) : QPoint());
+  }
+  auto& from = positions[pivot];
+  auto next = std::ptrdiff_t(-1);
+  if(key == Qt::Key_Up) {
+    for(auto i = pivot - 1; i >= 0; --i) {
+      if(next != -1 && positions[i].x() < from.x()) {
+        break;
+      }
+      if(positions[i].y() < from.y()) {
+        next = i;
+        if(positions[i].x() == from.x()) {
+          break;
+        }
+      }
+    }
+    return next;
+  }
+  auto row = from.y();
+  for(auto i = pivot + 1; i < std::ssize(positions); ++i) {
+    if(next != -1 && positions[i].y() > row && row > from.y()) {
+      break;
+    }
+    if(positions[i].y() > from.y()) {
+      next = i;
+      row = positions[i].y();
+      if(positions[i].x() == from.x()) {
+        break;
+      }
+    }
+  }
+  return next == -1 ? std::ssize(order) : next;
+}
+
+void AssetsPanel::reorder_selection(int key) {
+  auto is_forward = key == Qt::Key_Down || key == Qt::Key_Right;
   if(!m_document || m_selected.empty()) {
     return;
   }
@@ -3271,7 +3677,8 @@ void AssetsPanel::reorder_selection(bool is_forward) {
     return;
   }
   std::ranges::sort(selected);
-  auto next = is_forward ? selected.back() + 1 : selected.front() - 1;
+  auto next = find_next(order,
+    is_forward ? selected.back() : selected.front(), key);
   if(next < 0 || next >= std::ssize(order)) {
     return;
   }
@@ -3766,7 +4173,7 @@ void AssetsPanel::start_component_rename(const ComponentId& component) {
   }
   auto field = new QLineEdit(label->text(), row->second);
   field->setObjectName("asset_rename");
-  field->setGeometry(label->geometry());
+  field->setGeometry(get_rename_geometry(*row->second, *label));
   field->selectAll();
   field->show();
   field->setFocus();
@@ -3841,6 +4248,7 @@ void AssetsPanel::invalidate_thumbnails(const ChangeSet& changes) {
     if(masters.contains(id) || m_document->get_resources().m_components.
         contains(id)) {
       m_thumbnails.erase(id);
+      m_tiles.erase(id);
       m_pending.insert(id);
     }
   }
@@ -4286,7 +4694,7 @@ void AssetsPanel::start_rename(
   }
   auto field = new QLineEdit(label->text(), row->second);
   field->setObjectName("asset_rename");
-  field->setGeometry(label->geometry());
+  field->setGeometry(get_rename_geometry(*row->second, *label));
   field->selectAll();
   field->show();
   field->setFocus();
@@ -4670,6 +5078,7 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
           get_name(left), get_name(right)) < 0;
       });
   }
+  auto block = static_cast<GridBlock*>(nullptr);
   for(auto& entry : entries) {
     if(!entry.m_group.empty() && m_found) {
       add_entries(section, entry.m_group, layout, depth);
@@ -4719,7 +5128,20 @@ void AssetsPanel::add_entries(AssetSection section, const std::string& group,
         }
       }
     }
-    if(row) {
+    if(row && m_is_grid) {
+      if(!block) {
+        auto size = GridSize::LARGE;
+        if(section == AssetSection::COLORS) {
+          size = GridSize::SMALL;
+        } else if(section == AssetSection::CHARACTER_STYLES) {
+          size = GridSize::WIDE;
+        }
+        block = new GridBlock(size, GROUP_INDENT * depth);
+        layout.addWidget(block);
+      }
+      make_grid_cell(*row, section, entry.m_asset);
+      block->add(*row);
+    } else if(row) {
       row->layout()->setContentsMargins(
         ROW_LEFT + GROUP_INDENT * depth, 0, ROW_RIGHT, 0);
       if(m_found) {
@@ -4873,7 +5295,7 @@ void AssetsPanel::start_group_rename(const std::string& group) {
   }
   auto field = new QLineEdit(label->text(), row->second);
   field->setObjectName("asset_rename");
-  field->setGeometry(label->geometry());
+  field->setGeometry(get_rename_geometry(*row->second, *label));
   field->selectAll();
   field->show();
   field->setFocus();

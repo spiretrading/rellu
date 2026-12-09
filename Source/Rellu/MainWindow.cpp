@@ -94,6 +94,7 @@ namespace {
   const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
   const auto SORT_KEY = QString("assets/sort");
   const auto SORT_REVERSED_KEY = QString("assets/sort_reversed");
+  const auto GRID_VIEW_KEY = QString("assets/grid_view");
 
   void load_asset_settings(AssetsPanel& panel) {
     auto settings = QSettings();
@@ -103,6 +104,7 @@ namespace {
       panel.set_sort(static_cast<AssetSort>(index));
     }
     panel.set_sort_reversed(settings.value(SORT_REVERSED_KEY, false).toBool());
+    panel.set_grid_view(settings.value(GRID_VIEW_KEY, false).toBool());
   }
   const auto GUIDE_SETTINGS_KEY = QString("guides/documents");
   const auto GRID_SETTINGS_KEY = QString("grids/documents");
@@ -1269,6 +1271,9 @@ void MainWindow::add_component_actions() {
     QSettings().setValue(RECENT_SEARCHES_KEY, searches);
   });
   load_asset_settings(*m_assets);
+  m_assets->set_view_handler([] (bool is_grid) {
+    QSettings().setValue(GRID_VIEW_KEY, is_grid);
+  });
   m_assets->set_sort_handler([] (AssetSort sort, bool is_reversed) {
     auto settings = QSettings();
     settings.setValue(SORT_KEY, static_cast<int>(sort));

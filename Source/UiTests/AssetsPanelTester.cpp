@@ -696,6 +696,63 @@ TEST_SUITE("AssetsPanel") {
       std::vector<QString>({"C", "A", "B"}));
   }
 
+  TEST_CASE("grid_view") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    auto changes = std::vector<bool>();
+    panel.set_view_handler([&] (bool is_grid) {
+      changes.push_back(is_grid);
+    });
+    auto ids = std::vector<SwatchId>();
+    for(auto i = 0; i != 7; ++i) {
+      auto command = std::make_unique<AddSwatchCommand>(ColorSwatch(
+        SwatchId(), std::to_string(i), make_color(10 * i, 0, 0)));
+      ids.push_back(command->get_id());
+      REQUIRE(editor.execute(std::move(command)));
+    }
+    REQUIRE(panel.get_view_button().toolTip() == "Grid view");
+    REQUIRE(!panel.is_grid_view());
+    panel.get_view_button().click();
+    REQUIRE(panel.is_grid_view());
+    REQUIRE(changes == std::vector{true});
+    REQUIRE(panel.get_view_button().toolTip() == "List view");
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    auto blocks = panel.findChildren<QWidget*>("asset_grid");
+    REQUIRE(blocks.size() == 2);
+    auto cells = QList<QWidget*>();
+    for(auto cell : blocks.front()->findChildren<QWidget*>("asset_row",
+        Qt::FindDirectChildrenOnly)) {
+      cells.push_back(cell);
+    }
+    REQUIRE(cells.size() == 7);
+    REQUIRE(blocks.front()->width() == 300);
+    REQUIRE(cells[0]->geometry() == QRect(12, 4, 42, 42));
+    REQUIRE(cells[6]->geometry() == QRect(12, 50, 42, 42));
+    REQUIRE(blocks.front()->height() == 96);
+    REQUIRE(cells[0]->property("asset_name").toString() == "6");
+    auto press = [&] (int key) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
+      QApplication::sendEvent(&panel, &event);
+    };
+    press(Qt::Key_Down);
+    REQUIRE(panel.get_selected_assets() == std::vector{ids[6]});
+    press(Qt::Key_Down);
+    REQUIRE(panel.get_selected_assets() == std::vector{ids[0]});
+    press(Qt::Key_Up);
+    REQUIRE(panel.get_selected_assets() == std::vector{ids[6]});
+    press(Qt::Key_Right);
+    REQUIRE(panel.get_selected_assets() == std::vector{ids[5]});
+    panel.set_grid_view(false);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    REQUIRE(panel.findChildren<QWidget*>("asset_grid").empty());
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);

@@ -408,6 +408,26 @@ namespace Rellu {
       /** Returns the Sort button. */
       QToolButton& get_sort_button();
 
+      /** Returns whether the assets are shown in a grid rather than a list. */
+      bool is_grid_view() const;
+
+      /**
+       * Shows the assets in a grid of tiles, as Adobe XD's grid view does,
+       * or in a list.
+       * @param is_grid Whether the assets are shown in a grid.
+       */
+      void set_grid_view(bool is_grid);
+
+      /**
+       * Sets the function called when the view changes between the list and
+       * the grid.
+       * @param handler The function, given whether the grid is shown.
+       */
+      void set_view_handler(std::function<void (bool is_grid)> handler);
+
+      /** Returns the button switching between the list and the grid. */
+      QToolButton& get_view_button();
+
       /**
        * Returns the lines of the tooltip Adobe XD shows over an asset: a
        * color's name unless it is its hex value, its hex value, groups, RGB
@@ -816,6 +836,10 @@ namespace Rellu {
       QToolButton* m_filter_button;
       QFrame* m_filter_popup;
       QFrame* m_sort_popup;
+      bool m_is_grid;
+      std::function<void (bool)> m_view_handler;
+      QToolButton* m_view_button;
+      std::unordered_map<ComponentId, QPixmap> m_tiles;
       AssetSort m_sort_order;
       bool m_is_sort_reversed;
       std::function<void (AssetSort, bool)> m_sort_handler;
@@ -839,6 +863,10 @@ namespace Rellu {
       void add_search_result_header(int count);
       void add_no_result();
       void update_search_controls();
+      void update_view_button();
+      void make_grid_cell(QWidget& row, AssetSection section,
+        const NodeId& asset);
+      QPixmap get_tile(const ComponentId& component, QSize size);
       void show_sort_popup();
       void fill_sort_popup();
       bool is_listed(AssetSection section) const;
@@ -867,7 +895,9 @@ namespace Rellu {
       std::optional<AssetDrop> find_drop(
         QPoint position, const std::vector<NodeId>& assets) const;
       bool navigate(int key, Qt::KeyboardModifiers modifiers);
-      void reorder_selection(bool is_forward);
+      std::ptrdiff_t find_next(const std::vector<NodeId>& order,
+        std::ptrdiff_t pivot, int key) const;
+      void reorder_selection(int key);
       QMenu* make_asset_menu(const NodeId& id, QWidget* parent);
       void add_move_menu(QMenu& menu, const QString& title,
         const std::vector<NodeId>& assets);
