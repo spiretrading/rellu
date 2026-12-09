@@ -153,6 +153,23 @@ TEST_SUITE("PathEditTool") {
       m_geometry == ShapeGeometry(RectangleShape(Rect(0, 0, 100, 50))));
   }
 
+  TEST_CASE("even_odd") {
+    auto setup = Setup();
+    auto shape = *setup.m_document.get(setup.m_rectangle).get_shape();
+    shape.m_geometry = PathShape(
+      Shared(make_rectangle(Rect(0, 0, 100, 50))), FillRule::EVEN_ODD);
+    auto transaction = Transaction(setup.m_document);
+    transaction.replace_payload(setup.m_rectangle, shape);
+    transaction.commit();
+    setup.m_document.clear_history();
+    setup.edit(setup.m_rectangle);
+    drag(setup.m_tools, Point(150, 150), Point(140, 130));
+    auto& path = std::get<PathShape>(setup.m_document.get(
+      setup.m_rectangle).get_shape()->m_geometry);
+    REQUIRE(path.m_fill_rule == FillRule::EVEN_ODD);
+    REQUIRE(path.m_path->get_fill_rule() == FillRule::NON_ZERO);
+  }
+
   TEST_CASE("selection") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

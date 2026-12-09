@@ -100,7 +100,7 @@ std::optional<EditablePath> Rellu::load_path(
 std::unique_ptr<SetPathCommand> Rellu::make_path_command(
     std::string label, const EditablePath& path) {
   return std::make_unique<SetPathCommand>(std::move(label), path.m_node,
-    PathShape(Shared(to_path(path.m_contours, path.m_fill_rule)),
+    PathShape(Shared(to_path(path.m_contours, FillRule::NON_ZERO)),
       path.m_fill_rule));
 }
 
