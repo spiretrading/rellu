@@ -83,7 +83,7 @@ namespace {
       auto span = next.m_offset - previous.m_offset;
       auto t = span > 0 ? (offset - previous.m_offset) / span : 0;
       auto blend = [&] (double from, double to) {
-        return from + t * (to - from);
+        return std::round(255 * (from + t * (to - from))) / 255;
       };
       return Color(blend(previous.m_color.m_red, next.m_color.m_red),
         blend(previous.m_color.m_green, next.m_color.m_green),

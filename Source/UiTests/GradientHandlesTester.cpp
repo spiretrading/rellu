@@ -91,7 +91,14 @@ TEST_SUITE("GradientHandles") {
     auto added = *edit.m_fill;
     REQUIRE(added.m_stops.size() == 3);
     REQUIRE(added.m_stops[1].m_offset == doctest::Approx(0.5));
-    REQUIRE(added.m_stops[1].m_color.m_red == doctest::Approx(0.5));
+    REQUIRE(added.m_stops[1].m_color == Color(128.0 / 255, 0, 128.0 / 255, 1));
+    handles.release();
+    edit = handles.press(fill, frame, Point(44, 36));
+    REQUIRE(edit.m_fill->m_stops[1].m_offset == doctest::Approx(0.34));
+    REQUIRE(edit.m_fill->m_stops[1].m_color ==
+      Color(168.0 / 255, 0, 87.0 / 255, 1));
+    handles.release();
+    edit = handles.press(fill, frame, Point(60, 36));
     edit = handles.move(added, frame, Point(110, 40), {});
     REQUIRE(edit.m_stop == 2);
     REQUIRE(edit.m_fill->m_stops[2].m_offset == 1);
