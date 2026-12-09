@@ -951,6 +951,11 @@ bool Transaction::commit_unrecorded() {
   check_purpose();
   auto changes = make_change_set(*m_document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
+  if(!changes.m_inserted.empty() || !changes.m_removed.empty() ||
+      !changes.m_moved.empty()) {
+    throw std::logic_error(
+      "An unrecorded commit can not change the structure of the document.");
+  }
   finish();
   if(changes.is_empty()) {
     return false;

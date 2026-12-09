@@ -186,6 +186,47 @@ TEST_SUITE("Transaction") {
     REQUIRE(published.size() == 1);
   }
 
+  TEST_CASE("unrecorded_structure") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group =
+        transaction.append(sample.m_artboard, make_header("New"), Group());
+      transaction.commit();
+    }
+    auto snapshot = take_snapshot(document);
+    auto published = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const auto& changes) {
+      published.push_back(changes);
+    });
+    auto require_refused = [&] (auto change) {
+      {
+        auto transaction = Transaction(document);
+        change(transaction);
+        REQUIRE_THROWS_AS(transaction.commit_unrecorded(), std::logic_error);
+      }
+      REQUIRE(take_snapshot(document) == snapshot);
+      REQUIRE(published.empty());
+    };
+    require_refused([&] (auto& transaction) {
+      transaction.move(sample.m_rectangle, group, 0);
+    });
+    require_refused([&] (auto& transaction) {
+      transaction.append(group, make_header("Inserted"), Group());
+    });
+    require_refused([&] (auto& transaction) {
+      transaction.remove(sample.m_ellipse);
+    });
+    require_refused([&] (auto& transaction) {
+      transaction.move(sample.m_ellipse, sample.m_stack, 0);
+    });
+    REQUIRE(document.undo());
+    REQUIRE(!document.find(group));
+    REQUIRE(document.get(sample.m_rectangle).m_parent == sample.m_stack);
+  }
+
   TEST_CASE("stored_layout") {
     auto document = Document();
     auto transaction = Transaction(document);

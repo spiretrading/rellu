@@ -265,7 +265,8 @@ namespace Rellu {
       /**
        * Commits the changes without recording them for undo, publishing
        * them to the document's observers if there are any. Throws
-       * std::logic_error if the transaction may only amend.
+       * std::logic_error, leaving the transaction open, if the transaction
+       * may only amend or if the changes insert, remove or move a node.
        * @return <code>true</code> iff there were changes to publish.
        */
       bool commit_unrecorded();
