@@ -294,6 +294,58 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(count(Size(8, 8), false) == 4);
   }
 
+  TEST_CASE("handle_selection") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    setup.edit(setup.m_ellipse);
+    auto offset = Point(400, 200);
+    auto blue = make_color(38, 128, 235);
+    auto count = [&] (Size size) {
+      auto overlay = tools.draw();
+      return std::count_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+        [&] (const auto& shape) {
+          return shape.m_size == size && shape.m_fill == blue;
+        });
+    };
+    click(tools, Point(500, 250));
+    auto anchors = setup.get_contours(setup.m_ellipse).front().m_anchors;
+    auto first = AnchorIndex(0, 0);
+    click(tools, anchors[0].m_out + offset);
+    REQUIRE(setup.get_tool().get_selected_handle() ==
+      HandleIndex(first, HandleSide::OUT));
+    REQUIRE(setup.get_tool().get_selection() == std::vector{first});
+    REQUIRE(count(Size(8, 8)) == 0);
+    REQUIRE(count(Size(6, 6)) == 1);
+    auto in_length = distance(anchors[0].m_in, anchors[0].m_point);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Down, Qt::NoModifier)));
+    tools.key_release(KeyEvent(Qt::Key_Down, Qt::NoModifier));
+    auto moved = setup.get_contours(setup.m_ellipse).front().m_anchors;
+    REQUIRE(moved[0].m_point == anchors[0].m_point);
+    REQUIRE(moved[0].m_out.m_x == doctest::Approx(anchors[0].m_out.m_x));
+    REQUIRE(
+      moved[0].m_out.m_y == doctest::Approx(anchors[0].m_out.m_y + 1));
+    REQUIRE(distance(moved[0].m_in, moved[0].m_point) ==
+      doctest::Approx(in_length));
+    REQUIRE(is_smooth(moved[0]));
+    auto& history = setup.m_editor.get_history();
+    REQUIRE(history.get_undo_label() == "Move Control Point");
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Delete, Qt::NoModifier)));
+    auto removed = setup.get_contours(setup.m_ellipse).front().m_anchors;
+    REQUIRE(removed.size() == 4);
+    REQUIRE(removed[0].m_out == removed[0].m_point);
+    REQUIRE(removed[0].m_in == moved[0].m_in);
+    REQUIRE(history.get_undo_label() == "Delete");
+    REQUIRE(!setup.get_tool().get_selected_handle());
+    REQUIRE(setup.get_tool().get_selection() == std::vector{first});
+    click(tools, removed[0].m_in + offset);
+    REQUIRE(setup.get_tool().get_selected_handle() ==
+      HandleIndex(first, HandleSide::IN));
+    click(tools, Point(401, 250), Qt::ShiftModifier);
+    REQUIRE(!setup.get_tool().get_selected_handle());
+    REQUIRE(setup.get_tool().get_selection().size() == 1);
+    REQUIRE(setup.get_tool().get_selection().front() != first);
+  }
+
   TEST_CASE("toggle") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

@@ -47,6 +47,21 @@ namespace {
     return vector / magnitude;
   }
 
+  void move_handle(Anchor& anchor, HandleSide side, Point local,
+      bool is_linked) {
+    get_handle(anchor, side) = local;
+    if(!is_linked) {
+      return;
+    }
+    auto& opposite = get_handle(
+      anchor, side == HandleSide::IN ? HandleSide::OUT : HandleSide::IN);
+    auto direction = get_direction(anchor.m_point - local);
+    if(direction != Point(0, 0)) {
+      opposite =
+        anchor.m_point + direction * distance(anchor.m_point, opposite);
+    }
+  }
+
   Rect make_rect(Point first, Point second) {
     auto left = std::min(first.m_x, second.m_x);
     auto top = std::min(first.m_y, second.m_y);
@@ -89,6 +104,14 @@ const std::vector<AnchorIndex>& PathEditTool::get_selection() const {
   return m_selection;
 }
 
+std::optional<HandleIndex> PathEditTool::get_selected_handle() const {
+  if(m_selected_handle && m_selection.size() == 1 &&
+      m_selection.front() == m_selected_handle->m_anchor) {
+    return m_selected_handle;
+  }
+  return std::nullopt;
+}
+
 bool PathEditTool::is_edit_key(
     const ToolContext& context, const KeyEvent& event) const {
   return (event.m_key == Qt::Key_Delete ||
@@ -120,6 +143,8 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
   if(auto handle = find_handle(context, *path, get_handle_anchors(),
       event.m_position, ANCHOR_REACH)) {
     m_handle = handle;
+    m_selected_handle = handle;
+    m_selection = std::vector{handle->m_anchor};
     m_is_smooth = is_smooth(get_local(*path, handle->m_anchor));
     m_gesture = Gesture::HANDLE;
     return;
@@ -128,7 +153,10 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
       ANCHOR_REACH)) {
     auto is_selected = std::find(m_selection.begin(), m_selection.end(),
       *index) != m_selection.end();
-    if(is_shift(event.m_modifiers)) {
+    if(get_selected_handle()) {
+      m_selected_handle = std::nullopt;
+      m_selection = std::vector{*index};
+    } else if(is_shift(event.m_modifiers)) {
       if(is_selected) {
         std::erase(m_selection, *index);
         context.get_snap_service().end();
@@ -153,6 +181,7 @@ void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
     m_is_applied = true;
     m_base = edited;
     m_selection = std::vector{AnchorIndex(position->m_contour, inserted)};
+    m_selected_handle = std::nullopt;
     m_anchor = m_selection.front();
     m_gesture = Gesture::PENDING;
     return;
@@ -237,6 +266,7 @@ void PathEditTool::double_click(
       make_path_command("Convert Point Type", *path));
     context.get_editor().get_history().seal();
     m_selection = std::vector{*index};
+    m_selected_handle = std::nullopt;
     return;
   }
   press(context, event);
@@ -283,9 +313,23 @@ bool PathEditTool::key_press(ToolContext& context, const KeyEvent& event) {
     context.get_editor().get_history().seal();
   }
   m_nudge_key = event.m_key;
+  delta = delta * (is_shift(event.m_modifiers) ? LARGE_NUDGE : NUDGE);
+  if(auto handle = get_selected_handle()) {
+    auto inverse = invert(path->m_transform);
+    if(!inverse) {
+      return true;
+    }
+    auto& anchor = get_local(*path, handle->m_anchor);
+    auto local = inverse->map(path->m_transform.map(
+      get_handle(anchor, handle->m_side)) + delta);
+    move_handle(anchor, handle->m_side, local,
+      is_smooth(anchor) && !is_alt(event.m_modifiers));
+    context.get_editor().merge(
+      make_path_command("Move Control Point", *path));
+    return true;
+  }
   m_base = path;
-  move_points(
-    context, delta * (is_shift(event.m_modifiers) ? LARGE_NUDGE : NUDGE));
+  move_points(context, delta);
   m_base = std::nullopt;
   m_is_applied = false;
   return true;
@@ -305,6 +349,7 @@ bool PathEditTool::key_release(ToolContext& context, const KeyEvent& event) {
 void PathEditTool::cancel(ToolContext& context) {
   if(m_gesture == Gesture::MARQUEE) {
     m_selection = m_base_selection;
+    m_selected_handle = std::nullopt;
   } else if(m_gesture != Gesture::NONE && m_is_applied) {
     context.get_editor().undo();
   }
@@ -334,8 +379,8 @@ void PathEditTool::draw(
   if(m_gesture == Gesture::NONE) {
     hover = m_hover;
   }
-  draw_path(
-    context, *path, selection, anchors, hover, ANCHOR_REACH, overlay);
+  draw_path(context, *path, selection, anchors, hover, ANCHOR_REACH,
+    get_selected_handle(), overlay);
   if(hover &&
       !find_handle(context, *path, anchors, *hover, ANCHOR_REACH) &&
       !find_anchor(context, *path, *hover, ANCHOR_REACH)) {
@@ -387,6 +432,7 @@ std::optional<EditablePath> PathEditTool::load(ToolContext& context) {
   if(path->m_node != m_node) {
     m_node = path->m_node;
     m_selection.clear();
+    m_selected_handle = std::nullopt;
   }
   std::erase_if(m_selection, [&] (const auto& index) {
     return !is_valid(*path, index);
@@ -406,6 +452,7 @@ std::optional<EditablePath> PathEditTool::load(
 void PathEditTool::exit(ToolContext& context) {
   m_gesture = Gesture::NONE;
   m_selection.clear();
+  m_selected_handle = std::nullopt;
   m_base = std::nullopt;
   m_handle = std::nullopt;
   m_node = NodeId();
@@ -454,20 +501,8 @@ void PathEditTool::update_handle(
     handle = context.get_snap_service().snap_point(
       handle, SnapAxes::BOTH, event.m_modifiers);
   }
-  auto local = inverse->map(handle);
-  get_handle(anchor, m_handle->m_side) = local;
-  if(m_is_smooth && !is_alt(event.m_modifiers)) {
-    auto side = HandleSide::IN;
-    if(m_handle->m_side == HandleSide::IN) {
-      side = HandleSide::OUT;
-    }
-    auto& opposite = get_handle(anchor, side);
-    auto direction = get_direction(anchor.m_point - local);
-    if(direction != Point(0, 0)) {
-      opposite =
-        anchor.m_point + direction * distance(anchor.m_point, opposite);
-    }
-  }
+  move_handle(anchor, m_handle->m_side, inverse->map(handle),
+    m_is_smooth && !is_alt(event.m_modifiers));
   context.get_editor().merge(
     make_path_command("Move Control Point", edited));
   m_is_applied = true;
@@ -482,6 +517,7 @@ void PathEditTool::update_marquee(
     return;
   }
   m_selection = m_base_selection;
+  m_selected_handle = std::nullopt;
   for(auto i = std::size_t(0); i != path->m_contours.size(); ++i) {
     auto& anchors = path->m_contours[i].m_anchors;
     for(auto j = std::size_t(0); j != anchors.size(); ++j) {
@@ -499,6 +535,7 @@ void PathEditTool::click_away(ToolContext& context) {
     m_press_document, HIT_TOLERANCE / context.get_zoom());
   if(!hit.is_nil() && hit == m_node) {
     m_selection.clear();
+    m_selected_handle = std::nullopt;
     return;
   }
   auto target = NodeId();
@@ -522,6 +559,16 @@ void PathEditTool::remove_selection(ToolContext& context) {
   if(!path) {
     return;
   }
+  auto& editor = context.get_editor();
+  if(auto handle = get_selected_handle()) {
+    auto& anchor = get_local(*path, handle->m_anchor);
+    get_handle(anchor, handle->m_side) = anchor.m_point;
+    m_selected_handle = std::nullopt;
+    editor.get_history().seal();
+    editor.merge(make_path_command("Delete", *path));
+    editor.get_history().seal();
+    return;
+  }
   auto selection = m_selection;
   std::sort(selection.rbegin(), selection.rend());
   for(auto& index : selection) {
@@ -531,7 +578,7 @@ void PathEditTool::remove_selection(ToolContext& context) {
     return contour.m_anchors.size() < 2;
   });
   m_selection.clear();
-  auto& editor = context.get_editor();
+  m_selected_handle = std::nullopt;
   editor.get_history().seal();
   if(path->m_contours.empty()) {
     editor.execute(

@@ -390,7 +390,7 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
       hover = m_hover;
     }
     draw_path(context, *path, std::vector{active}, std::vector{active},
-      hover, ANCHOR_REACH, overlay);
+      hover, ANCHOR_REACH, std::nullopt, overlay);
     if(m_is_dragging || !m_hover) {
       return;
     }
@@ -428,7 +428,8 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
   auto selected = load_selected(context);
   if(selected) {
     draw_path(context, *selected, std::vector<AnchorIndex>(),
-      std::vector<AnchorIndex>(), std::nullopt, ANCHOR_REACH, overlay);
+      std::vector<AnchorIndex>(), std::nullopt, ANCHOR_REACH, std::nullopt,
+      overlay);
   }
   if(!m_hover) {
     return;

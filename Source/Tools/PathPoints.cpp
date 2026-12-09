@@ -195,6 +195,7 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
     const std::vector<AnchorIndex>& handles,
     const std::optional<Point>& hover, double reach,
+    const std::optional<HandleIndex>& selected_handle,
     CanvasOverlay& overlay) {
   auto view = get_view_transform(context, path);
   auto contours = std::vector<Contour>();
@@ -218,7 +219,8 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     auto& anchor = contours[index.m_contour].m_anchors[index.m_anchor];
     for(auto side : {HandleSide::IN, HandleSide::OUT}) {
       draw_handle(anchor.m_point, get_handle(anchor, side),
-        hovered_handle == HandleIndex(index, side), overlay);
+        hovered_handle == HandleIndex(index, side) ||
+          selected_handle == HandleIndex(index, side), overlay);
     }
   }
   for(auto i = std::size_t(0); i != contours.size(); ++i) {
@@ -226,8 +228,9 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     for(auto j = std::size_t(0); j != anchors.size(); ++j) {
       auto index = AnchorIndex(i, j);
       auto is_selected = hovered_anchor == index ||
-        std::find(selection.begin(), selection.end(), index) !=
-          selection.end();
+        (std::find(selection.begin(), selection.end(), index) !=
+          selection.end() && (!selected_handle ||
+            selected_handle->m_anchor != index));
       draw_path_anchor(anchors[j].m_point, is_selected, overlay);
     }
   }

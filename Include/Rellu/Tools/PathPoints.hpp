@@ -178,12 +178,15 @@ namespace Rellu {
    *        selected.
    * @param reach The distance in logical units within which the pointer is
    *        over an anchor or a handle.
+   * @param selected_handle The handle selected on its own, drawn as selected
+   *        rather than its anchor, if any.
    * @param overlay The overlay to draw into.
    */
   void draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
     const std::vector<AnchorIndex>& handles,
     const std::optional<Point>& hover, double reach,
+    const std::optional<HandleIndex>& selected_handle,
     CanvasOverlay& overlay);
 
   /**

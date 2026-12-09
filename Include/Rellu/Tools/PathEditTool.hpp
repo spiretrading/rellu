@@ -54,6 +54,9 @@ namespace Rellu {
       /** Returns the selected points. */
       const std::vector<AnchorIndex>& get_selection() const;
 
+      /** Returns the handle selected on its own, if any. */
+      std::optional<HandleIndex> get_selected_handle() const;
+
       /**
        * Tests whether a key is one this tool uses, ahead of any shortcut
        * bound to it.
@@ -98,6 +101,7 @@ namespace Rellu {
       Rect m_marquee;
       int m_nudge_key;
       std::optional<Point> m_hover;
+      std::optional<HandleIndex> m_selected_handle;
 
       std::optional<EditablePath> load(ToolContext& context);
       std::optional<EditablePath> load(const ToolContext& context) const;
