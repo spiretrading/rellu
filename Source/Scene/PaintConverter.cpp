@@ -1,9 +1,57 @@
 #include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 #include "Rellu/Scene/PaintConverter.hpp"
 
 using namespace Rellu;
+
+namespace {
+  constexpr auto PRUNED_SIZE = std::size_t(64);
+
+  struct Decoded {
+    std::weak_ptr<const std::vector<std::byte>> m_data;
+    std::weak_ptr<const QImage> m_image;
+  };
+
+  std::mutex& get_decoded_mutex() {
+    static auto mutex = std::mutex();
+    return mutex;
+  }
+
+  std::unordered_map<const void*, Decoded>& get_decoded() {
+    static auto decoded = std::unordered_map<const void*, Decoded>();
+    return decoded;
+  }
+
+  std::shared_ptr<const QImage> find_decoded(
+      const std::shared_ptr<const std::vector<std::byte>>& data) {
+    auto lock = std::lock_guard(get_decoded_mutex());
+    auto& decoded = get_decoded();
+    auto entry = decoded.find(data.get());
+    if(entry == decoded.end() || entry->second.m_data.lock() != data) {
+      return nullptr;
+    }
+    return entry->second.m_image.lock();
+  }
+
+  void add_decoded(const std::shared_ptr<const std::vector<std::byte>>& data,
+      const std::shared_ptr<const QImage>& image) {
+    auto lock = std::lock_guard(get_decoded_mutex());
+    auto& decoded = get_decoded();
+    if(decoded.size() >= PRUNED_SIZE) {
+      std::erase_if(decoded, [] (const auto& entry) {
+        return entry.second.m_image.expired() ||
+          entry.second.m_data.expired();
+      });
+    }
+    decoded.insert_or_assign(data.get(), Decoded(data, image));
+  }
+}
 
 PaintConverter::PaintConverter(const Document& document)
   : m_document(&document) {}
@@ -56,13 +104,15 @@ std::shared_ptr<const QImage> PaintConverter::get_image(const ImageId& id) {
   auto& entry = m_images[id];
   if(entry.m_data != data) {
     entry.m_data = data;
-    auto image = QImage::fromData(
-      reinterpret_cast<const uchar*>(data->data()),
-      static_cast<int>(data->size()));
-    if(image.isNull()) {
-      entry.m_image = nullptr;
-    } else {
-      entry.m_image = std::make_shared<const QImage>(std::move(image));
+    entry.m_image = find_decoded(data);
+    if(!entry.m_image) {
+      auto image = QImage::fromData(
+        reinterpret_cast<const uchar*>(data->data()),
+        static_cast<int>(data->size()));
+      if(!image.isNull()) {
+        entry.m_image = std::make_shared<const QImage>(std::move(image));
+        add_decoded(data, entry.m_image);
+      }
     }
   }
   return entry.m_image;

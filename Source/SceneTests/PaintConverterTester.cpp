@@ -124,6 +124,25 @@ TEST_SUITE("PaintConverter") {
     REQUIRE(!converter.convert(fill, make_rectangle(Rect(0, 0, 8, 8))));
   }
 
+  TEST_CASE("shared_images") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto id = transaction.add_image(make_resource(QSize(4, 2)));
+    transaction.commit();
+    auto first = PaintConverter(document);
+    auto image = first.get_image(id);
+    REQUIRE(image);
+    REQUIRE(PaintConverter(document).get_image(id) == image);
+    auto other = Document();
+    auto other_transaction = Transaction(other);
+    auto other_id = other_transaction.add_image(make_resource(QSize(4, 2)));
+    other_transaction.commit();
+    auto copy = PaintConverter(other).get_image(other_id);
+    REQUIRE(copy);
+    REQUIRE(copy != image);
+    REQUIRE(*copy == *image);
+  }
+
   TEST_CASE("image_transform") {
     auto fill = ImageFill();
     fill.m_size = Size(200, 100);
