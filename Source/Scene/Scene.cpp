@@ -549,9 +549,14 @@ const std::optional<Matrix>& Scene::get_text_transform(
 
 bool Scene::is_text_stale(const Fragment& fragment) const {
   auto& dependencies = fragment.m_dependencies;
-  return dependencies.m_is_device_dependent &&
-    (dependencies.m_is_device_mixed ||
-      dependencies.m_device_transform != get_text_transform(fragment));
+  if(!dependencies.m_is_device_dependent) {
+    return false;
+  } else if(dependencies.m_is_device_mixed) {
+    return true;
+  } else if(!fragment.m_bounds && dependencies.m_device_transform) {
+    return dependencies.m_device_transform != m_text_transform;
+  }
+  return dependencies.m_device_transform != get_text_transform(fragment);
 }
 
 void Scene::mark_text() {

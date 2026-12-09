@@ -1024,6 +1024,25 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), builder.build()));
   }
 
+  TEST_CASE("unrasterized_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    transaction.append(NodeId(), make_header(make_translation(5, 30)),
+      make_text(u"Text"));
+    transaction.commit();
+    auto scene = Scene(document, TOLERANCE);
+    auto region = Rect(0, 0, 20000, 20000);
+    scene.set_text_transform(make_scale(0.01, 0.01));
+    scene.set_text_region(region);
+    for(auto i = 0; i != 20 && (!scene.is_current() || !scene.is_rasterized());
+        ++i) {
+      scene.update(region, std::chrono::hours(1));
+      scene.rasterize(region, std::chrono::hours(1));
+    }
+    REQUIRE(scene.is_current());
+    REQUIRE(scene.is_rasterized());
+  }
+
   TEST_CASE("canvas") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);
