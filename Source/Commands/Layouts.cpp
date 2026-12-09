@@ -1147,6 +1147,18 @@ namespace {
     if(document.get(target).m_children != order) {
       reorder(context, target, order);
     }
+    if(auto group = document.get(target).get_group();
+        group && group->m_stack) {
+      auto payload = *group;
+      auto& kept = document.get(target).m_children;
+      if(std::erase_if(payload.m_stack->m_spacing, [&] (const auto& entry) {
+          return std::find(kept.begin(), kept.end(), entry.first) ==
+            kept.end();
+        }) != 0) {
+        context.m_transaction->replace_payload(target, std::move(payload));
+        context.m_is_changed = true;
+      }
+    }
     for(auto& pair : pairs) {
       synchronize_node(
         context, analysis, originals, pair.first, pair.second, depth + 1);

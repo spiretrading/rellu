@@ -748,6 +748,29 @@ TEST_SUITE("Layouts") {
     REQUIRE(get_size(2) == size);
   }
 
+  TEST_CASE("cell_stack_structure") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto cell = *document.get(scene.m_cells[1]).get_group();
+    cell.m_stack = Stack(Orientation::VERTICAL);
+    cell.m_stack->m_spacing.emplace(scene.m_texts[1], -20);
+    transaction.replace_payload(scene.m_cells[1], cell);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{scene.m_texts[0]}));
+    auto& children = document.get(scene.m_cells[1]).m_children;
+    REQUIRE(std::find(children.begin(), children.end(), scene.m_texts[1]) ==
+      children.end());
+    for(auto& entry :
+        document.get(scene.m_cells[1]).get_group()->m_stack->m_spacing) {
+      REQUIRE(std::find(children.begin(), children.end(), entry.first) !=
+        children.end());
+    }
+  }
+
   TEST_CASE("cell_structure") {
     auto document = Document();
     auto scene = build_grid(document);
