@@ -481,6 +481,7 @@ namespace {
       void update_previews(XdValue& components) const;
       std::string get_image_name(const ImageResource& image) const;
       std::string get_name() const;
+      std::string get_reference(const Node& node) const;
   };
 
   Writer::Writer(const Document& document, const XdWriteOptions& options)
@@ -603,6 +604,21 @@ namespace {
       });
   }
 
+  std::string Writer::get_reference(const Node& node) const {
+    auto data = decode_node_data(node.m_header.m_opaque.get_bytes());
+    if(data.m_patch.empty()) {
+      return std::string();
+    }
+    auto json = m_generator.make_node(node);
+    apply_patch(data.m_patch, json, true);
+    auto artboard = json.find("artboard");
+    auto reference = artboard ? artboard->find("ref") : nullptr;
+    if(!reference) {
+      return std::string();
+    }
+    return std::string(reference->to_string());
+  }
+
   std::string Writer::write_artboard(const Node& node) const {
     auto json = m_generator.make_part(1);
     auto data = decode_node_data(node.m_header.m_opaque.get_bytes());
@@ -636,8 +652,22 @@ namespace {
   std::string Writer::write_resources() const {
     auto symbols = order_symbols(*m_document, m_data.m_symbols);
     auto json = m_generator.make_resources(symbols);
+    auto generated = json.find("artboards") ?
+      *json.find("artboards") : XdValue::make_object();
     if(!m_data.m_resources.empty()) {
       apply_patch(m_data.m_resources, json, true);
+    }
+    if(auto frames = json.find("artboards"); frames && frames->is_object()) {
+      for(auto& id : m_generator.get_artboards()) {
+        auto reference = get_reference(m_document->get(id));
+        auto key = to_id(id);
+        auto frame = generated.find(key);
+        if(reference.empty() || reference == key || !frame) {
+          continue;
+        }
+        frames->set(reference, *frame);
+        frames->erase(key);
+      }
     }
     auto masters = std::vector<NodeId>();
     auto& components = m_document->get_resources().m_components;

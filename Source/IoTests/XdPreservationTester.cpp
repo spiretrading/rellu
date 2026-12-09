@@ -420,4 +420,47 @@ TEST_SUITE("XdPreservation") {
     import_package(write_xd(reimported), again);
     REQUIRE(join(find_differences(reimported, again)) == "");
   }
+
+  TEST_CASE("legacy_artboard_reference") {
+    auto package = XdTestPackage();
+    package.m_frames = parse_json(R"({
+      "00000000-0000-0000-0000-0000000000a1": {"width": 400, "height": 300,
+      "name": "Home", "x": 100, "y": 20}})");
+    package.m_artboards.push_back(parse_json(R"({"type": "artboard",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "style": {"fill": {"type": "none"}},
+      "artboard": {"ref": "00000000-0000-0000-0000-0000000000a1",
+      "children": [{"type": "shape", "name": "Box",
+      "id": "00000000-0000-0000-0000-000000000002",
+      "meta": {"ux": {"hasCustomName": true}},
+      "transform": {"a": 1, "b": 0, "c": 0, "d": 1, "tx": 110, "ty": 30},
+      "style": {"fill": {"type": "none"}},
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 4, "height": 4}}],
+      "meta": {"ux": {"path": "00000000-0000-0000-0000-000000000001"}}}})"));
+    auto document = Document();
+    import_package(package.build(), document);
+    auto id = to_id("00000000-0000-0000-0000-000000000001");
+    REQUIRE(document.get(id).get_artboard()->m_frame ==
+      Rect(100, 20, 400, 300));
+    {
+      auto transaction = Transaction(document);
+      auto artboard = *document.get(id).get_artboard();
+      artboard.m_frame = Rect(140, 20, 320, 300);
+      transaction.replace_payload(id, artboard);
+      transaction.commit();
+    }
+    auto bytes = write_xd(document);
+    auto frames = XdPackage(bytes).read_resources().value(
+      "artboards"_L1).toObject();
+    REQUIRE(frames.size() == 1);
+    REQUIRE(frames.value("00000000-0000-0000-0000-0000000000a1"_L1).
+      toObject().value("x"_L1).toDouble() == 140);
+    auto reimported = Document();
+    import_package(bytes, reimported);
+    REQUIRE(reimported.get(id).get_artboard()->m_frame ==
+      Rect(140, 20, 320, 300));
+    auto again = Document();
+    import_package(write_xd(reimported), again);
+    REQUIRE(join(find_differences(reimported, again)) == "");
+  }
 }
