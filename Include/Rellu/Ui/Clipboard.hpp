@@ -73,6 +73,13 @@ namespace Rellu {
      * copied from another document are pasted as new local components.
      */
     std::string m_document;
+
+    /**
+     * The point in document space files are dropped at, where the first
+     * item imported has its top left and each other follows to the right
+     * of the one before, or none to place them in view.
+     */
+    std::optional<Point> m_drop_point;
   };
 
   /**

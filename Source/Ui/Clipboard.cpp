@@ -1140,8 +1140,32 @@ struct Clipboard::Content {
     auto bytes = file.readAll();
     if(name.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
       return read_svg_file(name, bytes, measurer, error);
+    } else if(Clipboard::is_text_file(path)) {
+      auto text = QString::fromUtf8(bytes);
+      text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+      text.replace(QChar('\r'), QChar('\n'));
+      auto content = text.toStdU16String();
+      if(content.empty()) {
+        error = ImportError::IMAGE;
+        return nullptr;
+      }
+      return make_text(content);
     }
     return read_image_file(name, bytes, error);
+  }
+
+  static std::shared_ptr<Content> make_text(const std::u16string& content) {
+    auto style = get_default_text_style();
+    auto text = Text();
+    text.m_content = Shared(content);
+    text.m_base_style = style;
+    text.m_style.m_fill = SolidFill(style.m_color);
+    text.m_frame = AreaFrame(Size(TEXT_FRAME_SIZE, TEXT_FRAME_SIZE));
+    auto header = NodeHeader();
+    header.m_name = make_text_name(content);
+    auto pasted = make_node(std::move(header), text, std::string());
+    pasted->m_is_text = true;
+    return pasted;
   }
 
   std::optional<Rect> get_bounds() const {
@@ -1294,7 +1318,9 @@ class Clipboard::PasteCommand : public Command {
       if(!region) {
         return placement;
       }
-      if(m_content->m_is_sequenced) {
+      if(m_target.m_drop_point) {
+        place_at_point(*m_target.m_drop_point, placement);
+      } else if(m_content->m_is_sequenced) {
         place_in_sequence(document, container, *region, placement);
       } else {
         place_together(document, container, *region, is_offset, placement);
@@ -1345,6 +1371,17 @@ class Clipboard::PasteCommand : public Command {
         auto y = area.m_y + area.m_height / 2 +
           (bounds.m_y - all.m_y - all.m_height / 2);
         placement.m_deltas[i] = Point(x - bounds.m_x, y - bounds.m_y);
+      }
+    }
+
+    void place_at_point(Point point, Placement& placement) const {
+      auto& trees = m_content->m_trees;
+      auto x = std::round(point.m_x);
+      auto y = std::round(point.m_y);
+      for(auto i = std::size_t(0); i != trees.size(); ++i) {
+        auto bounds = Content::get_bounds(trees[i]);
+        placement.m_deltas[i] = Point(x - bounds.m_x, y - bounds.m_y);
+        x += std::ceil(bounds.m_width) + SEQUENCE_PADDING;
       }
     }
 
@@ -2334,18 +2371,7 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
   if(data.hasText()) {
     auto content = data.text().toStdU16String();
     if(!content.empty()) {
-      auto style = get_default_text_style();
-      auto text = Text();
-      text.m_content = Shared(content);
-      text.m_base_style = style;
-      text.m_style.m_fill = SolidFill(style.m_color);
-      text.m_frame = AreaFrame(Size(TEXT_FRAME_SIZE, TEXT_FRAME_SIZE));
-      auto header = NodeHeader();
-      header.m_name = make_text_name(content);
-      auto pasted =
-        Content::make_node(std::move(header), text, std::string());
-      pasted->m_is_text = true;
-      m_content = std::move(pasted);
+      m_content = Content::make_text(content);
       return true;
     }
   }
@@ -2422,6 +2448,7 @@ std::unique_ptr<Command> Clipboard::make_drop_command(const Document& document,
   auto place = PasteTarget();
   place.m_focus = artboard;
   place.m_view = Rect(position.m_x - 0.5, position.m_y - 0.5, 1, 1);
+  place.m_drop_point = position;
   if(is_text_file(paths.front())) {
     auto file = QFile(QString::fromStdU16String(paths.front().u16string()));
     if(!file.open(QIODevice::ReadOnly)) {
@@ -2444,13 +2471,6 @@ std::unique_ptr<Command> Clipboard::make_drop_command(const Document& document,
       }
       return std::make_unique<TextSeriesCommand>(target, std::move(lines));
     }
-    auto data = QMimeData();
-    data.setText(content);
-    auto clipboard = Clipboard(std::filesystem::path());
-    if(!clipboard.load(data, measurer)) {
-      return nullptr;
-    }
-    return clipboard.make_import_command(place);
   }
   auto node = document.find(target);
   if(node && node->get_shape()) {
@@ -2494,13 +2514,7 @@ std::unique_ptr<Command> Clipboard::make_drop_command(const Document& document,
     }
   }
   auto clipboard = Clipboard(std::filesystem::path());
-  auto imported = std::vector<std::filesystem::path>();
-  for(auto& path : paths) {
-    if(!is_text_file(path)) {
-      imported.push_back(path);
-    }
-  }
-  auto loaded = clipboard.load_files(imported, measurer);
+  auto loaded = clipboard.load_files(paths, measurer);
   failures.insert(failures.end(), loaded.begin(), loaded.end());
   return clipboard.make_import_command(place);
 }

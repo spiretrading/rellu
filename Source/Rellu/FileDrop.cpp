@@ -1,5 +1,6 @@
 #include <exception>
 #include <filesystem>
+#include <utility>
 #include <vector>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -50,6 +51,11 @@ void FileDrop::set_editor(Editor* editor) {
   m_editor = editor;
 }
 
+void FileDrop::set_failure_handler(
+    std::function<void (const std::vector<ImportFailure>&)> handler) {
+  m_failure_handler = std::move(handler);
+}
+
 bool FileDrop::eventFilter(QObject* watched, QEvent* event) {
   auto tools = m_view->get_tools();
   if(watched != m_view || !m_editor || !tools) {
@@ -90,6 +96,9 @@ bool FileDrop::eventFilter(QObject* watched, QEvent* event) {
         m_editor->execute(std::move(command));
       }
     } catch(const std::exception&) {}
+    if(!failures.empty() && m_failure_handler) {
+      m_failure_handler(failures);
+    }
     drop->setDropAction(Qt::CopyAction);
     drop->accept();
     m_view->setFocus();

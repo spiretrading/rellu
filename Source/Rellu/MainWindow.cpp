@@ -1304,6 +1304,9 @@ void MainWindow::add_component_actions() {
   });
   m_component_drop = std::make_unique<ComponentDrop>(*m_view);
   m_file_drop = std::make_unique<FileDrop>(*m_view);
+  m_file_drop->set_failure_handler([this] (const auto& failures) {
+    show_xd_alert(make_import_alert(failures), this);
+  });
 }
 
 void MainWindow::add_tool_actions() {

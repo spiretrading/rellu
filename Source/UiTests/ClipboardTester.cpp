@@ -1706,12 +1706,25 @@ TEST_SUITE("Clipboard") {
       estimate_text_bounds, failures)));
     REQUIRE(document.get(board).m_children.size() == count + 1);
     auto placed = document.get(board).m_children.back();
-    REQUIRE(*get_world_bounds(document, placed) == Rect(285, 190, 30, 20));
+    REQUIRE(*get_world_bounds(document, placed) == Rect(300, 200, 30, 20));
     REQUIRE(editor.execute(Clipboard::make_drop_command(document,
       {to_path(lines)}, NodeId(), Point(300, 100), board,
       estimate_text_bounds, failures)));
     auto dropped = document.get(document.get(board).m_children.back());
     REQUIRE(dropped.get_text());
     REQUIRE(failures.empty());
+    count = document.get(board).m_children.size();
+    auto missing = directory.filePath("Missing.png");
+    REQUIRE(editor.execute(Clipboard::make_drop_command(document,
+      {to_path(lines), to_path(photo), to_path(missing)}, NodeId(),
+      Point(20, 250), board, estimate_text_bounds, failures)));
+    auto& children = document.get(board).m_children;
+    REQUIRE(children.size() == count + 2);
+    REQUIRE(document.get(children[count]).get_text());
+    auto image = *get_world_bounds(document, children[count + 1]);
+    REQUIRE(image.m_y == 250);
+    REQUIRE(image.m_x > 30);
+    REQUIRE(failures ==
+      std::vector{ImportFailure(to_path(missing), ImportError::IMAGE)});
   }
 }
