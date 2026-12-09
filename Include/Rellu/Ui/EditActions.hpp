@@ -14,6 +14,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Editor/Editor.hpp"
+#include "Rellu/Model/Prototype.hpp"
 #include "Rellu/Model/Subscription.hpp"
 #include "Rellu/Ui/ActionRegistry.hpp"
 #include "Rellu/Ui/AppBar.hpp"
@@ -69,7 +70,10 @@ namespace Rellu {
    * the command applies to the selection, Reset to Main State only while no
    * text is edited in place, as in Adobe XD. The Color Profile menu checks
    * the document's profile, Unmanaged when it records none, and its items
-   * switch the profile with a SetColorProfileCommand. It also adds Adobe
+   * switch the profile with a SetColorProfileCommand. In the Prototype
+   * workspace Paste Appearance becomes Adobe XD's Paste Interaction, pasting
+   * the interactions of a single node copied in that workspace. It also adds
+   * Adobe
    * XD's canvas keys outside the menus: the digits, named
    * <code>edit.opacity.</code> followed by the digit, set the opacity of
    * the selection, and Shift+Alt+Plus and Shift+Alt+Minus, named
@@ -278,6 +282,8 @@ namespace Rellu {
       ImageRenderer m_image_renderer;
       SourceProvider m_source_provider;
       Clock m_clock;
+      std::vector<Interaction> m_copied_interactions;
+      std::string m_copied_document;
       int m_last_digit;
       std::optional<std::chrono::steady_clock::time_point> m_last_digit_time;
       QMetaObject::Connection m_clipboard_connection;
@@ -302,6 +308,7 @@ namespace Rellu {
       void copy_svg();
       void paste();
       void paste_appearance();
+      void paste_interactions();
       void duplicate();
       void type_opacity(int digit);
       void step_blend_mode(bool is_forward);

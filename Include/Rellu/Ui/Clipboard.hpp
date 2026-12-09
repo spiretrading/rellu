@@ -232,6 +232,13 @@ namespace Rellu {
       static bool is_loadable(const QMimeData& data);
 
       /**
+       * Tests whether system clipboard data holds content whose appearance
+       * Adobe XD's Paste Appearance applies: copied nodes or an image.
+       * @param data The clipboard data.
+       */
+      static bool is_appearance_loadable(const QMimeData& data);
+
+      /**
        * Replaces what is held with the content of system clipboard data,
        * unless the data offers what is held: Adobe XD's clipboard format, SVG
        * markup as shapes, an image as an image filled rectangle, or text as

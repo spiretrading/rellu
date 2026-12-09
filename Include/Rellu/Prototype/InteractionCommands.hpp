@@ -1,5 +1,6 @@
 #ifndef RELLU_PROTOTYPE_INTERACTION_COMMANDS_HPP
 #define RELLU_PROTOTYPE_INTERACTION_COMMANDS_HPP
+#include <memory>
 #include <string>
 #include <vector>
 #include "Rellu/Commands/Command.hpp"
@@ -271,6 +272,20 @@ namespace Rellu {
     private:
       Interaction m_interaction;
   };
+
+  /**
+   * Makes the command Adobe XD's Paste Interaction applies, labelled Paste
+   * Interaction: each target gets a copy of each interaction, except one
+   * whose trigger the target already responds to and allows once, or whose
+   * destination does not suit the target.
+   * @param document The document holding the targets.
+   * @param interactions The interactions copied.
+   * @param targets The nodes to paste onto.
+   * @return The command, or <code>nullptr</code> if no copy is added.
+   */
+  std::unique_ptr<Command> make_paste_interactions_command(
+    const Document& document, const std::vector<Interaction>& interactions,
+    const std::vector<NodeId>& targets);
 
   /** Replaces an interaction, labelled Change Interaction. */
   class SetInteractionCommand : public Command {

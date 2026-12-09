@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -97,7 +98,12 @@ TEST_SUITE("EditActions") {
     REQUIRE(fixture.is_enabled("arrange.bring_to_front"));
     REQUIRE(actions.get("object.toggle_lock").text() == "Lock");
     REQUIRE(actions.get("object.toggle_visibility").text() == "Hide");
+    REQUIRE(!fixture.is_enabled("edit.paste_appearance"));
+    REQUIRE(actions.trigger("edit.copy"));
     REQUIRE(fixture.is_enabled("edit.paste_appearance"));
+    QGuiApplication::clipboard()->setText("Text");
+    REQUIRE(!fixture.is_enabled("edit.paste_appearance"));
+    REQUIRE(actions.trigger("edit.copy"));
     editor.get_selection().select(video_id);
     REQUIRE(!fixture.is_enabled("edit.paste_appearance"));
     editor.get_selection().select(ids.m_card);
@@ -679,6 +685,44 @@ TEST_SUITE("EditActions") {
     editor.get_selection().select(ids.m_ellipse);
     fixture.m_edit_actions->set_editor(nullptr);
     require_texts("Lock", "Hide", "Mark for Export");
+  }
+
+  TEST_CASE("paste_interactions") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(1000, 0, 100, 100);
+      auto second =
+        transaction.append(NodeId(), make_header("Second"), artboard);
+      transaction.add_interaction(Interaction(NodeId(), ids.m_ellipse,
+        TapTrigger(), ArtboardTransition(second)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_source_provider([] {
+      return XdClipboardSource("document", "");
+    });
+    fixture.m_edit_actions->set_editor(&editor);
+    fixture.m_edit_actions->set_workspace(Workspace::PROTOTYPE);
+    auto& paste = actions.get("edit.paste_appearance");
+    REQUIRE(paste.text() == "Paste Interaction");
+    editor.get_selection().select(ids.m_ellipse);
+    REQUIRE(!paste.isEnabled());
+    REQUIRE(actions.trigger("edit.copy"));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(paste.isEnabled());
+    REQUIRE(actions.trigger("edit.paste_appearance"));
+    REQUIRE(editor.get_history().get_undo_label() == "Paste Interaction");
+    REQUIRE(std::ranges::count_if(document.get_prototype().m_interactions,
+      [&] (const auto& interaction) {
+        return interaction.m_owner == ids.m_background;
+      }) == 1);
+    fixture.m_edit_actions->set_workspace(Workspace::DESIGN);
+    REQUIRE(paste.text() == "Paste Appearance");
   }
 
   TEST_CASE("canvas_keys") {

@@ -2232,6 +2232,10 @@ bool Clipboard::is_loadable(const QMimeData& data) {
     !find_svg(data).isEmpty();
 }
 
+bool Clipboard::is_appearance_loadable(const QMimeData& data) {
+  return data.hasFormat(XD_TYPE) || data.hasImage();
+}
+
 bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
   if(data.hasFormat(XD_TYPE)) {
     auto xd = data.data(XD_TYPE);

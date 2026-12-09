@@ -462,11 +462,24 @@ void EditActions::update() {
     (data && (Clipboard::is_loadable(*data) ||
       (m_paste_handler && m_paste_handler(*data, false)))));
   auto editable = get_editable(*document, nodes);
-  m_actions->set_enabled("edit.paste_appearance", !editable.empty() &&
-    std::none_of(editable.begin(), editable.end(), [&] (const auto& id) {
-      auto node = document->find(id);
-      return node && node->get_shape() && node->get_shape()->m_video;
-    }));
+  auto& paste_appearance = m_actions->get("edit.paste_appearance");
+  if(m_workspace == Workspace::PROTOTYPE) {
+    paste_appearance.setText(translate("menu",
+      m_copied_interactions.size() > 1 ? "Paste Interactions" :
+        "Paste Interaction"));
+    m_actions->set_enabled("edit.paste_appearance",
+      !m_copied_interactions.empty() && !editable.empty());
+  } else {
+    paste_appearance.setText(translate("menu", "Paste Appearance"));
+    auto has_appearance = data ? Clipboard::is_appearance_loadable(*data) :
+      !m_clipboard.is_empty();
+    m_actions->set_enabled("edit.paste_appearance", has_appearance &&
+      !editable.empty() &&
+      std::none_of(editable.begin(), editable.end(), [&] (const auto& id) {
+        auto node = document->find(id);
+        return node && node->get_shape() && node->get_shape()->m_video;
+      }));
+  }
   m_actions->set_enabled("edit.select_all", true);
   m_actions->set_enabled("edit.color_profile.srgb", true);
   m_actions->set_enabled("edit.color_profile.unmanaged", true);
@@ -612,6 +625,18 @@ bool EditActions::copy_selection() {
   if(!m_clipboard.copy(document, nodes, m_measurer, m_layout, source)) {
     return false;
   }
+  m_copied_interactions.clear();
+  m_copied_document = source.m_id;
+  if(m_workspace == Workspace::PROTOTYPE) {
+    if(auto roots = get_top_level(document, get_editable(document, nodes));
+        roots.size() == 1) {
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        if(interaction.m_owner == roots.front() && interaction.m_is_enabled) {
+          m_copied_interactions.push_back(interaction);
+        }
+      }
+    }
+  }
   remember_text(*m_editor);
   if(auto clipboard = QGuiApplication::clipboard()) {
     if(auto data = m_clipboard.make_mime_data(m_image_renderer)) {
@@ -687,6 +712,10 @@ void EditActions::paste() {
 }
 
 void EditActions::paste_appearance() {
+  if(m_workspace == Workspace::PROTOTYPE) {
+    paste_interactions();
+    return;
+  }
   run([&] {
     if(auto data = get_system_data()) {
       m_clipboard.load(*data, m_measurer);
@@ -696,6 +725,20 @@ void EditActions::paste_appearance() {
           m_editor->get_selection().get_nodes()))) {
       m_editor->execute(std::move(command));
       remember_text(*m_editor);
+    }
+  });
+}
+
+void EditActions::paste_interactions() {
+  run([&] {
+    if(m_source_provider && m_source_provider().m_id != m_copied_document) {
+      return;
+    }
+    auto& document = m_editor->get_document();
+    if(auto command = make_paste_interactions_command(document,
+        m_copied_interactions,
+        get_editable(document, m_editor->get_selection().get_nodes()))) {
+      m_editor->execute(std::move(command));
     }
   });
 }

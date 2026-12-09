@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
@@ -731,6 +732,82 @@ std::string Rellu::summarize_wire(
     summary += label;
   }
   return summary;
+}
+
+std::unique_ptr<Command> Rellu::make_paste_interactions_command(
+    const Document& document, const std::vector<Interaction>& interactions,
+    const std::vector<NodeId>& targets) {
+  auto is_once = [] (const Trigger& trigger) {
+    return !std::holds_alternative<KeyTrigger>(trigger);
+  };
+  auto is_in_components = [&] (const NodeId& id) {
+    auto top = id;
+    while(auto node = document.find(top)) {
+      if(node->m_parent.is_nil()) {
+        break;
+      }
+      top = node->m_parent;
+    }
+    return !document.is_on_canvas(top);
+  };
+  auto is_artboard = [&] (const NodeId& id) {
+    auto node = document.find(id);
+    return node && node->get_artboard() && document.is_on_canvas(id);
+  };
+  auto suits = [&] (const NodeId& target, const Action& action) {
+    if(auto transition = std::get_if<ArtboardTransition>(&action)) {
+      return is_artboard(transition->m_destination) &&
+        (is_in_components(target) ||
+          transition->m_destination != find_artboard(document, target));
+    } else if(auto overlay = std::get_if<Overlay>(&action)) {
+      return is_artboard(overlay->m_destination) &&
+        (is_in_components(target) ||
+          overlay->m_destination != find_artboard(document, target));
+    } else if(auto state = std::get_if<StateTransition>(&action)) {
+      auto states = find_component_states(document, target);
+      return states.m_current != state->m_state &&
+        std::ranges::any_of(states.m_states, [&] (const auto& choice) {
+          return choice.m_id == state->m_state;
+        });
+    } else if(auto scroll = std::get_if<ScrollTransition>(&action)) {
+      if(scroll->m_destination.is_nil() || is_in_components(target)) {
+        return true;
+      }
+      auto artboard = find_artboard(document, target);
+      return document.find(scroll->m_destination) &&
+        scroll->m_destination != target && !artboard.is_nil() &&
+        artboard == find_artboard(document, scroll->m_destination);
+    }
+    return true;
+  };
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  for(auto& target : targets) {
+    if(!document.find(target)) {
+      continue;
+    }
+    auto used = std::vector<std::size_t>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      if(interaction.m_owner == target && is_once(interaction.m_trigger)) {
+        used.push_back(interaction.m_trigger.index());
+      }
+    }
+    for(auto& interaction : interactions) {
+      if(std::ranges::contains(used, interaction.m_trigger.index()) ||
+          !suits(target, interaction.m_action)) {
+        continue;
+      }
+      auto copy = interaction;
+      copy.m_id = InteractionId();
+      copy.m_owner = target;
+      commands.push_back(
+        std::make_unique<AddInteractionCommand>(std::move(copy)));
+    }
+  }
+  if(commands.empty()) {
+    return nullptr;
+  }
+  return std::make_unique<CompositeCommand>(
+    "Paste Interaction", std::move(commands));
 }
 
 AddInteractionCommand::AddInteractionCommand(Interaction interaction)

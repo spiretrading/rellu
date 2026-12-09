@@ -54,6 +54,35 @@ TEST_SUITE("InteractionCommands") {
     REQUIRE(get_interactions(document, scene.m_rectangle).size() == 1);
   }
 
+  TEST_CASE("paste_interactions") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto second = add_artboard(document, "Second");
+    auto history = History(document);
+    auto tap = make_default_interaction(scene.m_ellipse, second);
+    tap.m_id = generate_node_id();
+    auto keys = tap;
+    auto key = KeyTrigger();
+    key.m_keys = "A";
+    keys.m_trigger = key;
+    auto own = tap;
+    own.m_action = ArtboardTransition(scene.m_artboard);
+    REQUIRE(!make_paste_interactions_command(
+      document, {own}, {scene.m_ellipse}));
+    auto command = make_paste_interactions_command(
+      document, {tap, keys}, {scene.m_rectangle, scene.m_path});
+    REQUIRE(command);
+    REQUIRE(command->get_label() == "Paste Interaction");
+    require_undoable(history, std::move(command));
+    auto rectangle = get_interactions(document, scene.m_rectangle);
+    REQUIRE(rectangle.size() == 2);
+    REQUIRE(std::holds_alternative<KeyTrigger>(rectangle.back()->m_trigger));
+    auto path = get_interactions(document, scene.m_path);
+    REQUIRE(path.size() == 2);
+    REQUIRE(path.front()->m_id != tap.m_id);
+    REQUIRE(path.front()->m_action == tap.m_action);
+  }
+
   TEST_CASE("add_without_artboard") {
     auto document = Document();
     auto scene = build_scene(document);
