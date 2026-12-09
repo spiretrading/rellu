@@ -32,8 +32,12 @@ namespace Rellu {
    * becomes part of the style of the text typed there, and otherwise it
    * applies to the whole of every text node. Setting a hyperlink underlines
    * the text it links, and clearing it removes the underline. Every other
-   * style set becomes part of the styles new text takes. Each edit is
-   * labelled as Adobe XD labels the field, such as Font Size.
+   * style set becomes part of the styles new text takes. Setting a field of
+   * the TEXT section other than the alignment unlinks the text it styles
+   * from its character style, the line and paragraph spacing unlinking
+   * the whole of every text node. A single empty text node keeps its
+   * frame. Each edit is labelled as Adobe XD labels the field, such as Font
+   * Size.
    * @param editors The editors to add to.
    * @param library The fonts that font names resolve with and text is laid
    *        out with, which must outlive the editors.

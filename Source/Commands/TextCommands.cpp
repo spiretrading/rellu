@@ -130,6 +130,7 @@ namespace {
     take(target.m_transform, source.m_transform);
     take(target.m_script, source.m_script);
     take(target.m_hyperlink, source.m_hyperlink);
+    take(target.m_character_style, source.m_character_style);
   }
 
   std::vector<NodeId> get_texts(
@@ -180,6 +181,9 @@ namespace {
             is_layout_affected(edit) && !(previous == piece.m_style);
           if(edit.m_hyperlink) {
             piece.m_hyperlink = *edit.m_hyperlink;
+          }
+          if(edit.m_character_style) {
+            piece.m_character_style = *edit.m_character_style;
           }
         }
       };

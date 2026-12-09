@@ -75,6 +75,9 @@ namespace Rellu {
     /** The URL the text links to, empty to link nowhere. */
     std::optional<std::string> m_hyperlink;
 
+    /** The character style the text is linked to, nil to unlink it. */
+    std::optional<CharacterStyleId> m_character_style;
+
     bool operator ==(const TextStyleEdit&) const = default;
   };
 

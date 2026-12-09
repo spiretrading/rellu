@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Text/TextLayout.hpp"
@@ -61,6 +62,47 @@ TEST_SUITE("TextPropertyEditors") {
       store_layout(relaid, get_default_font_library()));
     REQUIRE(!apply(editor, editors, "text.size", ids.m_label, -2.0));
     REQUIRE(editors.find("text.size")->m_minimum == 1.0);
+  }
+
+  TEST_CASE("character_style_unlinking") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto editors = make_editors(editor);
+    auto style = CharacterStyle();
+    style.m_name = "Body";
+    style.m_style = get_text(document, ids.m_label).m_base_style;
+    auto add = std::make_unique<AddCharacterStyleCommand>(style);
+    auto id = add->get_id();
+    REQUIRE(editor.execute(std::move(add)));
+    auto link = [&] {
+      REQUIRE(editor.execute(std::make_unique<ApplyCharacterStyleCommand>(
+        std::vector{ids.m_label}, id)));
+    };
+    auto links = [&] {
+      auto result = std::vector<bool>();
+      for(auto& run : get_text(document, ids.m_label).m_runs) {
+        result.push_back(run.m_character_style == id);
+      }
+      return result;
+    };
+    link();
+    REQUIRE(apply(editor, editors, "text.color", ids.m_label,
+      make_color(0, 0, 255)));
+    REQUIRE(links() == std::vector{true});
+    REQUIRE(apply(editor, editors, "text.alignment", ids.m_label,
+      Choice(1, QStringList())));
+    REQUIRE(links() == std::vector{true});
+    REQUIRE(apply(editor, editors, "text.size", ids.m_label, 30.0));
+    REQUIRE(links() == std::vector{false});
+    link();
+    editor.get_selection().select(ids.m_label);
+    editor.get_text_selection().set(ids.m_label, 0, 5);
+    REQUIRE(apply(editor, editors, "text.underline", ids.m_label, true));
+    REQUIRE(links() == std::vector{false, true});
+    REQUIRE(apply(editor, editors, "text.line_height", ids.m_label, 40.0));
+    REQUIRE(editor.get_history().get_undo_label() == "Line Spacing");
+    REQUIRE(links() == std::vector{false, false});
   }
 
   TEST_CASE("selected_range") {
@@ -406,6 +448,16 @@ TEST_SUITE("TextPropertyEditors") {
     REQUIRE(std::get<AutoHeightFrame>(text.m_frame).m_width ==
       std::ceil(width));
     REQUIRE(measure_lines(text, library).size() == 2);
+    {
+      auto transaction = Transaction(document);
+      auto empty = text;
+      empty.m_content = Shared(std::u16string());
+      empty.m_runs.clear();
+      transaction.replace_payload(ids.m_label, std::move(empty));
+      transaction.commit();
+    }
+    REQUIRE(!apply(editor, editors, "text.frame", ids.m_label,
+      Choice(2, QStringList())));
   }
 
   TEST_CASE("auto_width_line_breaks") {

@@ -7,6 +7,7 @@
 #include <variant>
 #include <QRegularExpression>
 #include <QUrl>
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Text/TextLayout.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
 
@@ -206,7 +207,8 @@ namespace {
   }
 
   PropertySetter make_style_setter(TextSelectionSource source,
-      TextLayouter layouter, auto make_edit, std::string label = {}) {
+      TextLayouter layouter, auto make_edit, std::string label = {},
+      bool is_unlinking = true) {
     return [=] (const Document& document, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
       auto selection = find_selection(source);
@@ -214,22 +216,25 @@ namespace {
       if(!edit) {
         return nullptr;
       }
+      if(is_unlinking) {
+        edit->m_character_style = CharacterStyleId();
+      }
       return make_text_style_command(
         document, nodes, selection, std::move(*edit), layouter, label);
     };
   }
 
   PropertySetter make_simple_style_setter(TextSelectionSource source,
-      TextLayouter layouter, auto make_edit) {
+      TextLayouter layouter, auto make_edit, bool is_unlinking = true) {
     return make_style_setter(std::move(source), std::move(layouter),
       [=] (const Document&, const std::vector<NodeId>&,
           const TextSelection*, const PropertyValue& value) {
         return make_edit(value);
-      });
+      }, std::string(), is_unlinking);
   }
 
   PropertySetter make_paragraph_setter(TextSelectionSource source,
-      TextLayouter layouter, auto make_edit) {
+      TextLayouter layouter, auto make_edit, bool is_unlinking = false) {
     return [=] (const Document& document, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
       if(nodes.empty()) {
@@ -247,8 +252,20 @@ namespace {
           selection->remember_appearance(*text);
         }
       }
-      return std::make_unique<SetParagraphStyleCommand>(
+      auto command = std::make_unique<SetParagraphStyleCommand>(
         nodes, std::move(*edit), layouter);
+      if(!is_unlinking) {
+        return command;
+      }
+      auto label = command->get_label();
+      auto unlink = TextStyleEdit();
+      unlink.m_character_style = CharacterStyleId();
+      auto commands = std::vector<std::unique_ptr<Command>>();
+      commands.push_back(std::move(command));
+      commands.push_back(std::make_unique<SetTextStyleCommand>(
+        nodes, std::move(unlink), layouter));
+      return std::make_unique<CompositeCommand>(
+        std::move(label), std::move(commands));
     };
   }
 
@@ -344,7 +361,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       auto edit = TextStyleEdit();
       edit.m_color = *color;
       return edit;
-    })));
+    }, false)));
   editors.add("text.underline", make_editor(make_simple_style_setter(
     selection, layouter,
     [] (const PropertyValue& value) -> std::optional<TextStyleEdit> {
@@ -425,7 +442,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
         edit.m_line_height = std::optional<double>();
       }
       return edit;
-    }), 0.0, MAXIMUM_SPACING));
+    }, true), 0.0, MAXIMUM_SPACING));
   editors.add("text.paragraph_spacing", make_editor(make_paragraph_setter(
     selection, layouter,
     [] (const PropertyValue& value) -> std::optional<ParagraphStyleEdit> {
@@ -436,7 +453,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       auto edit = ParagraphStyleEdit();
       edit.m_paragraph_spacing = *spacing;
       return edit;
-    }), 0.0, MAXIMUM_SPACING));
+    }, true), 0.0, MAXIMUM_SPACING));
   editors.add("text.frame", make_editor(
     [measurer = make_frame_measurer(library, std::move(measurer)),
         library = &library] (const Document& document,
@@ -445,6 +462,12 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       auto index = get_index(value, 3);
       if(!index || nodes.empty()) {
         return nullptr;
+      }
+      if(nodes.size() == 1) {
+        if(auto text = document.get(nodes.front()).get_text();
+            text && text->m_content->empty()) {
+          return nullptr;
+        }
       }
       auto kind = TextFrameKind::AUTO_WIDTH;
       if(*index == 1) {
