@@ -147,6 +147,9 @@ UngroupGridCommand::UngroupGridCommand(std::vector<NodeId> nodes) noexcept
   : m_nodes(std::move(nodes)) {}
 
 std::string UngroupGridCommand::get_label() const {
+  if(m_nodes.size() > 1) {
+    return "Ungroup Grids";
+  }
   return "Ungroup Grid";
 }
 

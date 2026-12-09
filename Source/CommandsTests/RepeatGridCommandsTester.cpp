@@ -159,6 +159,11 @@ TEST_SUITE("RepeatGridCommands") {
     history.undo();
     REQUIRE(registry.make("object.ungroup", document, std::vector{grid})->
       get_label() == "Ungroup Grid");
+    auto other = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_group}))).
+        get_grid();
+    REQUIRE(registry.make("object.ungroup", document,
+      std::vector{grid, other})->get_label() == "Ungroup Grids");
   }
 
   TEST_CASE("registry") {
