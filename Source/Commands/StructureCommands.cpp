@@ -357,7 +357,24 @@ void ReparentCommand::apply(
   }
   auto nodes = get_top_level(document, m_nodes);
   sort_by_z_order(document, nodes);
-  reparent(document, transaction, nodes, m_parent, m_index, true);
+  auto index = m_index;
+  if(m_parent.is_nil()) {
+    auto is_artboard = [&] (const NodeId& id) {
+      return document.get(id).get_artboard() != nullptr;
+    };
+    auto artboards = static_cast<std::size_t>(std::count_if(
+      document.get_canvas().begin(), document.get_canvas().end(),
+      [&] (const auto& id) {
+        return is_artboard(id) &&
+          std::find(nodes.begin(), nodes.end(), id) == nodes.end();
+      }));
+    if(std::all_of(nodes.begin(), nodes.end(), is_artboard)) {
+      index = std::min(index, artboards);
+    } else if(std::none_of(nodes.begin(), nodes.end(), is_artboard)) {
+      index = std::max(index, artboards);
+    }
+  }
+  reparent(document, transaction, nodes, m_parent, index, true);
 }
 
 GroupCommand::GroupCommand(std::vector<NodeId> nodes, TextMeasurer measurer)

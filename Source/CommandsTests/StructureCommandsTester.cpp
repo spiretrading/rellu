@@ -108,6 +108,21 @@ TEST_SUITE("StructureCommands") {
       std::invalid_argument);
   }
 
+  TEST_CASE("reparent_to_canvas") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto transaction = Transaction(document);
+    auto loose = transaction.append(NodeId(),
+      make_header("Loose", make_translation(-500, -500)),
+      make_rectangle_shape(5, 5));
+    transaction.commit();
+    require_undoable(history,
+      std::make_unique<ReparentCommand>(std::vector{loose}, NodeId(), 0));
+    REQUIRE(document.get_canvas() ==
+      std::vector{scene.m_artboard, loose, scene.m_loose});
+  }
+
   TEST_CASE("group") {
     auto document = Document();
     auto scene = build_scene(document);

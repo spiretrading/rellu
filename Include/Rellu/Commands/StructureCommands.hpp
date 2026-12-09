@@ -70,7 +70,8 @@ namespace Rellu {
 
   /**
    * Moves nodes into a container, keeping where they appear on the canvas,
-   * labelled Move.
+   * labelled Move. On the canvas, as in Adobe XD, artboards stay beneath
+   * the pasteboard's layers.
    */
   class ReparentCommand : public Command {
     public:
