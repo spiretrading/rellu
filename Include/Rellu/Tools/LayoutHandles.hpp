@@ -225,6 +225,8 @@ namespace Rellu {
       bool is_entered(const ToolContext& context, const NodeId& id) const;
       std::optional<Rect> get_gap(const ToolContext& context,
         const Target& target, bool is_widened = true) const;
+      std::vector<Rect> get_stack_gaps(const ToolContext& context,
+        const NodeId& id, bool is_widened) const;
       void draw_stack(const ToolContext& context, CanvasOverlay& overlay,
         const Target& shown) const;
       std::optional<Rect> get_padding_rect(const ToolContext& context,

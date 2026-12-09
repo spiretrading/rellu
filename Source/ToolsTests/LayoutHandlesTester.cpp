@@ -365,6 +365,37 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(editor.get_history().get_undo_label() == "Stack Spacing");
   }
 
+  TEST_CASE("stack_gap_measures") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(100, 100)), group);
+    for(auto i = 0; i != 30; ++i) {
+      transaction.append(stack,
+        make_header("Text", make_translation(0, 30 * (29 - i))),
+        make_text(u"Hello"));
+    }
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto count = 0;
+    auto tools = ToolManager(editor, [&] (const Text& text) {
+      ++count;
+      return estimate_text_bounds(text);
+    });
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& context = tools.get_context();
+    editor.get_selection().select(stack);
+    auto handles = LayoutHandles();
+    REQUIRE(handles.key_press(KeyEvent(Qt::Key_S, Qt::NoModifier)));
+    REQUIRE(handles.get_stacks(context) == std::vector{stack});
+    count = 0;
+    REQUIRE(!handles.hover(context, Point(600, 600)));
+    REQUIRE(count <= 100);
+  }
+
   TEST_CASE("nested_stack_gap") {
     auto document = Document();
     auto transaction = Transaction(document);

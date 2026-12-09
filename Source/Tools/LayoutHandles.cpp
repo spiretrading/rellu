@@ -763,10 +763,10 @@ std::optional<LayoutHandles::Target> LayoutHandles::find(
     };
     auto grid = find_grid(document, id);
     if(!grid) {
-      auto count = static_cast<int>(get_slots(context, id).size());
-      for(auto i = 0; i + 1 < count; ++i) {
-        if(is_within(get_gap(context, Target(Part::STACK_GAP, i, id)))) {
-          return Target(Part::STACK_GAP, i, id);
+      auto gaps = get_stack_gaps(context, id, true);
+      for(auto i = std::size_t(0); i != gaps.size(); ++i) {
+        if(is_within(gaps[i])) {
+          return Target(Part::STACK_GAP, static_cast<int>(i), id);
         }
       }
       return std::nullopt;
@@ -831,6 +831,52 @@ bool LayoutHandles::is_entered(
   return context.get_editor().get_context().get_container() == id;
 }
 
+std::vector<Rect> LayoutHandles::get_stack_gaps(
+    const ToolContext& context, const NodeId& id, bool is_widened) const {
+  auto& document = context.get_document();
+  auto gaps = std::vector<Rect>();
+  auto scale = get_scale(get_view_transform(context, id));
+  auto stack = find_stack(document, id);
+  if(scale <= 0 || !stack) {
+    return gaps;
+  }
+  auto slots = get_slots(context, id);
+  if(slots.size() < 2) {
+    return gaps;
+  }
+  auto bounds = get_local_bounds(
+    document, id, BoundsType::GEOMETRY, context.get_text_measurer());
+  if(!bounds) {
+    return gaps;
+  }
+  auto reach = 0.0;
+  if(is_widened) {
+    reach = GAP_REACH / scale;
+  }
+  auto padding = Margins();
+  if(is_entered(context, id)) {
+    padding = stack->m_padding;
+  }
+  for(auto i = std::size_t(0); i + 1 < slots.size(); ++i) {
+    auto& before = slots[i].second;
+    auto& after = slots[i + 1].second;
+    if(stack->m_orientation == Orientation::VERTICAL) {
+      auto span = widen(before.get_bottom(), after.get_top(), reach);
+      auto left = bounds->get_left() + std::max(padding.m_left, 0.0);
+      auto right = bounds->get_right() - std::max(padding.m_right, 0.0);
+      gaps.push_back(
+        Rect(left, span.first, right - left, span.second - span.first));
+    } else {
+      auto span = widen(before.get_right(), after.get_left(), reach);
+      auto top = bounds->get_top() + std::max(padding.m_top, 0.0);
+      auto bottom = bounds->get_bottom() - std::max(padding.m_bottom, 0.0);
+      gaps.push_back(
+        Rect(span.first, top, span.second - span.first, bottom - top));
+    }
+  }
+  return gaps;
+}
+
 std::optional<Rect> LayoutHandles::get_gap(const ToolContext& context,
     const Target& target, bool is_widened) const {
   auto& document = context.get_document();
@@ -844,30 +890,12 @@ std::optional<Rect> LayoutHandles::get_gap(const ToolContext& context,
     reach = GAP_REACH / scale;
   }
   if(target.m_part == Part::STACK_GAP) {
-    auto stack = find_stack(document, id);
-    auto slots = get_slots(context, id);
+    auto gaps = get_stack_gaps(context, id, is_widened);
     auto index = static_cast<std::size_t>(target.m_index);
-    auto bounds = get_local_bounds(
-      document, id, BoundsType::GEOMETRY, context.get_text_measurer());
-    if(!stack || !bounds || index + 1 >= slots.size()) {
+    if(target.m_index < 0 || index >= gaps.size()) {
       return std::nullopt;
     }
-    auto padding = Margins();
-    if(is_entered(context, id)) {
-      padding = stack->m_padding;
-    }
-    auto& before = slots[index].second;
-    auto& after = slots[index + 1].second;
-    if(stack->m_orientation == Orientation::VERTICAL) {
-      auto span = widen(before.get_bottom(), after.get_top(), reach);
-      auto left = bounds->get_left() + std::max(padding.m_left, 0.0);
-      auto right = bounds->get_right() - std::max(padding.m_right, 0.0);
-      return Rect(left, span.first, right - left, span.second - span.first);
-    }
-    auto span = widen(before.get_right(), after.get_left(), reach);
-    auto top = bounds->get_top() + std::max(padding.m_top, 0.0);
-    auto bottom = bounds->get_bottom() - std::max(padding.m_bottom, 0.0);
-    return Rect(span.first, top, span.second - span.first, bottom - top);
+    return gaps[index];
   }
   auto grid = find_grid(document, id);
   if(!grid) {
@@ -903,16 +931,13 @@ void LayoutHandles::draw_stack(const ToolContext& context,
   auto matrix = get_view_transform(context, shown.m_node);
   auto is_selection = !is_entered(context, shown.m_node);
   if(m_is_shift) {
-    auto count = static_cast<int>(get_slots(context, shown.m_node).size());
-    for(auto i = 0; i + 1 < count; ++i) {
-      if(i == shown.m_index) {
+    auto gaps = get_stack_gaps(context, shown.m_node, false);
+    for(auto i = std::size_t(0); i != gaps.size(); ++i) {
+      if(static_cast<int>(i) == shown.m_index) {
         continue;
       }
-      if(auto gap = get_gap(
-          context, Target(Part::STACK_GAP, i, shown.m_node), false)) {
-        overlay.m_shapes.push_back(
-          make_box(matrix, *gap, PALE_GAP_FILL, Color(0, 0, 0, 0), 0));
-      }
+      overlay.m_shapes.push_back(
+        make_box(matrix, gaps[i], PALE_GAP_FILL, Color(0, 0, 0, 0), 0));
     }
   }
   auto gap = get_gap(context, shown, false);
