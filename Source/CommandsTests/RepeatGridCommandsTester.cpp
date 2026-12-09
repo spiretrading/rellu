@@ -266,6 +266,29 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(copy.m_repeat_data.size() == 3);
   }
 
+  TEST_CASE("resize_restores_cells") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    auto original = document.get(grid).m_children;
+    REQUIRE(history.merge(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 230))));
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() == 4);
+    REQUIRE(history.merge(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 100))));
+    REQUIRE(document.get(grid).m_children.size() == 2);
+    REQUIRE(history.merge(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 230))));
+    REQUIRE(document.get(grid).m_children == cells);
+    auto& cell = document.get(cells.back());
+    REQUIRE(cell.m_children.size() == 2);
+    REQUIRE(document.get(cell.m_children.back()).get_text());
+    REQUIRE(history.undo());
+    REQUIRE(document.get(grid).m_children == original);
+  }
+
   TEST_CASE("dropped_series") {
     auto document = Document();
     auto board = build_board(document);

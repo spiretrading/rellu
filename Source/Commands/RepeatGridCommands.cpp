@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -284,6 +285,15 @@ void UngroupGridCommand::apply(
   }
 }
 
+struct ResizeRepeatGridCommand::RemovedCells {
+  struct Entry {
+    NodeId m_parent;
+    NodeHeader m_header;
+    Payload m_payload;
+  };
+  std::map<std::pair<int, int>, std::vector<Entry>> m_cells;
+};
+
 ResizeRepeatGridCommand::ResizeRepeatGridCommand(
   const NodeId& grid, Size size) noexcept
   : m_grid(grid),
@@ -316,6 +326,29 @@ void ResizeRepeatGridCommand::apply(
     }
     return NodeId();
   };
+  if(!m_removed) {
+    m_removed = std::make_shared<RemovedCells>();
+  }
+  auto restore = [&] (int row, int column) {
+    auto entry = m_removed->m_cells.find(std::pair(row, column));
+    if(entry == m_removed->m_cells.end() ||
+        document.find(entry->second.front().m_header.m_id)) {
+      return NodeId();
+    }
+    auto entries = std::move(entry->second);
+    m_removed->m_cells.erase(entry);
+    auto root = NodeId();
+    for(auto& removed : entries) {
+      if(root.is_nil()) {
+        root = transaction.append(m_grid, std::move(removed.m_header),
+          std::move(removed.m_payload));
+      } else {
+        transaction.append(removed.m_parent, std::move(removed.m_header),
+          std::move(removed.m_payload));
+      }
+    }
+    return root;
+  };
   auto order = std::vector<NodeId>();
   auto kept = std::unordered_set<NodeId>();
   for(auto row = 0; row != rows; ++row) {
@@ -324,6 +357,12 @@ void ResizeRepeatGridCommand::apply(
       if(!cell.is_nil()) {
         order.push_back(cell);
         kept.insert(cell);
+        continue;
+      }
+      if(auto restored = restore(row, column); !restored.is_nil()) {
+        continue_series(document, transaction, restored,
+          static_cast<std::size_t>(row * columns + column));
+        order.push_back(restored);
         continue;
       }
       auto source = find(
@@ -339,10 +378,27 @@ void ResizeRepeatGridCommand::apply(
       }
     }
   }
-  for(auto& cell : cells) {
-    if(!kept.contains(cell)) {
-      transaction.remove(cell);
+  for(auto i = std::size_t(0); i != cells.size(); ++i) {
+    auto& cell = cells[i];
+    if(kept.contains(cell)) {
+      continue;
     }
+    auto entries = std::vector<RemovedCells::Entry>();
+    auto pending = std::vector<NodeId>({cell});
+    while(!pending.empty()) {
+      auto id = pending.front();
+      pending.erase(pending.begin());
+      auto& node = document.get(id);
+      entries.push_back(
+        RemovedCells::Entry(node.m_parent, node.m_header, node.m_payload));
+      pending.insert(
+        pending.end(), node.m_children.begin(), node.m_children.end());
+    }
+    auto row = static_cast<int>(i) / old_columns;
+    auto column = static_cast<int>(i) % old_columns;
+    m_removed->m_cells.insert_or_assign(
+      std::pair(row, column), std::move(entries));
+    transaction.remove(cell);
   }
   reorder_children(document, transaction, m_grid, order);
   auto group = *document.get(m_grid).get_group();
@@ -359,6 +415,7 @@ bool ResizeRepeatGridCommand::merge(const Command& command) {
     return false;
   }
   m_size = resize->m_size;
+  resize->m_removed = m_removed;
   return true;
 }
 
