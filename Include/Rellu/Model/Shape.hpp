@@ -1,6 +1,7 @@
 #ifndef RELLU_MODEL_SHAPE_HPP
 #define RELLU_MODEL_SHAPE_HPP
 #include <optional>
+#include <vector>
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Style.hpp"
@@ -33,6 +34,12 @@ namespace Rellu {
 
     /** The video the shape shows in its bounds, if any. */
     std::optional<Video> m_video;
+
+    /**
+     * The series of fills the cells of a repeat grid holding the shape show
+     * in turn, or empty if there is none.
+     */
+    std::vector<Fill> m_repeat_fills;
 
     bool operator ==(const Shape&) const = default;
   };

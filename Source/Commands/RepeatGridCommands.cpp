@@ -50,6 +50,17 @@ namespace {
       auto& node = document.get(id);
       pending.insert(
         pending.end(), node.m_children.begin(), node.m_children.end());
+      if(auto shape = node.get_shape();
+          shape && !shape->m_repeat_fills.empty()) {
+        auto& fill =
+          shape->m_repeat_fills[index % shape->m_repeat_fills.size()];
+        if(shape->m_style.m_fill != fill) {
+          auto copy = *shape;
+          copy.m_style.m_fill = fill;
+          transaction.replace_payload(id, Box<Shape>(std::move(copy)));
+        }
+        continue;
+      }
       auto text = node.get_text();
       if(!text || text->m_repeat_data.empty()) {
         continue;
@@ -68,6 +79,77 @@ namespace {
       copy.m_layout = std::nullopt;
       transaction.replace_payload(id, Box<Text>(std::move(copy)));
     }
+  }
+
+  struct Counterpart {
+    NodeId m_node;
+    std::size_t m_index;
+  };
+
+  bool is_in_instance(const Document& document, const NodeId& id) {
+    auto current = document.get(id).m_parent;
+    while(!current.is_nil()) {
+      auto& node = document.get(current);
+      if(auto group = node.get_group()) {
+        if(group->m_component_instance) {
+          return true;
+        } else if(group->m_repeat_grid) {
+          return false;
+        }
+      }
+      current = node.m_parent;
+    }
+    return false;
+  }
+
+  std::vector<Counterpart> find_counterparts(
+      const Document& document, const NodeId& id) {
+    auto path = std::vector<std::size_t>();
+    auto current = id;
+    while(!current.is_nil()) {
+      auto& node = document.get(current);
+      if(node.m_parent.is_nil()) {
+        break;
+      }
+      auto& parent = document.get(node.m_parent);
+      auto& siblings = parent.m_children;
+      auto index = static_cast<std::size_t>(
+        std::find(siblings.begin(), siblings.end(), current) -
+          siblings.begin());
+      if(auto group = parent.get_group(); group && group->m_repeat_grid) {
+        auto counterparts = std::vector<Counterpart>();
+        for(auto i = std::size_t(0); i != siblings.size(); ++i) {
+          auto target = siblings[i];
+          for(auto step = path.rbegin(); step != path.rend(); ++step) {
+            auto& children = document.get(target).m_children;
+            if(*step >= children.size()) {
+              target = NodeId();
+              break;
+            }
+            target = children[*step];
+          }
+          if(!target.is_nil()) {
+            counterparts.push_back(Counterpart(target, i));
+          }
+        }
+        return counterparts;
+      }
+      path.push_back(index);
+      current = node.m_parent;
+    }
+    return {Counterpart(id, 0)};
+  }
+
+  Text show_line(const Text& text, const std::u16string& line) {
+    auto copy = text;
+    copy.m_content = Shared<std::u16string>(line);
+    if(!copy.m_runs.empty()) {
+      auto run = copy.m_runs.front();
+      run.m_length = line.size();
+      copy.m_runs = std::vector{run};
+    }
+    copy.m_layout = std::nullopt;
+    return copy;
   }
 
   const RepeatGrid& get_grid(const Document& document, const NodeId& id) {
@@ -343,4 +425,124 @@ void Rellu::add_repeat_grid_commands(
     }
     return std::make_unique<RepeatGridCommand>(std::move(nodes), measurer);
   });
+}
+
+TextSeriesCommand::TextSeriesCommand(
+  const NodeId& text, std::vector<std::u16string> lines) noexcept
+  : m_text(text),
+    m_lines(std::move(lines)) {}
+
+std::string TextSeriesCommand::get_label() const {
+  return "Import";
+}
+
+void TextSeriesCommand::apply(
+    const Document& document, Transaction& transaction) {
+  auto lines = m_lines;
+  std::erase_if(lines, [] (const auto& line) { return line.empty(); });
+  auto node = document.find(m_text);
+  if(!node || !node->get_text() || lines.empty()) {
+    throw std::invalid_argument("There is no text to fill.");
+  }
+  if(is_in_instance(document, m_text)) {
+    transaction.replace_payload(m_text,
+      Box<Text>(show_line(*node->get_text(), lines.front())));
+    return;
+  }
+  for(auto& counterpart : find_counterparts(document, m_text)) {
+    auto text = document.get(counterpart.m_node).get_text();
+    if(!text) {
+      continue;
+    }
+    auto copy =
+      show_line(*text, lines[counterpart.m_index % lines.size()]);
+    copy.m_repeat_data = lines;
+    transaction.replace_payload(
+      counterpart.m_node, Box<Text>(std::move(copy)));
+  }
+}
+
+std::optional<std::vector<NodeId>> TextSeriesCommand::get_selection() const {
+  return std::vector{m_text};
+}
+
+ImageSeriesCommand::ImageSeriesCommand(const NodeId& shape,
+  std::vector<Fill> fills, std::vector<ImageResource> images,
+  std::string name) noexcept
+  : m_shape(shape),
+    m_fills(std::move(fills)),
+    m_images(std::move(images)),
+    m_name(std::move(name)) {}
+
+std::string ImageSeriesCommand::get_label() const {
+  return "Import";
+}
+
+void ImageSeriesCommand::apply(
+    const Document& document, Transaction& transaction) {
+  auto node = document.find(m_shape);
+  if(!node || !node->get_shape() || m_fills.empty()) {
+    throw std::invalid_argument("There is no shape to fill.");
+  }
+  for(auto& image : m_images) {
+    if(!document.get_resources().m_images.contains(image.m_id)) {
+      transaction.add_image(image);
+    }
+  }
+  auto rename = [&] (const NodeId& id) {
+    auto& header = document.get(id).m_header;
+    if(!m_name.empty() && !header.m_has_custom_name &&
+        header.m_name != m_name) {
+      auto renamed = header;
+      renamed.m_name = m_name;
+      renamed.m_has_external_name = true;
+      transaction.replace_header(std::move(renamed));
+    }
+  };
+  auto counterparts = find_counterparts(document, m_shape);
+  auto index = std::size_t(0);
+  for(auto& counterpart : counterparts) {
+    if(counterpart.m_node == m_shape) {
+      index = counterpart.m_index;
+    }
+  }
+  auto& shape = *node->get_shape();
+  auto fills = std::vector<Fill>();
+  if(m_fills.size() > 1) {
+    fills = m_fills;
+  } else if(!shape.m_repeat_fills.empty()) {
+    fills = shape.m_repeat_fills;
+    while(fills.size() <= index) {
+      fills.push_back(fills[fills.size() - shape.m_repeat_fills.size()]);
+    }
+    fills[index % fills.size()] = m_fills.front();
+  } else if(counterparts.size() > 1 && index > 0 &&
+      std::holds_alternative<ImageFill>(shape.m_style.m_fill)) {
+    fills.resize(2);
+    fills[index % 2] = m_fills.front();
+    fills[1 - index % 2] = shape.m_style.m_fill;
+  }
+  if(fills.empty() || is_in_instance(document, m_shape)) {
+    rename(m_shape);
+    auto copy = shape;
+    copy.m_style.m_fill = m_fills.front();
+    transaction.replace_payload(m_shape, Box<Shape>(std::move(copy)));
+    return;
+  }
+  for(auto& counterpart : counterparts) {
+    auto target = document.get(counterpart.m_node).get_shape();
+    if(!target) {
+      continue;
+    }
+    rename(counterpart.m_node);
+    auto copy = *target;
+    copy.m_style.m_fill = fills[counterpart.m_index % fills.size()];
+    copy.m_repeat_fills = fills;
+    transaction.replace_payload(
+      counterpart.m_node, Box<Shape>(std::move(copy)));
+  }
+}
+
+std::optional<std::vector<NodeId>> ImageSeriesCommand::get_selection() const {
+  return std::vector{m_shape};
 }

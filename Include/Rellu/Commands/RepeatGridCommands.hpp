@@ -9,6 +9,8 @@
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/Layout.hpp"
+#include "Rellu/Model/Resources.hpp"
+#include "Rellu/Model/Style.hpp"
 
 namespace Rellu {
 
@@ -132,6 +134,67 @@ namespace Rellu {
       std::vector<NodeId> m_nodes;
       Orientation m_orientation;
       double m_spacing;
+  };
+
+  /**
+   * Fills text with the lines of a text file dropped on it, labelled Import,
+   * as Adobe XD does: empty lines are dropped, and the text keeps the lines
+   * as its series, the copy of it in each cell of a repeat grid holding it
+   * showing the line at its cell's place in turn. Within a component
+   * instance the text shows the first line only.
+   */
+  class TextSeriesCommand : public Command {
+    public:
+
+      /**
+       * Constructs a TextSeriesCommand.
+       * @param text The text.
+       * @param lines The lines.
+       */
+      TextSeriesCommand(
+        const NodeId& text, std::vector<std::u16string> lines) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+      std::optional<std::vector<NodeId>> get_selection() const override;
+
+    private:
+      NodeId m_text;
+      std::vector<std::u16string> m_lines;
+  };
+
+  /**
+   * Fills a shape with images dropped on it, labelled Import, as Adobe XD
+   * does. Several images become the shape's series, the copy of it in each
+   * cell of a repeat grid holding it showing the image at its cell's place
+   * in turn. A single image replaces the one at the shape's place in its
+   * series, or, replacing an image in a cell other than the first of a
+   * repeat grid, alternates with it across the cells; otherwise it fills
+   * the shape alone. A shape without a custom name takes the image's name.
+   */
+  class ImageSeriesCommand : public Command {
+    public:
+
+      /**
+       * Constructs an ImageSeriesCommand.
+       * @param shape The shape.
+       * @param fills The image fills, in order.
+       * @param images The images the fills show.
+       * @param name The name of the first image, or empty to keep the
+       *        shape's name.
+       */
+      ImageSeriesCommand(const NodeId& shape, std::vector<Fill> fills,
+        std::vector<ImageResource> images, std::string name) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+      std::optional<std::vector<NodeId>> get_selection() const override;
+
+    private:
+      NodeId m_shape;
+      std::vector<Fill> m_fills;
+      std::vector<ImageResource> m_images;
+      std::string m_name;
   };
 
   /**

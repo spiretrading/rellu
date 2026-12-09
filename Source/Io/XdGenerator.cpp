@@ -1695,6 +1695,15 @@ XdValue XdGenerator::make_ux(const Node& node) const {
         ux.set("flowName", flow->second->m_name);
       }
     }
+  } else if(auto shape = node.get_shape();
+      shape && !shape->m_repeat_fills.empty()) {
+    auto& data = ux.set("repeatOverrides", XdValue::make_array());
+    for(auto& fill : shape->m_repeat_fills) {
+      auto& entry = data.append(XdValue::make_object());
+      entry.set("overrideType", "image");
+      entry.set("data", make_fill(fill));
+      entry.set("type", "RepeatOverride");
+    }
   } else if(auto text = node.get_text()) {
     ux.set("singleTextObject", true);
     if(text->m_is_flipped_vertically) {

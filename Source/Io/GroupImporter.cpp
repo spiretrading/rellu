@@ -213,6 +213,41 @@ void Rellu::add_repeat_grid_importer(XdImporter& importer) {
     }
     text->edit().m_repeat_data = std::move(data);
   });
+  importer.add_property_importer([] (XdNode& node) {
+    auto shape = node.m_payload ?
+      std::get_if<Box<Shape>>(&*node.m_payload) : nullptr;
+    if(!shape) {
+      return;
+    }
+    auto ux = get_ux(*node.m_json);
+    if(!ux) {
+      return;
+    }
+    auto list = ux->get_array("repeatOverrides"_L1);
+    if(!list) {
+      return;
+    }
+    auto fills = std::vector<Fill>();
+    for(auto i = std::size_t(0); i != list->get_size(); ++i) {
+      auto entry = list->get_object(i);
+      if(!entry || entry->get_json().value("overrideType"_L1).toString() !=
+          "image"_L1) {
+        return;
+      }
+      auto data = entry->get_object("data"_L1);
+      if(!data) {
+        return;
+      }
+      auto fill = read_fill(*data, *node.m_import);
+      if(!fill) {
+        return;
+      }
+      entry->consume("overrideType"_L1);
+      entry->ignore({"type"_L1});
+      fills.push_back(std::move(*fill));
+    }
+    shape->edit().m_repeat_fills = std::move(fills);
+  });
 }
 
 void Rellu::add_scroll_group_importer(XdImporter& importer) {

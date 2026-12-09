@@ -255,6 +255,87 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(copy.m_repeat_data.size() == 3);
   }
 
+  TEST_CASE("dropped_series") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(board.m_rectangle).m_header;
+      header.m_has_custom_name = false;
+      transaction.replace_header(header);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 160)));
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() == 3);
+    auto child = [&] (std::size_t cell, std::size_t index) {
+      return document.get(cells[cell]).m_children[index];
+    };
+    require_undoable(history, std::make_unique<TextSeriesCommand>(
+      child(1, 1), std::vector<std::u16string>{u"A", u"", u"B"}));
+    REQUIRE(history.get_undo_label() == "Import");
+    auto content = [&] (std::size_t cell) {
+      return *document.get(child(cell, 1)).get_text()->m_content;
+    };
+    REQUIRE(content(0) == u"A");
+    REQUIRE(content(1) == u"B");
+    REQUIRE(content(2) == u"A");
+    REQUIRE(document.get(child(2, 1)).get_text()->m_repeat_data ==
+      std::vector<std::u16string>{u"A", u"B"});
+    auto make_image = [] (std::byte value) {
+      auto image = ImageResource();
+      image.m_id = generate_node_id();
+      image.m_media_type = "image/png";
+      image.m_data = Shared(std::vector<std::byte>{value});
+      return image;
+    };
+    auto first = make_image(std::byte(1));
+    auto second = make_image(std::byte(2));
+    auto fill_with = [] (const ImageResource& image) {
+      auto fill = ImageFill();
+      fill.m_image = image.m_id;
+      fill.m_size = Size(10, 10);
+      fill.m_scale_behavior = ScaleBehavior::COVER;
+      return Fill(fill);
+    };
+    require_undoable(history, std::make_unique<ImageSeriesCommand>(
+      child(1, 0), std::vector{fill_with(first), fill_with(second)},
+      std::vector{first, second}, "photo"));
+    REQUIRE(document.get_resources().m_images.size() == 2);
+    auto fill = [&] (std::size_t cell) {
+      return document.get(child(cell, 0)).get_shape()->m_style.m_fill;
+    };
+    REQUIRE(fill(0) == fill_with(first));
+    REQUIRE(fill(1) == fill_with(second));
+    REQUIRE(fill(2) == fill_with(first));
+    REQUIRE(document.get(child(1, 0)).m_header.m_name == "photo");
+    REQUIRE(document.get(child(0, 0)).get_shape()->m_repeat_fills.size() == 2);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 220)));
+    cells = document.get(grid).m_children;
+    REQUIRE(fill(3) == fill_with(second));
+    history.undo();
+    history.undo();
+    cells = document.get(grid).m_children;
+    auto third = make_image(std::byte(3));
+    history.execute(std::make_unique<ImageSeriesCommand>(child(0, 0),
+      std::vector{fill_with(first)}, std::vector{first}, std::string()));
+    REQUIRE(fill(0) == fill_with(first));
+    REQUIRE(fill(1) != fill_with(first));
+    history.execute(std::make_unique<ImageSeriesCommand>(child(1, 0),
+      std::vector{fill_with(first)}, std::vector{first}, std::string()));
+    REQUIRE(fill(1) == fill_with(first));
+    REQUIRE(fill(2) != fill_with(first));
+    history.execute(std::make_unique<ImageSeriesCommand>(child(1, 0),
+      std::vector{fill_with(third)}, std::vector{third}, std::string()));
+    REQUIRE(fill(1) == fill_with(third));
+    REQUIRE(fill(2) == fill_with(first));
+  }
+
   TEST_CASE("cell_text_edit") {
     auto document = Document();
     auto board = build_board(document);

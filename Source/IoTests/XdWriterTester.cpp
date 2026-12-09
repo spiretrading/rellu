@@ -246,6 +246,14 @@ namespace {
     series.m_repeat_data = {u"One", u"Two"};
     built.m_cell_text =
       transaction.append(built.m_cell, make_header("Series"), series);
+    auto photos = make_rectangle_shape(20, 20);
+    auto photo = ImageFill();
+    photo.m_image = built.m_image;
+    photo.m_size = Size(16, 16);
+    photo.m_scale_behavior = ScaleBehavior::COVER;
+    photos.m_style.m_fill = photo;
+    photos.m_repeat_fills = {photo, photo};
+    transaction.append(built.m_cell, make_header("Photos"), photos);
     auto scroll = Group();
     scroll.m_scroll_group =
       ScrollGroup(ScrollDirection::VERTICAL, Size(100, 200), Point(0, 10));

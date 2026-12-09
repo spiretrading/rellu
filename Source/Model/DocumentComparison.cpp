@@ -159,6 +159,8 @@ namespace {
       left.m_geometry == right.m_geometry, subject, "geometry");
     compare(left.m_style, right.m_style, subject + ": style", collector);
     collector.check(left.m_video == right.m_video, subject, "video");
+    collector.check(left.m_repeat_fills == right.m_repeat_fills, subject,
+      "repeat fills");
   }
 
   void compare(const Text& left, const Text& right,
