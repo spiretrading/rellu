@@ -599,8 +599,10 @@ namespace {
       properties.set("delay", time->m_delay);
     } else if(auto key = std::get_if<KeyTrigger>(&interaction.m_trigger)) {
       event = "keys-gamepad";
-      if(key->m_device == KeyDevice::GAMEPAD) {
-        properties.set("keysGamepadDevice", "gamepad");
+      if(key->m_device == KeyDevice::DUALSHOCK_4) {
+        properties.set("keysGamepadDevice", "dualShock4");
+      } else if(key->m_device == KeyDevice::XBOX_ONE) {
+        properties.set("keysGamepadDevice", "xboxOne");
       } else {
         properties.set("keysGamepadDevice", "keyboard");
       }
@@ -650,14 +652,14 @@ namespace {
         std::get_if<VideoPlayback>(&interaction.m_action)) {
       action = "video-playback";
       switch(playback->m_command) {
+        case VideoCommand::PLAY:
+          properties.set("subtype", "play");
+          break;
         case VideoCommand::PAUSE:
           properties.set("subtype", "pause");
           break;
-        case VideoCommand::STOP:
-          properties.set("subtype", "stop");
-          break;
         default:
-          properties.set("subtype", "play");
+          properties.set("subtype", "toggle-play-pause");
           break;
       }
       if(playback->m_target != interaction.m_owner) {

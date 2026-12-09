@@ -256,7 +256,8 @@ TEST_SUITE("InteractionCommands") {
     auto late = make(TimeTrigger(2));
     auto early = make(TimeTrigger(1));
     auto tap = make(TapTrigger());
-    auto pad = make(KeyTrigger("\xF0\x9F\x8E\xAE A", KeyDevice::GAMEPAD));
+    auto pad =
+      make(KeyTrigger("\xF0\x9F\x8E\xAE A", KeyDevice::DUALSHOCK_4));
     auto blank = make(KeyTrigger());
     auto other = make(KeyTrigger());
     auto wire = std::vector<const Interaction*>({&keys, &late, &early, &tap});
@@ -267,8 +268,9 @@ TEST_SUITE("InteractionCommands") {
     REQUIRE(summarize_wire({&keys, &keys}) ==
       "Keys \xE2\x80\x94 Ctrl+K (2)");
     wire.push_back(&pad);
-    REQUIRE(label_interactions(wire).back() == "Keys \xE2\x80\x94 A");
-    REQUIRE(summarize_wire(wire) == "Tap, Time (2), Keys (2)");
+    REQUIRE(label_interactions(wire).back() == "PlayStation \xE2\x80\x94 A");
+    REQUIRE(summarize_wire(wire) == "Tap, Time (2), "
+      "Keys \xE2\x80\x94 Ctrl+K, PlayStation \xE2\x80\x94 A");
     REQUIRE(label_interactions({&blank, &other}) ==
       std::vector<std::string>({"Keys & Gamepad - 1", "Keys & Gamepad - 2"}));
     REQUIRE(summarize_wire({&blank}) == "Keys & Gamepad");
@@ -456,6 +458,15 @@ TEST_SUITE("InteractionCommands") {
     REQUIRE(made.m_action == Action(Overlay(NodeId(), Point(0, 0), animation)));
     made = make_new_interaction(document, scene.m_ellipse, false, &last);
     REQUIRE(made.m_trigger == Trigger(TapTrigger()));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(scene.m_ellipse).get_shape();
+      shape.m_video = Video();
+      transaction.replace_payload(scene.m_ellipse, shape);
+      transaction.commit();
+    }
+    made = make_new_interaction(document, scene.m_ellipse, false, &last);
+    REQUIRE(made.m_trigger == Trigger(TimeTrigger(2)));
     made = make_new_interaction(document, scene.m_rectangle, false, &last);
     REQUIRE(made.m_trigger == Trigger(KeyTrigger()));
     last.m_trigger = DragTrigger();

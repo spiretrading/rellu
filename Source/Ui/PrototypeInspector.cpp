@@ -347,11 +347,19 @@ namespace {
     return TRANSITION;
   }
 
-  std::vector<int> get_triggers(bool is_artboard, bool has_states,
+  bool is_video(const Node* node) {
+    return node && node->get_shape() && node->get_shape()->m_video;
+  }
+
+  bool is_timed(const Node* node) {
+    return node && (node->get_artboard() || is_video(node));
+  }
+
+  std::vector<int> get_triggers(bool is_timed, bool has_states,
       const std::vector<int>& used, int current) {
     auto triggers = std::vector<int>();
     for(auto kind : {TAP, DRAG, HOVER, TIME}) {
-      if((kind != HOVER || has_states) && (kind != TIME || is_artboard) &&
+      if((kind != HOVER || has_states) && (kind != TIME || is_timed) &&
           !std::ranges::contains(used, kind)) {
         triggers.push_back(kind);
       }
@@ -364,9 +372,12 @@ namespace {
     return triggers;
   }
 
-  std::vector<int> get_types(int current) {
+  std::vector<int> get_types(int current, bool is_video) {
     auto types = std::vector<int>({TRANSITION, AUTO_ANIMATE, HYPERLINK,
       OVERLAY, SCROLL_TO, PREVIOUS, AUDIO, SPEECH});
+    if(is_video) {
+      types.push_back(VIDEO);
+    }
     if(!std::ranges::contains(types, current)) {
       types.insert(std::ranges::upper_bound(types, current), current);
     }
@@ -461,7 +472,7 @@ namespace {
     } else if(index == PREVIOUS) {
       changed.m_action = PreviousArtboard();
     } else if(index == VIDEO) {
-      changed.m_action = VideoPlayback(base.m_owner, VideoCommand::PLAY);
+      changed.m_action = VideoPlayback(base.m_owner, VideoCommand::TOGGLE);
     }
     return changed;
   }
@@ -1027,8 +1038,9 @@ void PrototypeInspector::rebuild() {
         used.push_back(get_trigger_index(interaction->m_trigger));
       }
     }
+    auto owner = document->find(m_node);
     auto trigger_kinds = get_triggers(
-      is_artboard, states.m_states.size() > 1, used, trigger_index);
+      is_timed(owner), states.m_states.size() > 1, used, trigger_index);
     auto triggers = std::vector<Option>();
     for(auto kind : trigger_kinds) {
       triggers.push_back(Option(QString::fromStdString(
@@ -1084,13 +1096,14 @@ void PrototypeInspector::rebuild() {
         apply(std::move(changed), "Key");
       };
       add_field(*section.m_layout, "keys", "Key", keys);
-      auto device = make_combo({Option("Keyboard", true),
-        Option("Gamepad", true)}, key->m_device == KeyDevice::GAMEPAD);
+      auto device = make_combo({Option("Keys", true),
+        Option("PlayStation", true), Option("Xbox", true)},
+        static_cast<int>(key->m_device));
       QObject::connect(device, &QComboBox::activated, this,
         [this, base] (int index) {
           auto changed = base;
           std::get<KeyTrigger>(changed.m_trigger).m_device =
-            index == 1 ? KeyDevice::GAMEPAD : KeyDevice::KEYBOARD;
+            static_cast<KeyDevice>(index);
           apply(std::move(changed), "Key");
         });
       add_field(*section.m_layout, "device", "Device", device);
@@ -1098,7 +1111,7 @@ void PrototypeInspector::rebuild() {
     section.m_layout->addWidget(make_rule());
     section.m_layout->addWidget(make_action_heading());
     auto type_index = get_type_index(base.m_action);
-    auto type_kinds = get_types(type_index);
+    auto type_kinds = get_types(type_index, is_video(owner));
     auto types = std::vector<Option>();
     auto can_scroll = !is_artboard &&
       (std::holds_alternative<TapTrigger>(base.m_trigger) ||
@@ -1271,8 +1284,9 @@ void PrototypeInspector::rebuild() {
       section.m_layout->addWidget(make_field("Overlay Position", row));
     }
     if(auto video = std::get_if<VideoPlayback>(&action)) {
-      auto box = make_combo({Option("Play", true), Option("Pause", true),
-        Option("Stop", true)}, static_cast<int>(video->m_command));
+      auto box = make_combo({Option("Toggle Play / Pause", true),
+        Option("Play", true), Option("Pause", true)},
+        static_cast<int>(video->m_command));
       QObject::connect(box, &QComboBox::activated, this,
         [this, base] (int index) {
           auto changed = base;
@@ -1563,7 +1577,7 @@ void PrototypeInspector::build_mixed(
     for(auto kind : {TAP, DRAG, HOVER, TIME}) {
       auto is_available = std::ranges::all_of(owners, [&] (const auto& id) {
         auto node = document.find(id);
-        return (kind != TIME || (node && node->get_artboard())) &&
+        return (kind != TIME || is_timed(node)) &&
           (kind != HOVER || find_states(document, id).m_states.size() > 1);
       }) && std::ranges::none_of(selected, [&] (auto interaction) {
         return std::ranges::any_of(
@@ -1651,7 +1665,8 @@ void PrototypeInspector::build_mixed(
   auto is_one_type = is_same([] (const Interaction& interaction) {
     return get_type_index(interaction.m_action);
   });
-  auto type_kinds = get_types(type_index);
+  auto type_kinds = get_types(type_index, std::ranges::all_of(owners,
+    [&] (const auto& id) { return is_video(document.find(id)); }));
   auto types = std::vector<Option>();
   for(auto kind : type_kinds) {
     types.push_back(Option(QString::fromStdString(get_type_labels()[kind]),

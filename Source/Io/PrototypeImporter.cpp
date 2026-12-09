@@ -133,8 +133,11 @@ namespace {
           properties.get_json().value("keysGamepadDevice"_L1).toString();
         if(device == "keyboard"_L1) {
           properties.consume("keysGamepadDevice"_L1);
-        } else if(device == "gamepad"_L1) {
-          key.m_device = KeyDevice::GAMEPAD;
+        } else if(device == "dualShock4"_L1) {
+          key.m_device = KeyDevice::DUALSHOCK_4;
+          properties.consume("keysGamepadDevice"_L1);
+        } else if(device == "xboxOne"_L1) {
+          key.m_device = KeyDevice::XBOX_ONE;
           properties.consume("keysGamepadDevice"_L1);
         }
         properties.ignore({"keysGamepadPrintedBaseKey"_L1});
@@ -198,13 +201,13 @@ namespace {
         auto playback = VideoPlayback();
         playback.m_target = read_destination(properties);
         auto command = properties.get_json().value("subtype"_L1).toString();
-        if(command == "play"_L1) {
+        if(command == "toggle-play-pause"_L1) {
+          properties.consume("subtype"_L1);
+        } else if(command == "play"_L1) {
+          playback.m_command = VideoCommand::PLAY;
           properties.consume("subtype"_L1);
         } else if(command == "pause"_L1) {
           playback.m_command = VideoCommand::PAUSE;
-          properties.consume("subtype"_L1);
-        } else if(command == "stop"_L1) {
-          playback.m_command = VideoCommand::STOP;
           properties.consume("subtype"_L1);
         }
         return playback;

@@ -55,10 +55,10 @@ TEST_SUITE("RoundTrip") {
       StateTransition(scene.m_hover, Animation(
         Transition::AUTO_ANIMATE, Easing::WIND_UP, 0.4))));
     add(Interaction(NodeId(), scene.m_header,
-      KeyTrigger("B", KeyDevice::GAMEPAD), ArtboardTransition(scene.m_home,
+      KeyTrigger("B", KeyDevice::XBOX_ONE), ArtboardTransition(scene.m_home,
         Animation(Transition::NONE, Easing::BOUNCE, 1))));
     add(Interaction(NodeId(), scene.m_footer, TapTrigger(),
-      VideoPlayback(scene.m_footer, VideoCommand::PAUSE)));
+      VideoPlayback(scene.m_footer, VideoCommand::TOGGLE)));
     auto disabled = make_default_interaction(scene.m_menu, scene.m_home);
     disabled.m_is_enabled = false;
     add(disabled);

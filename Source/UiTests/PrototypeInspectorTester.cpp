@@ -559,6 +559,43 @@ TEST_SUITE("PrototypeInspector") {
       "Speech Playback"}));
   }
 
+  TEST_CASE("video") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(scene.m_button).get_shape();
+      shape.m_video = Video();
+      transaction.replace_payload(scene.m_button, shape);
+      transaction.commit();
+    }
+    add_interaction(document, scene.m_button, TapTrigger(),
+      ArtboardTransition(scene.m_second, make_default_animation()));
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    editor.get_selection().select(scene.m_button);
+    QApplication::processEvents();
+    auto texts = [&] (const char* name) {
+      auto& box = get<QComboBox>(inspector, name);
+      auto items = QStringList();
+      for(auto i = 0; i != box.count(); ++i) {
+        items.push_back(box.itemText(i));
+      }
+      return items;
+    };
+    REQUIRE(texts("trigger") ==
+      QStringList({"Tap", "Drag", "Time", "Keys & Gamepad", "Voice"}));
+    REQUIRE(texts("type").back() == "Video Playback");
+    auto& type = get<QComboBox>(inspector, "type");
+    type.activated(type.count() - 1);
+    QApplication::processEvents();
+    REQUIRE(get_first(document, scene.m_button).m_action ==
+      Action(VideoPlayback(scene.m_button, VideoCommand::TOGGLE)));
+    REQUIRE(texts("video_command") ==
+      QStringList({"Toggle Play / Pause", "Play", "Pause"}));
+  }
+
   TEST_CASE("scroll_to") {
     auto document = Document();
     auto scene = build_prototype_scene(document);

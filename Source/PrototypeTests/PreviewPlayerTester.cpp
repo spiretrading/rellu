@@ -417,7 +417,8 @@ TEST_SUITE("PreviewPlayer") {
     auto scene = build_prototype_scene(document);
     add_interaction(document, scene.m_button, KeyTrigger("Ctrl+K"),
       ArtboardTransition(scene.m_second, make_linear(Transition::NONE)));
-    add_interaction(document, scene.m_home, KeyTrigger("A", KeyDevice::GAMEPAD),
+    add_interaction(document, scene.m_home,
+      KeyTrigger("A", KeyDevice::XBOX_ONE),
       ArtboardTransition(scene.m_menu, make_linear(Transition::NONE)));
     auto player = make_player(document, scene.m_home);
     REQUIRE(!player->press_key(KeyChord("K")));

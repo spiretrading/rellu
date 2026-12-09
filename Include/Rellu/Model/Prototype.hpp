@@ -39,8 +39,11 @@ namespace Rellu {
     /** A keyboard. */
     KEYBOARD,
 
-    /** A gamepad. */
-    GAMEPAD
+    /** A PlayStation DualShock 4 gamepad. */
+    DUALSHOCK_4,
+
+    /** An Xbox One gamepad. */
+    XBOX_ONE
   };
 
   /** Triggers an interaction when a key or gamepad button is pressed. */
@@ -165,14 +168,14 @@ namespace Rellu {
   /** Lists the commands controlling video playback. */
   enum class VideoCommand : unsigned char {
 
+    /** Plays a paused video and pauses a playing one. */
+    TOGGLE,
+
     /** Starts playing. */
     PLAY,
 
     /** Pauses playing. */
-    PAUSE,
-
-    /** Stops playing and rewinds. */
-    STOP
+    PAUSE
   };
 
   /** Controls the playback of a video. */
@@ -182,7 +185,7 @@ namespace Rellu {
     NodeId m_target;
 
     /** The command issued. */
-    VideoCommand m_command = VideoCommand::PLAY;
+    VideoCommand m_command = VideoCommand::TOGGLE;
 
     bool operator ==(const VideoPlayback&) const = default;
   };

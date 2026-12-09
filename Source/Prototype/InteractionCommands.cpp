@@ -14,6 +14,15 @@
 using namespace Rellu;
 
 namespace {
+  std::string get_device_name(KeyDevice device) {
+    if(device == KeyDevice::DUALSHOCK_4) {
+      return std::string(localize("prototype", "PlayStation"));
+    } else if(device == KeyDevice::XBOX_ONE) {
+      return std::string(localize("prototype", "Xbox"));
+    }
+    return std::string(localize("prototype", "Keys"));
+  }
+
   constexpr auto KEYS_LABEL = "%1 \xE2\x80\x94 %2";
   constexpr auto KEYS_COUNT_LABEL = "%1 \xE2\x80\x94 %2 (%3)";
   constexpr auto COUNT_LABEL = "%1 (%2)";
@@ -194,8 +203,10 @@ Interaction Rellu::make_new_interaction(const Document& document,
   auto is_unique = [] (int order) {
     return order < 4;
   };
+  auto is_timed = is_artboard ||
+    (node && node->get_shape() && node->get_shape()->m_video);
   auto is_valid = [&] (int order) {
-    return (order != 2 || has_states) && (order != 3 || is_artboard);
+    return (order != 2 || has_states) && (order != 3 || is_timed);
   };
   auto& trigger = interaction.m_trigger;
   auto original = get_order(trigger);
@@ -636,7 +647,7 @@ std::vector<std::string> Rellu::label_interactions(
     auto key = std::get_if<KeyTrigger>(&interaction->m_trigger);
     if(key && !key->m_keys.empty()) {
       labels.push_back(format_text(localize("prototype", KEYS_LABEL),
-        {std::string(localize("prototype", "Keys")),
+        {get_device_name(key->m_device),
           strip_gamepad(key->m_keys)}));
       continue;
     }
@@ -673,8 +684,9 @@ std::string Rellu::summarize_wire(
   sort_by_trigger(sorted);
   for(auto interaction : sorted) {
     if(auto key = std::get_if<KeyTrigger>(&interaction->m_trigger)) {
-      auto device = std::string(localize(
-        "prototype", key->m_keys.empty() ? "Keys & Gamepad" : "Keys"));
+      auto device = key->m_keys.empty() ?
+        std::string(localize("prototype", "Keys & Gamepad")) :
+        get_device_name(key->m_device);
       auto label = std::optional<std::string>();
       if(!key->m_keys.empty()) {
         label = strip_gamepad(key->m_keys);

@@ -77,7 +77,7 @@ namespace {
       "duration": 0, "easing": "ease-in-out"}, "triggerEvent": "drag",
       "action": "overlay-transition",
       "id": "17e27c4b-0ecc-4f79-a58d-c5981cc0d688"},
-      {"properties": {"keysGamepad": "Ctrl+K", "keysGamepadDevice": "keyboard",
+      {"properties": {"keysGamepad": "Ctrl+K", "keysGamepadDevice": "xboxOne",
       "keysGamepadPrintedBaseKey": "K", "transition": "none", "duration": 0,
       "easing": "ease-out", "destinationType": "previous-artboard"},
       "triggerEvent": "keys-gamepad", "action": "previous-artboard",
@@ -87,7 +87,7 @@ namespace {
       "destinationType": "previous-artboard"}, "triggerEvent": "tap",
       "action": "artboard-transition",
       "id": "0d614b08-8ff5-45bd-89bb-68e718016d00"},
-      {"properties": {"subtype": "play"}, "triggerEvent": "time",
+      {"properties": {"subtype": "toggle-play-pause"}, "triggerEvent": "time",
       "action": "video-playback",
       "id": "0dee9cd4-956a-4eef-ad45-237f36c96b7d"},
       {"properties": {}, "triggerEvent": "voice", "action": "speak",
@@ -139,7 +139,7 @@ TEST_SUITE("PrototypeImporter") {
       Animation(Transition::NONE, Easing::EASE_IN_OUT, 0))));
     auto& keys = find(document, id("f9dcc966-a8c0-4241-92bb-e2e0cb2a2866"));
     REQUIRE(keys.m_trigger ==
-      Trigger(KeyTrigger("Ctrl+K", KeyDevice::KEYBOARD)));
+      Trigger(KeyTrigger("Ctrl+K", KeyDevice::XBOX_ONE)));
     REQUIRE(std::holds_alternative<PreviousArtboard>(keys.m_action));
     auto& previous =
       find(document, id("0d614b08-8ff5-45bd-89bb-68e718016d00"));
@@ -147,7 +147,7 @@ TEST_SUITE("PrototypeImporter") {
     REQUIRE(std::holds_alternative<PreviousArtboard>(previous.m_action));
     auto& video = find(document, id("0dee9cd4-956a-4eef-ad45-237f36c96b7d"));
     REQUIRE(video.m_action ==
-      Action(VideoPlayback(SOURCE_ID, VideoCommand::PLAY)));
+      Action(VideoPlayback(SOURCE_ID, VideoCommand::TOGGLE)));
   }
 
   TEST_CASE("inherited") {
