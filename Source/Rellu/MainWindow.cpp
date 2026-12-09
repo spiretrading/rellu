@@ -360,6 +360,7 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
     }
   };
   m_inspector->set_release_handler(release);
+  m_layers->set_release_handler(release);
   auto end_editing = [this] {
     if(auto tools = m_view->get_tools()) {
       tools->cancel();

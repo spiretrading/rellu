@@ -11,6 +11,9 @@
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -21,6 +24,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
+#include <QPersistentModelIndex>
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
@@ -56,6 +60,11 @@ namespace {
   const auto BACK_RECT = QRect(12, 20, 20, 20);
   const auto BACK_COLOR = QColor(0x66, 0x66, 0x66);
   const auto CONTEXT_BACKGROUND = QColor(0xFF, 0xFF, 0xFF);
+  const auto DROP_BACKGROUND = QColor(0xCB, 0xE7, 0xF8);
+  const auto DROP_LINE = QColor(0x15, 0x92, 0xE6);
+  constexpr auto DROP_LINE_LEFT = 2;
+  constexpr auto DROP_LINE_RIGHT = 24;
+  constexpr auto DROP_LINE_HEIGHT = 2;
   constexpr auto INDENTATION = 20;
   constexpr auto BACK_WIDTH = 4.0 / 3;
   constexpr auto SEARCH_GLYPH_SIZE = 28.0 / 3;
@@ -297,10 +306,55 @@ namespace {
     protected:
       void drawRow(QPainter* painter, const QStyleOptionViewItem& option,
           const QModelIndex& index) const override {
-        if(m_is_in_context && m_is_in_context(index)) {
+        if(is_drop_target(index)) {
+          painter->fillRect(option.rect, DROP_BACKGROUND);
+        } else if(m_is_in_context && m_is_in_context(index)) {
           painter->fillRect(option.rect, CONTEXT_BACKGROUND);
         }
         QTreeView::drawRow(painter, option, index);
+      }
+
+      void paintEvent(QPaintEvent* event) override {
+        auto is_shown = showDropIndicator();
+        setDropIndicatorShown(false);
+        QTreeView::paintEvent(event);
+        setDropIndicatorShown(is_shown);
+        auto position = dropIndicatorPosition();
+        if(!is_dropping() || (position != AboveItem &&
+            position != BelowItem)) {
+          return;
+        }
+        auto rect =
+          visualRect(m_drop.sibling(m_drop.row(), LayersModel::NAME));
+        auto top = position == AboveItem ? rect.top() : rect.bottom() + 1;
+        auto painter = QPainter(viewport());
+        painter.fillRect(QRect(rect.left() + DROP_LINE_LEFT, top,
+          viewport()->width() - DROP_LINE_RIGHT - rect.left() -
+            DROP_LINE_LEFT, DROP_LINE_HEIGHT), DROP_LINE);
+      }
+
+      void dragMoveEvent(QDragMoveEvent* event) override {
+        QTreeView::dragMoveEvent(event);
+        auto drop = QPersistentModelIndex();
+        if(event->isAccepted()) {
+          drop = indexAt(event->position().toPoint());
+        }
+        if(drop != m_drop) {
+          m_drop = drop;
+          viewport()->update();
+        }
+      }
+
+      void dragLeaveEvent(QDragLeaveEvent* event) override {
+        QTreeView::dragLeaveEvent(event);
+        m_drop = QPersistentModelIndex();
+        viewport()->update();
+      }
+
+      void dropEvent(QDropEvent* event) override {
+        QTreeView::dropEvent(event);
+        m_drop = QPersistentModelIndex();
+        viewport()->update();
       }
 
       void drawBranches(
@@ -326,6 +380,18 @@ namespace {
             help.globalPos(), option.rect);
         }
         return true;
+      }
+
+    private:
+      QPersistentModelIndex m_drop;
+
+      bool is_dropping() const {
+        return state() == DraggingState && m_drop.isValid();
+      }
+
+      bool is_drop_target(const QModelIndex& index) const {
+        return is_dropping() && dropIndicatorPosition() == OnItem &&
+          index.row() == m_drop.row() && index.parent() == m_drop.parent();
       }
   };
 
@@ -516,7 +582,14 @@ LayersPanel::LayersPanel(QWidget* parent)
   m_results->setObjectName("layers");
   m_results->setModel(m_results_model);
   for(auto view : {m_view, m_results}) {
-    view->setItemDelegate(new StateDelegate(view));
+    auto delegate = new StateDelegate(view);
+    view->setItemDelegate(delegate);
+    connect(delegate, &QAbstractItemDelegate::closeEditor, this, [this] {
+      if(m_release_handler) {
+        m_release_handler();
+      }
+    });
+    view->setFocusPolicy(Qt::NoFocus);
     view->setUniformRowHeights(true);
     view->setRootIsDecorated(false);
     view->setHeaderHidden(true);
@@ -1152,6 +1225,10 @@ void LayersPanel::set_current_handler(CurrentHandler handler) {
 
 void LayersPanel::set_activation_handler(CurrentHandler handler) {
   m_activation_handler = std::move(handler);
+}
+
+void LayersPanel::set_release_handler(ReleaseHandler handler) {
+  m_release_handler = std::move(handler);
 }
 
 void LayersPanel::synchronize() {

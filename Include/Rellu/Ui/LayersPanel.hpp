@@ -68,6 +68,9 @@ namespace Rellu {
        */
       using CurrentHandler = std::function<void (const NodeId& current)>;
 
+      /** The type of function called when renaming a layer ends. */
+      using ReleaseHandler = std::function<void ()>;
+
       /**
        * Constructs a LayersPanel without a document.
        * @param parent The parent widget.
@@ -145,6 +148,13 @@ namespace Rellu {
        * @param handler The function to call.
        */
       void set_activation_handler(CurrentHandler handler);
+
+      /**
+       * Sets the function called when renaming a layer in place ends, the
+       * panel itself never taking the keyboard focus.
+       * @param handler The function to call.
+       */
+      void set_release_handler(ReleaseHandler handler);
 
       /**
        * Sets the registry whose actions the context menu lists.
@@ -247,6 +257,7 @@ namespace Rellu {
       std::unordered_set<NodeId> m_matches;
       CurrentHandler m_current_handler;
       CurrentHandler m_activation_handler;
+      ReleaseHandler m_release_handler;
 
       void synchronize();
       void on_selection();

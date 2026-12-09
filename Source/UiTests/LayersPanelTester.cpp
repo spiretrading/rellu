@@ -575,25 +575,66 @@ TEST_SUITE("LayersPanel") {
       "Export Batch...", "Export Selected..."}));
   }
 
-  TEST_CASE("keyboard_navigation") {
+  TEST_CASE("keyboard_focus") {
     auto document = Document();
     auto ids = build_test_document(document);
     auto editor = Editor(document);
-    auto panel = LayersPanel();
-    panel.set_editor(&editor);
+    auto window = QWidget();
+    window.resize(400, 600);
+    auto canvas = new QLineEdit(&window);
+    canvas->setGeometry(300, 0, 100, 30);
+    auto panel = new LayersPanel(&window);
+    panel->setGeometry(0, 0, 300, 600);
+    panel->set_editor(&editor);
+    auto releases = 0;
+    panel->set_release_handler([&] {
+      ++releases;
+      canvas->setFocus();
+    });
+    window.show();
+    window.activateWindow();
+    QCoreApplication::processEvents();
     editor.get_selection().select(ids.m_ellipse);
-    auto& view = panel.get_view();
-    auto down = QKeyEvent(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
-    QCoreApplication::sendEvent(&view, &down);
+    canvas->setFocus();
+    REQUIRE(canvas->hasFocus());
+    auto& view = panel->get_view();
+    auto& model = panel->get_model();
+    click(view, model.find(ids.m_card), false);
     REQUIRE(editor.get_selection().get_nodes() ==
       std::vector<NodeId>({ids.m_card}));
-    panel.set_search("o");
-    editor.get_selection().select(ids.m_background);
-    REQUIRE(panel.get_search() == "o");
-    auto up = QKeyEvent(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
-    QCoreApplication::sendEvent(&panel.get_results(), &up);
-    REQUIRE(editor.get_selection().get_nodes() ==
-      std::vector<NodeId>({ids.m_label}));
+    REQUIRE(canvas->hasFocus());
+    auto press = [] (QWidget& widget, Qt::Key key) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
+      QCoreApplication::sendEvent(&widget, &event);
+    };
+    auto find_field = [&] {
+      for(auto field : view.viewport()->findChildren<QLineEdit*>()) {
+        if(field->isVisible()) {
+          return field;
+        }
+      }
+      return static_cast<QLineEdit*>(nullptr);
+    };
+    REQUIRE(panel->rename(ids.m_card));
+    auto field = find_field();
+    REQUIRE(field);
+    REQUIRE(field->hasFocus());
+    field->setText("Panel");
+    press(*field, Qt::Key_Escape);
+    QCoreApplication::processEvents();
+    REQUIRE(document.get(ids.m_card).m_header.m_name == "Card");
+    REQUIRE(releases == 1);
+    REQUIRE(canvas->hasFocus());
+    REQUIRE(panel->rename(ids.m_card));
+    field = find_field();
+    REQUIRE(field);
+    field->setText("Panel");
+    press(*field, Qt::Key_Return);
+    QCoreApplication::processEvents();
+    REQUIRE(document.get(ids.m_card).m_header.m_name == "Panel");
+    REQUIRE(releases == 2);
+    REQUIRE(canvas->hasFocus());
+    window.hide();
   }
 
   TEST_CASE("folder_icon") {
