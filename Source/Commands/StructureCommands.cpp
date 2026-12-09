@@ -120,10 +120,20 @@ namespace {
     }
   }
 
-  std::vector<NodeId> arrange(
+  std::vector<NodeId> arrange(const Document& document,
       const std::vector<NodeId>& children,
-      const std::unordered_set<NodeId>& selection, Arrangement arrangement) {
-    auto order = children;
+      const std::unordered_set<NodeId>& selection, Arrangement arrangement,
+      bool has_artboards) {
+    auto positions = std::vector<std::size_t>();
+    auto order = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != children.size(); ++i) {
+      auto& id = children[i];
+      if(selection.contains(id) ||
+          (document.get(id).get_artboard() != nullptr) == has_artboards) {
+        positions.push_back(i);
+        order.push_back(id);
+      }
+    }
     auto is_selected = [&] (const auto& id) {
       return selection.contains(id);
     };
@@ -145,7 +155,11 @@ namespace {
         }
       }
     }
-    return order;
+    auto arranged = children;
+    for(auto i = std::size_t(0); i != positions.size(); ++i) {
+      arranged[positions[i]] = order[i];
+    }
+    return arranged;
   }
 
   void remap(NodeId& id, const Mapping& mapping) {
@@ -301,15 +315,18 @@ std::string ArrangeCommand::get_label() const {
 
 void ArrangeCommand::apply(const Document& document, Transaction& transaction) {
   auto selections = std::map<NodeId, std::unordered_set<NodeId>>();
+  auto has_artboards = false;
   for(auto& id : m_nodes) {
     if(document.find(id) && !is_tree_root(document, id)) {
       selections[document.get(id).m_parent].insert(id);
+      has_artboards |= document.get(id).get_artboard() != nullptr;
     }
   }
   for(auto& selection : selections) {
     auto& parent = selection.first;
     auto children = document.get_children(parent);
-    auto order = arrange(children, selection.second, m_arrangement);
+    auto order = arrange(
+      document, children, selection.second, m_arrangement, has_artboards);
     if(order == children) {
       continue;
     }

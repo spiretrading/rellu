@@ -71,12 +71,20 @@ TEST_SUITE("StructureCommands") {
     auto document = Document();
     auto scene = build_scene(document);
     auto history = History(document);
+    REQUIRE(!history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_loose}, Arrangement::SEND_TO_BACK)));
+    auto transaction = Transaction(document);
+    auto loose = transaction.append(
+      NodeId(), make_header("Loose"), make_rectangle_shape(5, 5));
+    transaction.commit();
     require_undoable(history, std::make_unique<ArrangeCommand>(
-      std::vector{scene.m_loose, scene.m_ellipse}, Arrangement::SEND_TO_BACK));
+      std::vector{loose, scene.m_ellipse}, Arrangement::SEND_TO_BACK));
     REQUIRE(document.get_canvas() ==
-      std::vector{scene.m_loose, scene.m_artboard});
+      std::vector{scene.m_artboard, loose, scene.m_loose});
     REQUIRE(document.get_children(scene.m_group) ==
       std::vector{scene.m_ellipse, scene.m_text});
+    REQUIRE(!history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_artboard}, Arrangement::BRING_TO_FRONT)));
   }
 
   TEST_CASE("reparent") {
