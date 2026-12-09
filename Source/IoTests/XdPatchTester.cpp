@@ -64,6 +64,17 @@ TEST_SUITE("XdPatch") {
     REQUIRE(is_same(patch(original, generated, generated), original));
   }
 
+  TEST_CASE("font_discriminator") {
+    auto original = R"({"fontFamily":"Roboto","fontStyle":"Regular",
+      "postscriptName":"Roboto-Regular","length":3})";
+    auto generated =
+      R"({"fontFamily":"Roboto","fontStyle":"Regular","length":3})";
+    REQUIRE(is_same(patch(original, generated, generated), original));
+    REQUIRE(is_same(patch(original, generated,
+      R"({"fontFamily":"Roboto","fontStyle":"Bold","length":3})"),
+      R"({"fontFamily":"Roboto","fontStyle":"Bold","length":3})"));
+  }
+
   TEST_CASE("cache") {
     auto original = R"({"shape":{"x":1},"visualBounds":{"x":0}})";
     auto generated = R"({"shape":{"x":1}})";

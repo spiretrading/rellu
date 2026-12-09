@@ -89,7 +89,8 @@ namespace {
     auto hash = std::uint64_t(0x9E3779B97F4A7C15ULL);
     auto is_present = false;
     for(auto key : {std::string_view("type"), std::string_view("action"),
-        std::string_view("triggerEvent")}) {
+        std::string_view("triggerEvent"), std::string_view("fontFamily"),
+        std::string_view("fontStyle")}) {
       if(auto member = value.find(key)) {
         is_present = true;
         hash = (hash * 31) ^ hash_value(XdValue(key));
@@ -104,7 +105,8 @@ namespace {
 
   bool has_discriminator(const XdValue& value) {
     for(auto key : {std::string_view("type"), std::string_view("action"),
-        std::string_view("triggerEvent")}) {
+        std::string_view("triggerEvent"), std::string_view("fontFamily"),
+        std::string_view("fontStyle")}) {
       if(value.find(key)) {
         return true;
       }
