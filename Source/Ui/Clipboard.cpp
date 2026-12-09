@@ -36,6 +36,7 @@
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Locks.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Io/SvgExport.hpp"
@@ -2403,6 +2404,105 @@ std::unique_ptr<Command> Clipboard::make_import_command(
     return nullptr;
   }
   return std::make_unique<PasteCommand>(m_content, target, true);
+}
+
+bool Clipboard::is_text_file(const std::filesystem::path& path) {
+  auto extension = QString::fromStdU16String(
+    path.extension().u16string()).toLower();
+  return extension == ".txt" || extension == ".csv";
+}
+
+std::unique_ptr<Command> Clipboard::make_drop_command(const Document& document,
+    const std::vector<std::filesystem::path>& paths, const NodeId& target,
+    Point position, const NodeId& artboard, const TextMeasurer& measurer,
+    std::vector<ImportFailure>& failures) {
+  if(paths.empty()) {
+    return nullptr;
+  }
+  auto place = PasteTarget();
+  place.m_focus = artboard;
+  place.m_view = Rect(position.m_x - 0.5, position.m_y - 0.5, 1, 1);
+  if(is_text_file(paths.front())) {
+    auto file = QFile(QString::fromStdU16String(paths.front().u16string()));
+    if(!file.open(QIODevice::ReadOnly)) {
+      failures.push_back(ImportFailure(paths.front(), ImportError::IMAGE));
+      return nullptr;
+    }
+    auto content = QString::fromUtf8(file.readAll());
+    content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    content.replace(QChar('\r'), QChar('\n'));
+    auto node = document.find(target);
+    if(node && node->get_text()) {
+      auto lines = std::vector<std::u16string>();
+      for(auto& line : content.split(QChar('\n'))) {
+        if(!line.isEmpty()) {
+          lines.push_back(line.toStdU16String());
+        }
+      }
+      if(lines.empty()) {
+        return nullptr;
+      }
+      return std::make_unique<TextSeriesCommand>(target, std::move(lines));
+    }
+    auto data = QMimeData();
+    data.setText(content);
+    auto clipboard = Clipboard(std::filesystem::path());
+    if(!clipboard.load(data, measurer)) {
+      return nullptr;
+    }
+    return clipboard.make_import_command(place);
+  }
+  auto node = document.find(target);
+  if(node && node->get_shape()) {
+    auto fills = std::vector<Fill>();
+    auto images = std::vector<ImageResource>();
+    auto name = std::string();
+    for(auto& path : paths) {
+      auto file = QFile(QString::fromStdU16String(path.u16string()));
+      auto extension = QString::fromStdU16String(
+        path.extension().u16string()).toLower();
+      if(is_text_file(path) || extension == ".svg" ||
+          !file.open(QIODevice::ReadOnly)) {
+        continue;
+      }
+      auto error = std::optional<ImportError>();
+      auto read = Content::read_image_file(
+        QString::fromStdU16String(path.u16string()), file.readAll(), error);
+      if(!read || read->m_trees.empty() || read->m_images.empty()) {
+        if(error) {
+          failures.push_back(ImportFailure(path, *error));
+        }
+        continue;
+      }
+      auto fill = find_fill(read->m_trees.front().m_nodes.front().m_payload);
+      if(!fill || !std::holds_alternative<ImageFill>(*fill)) {
+        continue;
+      }
+      auto image = std::get<ImageFill>(*fill);
+      image.m_scale_behavior = ScaleBehavior::COVER;
+      fills.push_back(Fill(std::move(image)));
+      images.insert(images.end(), read->m_images.begin(),
+        read->m_images.end());
+      if(name.empty()) {
+        name = QString::fromStdU16String(
+          path.stem().u16string()).toStdString();
+      }
+    }
+    if(!fills.empty()) {
+      return std::make_unique<ImageSeriesCommand>(
+        target, std::move(fills), std::move(images), std::move(name));
+    }
+  }
+  auto clipboard = Clipboard(std::filesystem::path());
+  auto imported = std::vector<std::filesystem::path>();
+  for(auto& path : paths) {
+    if(!is_text_file(path)) {
+      imported.push_back(path);
+    }
+  }
+  auto loaded = clipboard.load_files(imported, measurer);
+  failures.insert(failures.end(), loaded.begin(), loaded.end());
+  return clipboard.make_import_command(place);
 }
 
 bool Clipboard::is_from_other_document(const std::string& document) const {

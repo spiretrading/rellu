@@ -287,6 +287,36 @@ namespace Rellu {
         const PasteTarget& target = {}) const;
 
       /**
+       * Tests whether a dropped file is read as lines of text, as Adobe XD
+       * reads text files dropped on the canvas.
+       * @param path The file's path.
+       */
+      static bool is_text_file(const std::filesystem::path& path);
+
+      /**
+       * Makes the command Adobe XD runs when files are dropped on the
+       * canvas, labelled Import. When the first file is a text file, its
+       * lines fill the text dropped on as TextSeriesCommand does, or it
+       * becomes a text area. Otherwise the images dropped on a shape fill
+       * it as ImageSeriesCommand does. Anything else is imported as
+       * load_files reads it, placed in sequence from where the files are
+       * dropped, into the artboard dropped on.
+       * @param document The document dropped on.
+       * @param paths The files dropped, in order.
+       * @param target The text or shape dropped on, or nil.
+       * @param position Where the files are dropped, in document space.
+       * @param artboard The artboard dropped on, or nil.
+       * @param measurer The function measuring text.
+       * @param failures The files that failed to import, appended to.
+       * @return The command, or <code>nullptr</code> if nothing is dropped.
+       */
+      static std::unique_ptr<Command> make_drop_command(
+        const Document& document,
+        const std::vector<std::filesystem::path>& paths, const NodeId& target,
+        Point position, const NodeId& artboard, const TextMeasurer& measurer,
+        std::vector<ImportFailure>& failures);
+
+      /**
        * Returns the documents the components held are linked to that a
        * paste into another document leaves unlinked, as Adobe XD warns of
        * them after pasting: the document each was copied from, or the one

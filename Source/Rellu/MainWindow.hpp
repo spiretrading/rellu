@@ -44,6 +44,7 @@
 #include "Rellu/Ui/TextActions.hpp"
 #include "Rellu/Ui/Toolbar.hpp"
 #include "ComponentDrop.hpp"
+#include "FileDrop.hpp"
 #include "ComponentThumbnails.hpp"
 #include "DocumentView.hpp"
 
@@ -160,6 +161,7 @@ namespace Rellu {
       std::unique_ptr<ExportActions> m_export_actions;
       ComponentThumbnails m_thumbnails;
       std::unique_ptr<ComponentDrop> m_component_drop;
+      std::unique_ptr<FileDrop> m_file_drop;
       AppBar* m_app_bar;
       Toolbar* m_toolbar;
       PaneFrame* m_left_panel;

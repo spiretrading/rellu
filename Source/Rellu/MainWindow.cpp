@@ -1303,6 +1303,7 @@ void MainWindow::add_component_actions() {
     return answer;
   });
   m_component_drop = std::make_unique<ComponentDrop>(*m_view);
+  m_file_drop = std::make_unique<FileDrop>(*m_view);
 }
 
 void MainWindow::add_tool_actions() {
@@ -1832,6 +1833,7 @@ void MainWindow::install(
   load_document_settings(GuideSettings(), GridSettings());
   load_export_settings();
   m_component_drop->set_editor(&editor);
+  m_file_drop->set_editor(&editor);
   m_history_subscription = editor.get_history().subscribe([this] {
     update_title();
     update_canvas_color();
@@ -1892,6 +1894,9 @@ void MainWindow::detach() {
   }
   if(m_export_actions) {
     m_export_actions->set_editor(nullptr);
+  }
+  if(m_file_drop) {
+    m_file_drop->set_editor(nullptr);
   }
   if(m_component_drop) {
     m_component_drop->set_editor(nullptr);

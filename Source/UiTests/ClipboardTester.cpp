@@ -1642,4 +1642,76 @@ TEST_SUITE("Clipboard") {
       "0000808000000000");
     REQUIRE(bitmap == expected);
   }
+
+  TEST_CASE("file_drop") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 400, 300);
+    auto board_header = NodeHeader();
+    board_header.m_name = "Board";
+    auto board = transaction.append(NodeId(), board_header, artboard);
+    auto shape_header = NodeHeader();
+    shape_header.m_name = "Rectangle";
+    shape_header.m_transform = make_translation(50, 50);
+    auto shape = Shape();
+    shape.m_geometry = RectangleShape(Rect(0, 0, 100, 100));
+    auto rectangle = transaction.append(board, shape_header, shape);
+    auto text_header = NodeHeader();
+    text_header.m_name = "Label";
+    auto text = Text();
+    text.m_content = Shared(std::u16string(u"Label"));
+    auto label = transaction.append(board, text_header, text);
+    transaction.commit();
+    auto editor = Editor(document);
+    auto temporary = QTemporaryDir();
+    REQUIRE(temporary.isValid());
+    auto directory = QDir(temporary.path());
+    auto lines = directory.filePath("Names.txt");
+    {
+      auto file = QFile(lines);
+      REQUIRE(file.open(QIODevice::WriteOnly));
+      file.write("Ann\r\n\r\nBob\n");
+    }
+    auto photo = directory.filePath("Photo.png");
+    {
+      auto image = QImage(QSize(30, 20), QImage::Format_RGB32);
+      image.fill(QColor(0, 128, 255));
+      REQUIRE(image.save(photo, "PNG"));
+    }
+    auto to_path = [] (const QString& path) {
+      return std::filesystem::path(path.toStdU16String());
+    };
+    REQUIRE(Clipboard::is_text_file(to_path(lines)));
+    REQUIRE(!Clipboard::is_text_file(to_path(photo)));
+    auto failures = std::vector<ImportFailure>();
+    auto command = Clipboard::make_drop_command(document, {to_path(lines)},
+      label, Point(10, 10), board, estimate_text_bounds, failures);
+    REQUIRE(command->get_label() == "Import");
+    REQUIRE(editor.execute(std::move(command)));
+    REQUIRE(*document.get(label).get_text()->m_content == u"Ann");
+    REQUIRE(document.get(label).get_text()->m_repeat_data ==
+      std::vector<std::u16string>{u"Ann", u"Bob"});
+    REQUIRE(editor.execute(Clipboard::make_drop_command(document,
+      {to_path(photo)}, rectangle, Point(100, 100), board,
+      estimate_text_bounds, failures)));
+    auto& filled = document.get(rectangle);
+    auto& fill = std::get<ImageFill>(filled.get_shape()->m_style.m_fill);
+    REQUIRE(fill.m_scale_behavior == ScaleBehavior::COVER);
+    REQUIRE(document.get_resources().m_images.contains(fill.m_image));
+    REQUIRE(filled.m_header.m_name == "Photo");
+    auto count = document.get(board).m_children.size();
+    REQUIRE(editor.execute(Clipboard::make_drop_command(document,
+      {to_path(photo)}, NodeId(), Point(300, 200), board,
+      estimate_text_bounds, failures)));
+    REQUIRE(document.get(board).m_children.size() == count + 1);
+    auto placed = document.get(board).m_children.back();
+    REQUIRE(*get_world_bounds(document, placed) == Rect(285, 190, 30, 20));
+    REQUIRE(editor.execute(Clipboard::make_drop_command(document,
+      {to_path(lines)}, NodeId(), Point(300, 100), board,
+      estimate_text_bounds, failures)));
+    auto dropped = document.get(document.get(board).m_children.back());
+    REQUIRE(dropped.get_text());
+    REQUIRE(failures.empty());
+  }
 }
