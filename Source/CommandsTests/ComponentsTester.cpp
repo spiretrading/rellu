@@ -193,7 +193,7 @@ TEST_SUITE("Components") {
     auto history = History(document);
     auto first = make_instance_edit(document, std::vector{reference},
       std::make_unique<SetOpacityCommand>(std::vector{reference}, 0.5));
-    REQUIRE(first->get_label() == "Change Opacity");
+    REQUIRE(first->get_label() == "Opacity");
     REQUIRE(history.merge(std::move(first)));
     REQUIRE(!document.get(reference).get_reference());
     REQUIRE(history.merge(make_instance_edit(document, std::vector{reference},

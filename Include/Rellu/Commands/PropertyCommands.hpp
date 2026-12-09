@@ -1,5 +1,7 @@
 #ifndef RELLU_COMMANDS_PROPERTY_COMMANDS_HPP
 #define RELLU_COMMANDS_PROPERTY_COMMANDS_HPP
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "Rellu/Commands/Command.hpp"
@@ -8,7 +10,7 @@
 
 namespace Rellu {
 
-  /** Sets the opacity of nodes, labelled Change Opacity. */
+  /** Sets the opacity of nodes, labelled Opacity. */
   class SetOpacityCommand : public Command {
     public:
 
@@ -30,17 +32,27 @@ namespace Rellu {
       double m_opacity;
   };
 
-  /** Sets the blend mode of nodes, labelled Change Blend Mode. */
+  /** Sets the blend mode of nodes, labelled Set Blend Mode. */
   class SetBlendModeCommand : public Command {
     public:
 
       /**
-       * Constructs a SetBlendModeCommand.
+       * Constructs a SetBlendModeCommand leaving the nodes' isolation.
        * @param nodes The nodes to change.
        * @param blend_mode The blend mode.
        */
       SetBlendModeCommand(
         std::vector<NodeId> nodes, BlendMode blend_mode) noexcept;
+
+      /**
+       * Constructs a SetBlendModeCommand.
+       * @param nodes The nodes to change.
+       * @param blend_mode The blend mode.
+       * @param is_isolated Whether the nodes blend in isolation, or none to
+       *        leave their isolation.
+       */
+      SetBlendModeCommand(std::vector<NodeId> nodes, BlendMode blend_mode,
+        std::optional<bool> is_isolated) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -48,7 +60,22 @@ namespace Rellu {
     private:
       std::vector<NodeId> m_nodes;
       BlendMode m_blend_mode;
+      std::optional<bool> m_is_isolated;
   };
+
+  /**
+   * Makes the command stepping the blend mode as Adobe XD's Shift+Alt+Plus
+   * and Shift+Alt+Minus do: the topmost node's blend mode moves to the
+   * next or previous one the Properties panel lists for the nodes, which
+   * every node then takes.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes, artboards being left unchanged.
+   * @param is_forward Whether to step to the next blend mode rather than
+   *        the previous one.
+   * @return The command, or <code>nullptr</code> if no node can change.
+   */
+  std::unique_ptr<Command> make_blend_mode_step(const Document& document,
+    const std::vector<NodeId>& nodes, bool is_forward);
 
   /** Shows or hides nodes, labelled Show or Hide. */
   class SetVisibilityCommand : public Command {

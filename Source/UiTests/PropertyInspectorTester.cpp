@@ -361,7 +361,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(document.get(ids.m_background).m_header.m_opacity == 0.25);
     REQUIRE(get_line(inspector, "appearance.opacity").text() == "25%");
     REQUIRE(history.get_undo_count() == 1);
-    REQUIRE(history.get_undo_label() == "Change Opacity");
+    REQUIRE(history.get_undo_label() == "Opacity");
     enter(inspector, "appearance.opacity", "-30");
     REQUIRE(document.get(ids.m_background).m_header.m_opacity == 0);
     REQUIRE(history.get_undo_count() == 1);
@@ -575,7 +575,7 @@ TEST_SUITE("PropertyInspector") {
     Q_EMIT blend_mode->activated(multiply);
     REQUIRE(document.get(ids.m_background).m_header.m_blend_mode ==
       BlendMode::MULTIPLY);
-    REQUIRE(history.get_undo_label() == "Change Blend Mode");
+    REQUIRE(history.get_undo_label() == "Set Blend Mode");
     REQUIRE(inspector.find_field("fill.paint"));
     auto fill =qobject_cast<QCheckBox*>(inspector.find_field("fill.enabled"));
     REQUIRE(fill);

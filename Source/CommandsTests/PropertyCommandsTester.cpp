@@ -12,7 +12,7 @@ TEST_SUITE("PropertyCommands") {
     auto history = History(document);
     require_undoable(history, std::make_unique<SetOpacityCommand>(
       std::vector{scene.m_rectangle, scene.m_group}, 0.5));
-    REQUIRE(history.get_undo_label() == "Change Opacity");
+    REQUIRE(history.get_undo_label() == "Opacity");
     REQUIRE(document.get(scene.m_rectangle).m_header.m_opacity == 0.5);
     REQUIRE(document.get(scene.m_group).m_header.m_opacity == 0.5);
     REQUIRE(history.execute(std::make_unique<SetOpacityCommand>(
@@ -34,6 +34,41 @@ TEST_SUITE("PropertyCommands") {
     REQUIRE(history.get_undo_count() == 2);
     REQUIRE(document.get(scene.m_group).m_header.m_opacity == 0.8);
     REQUIRE(document.get(scene.m_rectangle).m_header.m_opacity == 0.7);
+  }
+
+  TEST_CASE("blend_mode_step") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto get_header = [&] (const NodeId& id) -> const NodeHeader& {
+      return document.get(id).m_header;
+    };
+    auto step = [&] (std::vector<NodeId> nodes, bool is_forward) {
+      require_undoable(
+        history, make_blend_mode_step(document, nodes, is_forward));
+      REQUIRE(history.get_undo_label() == "Set Blend Mode");
+    };
+    REQUIRE(!make_blend_mode_step(document, {scene.m_artboard}, true));
+    step({scene.m_rectangle}, true);
+    REQUIRE(get_header(scene.m_rectangle).m_blend_mode == BlendMode::DARKEN);
+    step({scene.m_rectangle}, false);
+    step({scene.m_rectangle}, false);
+    REQUIRE(
+      get_header(scene.m_rectangle).m_blend_mode == BlendMode::LUMINOSITY);
+    step({scene.m_rectangle}, true);
+    REQUIRE(get_header(scene.m_rectangle).m_blend_mode == BlendMode::NORMAL);
+    step({scene.m_group}, true);
+    REQUIRE(get_header(scene.m_group).m_blend_mode == BlendMode::NORMAL);
+    REQUIRE(get_header(scene.m_group).m_is_isolated);
+    step({scene.m_group}, false);
+    REQUIRE(!get_header(scene.m_group).m_is_isolated);
+    step({scene.m_rectangle, scene.m_group, scene.m_artboard}, true);
+    REQUIRE(get_header(scene.m_rectangle).m_blend_mode == BlendMode::DARKEN);
+    REQUIRE(get_header(scene.m_group).m_blend_mode == BlendMode::DARKEN);
+    step({scene.m_rectangle, scene.m_group}, false);
+    REQUIRE(get_header(scene.m_rectangle).m_blend_mode == BlendMode::NORMAL);
+    REQUIRE(get_header(scene.m_group).m_blend_mode == BlendMode::NORMAL);
+    REQUIRE(get_header(scene.m_group).m_is_isolated);
   }
 
   TEST_CASE("visibility") {

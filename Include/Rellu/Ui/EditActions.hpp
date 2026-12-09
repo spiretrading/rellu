@@ -1,5 +1,6 @@
 #ifndef RELLU_UI_EDIT_ACTIONS_HPP
 #define RELLU_UI_EDIT_ACTIONS_HPP
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -68,7 +69,12 @@ namespace Rellu {
    * the command applies to the selection, Reset to Main State only while no
    * text is edited in place, as in Adobe XD. The Color Profile menu checks
    * the document's profile, Unmanaged when it records none, and its items
-   * switch the profile with a SetColorProfileCommand.
+   * switch the profile with a SetColorProfileCommand. It also adds Adobe
+   * XD's canvas keys outside the menus: the digits, named
+   * <code>edit.opacity.</code> followed by the digit, set the opacity of
+   * the selection, and Shift+Alt+Plus and Shift+Alt+Minus, named
+   * <code>edit.blend_mode.next</code> and
+   * <code>edit.blend_mode.previous</code>, step its blend mode.
    */
   class EditActions {
     public:
@@ -118,6 +124,9 @@ namespace Rellu {
        * @param message The message, in Adobe XD's toast markup.
        */
       using NoticeHandler = std::function<void (const QString& message)>;
+
+      /** The type of function returning the current time. */
+      using Clock = std::function<std::chrono::steady_clock::time_point ()>;
 
       /** The type of function choosing the files Import imports. */
       using FileChooser = std::function<std::vector<std::filesystem::path> ()>;
@@ -240,6 +249,13 @@ namespace Rellu {
        */
       void set_alert_handler(AlertHandler handler);
 
+      /**
+       * Sets the function returning the current time, which decides whether
+       * a digit typed follows the previous one.
+       * @param clock The function.
+       */
+      void set_clock(Clock clock);
+
       /** Updates the text and enabled state of every action. */
       void update();
 
@@ -261,6 +277,9 @@ namespace Rellu {
       XdTextLayout m_layout;
       ImageRenderer m_image_renderer;
       SourceProvider m_source_provider;
+      Clock m_clock;
+      int m_last_digit;
+      std::optional<std::chrono::steady_clock::time_point> m_last_digit_time;
       QMetaObject::Connection m_clipboard_connection;
       Subscription m_selection_subscription;
       Subscription m_history_subscription;
@@ -284,6 +303,8 @@ namespace Rellu {
       void paste();
       void paste_appearance();
       void duplicate();
+      void type_opacity(int digit);
+      void step_blend_mode(bool is_forward);
       void import_files();
       PasteTarget make_target() const;
       std::optional<Rect> get_view() const;

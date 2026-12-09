@@ -1,3 +1,4 @@
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -674,6 +675,52 @@ TEST_SUITE("EditActions") {
     editor.get_selection().select(ids.m_ellipse);
     fixture.m_edit_actions->set_editor(nullptr);
     require_texts("Lock", "Hide", "Mark for Export");
+  }
+
+  TEST_CASE("canvas_keys") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto time = std::chrono::steady_clock::time_point();
+    fixture.m_edit_actions->set_clock([&] { return time; });
+    fixture.m_edit_actions->set_editor(&editor);
+    REQUIRE(actions.get("edit.opacity.1").shortcuts().contains(
+      QKeySequence(Qt::Key_1)));
+    REQUIRE(actions.get("edit.blend_mode.next").shortcuts().contains(
+      QKeySequence("Shift+Alt++")));
+    REQUIRE(!fixture.is_enabled("edit.opacity.5"));
+    editor.get_selection().select(ids.m_ellipse);
+    auto& history = editor.get_history();
+    auto get_opacity = [&] {
+      return document.get(ids.m_ellipse).m_header.m_opacity;
+    };
+    REQUIRE(actions.trigger("edit.opacity.5"));
+    REQUIRE(get_opacity() == doctest::Approx(0.5));
+    REQUIRE(history.get_undo_label() == "Opacity");
+    auto count = history.get_undo_count();
+    time += std::chrono::milliseconds(100);
+    REQUIRE(actions.trigger("edit.opacity.5"));
+    REQUIRE(get_opacity() == doctest::Approx(0.55));
+    REQUIRE(history.get_undo_count() == count);
+    time += std::chrono::seconds(1);
+    REQUIRE(actions.trigger("edit.opacity.0"));
+    REQUIRE(get_opacity() == 1);
+    time += std::chrono::milliseconds(100);
+    REQUIRE(actions.trigger("edit.opacity.7"));
+    REQUIRE(get_opacity() == doctest::Approx(0.07));
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(actions.trigger("edit.blend_mode.next"));
+    REQUIRE(document.get(ids.m_ellipse).m_header.m_blend_mode ==
+      BlendMode::DARKEN);
+    REQUIRE(history.get_undo_label() == "Set Blend Mode");
+    REQUIRE(actions.trigger("edit.blend_mode.previous"));
+    REQUIRE(document.get(ids.m_ellipse).m_header.m_blend_mode ==
+      BlendMode::NORMAL);
+    editor.get_selection().select(ids.m_artboard);
+    REQUIRE(!fixture.is_enabled("edit.opacity.5"));
+    REQUIRE(!fixture.is_enabled("edit.blend_mode.next"));
   }
 
   TEST_CASE("flip_while_editing_text") {

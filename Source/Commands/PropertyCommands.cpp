@@ -1,12 +1,40 @@
 #include <algorithm>
+#include <array>
+#include <map>
 #include <unordered_set>
+#include <utility>
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 
 using namespace Rellu;
 
 namespace {
+  constexpr auto PASS_THROUGH = -1;
+  const auto BLEND_MODES = std::to_array({BlendMode::NORMAL,
+    BlendMode::DARKEN, BlendMode::MULTIPLY, BlendMode::COLOR_BURN,
+    BlendMode::LIGHTEN, BlendMode::SCREEN, BlendMode::COLOR_DODGE,
+    BlendMode::OVERLAY, BlendMode::SOFT_LIGHT, BlendMode::HARD_LIGHT,
+    BlendMode::DIFFERENCE, BlendMode::EXCLUSION, BlendMode::HUE,
+    BlendMode::SATURATION, BlendMode::COLOR, BlendMode::LUMINOSITY});
+
+  bool is_graphic(const Node& node) {
+    return node.get_shape() || node.get_text();
+  }
+
+  int get_blend_entry(const Node& node) {
+    auto& header = node.m_header;
+    auto index = static_cast<int>(
+      std::find(BLEND_MODES.begin(), BLEND_MODES.end(), header.m_blend_mode) -
+        BLEND_MODES.begin());
+    if(index == 0 && (is_graphic(node) || !header.m_is_isolated)) {
+      return PASS_THROUGH;
+    }
+    return index;
+  }
+
   void edit_headers(const Document& document, Transaction& transaction,
       const std::vector<NodeId>& nodes, auto edit) {
     auto visited = std::unordered_set<NodeId>();
@@ -25,7 +53,7 @@ SetOpacityCommand::SetOpacityCommand(
     m_opacity(std::clamp(opacity, 0.0, 1.0)) {}
 
 std::string SetOpacityCommand::get_label() const {
-  return "Change Opacity";
+  return "Opacity";
 }
 
 void SetOpacityCommand::apply(
@@ -46,18 +74,92 @@ bool SetOpacityCommand::merge(const Command& command) {
 
 SetBlendModeCommand::SetBlendModeCommand(
   std::vector<NodeId> nodes, BlendMode blend_mode) noexcept
+  : SetBlendModeCommand(std::move(nodes), blend_mode, std::nullopt) {}
+
+SetBlendModeCommand::SetBlendModeCommand(std::vector<NodeId> nodes,
+  BlendMode blend_mode, std::optional<bool> is_isolated) noexcept
   : m_nodes(std::move(nodes)),
-    m_blend_mode(blend_mode) {}
+    m_blend_mode(blend_mode),
+    m_is_isolated(is_isolated) {}
 
 std::string SetBlendModeCommand::get_label() const {
-  return "Change Blend Mode";
+  return "Set Blend Mode";
 }
 
 void SetBlendModeCommand::apply(
     const Document& document, Transaction& transaction) {
   edit_headers(document, transaction, m_nodes, [&] (auto& header) {
     header.m_blend_mode = m_blend_mode;
+    if(m_is_isolated) {
+      header.m_is_isolated = *m_is_isolated;
+    }
   });
+}
+
+std::unique_ptr<Command> Rellu::make_blend_mode_step(const Document& document,
+    const std::vector<NodeId>& nodes, bool is_forward) {
+  auto targets = std::vector<NodeId>();
+  for(auto& id : nodes) {
+    auto node = document.find(id);
+    if(node && !node->get_artboard() &&
+        std::find(targets.begin(), targets.end(), id) == targets.end()) {
+      targets.push_back(id);
+    }
+  }
+  if(targets.empty()) {
+    return nullptr;
+  }
+  auto has_graphic = std::any_of(targets.begin(), targets.end(),
+    [&] (const auto& id) { return is_graphic(document.get(id)); });
+  auto has_scroll = std::any_of(targets.begin(), targets.end(),
+    [&] (const auto& id) {
+      auto group = document.get(id).get_group();
+      return group && group->m_scroll_group;
+    });
+  auto entries = std::vector<int>();
+  if(!has_scroll || has_graphic) {
+    entries.push_back(PASS_THROUGH);
+  }
+  for(auto i = 0; i != static_cast<int>(BLEND_MODES.size()); ++i) {
+    if(i != 0 || !has_graphic) {
+      entries.push_back(i);
+    }
+  }
+  auto ordered = targets;
+  sort_by_z_order(document, ordered);
+  auto current = std::find(entries.begin(), entries.end(),
+    get_blend_entry(document.get(ordered.back())));
+  auto index = current == entries.end() ? 0 : current - entries.begin();
+  auto count = static_cast<std::ptrdiff_t>(entries.size());
+  auto entry = entries[(index + (is_forward ? 1 : count - 1)) % count];
+  auto changes =
+    std::map<std::pair<int, int>, std::vector<NodeId>>();
+  for(auto& id : targets) {
+    auto& node = document.get(id);
+    if(is_graphic(node)) {
+      changes[std::pair(std::max(entry, 0), -1)].push_back(id);
+    } else if(entry == PASS_THROUGH && !has_graphic) {
+      changes[std::pair(0, 0)].push_back(id);
+    } else if(entry <= 0) {
+      changes[std::pair(0, 1)].push_back(id);
+    } else {
+      changes[std::pair(entry, -1)].push_back(id);
+    }
+  }
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  for(auto& [key, ids] : changes) {
+    auto isolation = std::optional<bool>();
+    if(key.second >= 0) {
+      isolation = key.second == 1;
+    }
+    commands.push_back(std::make_unique<SetBlendModeCommand>(
+      std::move(ids), BLEND_MODES[key.first], isolation));
+  }
+  if(commands.size() == 1) {
+    return std::move(commands.front());
+  }
+  return std::make_unique<CompositeCommand>(
+    "Set Blend Mode", std::move(commands));
 }
 
 SetVisibilityCommand::SetVisibilityCommand(

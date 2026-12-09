@@ -27,6 +27,7 @@
 using namespace Rellu;
 
 namespace {
+  constexpr auto DIGIT_INTERVAL = std::chrono::milliseconds(500);
   const auto DEFERRED_ACTIONS = std::array<std::string_view, 3>({
     "object.add_color", "object.add_character_style",
     "object.align_to_pixel_grid"});
@@ -202,6 +203,8 @@ EditActions::EditActions(
       m_editor(nullptr),
       m_workspace(Workspace::DESIGN),
       m_measurer(estimate_text_bounds),
+      m_clock([] { return std::chrono::steady_clock::now(); }),
+      m_last_digit(0),
       m_is_stale(false) {
   set_action("edit.undo", [this] {
     run([&] { m_editor->undo(); });
@@ -221,6 +224,25 @@ EditActions::EditActions(
     run([&] { m_editor->get_selection().clear(); });
   });
   set_action("file.import", [this] { import_files(); });
+  for(auto digit = 0; digit != 10; ++digit) {
+    auto name = "edit.opacity." + std::to_string(digit);
+    auto key = static_cast<Qt::Key>(Qt::Key_0 + digit);
+    auto& action = m_actions->add(
+      ActionDefinition(name, QString(), QKeySequence(key), "", "canvas"));
+    action.setShortcuts(
+      {QKeySequence(key), QKeySequence(Qt::KeypadModifier | key)});
+    set_action(name, [this, digit] { type_opacity(digit); });
+  }
+  auto& next = m_actions->add(ActionDefinition("edit.blend_mode.next",
+    QString(), QKeySequence("Shift+Alt++"), "", "canvas"));
+  next.setShortcuts(
+    {QKeySequence("Shift+Alt++"), QKeySequence("Shift+Alt+=")});
+  set_action("edit.blend_mode.next", [this] { step_blend_mode(true); });
+  auto& previous = m_actions->add(ActionDefinition("edit.blend_mode.previous",
+    QString(), QKeySequence("Shift+Alt+-"), "", "canvas"));
+  previous.setShortcuts(
+    {QKeySequence("Shift+Alt+-"), QKeySequence("Shift+Alt+_")});
+  set_action("edit.blend_mode.previous", [this] { step_blend_mode(false); });
   set_action("edit.color_profile.srgb", [this] {
     run([&] {
       m_editor->execute(
@@ -368,6 +390,10 @@ void EditActions::set_alert_handler(AlertHandler handler) {
   m_alert_handler = std::move(handler);
 }
 
+void EditActions::set_clock(Clock clock) {
+  m_clock = std::move(clock);
+}
+
 void EditActions::update() {
   auto document = m_editor ? &m_editor->get_document() : nullptr;
   auto is_srgb = document &&
@@ -429,6 +455,17 @@ void EditActions::update() {
     m_file_chooser && m_workspace != Workspace::SHARE);
   m_actions->set_enabled(
     "edit.deselect_all", !m_editor->get_selection().is_empty());
+  auto has_artwork = std::any_of(editable.begin(), editable.end(),
+    [&] (const auto& id) {
+      auto node = document->find(id);
+      return node && !node->get_artboard();
+    });
+  for(auto digit = 0; digit != 10; ++digit) {
+    m_actions->set_enabled(
+      "edit.opacity." + std::to_string(digit), has_artwork);
+  }
+  m_actions->set_enabled("edit.blend_mode.next", has_artwork);
+  m_actions->set_enabled("edit.blend_mode.previous", has_artwork);
   for(auto& name : m_command_actions) {
     if(is_deferred(name)) {
       m_is_stale = true;
@@ -662,6 +699,48 @@ void EditActions::duplicate() {
     }
     if(m_editor->execute(std::move(command))) {
       reveal_artboards();
+    }
+  });
+}
+
+void EditActions::type_opacity(int digit) {
+  run([&] {
+    auto& document = m_editor->get_document();
+    auto nodes =
+      get_editable(document, m_editor->get_selection().get_nodes());
+    if(nodes.empty() || std::any_of(nodes.begin(), nodes.end(),
+        [&] (const auto& id) {
+          auto node = document.find(id);
+          return !node || node->get_artboard();
+        })) {
+      return;
+    }
+    auto time = m_clock();
+    auto is_continued =
+      m_last_digit_time && time - *m_last_digit_time < DIGIT_INTERVAL;
+    auto percent = 10 * digit;
+    if(is_continued) {
+      percent = 10 * m_last_digit + digit;
+    } else if(digit == 0) {
+      percent = 100;
+    }
+    m_last_digit = digit;
+    m_last_digit_time = time;
+    if(!is_continued) {
+      m_editor->get_history().seal();
+    }
+    m_editor->merge(
+      std::make_unique<SetOpacityCommand>(std::move(nodes), percent / 100.0));
+  });
+}
+
+void EditActions::step_blend_mode(bool is_forward) {
+  run([&] {
+    auto& document = m_editor->get_document();
+    if(auto command = make_blend_mode_step(document,
+        get_editable(document, m_editor->get_selection().get_nodes()),
+        is_forward)) {
+      m_editor->execute(std::move(command));
     }
   });
 }
