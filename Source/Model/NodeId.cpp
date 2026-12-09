@@ -30,6 +30,10 @@ namespace {
   }
 }
 
+void Rellu::seed_node_ids(std::uint64_t seed) {
+  get_generator().seed(seed);
+}
+
 NodeId Rellu::generate_node_id() {
   auto& generator = get_generator();
   auto bytes = std::array<std::uint8_t, NodeId::SIZE>();

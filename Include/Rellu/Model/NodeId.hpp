@@ -63,6 +63,13 @@ namespace Rellu {
   NodeId generate_node_id();
 
   /**
+   * Seeds the generator of node ids on the calling thread, so that the ids
+   * generate_node_id returns afterwards repeat from one run to the next.
+   * @param seed The seed.
+   */
+  void seed_node_ids(std::uint64_t seed);
+
+  /**
    * Parses a NodeId from text, ignoring case.
    * @param source Either the canonical form of 32 hexadecimal digits in
    *        groups of 8, 4, 4, 4 and 12 separated by hyphens, or the same 32
