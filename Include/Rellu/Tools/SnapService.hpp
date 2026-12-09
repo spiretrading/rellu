@@ -1,5 +1,6 @@
 #ifndef RELLU_TOOLS_SNAP_SERVICE_HPP
 #define RELLU_TOOLS_SNAP_SERVICE_HPP
+#include <cmath>
 #include <optional>
 #include <vector>
 #include <Qt>
@@ -42,7 +43,8 @@ namespace Rellu {
   /**
    * Adjusts what tools drag so that it lines up with the rest of the
    * document, as smart guides do, and shows the distances between nodes.
-   * The base class snaps and shows nothing.
+   * The base class snaps and shows nothing, rounding a move's displacement
+   * to whole units.
    */
   class SnapService {
     public:
@@ -65,10 +67,12 @@ namespace Rellu {
       virtual void include(const std::vector<NodeId>& nodes);
 
       /**
-       * Adjusts the displacement of a selection being moved.
+       * Adjusts the displacement of a selection being moved, rounded to
+       * whole units as Adobe XD does.
        * @param bounds The selection's bounds in document space before the
        *        move.
-       * @param delta The displacement proposed, in document units.
+       * @param delta The displacement proposed, in document units, zero
+       *        across the direction Shift constrains a move to.
        * @param modifiers The modifier keys held.
        * @return The displacement to apply.
        */
@@ -102,6 +106,13 @@ namespace Rellu {
        */
       virtual LineEnds snap_line(Point start, Point end, bool is_angle_kept,
         bool is_mirrored, Qt::KeyboardModifiers modifiers);
+
+      /**
+       * Gives the bounds of what the point snap_point adjusted most recently
+       * resized or drew, so that the guides drawn measure from them.
+       * @param bounds The bounds in document space.
+       */
+      virtual void place(const Rect& bounds);
 
       /**
        * Returns <code>true</code> iff the point snap_point adjusted most
@@ -140,7 +151,7 @@ namespace Rellu {
 
   inline Point SnapService::snap_move(
       const Rect& bounds, Point delta, Qt::KeyboardModifiers modifiers) {
-    return delta;
+    return Point(std::floor(delta.m_x + 0.5), std::floor(delta.m_y + 0.5));
   }
 
   inline Point SnapService::snap_point(
@@ -152,6 +163,8 @@ namespace Rellu {
       bool is_angle_kept, bool is_mirrored, Qt::KeyboardModifiers modifiers) {
     return LineEnds(start, end);
   }
+
+  inline void SnapService::place(const Rect& bounds) {}
 
   inline bool SnapService::is_grid_snapped() const {
     return false;

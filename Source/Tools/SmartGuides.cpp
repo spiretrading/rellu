@@ -6,6 +6,7 @@
 #include <QFontMetricsF>
 #include <QPainter>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
 
@@ -13,21 +14,20 @@ using namespace Rellu;
 
 namespace {
   constexpr auto TOLERANCE = 1e-6;
+  constexpr auto SCREEN_TOLERANCE = 1e-6;
+  constexpr auto LINE_TOLERANCE = 0.001;
+  constexpr auto LINE_THRESHOLD = 4.0;
   constexpr auto MAXIMUM_LABELS = std::size_t(256);
   constexpr auto OBJECTS_PER_BIN = std::size_t(4);
   constexpr auto MAXIMUM_BINS = std::size_t(4096);
   constexpr auto MINIMUM_WIDE_BINS = std::size_t(4);
   constexpr auto DASH_LENGTH = 2.0;
-  constexpr auto LINE_TOLERANCE = 0.001;
+  constexpr auto MINIMUM_SQUARE_SPACING = 2.0;
+  constexpr auto MINIMUM_COLUMN_WIDTH = 1.0;
 
   struct Interval {
     double m_start;
     double m_end;
-  };
-
-  struct Neighbour {
-    Interval m_along;
-    Interval m_across;
   };
 
   Interval get_along(const Rect& rect, bool is_x) {
@@ -45,19 +45,6 @@ namespace {
     return (interval.m_start + interval.m_end) / 2;
   }
 
-  bool overlaps(Interval left, Interval right) {
-    return left.m_start < right.m_end && right.m_start < left.m_end;
-  }
-
-  double get_middle(Interval left, Interval right) {
-    auto start = std::max(left.m_start, right.m_start);
-    auto end = std::min(left.m_end, right.m_end);
-    if(start <= end) {
-      return (start + end) / 2;
-    }
-    return get_middle(left);
-  }
-
   Point make_point(bool is_x, double along, double across) {
     if(is_x) {
       return Point(along, across);
@@ -70,71 +57,55 @@ namespace {
       rect.m_height);
   }
 
-  std::vector<double> get_features(const Rect& rect, bool is_x) {
-    auto along = get_along(rect, is_x);
-    return {along.m_start, get_middle(along), along.m_end};
-  }
-
-  bool has_x(SnapAxes axes) {
-    return axes == SnapAxes::HORIZONTAL || axes == SnapAxes::BOTH;
-  }
-
-  bool has_y(SnapAxes axes) {
-    return axes == SnapAxes::VERTICAL || axes == SnapAxes::BOTH;
-  }
-
-  void keep_closest(std::optional<double>& best, double offset) {
-    if(!best || std::abs(offset) < std::abs(*best)) {
-      best = offset;
+  Rect make_rect(bool is_x, Interval along, Interval across) {
+    if(is_x) {
+      return Rect(along.m_start, across.m_start, along.m_end - along.m_start,
+        across.m_end - across.m_start);
     }
+    return Rect(across.m_start, along.m_start, across.m_end - across.m_start,
+      along.m_end - along.m_start);
   }
 
-  std::optional<Point> pick_smaller(
-      const std::optional<Point>& left, const std::optional<Point>& right) {
-    if(!left) {
-      return right;
-    } else if(!right) {
-      return left;
-    } else if(dot(*left, *left) <= dot(*right, *right)) {
-      return left;
-    }
-    return right;
+  bool is_touching(const Rect& left, const Rect& right) {
+    return left.get_left() <= right.get_right() &&
+      right.get_left() <= left.get_right() &&
+      left.get_top() <= right.get_bottom() &&
+      right.get_top() <= left.get_bottom();
   }
 
-  std::optional<Interval> find_before(
-      const std::vector<Neighbour>& row, double limit, double center) {
-    auto found = std::optional<Interval>();
-    for(auto& neighbour : row) {
-      auto& along = neighbour.m_along;
-      if(along.m_end <= limit && get_middle(along) < center &&
-          (!found || along.m_end > found->m_end)) {
-        found = along;
-      }
-    }
-    return found;
+  bool is_covering(const Rect& outer, const Rect& inner) {
+    return outer.get_left() <= inner.get_left() &&
+      outer.get_right() >= inner.get_right() &&
+      outer.get_top() <= inner.get_top() &&
+      outer.get_bottom() >= inner.get_bottom();
   }
 
-  std::optional<Interval> find_after(
-      const std::vector<Neighbour>& row, double limit, double center) {
-    auto found = std::optional<Interval>();
-    for(auto& neighbour : row) {
-      auto& along = neighbour.m_along;
-      if(along.m_start >= limit && get_middle(along) > center &&
-          (!found || along.m_start < found->m_start)) {
-        found = along;
-      }
-    }
-    return found;
+  double round_half_up(double value) {
+    return std::floor(value + 0.5);
   }
 
-  Interval get_across(const std::vector<Neighbour>& row, Interval along) {
-    for(auto& neighbour : row) {
-      if(neighbour.m_along.m_start == along.m_start &&
-          neighbour.m_along.m_end == along.m_end) {
-        return neighbour.m_across;
-      }
+  bool is_whole(double value) {
+    return std::abs(value - std::round(value)) <= TOLERANCE;
+  }
+
+  QColor to_qcolor(Color color) {
+    return QColor::fromRgbF(static_cast<float>(color.m_red),
+      static_cast<float>(color.m_green), static_cast<float>(color.m_blue),
+      static_cast<float>(color.m_alpha));
+  }
+
+  double find_closest(const std::vector<double>& values, double value) {
+    auto i = std::lower_bound(values.begin(), values.end(), value);
+    if(i == values.end()) {
+      return values.back();
+    } else if(i == values.begin()) {
+      return *i;
     }
-    return Interval(0, 0);
+    auto previous = *std::prev(i);
+    if(value - previous <= *i - value) {
+      return previous;
+    }
+    return *i;
   }
 
   enum class Cardinal : unsigned char {
@@ -373,12 +344,6 @@ namespace {
     }
     return measure_apart(selection, target);
   }
-
-  QColor to_qcolor(Color color) {
-    return QColor::fromRgbF(static_cast<float>(color.m_red),
-      static_cast<float>(color.m_green), static_cast<float>(color.m_blue),
-      static_cast<float>(color.m_alpha));
-  }
 }
 
 double GuideDistance::get_length() const {
@@ -390,6 +355,11 @@ SmartGuides::SmartGuides(const ToolContext& context)
     m_is_active(false),
     m_is_collected(false),
     m_is_grid_snapped(false),
+    m_has_artboard_nodes(false),
+    m_revision(0),
+    m_zoom(0),
+    m_square_size(0, 0),
+    m_is_grid_shown(false),
     m_mark(0),
     m_label_scale(0) {}
 
@@ -399,6 +369,10 @@ const std::vector<GuideLine>& SmartGuides::get_lines() const {
 
 const std::vector<GuideDistance>& SmartGuides::get_distances() const {
   return m_distances;
+}
+
+const std::vector<GuideSpacing>& SmartGuides::get_spacings() const {
+  return m_spacings;
 }
 
 const std::vector<GuideLine>& SmartGuides::get_measured_lines() const {
@@ -416,6 +390,13 @@ const std::vector<GuideDistance>&
 
 void SmartGuides::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {
+  if(m_is_active && m_is_collected && container == m_container &&
+      nodes == m_nodes && m_included.empty() &&
+      m_revision == m_context->get_revision()) {
+    m_is_grid_snapped = false;
+    clear_guides();
+    return;
+  }
   m_is_active = true;
   m_is_collected = false;
   m_is_grid_snapped = false;
@@ -433,109 +414,207 @@ void SmartGuides::include(const std::vector<NodeId>& nodes) {
 Point SmartGuides::snap_move(
     const Rect& bounds, Point delta, Qt::KeyboardModifiers modifiers) {
   clear_guides();
+  auto is_forced = is_whole(bounds.m_x) && is_whole(bounds.m_y) &&
+    is_whole(bounds.m_width) && is_whole(bounds.m_height);
+  auto pixel = Suppress::NONE;
+  auto round = [&] (Point value) {
+    if(is_forced || (pixel != Suppress::X && pixel != Suppress::ALL)) {
+      value.m_x = round_half_up(value.m_x);
+    }
+    if(is_forced || (pixel != Suppress::Y && pixel != Suppress::ALL)) {
+      value.m_y = round_half_up(value.m_y);
+    }
+    return value;
+  };
   if(!m_is_active || modifiers.testFlag(Qt::ControlModifier)) {
-    return delta;
+    return round(delta);
   }
-  if(!m_is_collected) {
-    collect();
-  }
-  auto threshold = get_threshold();
-  auto rect = translate(bounds, delta);
-  auto offset = Point(0, 0);
-  for(auto is_x : {true, false}) {
-    auto best = find_alignment(is_x, get_features(rect, is_x), threshold);
-    if(auto spacing = find_spacing(is_x, rect, threshold)) {
-      keep_closest(best, *spacing);
-    }
-    if(!best) {
-      continue;
+  prepare();
+  auto suppress_snapped = [] (const Snap& snap, Suppress suppress) {
+    auto is_x = snap.m_x.m_is_snapped || suppress == Suppress::ALL ||
+      suppress == Suppress::X;
+    auto is_y = snap.m_y.m_is_snapped || suppress == Suppress::ALL ||
+      suppress == Suppress::Y;
+    if(is_x && is_y) {
+      return Suppress::ALL;
     } else if(is_x) {
-      offset.m_x = *best;
-    } else {
-      offset.m_y = *best;
+      return Suppress::X;
+    } else if(is_y) {
+      return Suppress::Y;
+    }
+    return Suppress::NONE;
+  };
+  auto exact = [] (const Snap& snap, std::optional<double>& x,
+      std::optional<double>& y) {
+    if(snap.m_x.m_is_snapped) {
+      x = 0;
+    }
+    if(snap.m_y.m_is_snapped) {
+      y = 0;
+    }
+  };
+  auto apply = [] (const Snap& snap, Point& value, Rect& rect) {
+    value.m_x += snap.m_x.m_delta;
+    value.m_y += snap.m_y.m_delta;
+    rect.m_x += snap.m_x.m_delta;
+    rect.m_y += snap.m_y.m_delta;
+  };
+  auto moving = translate(bounds, delta);
+  auto guides = Suppress::NONE;
+  auto grid = Suppress::NONE;
+  auto spacing = Suppress::NONE;
+  auto objects = Suppress::NONE;
+  if(m_has_artboard_nodes && m_context->get_zoom() <= CENTER_ZOOM) {
+    objects = Suppress::CENTER;
+  }
+  auto object_x = std::optional<double>();
+  auto object_y = std::optional<double>();
+  auto spacing_x = std::optional<double>();
+  auto spacing_y = std::optional<double>();
+  if(modifiers.testFlag(Qt::ShiftModifier)) {
+    if(delta.m_x == 0) {
+      guides = grid = spacing = Suppress::X;
+      object_x = 0;
+    } else if(delta.m_y == 0) {
+      guides = grid = spacing = Suppress::Y;
+      object_y = 0;
     }
   }
-  auto snapped = translate(rect, offset);
-  for(auto is_x : {true, false}) {
-    add_lines(is_x, snapped, get_features(snapped, is_x));
-    add_spacing(is_x, snapped);
+  if(m_artboard) {
+    auto artboard = *m_artboard;
+    auto snap = snap_objects(moving, false, [&] (std::size_t target) {
+      return target == artboard;
+    }, Suppress::NONE, object_x, object_y);
+    if(snap.m_x.m_is_snapped || snap.m_y.m_is_snapped) {
+      apply(snap, delta, moving);
+      guides = suppress_snapped(snap, guides);
+      grid = suppress_snapped(snap, grid);
+      if(is_grid_snapping() || is_guide_snapping()) {
+        pixel = suppress_snapped(snap, pixel);
+      }
+    }
   }
-  return delta + offset;
+  if(auto snap = snap_guides(moving, false, guides);
+      snap.m_x.m_is_snapped || snap.m_y.m_is_snapped) {
+    apply(snap, delta, moving);
+    grid = suppress_snapped(snap, grid);
+    pixel = suppress_snapped(snap, pixel);
+    exact(snap, object_x, object_y);
+    exact(snap, spacing_x, spacing_y);
+  }
+  if(auto snap = snap_grid(moving, false, grid);
+      snap.m_x.m_is_snapped || snap.m_y.m_is_snapped) {
+    apply(snap, delta, moving);
+    pixel = suppress_snapped(snap, pixel);
+    exact(snap, object_x, object_y);
+    exact(snap, spacing_x, spacing_y);
+  }
+  if(spacing != Suppress::ALL && spacing != Suppress::X) {
+    m_x_spacing = snap_spacing(true, moving, spacing_x);
+  }
+  if(spacing != Suppress::ALL && spacing != Suppress::Y) {
+    m_y_spacing = snap_spacing(false, moving, spacing_y);
+  }
+  auto distributed = Snap();
+  if(!m_x_spacing.empty()) {
+    distributed.m_x.m_is_snapped = true;
+    distributed.m_x.m_delta = m_x_spacing.front().m_delta;
+  }
+  if(!m_y_spacing.empty()) {
+    distributed.m_y.m_is_snapped = true;
+    distributed.m_y.m_delta = m_y_spacing.front().m_delta;
+  }
+  if(distributed.m_x.m_is_snapped || distributed.m_y.m_is_snapped) {
+    apply(distributed, delta, moving);
+    pixel = suppress_snapped(distributed, pixel);
+    exact(distributed, object_x, object_y);
+  }
+  m_snap = snap_objects(moving, false, [&] (std::size_t target) {
+    return is_on_screen(target);
+  }, objects, object_x, object_y);
+  if(m_snap.m_x.m_is_snapped || m_snap.m_y.m_is_snapped) {
+    auto unused = moving;
+    apply(m_snap, delta, unused);
+    pixel = suppress_snapped(m_snap, pixel);
+  }
+  delta = round(delta);
+  show(translate(bounds, delta), false);
+  return delta;
 }
 
 Point SmartGuides::snap_point(
     Point point, SnapAxes axes, Qt::KeyboardModifiers modifiers) {
   clear_guides();
   m_is_grid_snapped = false;
-  if(!m_is_active || modifiers.testFlag(Qt::ControlModifier)) {
+  if(!m_is_active || modifiers.testFlag(Qt::ControlModifier) ||
+      axes == SnapAxes::NONE) {
     return point;
   }
-  if(!m_is_collected) {
-    collect();
+  prepare();
+  auto suppress = Suppress::NONE;
+  if(axes == SnapAxes::HORIZONTAL) {
+    suppress = Suppress::Y;
+  } else if(axes == SnapAxes::VERTICAL) {
+    suppress = Suppress::X;
   }
-  auto threshold = get_threshold();
-  auto snapped = point;
-  if(has_x(axes)) {
-    if(auto offset = find_alignment(true, {point.m_x}, threshold)) {
-      snapped.m_x += *offset;
-      m_is_grid_snapped = is_on_grid(true, snapped.m_x);
-    }
-  }
-  if(has_y(axes)) {
-    if(auto offset = find_alignment(false, {point.m_y}, threshold)) {
-      snapped.m_y += *offset;
-      m_is_grid_snapped =
-        m_is_grid_snapped || is_on_grid(false, snapped.m_y);
-    }
-  }
-  auto rect = Rect(snapped.m_x, snapped.m_y, 0, 0);
-  if(has_x(axes)) {
-    add_lines(true, rect, {snapped.m_x});
-  }
-  if(has_y(axes)) {
-    add_lines(false, rect, {snapped.m_y});
-  }
+  m_snap = snap_aligned(point, suppress, std::nullopt);
+  m_is_grid_snapped = m_snap.m_x.m_is_grid || m_snap.m_y.m_is_grid;
+  auto snapped =
+    Point(point.m_x + m_snap.m_x.m_delta, point.m_y + m_snap.m_y.m_delta);
+  show(Rect(snapped.m_x, snapped.m_y, 0, 0), true);
   return snapped;
 }
 
 LineEnds SmartGuides::snap_line(Point start, Point end, bool is_angle_kept,
     bool is_mirrored, Qt::KeyboardModifiers modifiers) {
   clear_guides();
+  m_is_grid_snapped = false;
   if(!m_is_active || modifiers.testFlag(Qt::ControlModifier)) {
     return LineEnds(start, end);
   }
-  if(!m_is_collected) {
-    collect();
-  }
-  auto end_offset = find_line_offset(end, start, is_angle_kept);
+  prepare();
+  auto end_snap = Snap();
+  auto end_offset = find_line_offset(end, start, is_angle_kept, end_snap);
+  auto start_snap = Snap();
   auto start_offset = std::optional<Point>();
   if(is_mirrored) {
-    start_offset = find_line_offset(start, end, is_angle_kept);
+    start_offset = find_line_offset(start, end, is_angle_kept, start_snap);
   }
-  auto offset = pick_smaller(end_offset, start_offset);
-  if(!offset) {
+  auto is_end = static_cast<bool>(end_offset);
+  if(end_offset && start_offset) {
+    is_end = dot(*end_offset, *end_offset) <=
+      dot(*start_offset, *start_offset);
+  } else if(!end_offset && !start_offset) {
     return LineEnds(start, end);
   }
   auto ends = LineEnds(start, end);
-  auto snapped = Point(0, 0);
-  if(offset == end_offset) {
-    ends.m_end = end + *offset;
+  if(is_end) {
+    ends.m_end = end + *end_offset;
     if(is_mirrored) {
-      ends.m_start = start - *offset;
+      ends.m_start = start - *end_offset;
     }
-    snapped = ends.m_end;
+    m_snap = end_snap;
+    m_line_end = ends.m_end;
   } else {
-    ends.m_start = start + *offset;
-    ends.m_end = end - *offset;
-    snapped = ends.m_start;
+    ends.m_start = start + *start_offset;
+    ends.m_end = end - *start_offset;
+    m_snap = start_snap;
+    m_line_end = ends.m_start;
   }
+  m_is_grid_snapped = m_snap.m_x.m_is_grid || m_snap.m_y.m_is_grid;
   auto rect = Rect(std::min(ends.m_start.m_x, ends.m_end.m_x),
     std::min(ends.m_start.m_y, ends.m_end.m_y),
     std::abs(ends.m_end.m_x - ends.m_start.m_x),
     std::abs(ends.m_end.m_y - ends.m_start.m_y));
-  add_lines(true, rect, {snapped.m_x});
-  add_lines(false, rect, {snapped.m_y});
+  show(rect, false);
   return ends;
+}
+
+void SmartGuides::place(const Rect& bounds) {
+  if(!m_is_active || m_line_end) {
+    return;
+  }
+  show(bounds, false);
 }
 
 bool SmartGuides::is_grid_snapped() const {
@@ -546,15 +625,22 @@ void SmartGuides::end() {
   m_is_active = false;
   m_is_collected = false;
   m_is_grid_snapped = false;
+  m_has_artboard_nodes = false;
   m_nodes.clear();
   m_included.clear();
   m_targets.clear();
   m_objects.clear();
+  m_artboard = std::nullopt;
   m_x_entries.clear();
   m_y_entries.clear();
-  m_square_grid = std::nullopt;
-  m_rows = RowIndex();
-  m_columns = RowIndex();
+  m_x_guides.clear();
+  m_y_guides.clear();
+  m_columns = std::nullopt;
+  m_square_frame = std::nullopt;
+  m_viewport = std::nullopt;
+  m_on_screen.clear();
+  m_row_index = RowIndex();
+  m_column_index = RowIndex();
   m_marks.clear();
   clear_guides();
 }
@@ -604,44 +690,39 @@ void SmartGuides::measure(
   }
 }
 
-void SmartGuides::draw(const Matrix& view, CanvasOverlay& overlay) const {
-  auto scale = m_context->get_scale();
-  for(auto& line : m_lines) {
-    draw_line(view, line, ALIGNMENT_COLOR, overlay);
+void SmartGuides::prepare() {
+  if(!m_is_collected || m_zoom != m_context->get_zoom() ||
+      !(m_grid_settings == m_context->get_grid_settings()) ||
+      !(m_guide_settings == m_context->get_guide_settings())) {
+    collect();
   }
-  for(auto& line : m_measured_lines) {
-    auto start = view.map(line.m_start);
-    auto end = view.map(line.m_end);
-    auto length = distance(start, end);
-    for(auto offset = 0.0; offset < length; offset += 2 * DASH_LENGTH) {
-      overlay.m_shapes.push_back(make_overlay_line(
-        interpolate(start, end, offset / length), interpolate(start, end,
-          std::min(offset + DASH_LENGTH, length) / length), LINE_WIDTH,
-        DISTANCE_COLOR));
-    }
-  }
-  for(auto& line : m_measured_edges) {
-    draw_line(view, line, ALIGNMENT_COLOR, overlay);
-  }
-  for(auto& distance : m_distances) {
-    draw_distance(view, distance, scale, overlay);
-  }
-  for(auto& distance : m_measured_distances) {
-    draw_distance(view, distance, scale, overlay);
-  }
+  update_viewport();
 }
 
 void SmartGuides::collect() {
   m_is_collected = true;
+  m_revision = m_context->get_revision();
+  m_zoom = m_context->get_zoom();
+  m_grid_settings = m_context->get_grid_settings();
+  m_guide_settings = m_context->get_guide_settings();
+  m_has_artboard_nodes = false;
   m_targets.clear();
   m_objects.clear();
+  m_artboard = std::nullopt;
   m_x_entries.clear();
   m_y_entries.clear();
-  m_square_grid = std::nullopt;
+  m_x_guides.clear();
+  m_y_guides.clear();
+  m_columns = std::nullopt;
+  m_square_frame = std::nullopt;
+  m_viewport = std::nullopt;
   auto& document = m_context->get_document();
   auto& measurer = m_context->get_text_measurer();
   auto excluded = std::unordered_set<NodeId>();
   for(auto& id : m_nodes) {
+    if(auto node = document.find(id); node && node->get_artboard()) {
+      m_has_artboard_nodes = true;
+    }
     auto current = id;
     while(auto node = document.find(current)) {
       if(!excluded.insert(current).second || node->m_parent.is_nil()) {
@@ -663,7 +744,7 @@ void SmartGuides::collect() {
     }
     if(auto bounds = get_world_bounds(
         document, child, BoundsType::GEOMETRY, measurer)) {
-      add_target(*bounds, true, true);
+      add_target(*bounds, static_cast<bool>(node->get_artboard()), true);
     }
   }
   for(auto& id : m_included) {
@@ -673,7 +754,7 @@ void SmartGuides::collect() {
     }
     if(auto bounds =
         get_world_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
-      add_target(*bounds, true, false);
+      add_target(*bounds, false, false);
     }
   }
   if(container) {
@@ -685,15 +766,114 @@ void SmartGuides::collect() {
   auto order = [] (const auto& left, const auto& right) {
     return left.m_value < right.m_value;
   };
-  std::sort(m_x_entries.begin(), m_x_entries.end(), order);
-  std::sort(m_y_entries.begin(), m_y_entries.end(), order);
+  std::stable_sort(m_x_entries.begin(), m_x_entries.end(), order);
+  std::stable_sort(m_y_entries.begin(), m_y_entries.end(), order);
+  std::sort(m_x_guides.begin(), m_x_guides.end());
+  std::sort(m_y_guides.begin(), m_y_guides.end());
   index(true);
   index(false);
   m_marks.assign(m_targets.size(), 0);
 }
 
+void SmartGuides::add_target(
+    const Rect& bounds, bool is_artboard, bool is_object) {
+  auto index = m_targets.size();
+  m_targets.push_back(Target(bounds, is_artboard, is_object));
+  if(is_object) {
+    m_objects.push_back(index);
+  }
+  for(auto is_x : {true, false}) {
+    auto along = get_along(bounds, is_x);
+    auto& entries = is_x ? m_x_entries : m_y_entries;
+    entries.push_back(Entry(along.m_start, index, Side::START));
+    entries.push_back(Entry(get_middle(along), index, Side::CENTER));
+    entries.push_back(Entry(along.m_end, index, Side::END));
+  }
+}
+
+void SmartGuides::add_artboard(const NodeId& id) {
+  auto& document = m_context->get_document();
+  auto& artboard = *document.get(id).get_artboard();
+  auto& frame = artboard.m_frame;
+  m_artboard = m_targets.size();
+  add_target(frame, true, false);
+  if(m_context->get_guide_settings().m_is_visible) {
+    for(auto& guide : artboard.m_guides) {
+      if(guide.m_orientation == Orientation::HORIZONTAL) {
+        m_y_guides.push_back(frame.m_y + guide.m_position);
+      } else {
+        m_x_guides.push_back(frame.m_x + guide.m_position);
+      }
+    }
+  }
+  auto& settings = m_context->get_grid_settings();
+  if(!is_grid_visible(settings)) {
+    return;
+  }
+  auto grid = artboard.m_layout_grid.value_or(make_initial_grid(
+    artboard, document.get_resources().m_grid_defaults));
+  auto zoom = m_context->get_zoom();
+  auto& margins = grid.m_margins;
+  if(settings.m_is_layout_visible && grid.m_column_count > 0) {
+    auto count = grid.m_column_count;
+    auto room = frame.m_width - margins.m_left - margins.m_right -
+      grid.m_gutter * (count - 1);
+    auto shown = std::max(MINIMUM_COLUMN_WIDTH, room / count);
+    auto height = frame.m_height - margins.m_top - margins.m_bottom;
+    if(zoom >= 1 || std::min(shown, height) * zoom >= MINIMUM_COLUMN_WIDTH) {
+      auto width = std::floor(room / count);
+      auto right = frame.m_width - margins.m_left -
+        (count * width + (count - 1) * grid.m_gutter);
+      m_columns = LayoutColumns(frame, margins.m_left, width, grid.m_gutter,
+        count, right, margins.m_top, margins.m_bottom);
+    }
+  }
+  if(settings.m_is_square_visible && grid.m_square_size.m_width > 0 &&
+      grid.m_square_size.m_height > 0 && (zoom >= 1 ||
+        grid.m_square_size.m_width * zoom > MINIMUM_SQUARE_SPACING)) {
+    m_square_frame = frame;
+    m_square_size = grid.m_square_size;
+  }
+}
+
+void SmartGuides::clear_guides() {
+  m_line_end = std::nullopt;
+  m_snap = Snap();
+  m_x_spacing.clear();
+  m_y_spacing.clear();
+  m_lines.clear();
+  m_distances.clear();
+  m_spacings.clear();
+}
+
+void SmartGuides::update_viewport() const {
+  auto size = m_context->get_size();
+  auto inverse = invert(m_context->get_view());
+  auto viewport = std::optional<Rect>();
+  if(inverse && size.m_width > 0 && size.m_height > 0) {
+    viewport = inverse->map(Rect(0, 0, size.m_width, size.m_height));
+  }
+  if(viewport == m_viewport && m_on_screen.size() == m_targets.size()) {
+    return;
+  }
+  m_viewport = viewport;
+  m_on_screen.assign(m_targets.size(), 1);
+  if(!m_viewport) {
+    return;
+  }
+  for(auto i = std::size_t(0); i != m_targets.size(); ++i) {
+    auto& bounds = m_targets[i].m_bounds;
+    m_on_screen[i] = is_touching(bounds, *m_viewport) &&
+      !is_covering(bounds, *m_viewport);
+  }
+}
+
+bool SmartGuides::is_on_screen(std::size_t target) const {
+  return target < m_on_screen.size() && m_on_screen[target];
+}
+
 void SmartGuides::index(bool is_x) {
-  auto& rows = is_x ? m_rows : m_columns;
+  auto& rows = is_x ? m_row_index : m_column_index;
   rows.m_bins.clear();
   rows.m_wide.clear();
   if(m_objects.empty()) {
@@ -737,19 +917,19 @@ void SmartGuides::index(bool is_x) {
 
 std::vector<std::size_t> SmartGuides::find_row(
     bool is_x, double start, double end) const {
-  auto& rows = is_x ? m_rows : m_columns;
+  auto& rows = is_x ? m_row_index : m_column_index;
   auto row = std::vector<std::size_t>();
   if(rows.m_bins.empty()) {
     return row;
   }
   ++m_mark;
-  auto range = Interval(start, end);
   auto add = [&] (std::size_t object) {
     if(m_marks[object] == m_mark) {
       return;
     }
     m_marks[object] = m_mark;
-    if(overlaps(get_across(m_targets[object].m_bounds, is_x), range)) {
+    auto across = get_across(m_targets[object].m_bounds, is_x);
+    if(across.m_start <= end && across.m_end >= start) {
       row.push_back(object);
     }
   };
@@ -771,143 +951,344 @@ std::vector<std::size_t> SmartGuides::find_row(
   return row;
 }
 
-void SmartGuides::add_target(
-    const Rect& bounds, bool is_shown, bool is_object) {
-  auto index = m_targets.size();
-  m_targets.push_back(Target(bounds, is_shown, false));
-  if(is_object) {
-    m_objects.push_back(index);
-  }
-  for(auto value : get_features(bounds, true)) {
-    m_x_entries.push_back(Entry(value, index));
-  }
-  for(auto value : get_features(bounds, false)) {
-    m_y_entries.push_back(Entry(value, index));
-  }
+bool SmartGuides::is_guide_snapping() const {
+  return m_artboard && (!m_x_guides.empty() || !m_y_guides.empty());
 }
 
-void SmartGuides::add_line(bool is_x, double value, bool is_grid) {
-  auto index = m_targets.size();
-  m_targets.push_back(Target(Rect(0, 0, 0, 0), false, is_grid));
-  if(is_x) {
-    m_x_entries.push_back(Entry(value, index));
-  } else {
-    m_y_entries.push_back(Entry(value, index));
-  }
+bool SmartGuides::is_grid_snapping() const {
+  return is_grid_visible(m_context->get_grid_settings());
 }
 
-void SmartGuides::add_artboard(const NodeId& id) {
-  auto artboard = m_context->get_document().get(id).get_artboard();
-  auto& frame = artboard->m_frame;
-  add_target(frame, true, false);
-  for(auto& guide : artboard->m_guides) {
-    if(!m_context->get_guide_settings().m_is_visible) {
-      break;
-    } else if(guide.m_orientation == Orientation::HORIZONTAL) {
-      add_line(false, frame.m_y + guide.m_position, false);
+SmartGuides::Snap SmartGuides::snap_objects(const Rect& moving,
+    bool is_point, const std::function<bool (std::size_t)>& filter,
+    Suppress suppress, std::optional<double> initial_x,
+    std::optional<double> initial_y) const {
+  auto snap = Snap();
+  auto zoom = m_context->get_zoom();
+  if(suppress == Suppress::ALL || !(zoom > 0)) {
+    return snap;
+  }
+  auto is_center = suppress != Suppress::CENTER;
+  for(auto is_x : {true, false}) {
+    if((is_x && suppress == Suppress::X) ||
+        (!is_x && suppress == Suppress::Y)) {
+      continue;
+    }
+    auto& entries = is_x ? m_x_entries : m_y_entries;
+    auto& axis = is_x ? snap.m_x : snap.m_y;
+    auto best = is_x ? initial_x : initial_y;
+    auto radius = std::max(THRESHOLD, best ? std::abs(*best) : 0.0) / zoom +
+      TOLERANCE;
+    auto along = get_along(moving, is_x);
+    auto features = std::vector<std::pair<std::optional<Side>, double>>();
+    if(is_point) {
+      features.emplace_back(std::nullopt, along.m_start);
     } else {
-      add_line(true, frame.m_x + guide.m_position, false);
+      features.emplace_back(Side::START, along.m_start);
+      if(is_center) {
+        features.emplace_back(Side::CENTER, get_middle(along));
+      }
+      features.emplace_back(Side::END, along.m_end);
+    }
+    for(auto& [side, value] : features) {
+      auto i = std::lower_bound(entries.begin(), entries.end(),
+        value - radius, [] (const auto& entry, auto bound) {
+          return entry.m_value < bound;
+        });
+      for(; i != entries.end() && i->m_value <= value + radius; ++i) {
+        if((!is_center && i->m_side == Side::CENTER) ||
+            !filter(i->m_target)) {
+          continue;
+        }
+        auto offset = (i->m_value - value) * zoom;
+        auto alignment = Alignment(i->m_target, side, i->m_side, i->m_value);
+        if(!best) {
+          if(std::abs(offset) < THRESHOLD) {
+            best = offset;
+            axis.m_alignments.assign(1, alignment);
+          }
+        } else if(std::abs(offset) < std::abs(*best) - SCREEN_TOLERANCE) {
+          best = offset;
+          axis.m_alignments.assign(1, alignment);
+        } else if(std::abs(offset - *best) <= SCREEN_TOLERANCE) {
+          axis.m_alignments.push_back(alignment);
+        }
+      }
+    }
+    if(!axis.m_alignments.empty()) {
+      axis.m_is_snapped = true;
+      axis.m_delta = *best / zoom;
     }
   }
-  auto& settings = m_context->get_grid_settings();
-  auto& grid = artboard->m_layout_grid;
-  if(!grid || !is_grid_visible(settings)) {
-    return;
+  return snap;
+}
+
+SmartGuides::Snap SmartGuides::snap_guides(
+    const Rect& moving, bool is_point, Suppress suppress) const {
+  auto snap = Snap();
+  auto zoom = m_context->get_zoom();
+  if(!is_guide_snapping() || suppress == Suppress::ALL || !(zoom > 0)) {
+    return snap;
   }
-  if(settings.m_is_square_visible) {
-    if(grid->m_square_size.m_width > 0 && grid->m_square_size.m_height > 0) {
-      m_square_grid = SquareGrid(frame, grid->m_square_size);
+  auto threshold = GUIDE_THRESHOLD / zoom + TOLERANCE;
+  for(auto is_x : {true, false}) {
+    auto& guides = is_x ? m_x_guides : m_y_guides;
+    if(guides.empty() || (is_x && suppress == Suppress::X) ||
+        (!is_x && suppress == Suppress::Y)) {
+      continue;
     }
-    return;
+    auto along = get_along(moving, is_x);
+    auto offset = find_closest(guides, along.m_start) - along.m_start;
+    if(!is_point) {
+      auto end = find_closest(guides, along.m_end) - along.m_end;
+      if(std::abs(end) < std::abs(offset)) {
+        offset = end;
+      }
+    }
+    if(std::abs(offset) <= threshold) {
+      auto& axis = is_x ? snap.m_x : snap.m_y;
+      axis.m_is_snapped = true;
+      axis.m_delta = offset;
+    }
   }
-  if(grid->m_column_count <= 0) {
-    return;
-  }
-  auto& margins = grid->m_margins;
-  auto count = grid->m_column_count;
-  auto width = (frame.m_width - margins.m_left - margins.m_right -
-    grid->m_gutter * (count - 1)) / count;
-  if(!(width > 0)) {
-    return;
-  }
-  for(auto i = 0; i != count; ++i) {
-    auto left = frame.m_x + margins.m_left + i * (width + grid->m_gutter);
-    add_line(true, left, true);
-    add_line(true, left + width, true);
-  }
+  return snap;
 }
 
-void SmartGuides::clear_guides() {
-  m_lines.clear();
-  m_distances.clear();
+SmartGuides::Snap SmartGuides::snap_grid(
+    const Rect& moving, bool is_point, Suppress suppress) const {
+  auto snap = Snap();
+  auto zoom = m_context->get_zoom();
+  if(!is_grid_snapping() || suppress == Suppress::ALL || !(zoom > 0)) {
+    return snap;
+  }
+  auto threshold = GUIDE_THRESHOLD / zoom + TOLERANCE;
+  auto snap_axes = [&] (auto snap_coordinate, const Rect& frame) {
+    auto result = Snap();
+    for(auto is_x : {true, false}) {
+      if((is_x && suppress == Suppress::X) ||
+          (!is_x && suppress == Suppress::Y)) {
+        continue;
+      }
+      auto along = get_along(moving, is_x);
+      auto origin = is_x ? frame.m_x : frame.m_y;
+      auto start = along.m_start - origin;
+      auto offset = snap_coordinate(is_x, start) - start;
+      if(!is_point) {
+        auto end = along.m_end - origin;
+        auto end_offset = snap_coordinate(is_x, end) - end;
+        if(std::abs(end_offset) < std::abs(offset)) {
+          offset = end_offset;
+        }
+      }
+      if(std::abs(offset) <= threshold) {
+        auto& axis = is_x ? result.m_x : result.m_y;
+        axis.m_is_snapped = true;
+        axis.m_is_grid = true;
+        axis.m_delta = offset;
+      }
+    }
+    return result;
+  };
+  if(m_columns) {
+    auto& columns = *m_columns;
+    snap = snap_axes([&] (bool is_x, double value) {
+      auto& frame = columns.m_frame;
+      if(!is_x) {
+        auto bottom = frame.m_height - columns.m_bottom;
+        if(std::abs(value - columns.m_top) <= std::abs(value - bottom)) {
+          return columns.m_top;
+        }
+        return bottom;
+      }
+      if(value <= columns.m_left) {
+        return columns.m_left;
+      } else if(value >= frame.m_width - columns.m_right) {
+        return frame.m_width - columns.m_right;
+      }
+      auto step = columns.m_width + columns.m_gutter;
+      auto start = std::floor((value - columns.m_left) / step) * step +
+        columns.m_left;
+      if(value < start + columns.m_width / 2) {
+        return start;
+      } else if(value <= start + columns.m_width + columns.m_gutter / 2) {
+        return start + columns.m_width;
+      }
+      return start + step;
+    }, columns.m_frame);
+    if(snap.m_x.m_is_snapped || snap.m_y.m_is_snapped) {
+      return snap;
+    }
+  }
+  if(m_square_frame) {
+    snap = snap_axes([&] (bool is_x, double value) {
+      auto spacing = is_x ? m_square_size.m_height : m_square_size.m_width;
+      return round_half_up(value / spacing) * spacing;
+    }, *m_square_frame);
+  }
+  return snap;
 }
 
-double SmartGuides::get_threshold() const {
+std::vector<SmartGuides::SpacingMatch> SmartGuides::snap_spacing(bool is_x,
+    const Rect& moving, std::optional<double> initial) const {
   auto zoom = m_context->get_zoom();
   if(!(zoom > 0)) {
-    return 0;
+    return {};
   }
-  return THRESHOLD / zoom;
-}
-
-std::optional<double> SmartGuides::find_alignment(bool is_x,
-    const std::vector<double>& values, double threshold) const {
-  auto& entries = is_x ? m_x_entries : m_y_entries;
-  auto best = std::optional<double>();
-  for(auto value : values) {
-    auto i = std::lower_bound(entries.begin(), entries.end(),
-      value - threshold, [] (const auto& entry, auto bound) {
-        return entry.m_value < bound;
-      });
-    for(; i != entries.end() && i->m_value <= value + threshold; ++i) {
-      if(std::abs(i->m_value - value) < threshold) {
-        keep_closest(best, i->m_value - value);
+  auto along = get_along(moving, is_x);
+  auto across = get_across(moving, is_x);
+  auto row = std::vector<Rect>();
+  for(auto index : find_row(is_x, across.m_start, across.m_end)) {
+    if(!is_on_screen(index)) {
+      continue;
+    }
+    auto& bounds = m_targets[index].m_bounds;
+    auto extent = get_along(bounds, is_x);
+    if(extent.m_start > along.m_end || extent.m_end < along.m_start) {
+      row.push_back(bounds);
+    }
+  }
+  std::sort(row.begin(), row.end(), [&] (const auto& left, const auto& right) {
+    auto first = get_along(left, is_x).m_start;
+    auto second = get_along(right, is_x).m_start;
+    if(first != second) {
+      return first < second;
+    }
+    return get_across(left, is_x).m_start < get_across(right, is_x).m_start;
+  });
+  auto last_before = -1;
+  auto first_after = static_cast<int>(row.size());
+  for(auto i = 0; i != static_cast<int>(row.size()); ++i) {
+    auto extent = get_along(row[i], is_x);
+    if(extent.m_end < along.m_start) {
+      last_before = i;
+    } else if(extent.m_start > along.m_end) {
+      first_after = i;
+      break;
+    }
+  }
+  struct SideMatch {
+    double m_delta;
+    std::vector<Gap> m_gaps;
+  };
+  auto tolerance = THRESHOLD / zoom;
+  auto check = [&] (int first, int last, double gap,
+      std::optional<double> best) -> std::optional<SideMatch> {
+    if(first >= last) {
+      return std::nullopt;
+    }
+    auto offset = best.value_or(tolerance);
+    auto gaps = std::vector<Gap>();
+    for(auto i = first; i < last; ++i) {
+      auto& left = row[i];
+      auto& right = row[i + 1];
+      auto space = get_along(right, is_x).m_start - get_along(left, is_x).m_end;
+      if(space <= 0) {
+        continue;
+      }
+      auto difference = space - gap;
+      if(std::abs(difference) < std::abs(offset) - TOLERANCE) {
+        gaps.assign(1, Gap(left, right));
+        offset = difference;
+      } else if(std::abs(difference - offset) <= TOLERANCE) {
+        gaps.push_back(Gap(left, right));
       }
     }
-    if(m_square_grid) {
-      auto& frame = m_square_grid->m_frame;
-      auto extent = get_along(frame, is_x);
-      auto size = is_x ? m_square_grid->m_size.m_width :
-        m_square_grid->m_size.m_height;
-      auto line = extent.m_start +
-        std::round((value - extent.m_start) / size) * size;
-      if(line >= extent.m_start && line <= extent.m_end &&
-          std::abs(line - value) < threshold) {
-        keep_closest(best, line - value);
-      }
+    if(gaps.empty() || std::abs(offset - tolerance) <= TOLERANCE) {
+      return std::nullopt;
     }
+    return SideMatch(offset, std::move(gaps));
+  };
+  auto before = std::optional<SideMatch>();
+  auto before_gap = 0.0;
+  if(last_before > 0) {
+    before_gap = along.m_start - get_along(row[last_before], is_x).m_end;
+    before = check(0, last_before, before_gap, initial);
   }
-  return best;
+  auto after = std::optional<SideMatch>();
+  auto after_gap = 0.0;
+  if(first_after < static_cast<int>(row.size()) - 1) {
+    after_gap = get_along(row[first_after], is_x).m_start - along.m_end;
+    auto best = initial;
+    if(before) {
+      best = -before->m_delta;
+    }
+    after = check(first_after, static_cast<int>(row.size()) - 1, after_gap,
+      best);
+  }
+  auto matches = std::vector<SpacingMatch>();
+  if(before && (!after ||
+      std::abs(after->m_delta + before->m_delta) <= TOLERANCE)) {
+    matches.push_back(SpacingMatch(row[last_before], true,
+      before_gap + before->m_delta, before->m_delta,
+      std::move(before->m_gaps)));
+  }
+  if(after) {
+    matches.push_back(SpacingMatch(row[first_after], false,
+      after_gap + after->m_delta, -after->m_delta,
+      std::move(after->m_gaps)));
+  }
+  return matches;
 }
 
-bool SmartGuides::is_on_grid(bool is_x, double value) const {
-  auto& entries = is_x ? m_x_entries : m_y_entries;
-  auto i = std::lower_bound(entries.begin(), entries.end(),
-    value - LINE_TOLERANCE, [] (const auto& entry, auto bound) {
-      return entry.m_value < bound;
-    });
-  for(; i != entries.end() && i->m_value <= value + LINE_TOLERANCE; ++i) {
-    if(m_targets[i->m_target].m_is_grid) {
-      return true;
+SmartGuides::Snap SmartGuides::snap_aligned(
+    Point point, Suppress suppress, std::optional<double> initial) const {
+  auto moving = Rect(point.m_x, point.m_y, 0, 0);
+  auto on_screen = [&] (std::size_t target) {
+    return is_on_screen(target);
+  };
+  if(!is_grid_snapping() && !is_guide_snapping()) {
+    return snap_objects(moving, true, on_screen, suppress, initial, initial);
+  }
+  auto result = Snap();
+  auto merge = [&] (const Snap& snap) {
+    for(auto is_x : {true, false}) {
+      auto& from = is_x ? snap.m_x : snap.m_y;
+      auto& to = is_x ? result.m_x : result.m_y;
+      if(from.m_is_snapped && !to.m_is_snapped) {
+        to.m_is_snapped = true;
+        to.m_delta = from.m_delta;
+        to.m_is_grid = from.m_is_grid;
+      }
     }
-  }
-  if(!m_square_grid) {
-    return false;
-  }
-  auto extent = get_along(m_square_grid->m_frame, is_x);
-  auto size = is_x ? m_square_grid->m_size.m_width :
-    m_square_grid->m_size.m_height;
-  auto line = extent.m_start +
-    std::round((value - extent.m_start) / size) * size;
-  return line >= extent.m_start && line <= extent.m_end &&
-    std::abs(line - value) <= LINE_TOLERANCE;
+    moving.m_x = point.m_x + result.m_x.m_delta;
+    moving.m_y = point.m_y + result.m_y.m_delta;
+  };
+  auto suppress_snapped = [&] {
+    auto is_x = result.m_x.m_is_snapped || suppress == Suppress::ALL ||
+      suppress == Suppress::X;
+    auto is_y = result.m_y.m_is_snapped || suppress == Suppress::ALL ||
+      suppress == Suppress::Y;
+    if(is_x && is_y) {
+      return Suppress::ALL;
+    } else if(is_x) {
+      return Suppress::X;
+    } else if(is_y) {
+      return Suppress::Y;
+    }
+    return Suppress::NONE;
+  };
+  merge(snap_objects(moving, true, [&] (std::size_t target) {
+    return m_targets[target].m_is_artboard && is_on_screen(target);
+  }, suppress, initial, initial));
+  merge(snap_guides(moving, true, suppress_snapped()));
+  merge(snap_grid(moving, true, suppress_snapped()));
+  auto initial_x = result.m_x.m_is_snapped ? std::optional(0.0) : initial;
+  auto initial_y = result.m_y.m_is_snapped ? std::optional(0.0) : initial;
+  auto objects =
+    snap_objects(moving, true, on_screen, suppress, initial_x, initial_y);
+  merge(objects);
+  result.m_x.m_alignments = std::move(objects.m_x.m_alignments);
+  result.m_y.m_alignments = std::move(objects.m_y.m_alignments);
+  return result;
 }
 
 std::optional<Point> SmartGuides::find_line_offset(
-    Point point, Point anchor, bool is_angle_kept) const {
-  auto threshold = get_threshold();
-  auto x = find_alignment(true, {point.m_x}, threshold);
-  auto y = find_alignment(false, {point.m_y}, threshold);
+    Point point, Point anchor, bool is_angle_kept, Snap& snap) const {
+  snap = snap_aligned(point, Suppress::NONE, LINE_THRESHOLD);
+  auto x = snap.m_x.m_is_snapped ? std::optional(snap.m_x.m_delta) :
+    std::nullopt;
+  auto y = snap.m_y.m_is_snapped ? std::optional(snap.m_y.m_delta) :
+    std::nullopt;
   if(!x && !y) {
     return std::nullopt;
   } else if(!is_angle_kept) {
@@ -931,145 +1312,175 @@ std::optional<Point> SmartGuides::find_line_offset(
         std::abs(along_x->m_y - along_y->m_y) <= LINE_TOLERANCE)) {
     return Point(along_x->m_x, along_y->m_y);
   }
-  return pick_smaller(along_x, along_y);
+  if(along_x && (!along_y ||
+      dot(*along_x, *along_x) <= dot(*along_y, *along_y))) {
+    snap.m_y = AxisSnap();
+    return along_x;
+  } else if(along_y) {
+    snap.m_x = AxisSnap();
+    return along_y;
+  }
+  snap = Snap();
+  return std::nullopt;
 }
 
-std::optional<double> SmartGuides::find_spacing(
-    bool is_x, const Rect& rect, double threshold) const {
-  auto along = get_along(rect, is_x);
-  auto across = get_across(rect, is_x);
-  auto length = along.m_end - along.m_start;
-  auto center = get_middle(along);
-  auto row = std::vector<Neighbour>();
-  for(auto index : find_row(is_x, across.m_start, across.m_end)) {
-    auto& bounds = m_targets[index].m_bounds;
-    row.push_back(
-      Neighbour(get_along(bounds, is_x), get_across(bounds, is_x)));
-  }
-  if(row.empty()) {
-    return std::nullopt;
-  }
-  auto best = std::optional<double>();
-  auto consider = [&] (double start) {
-    auto offset = start - along.m_start;
-    if(std::abs(offset) < threshold) {
-      keep_closest(best, offset);
+void SmartGuides::show(const Rect& bounds, bool is_point) {
+  m_lines.clear();
+  m_distances.clear();
+  m_spacings.clear();
+  auto get_side = [] (const Rect& rect, bool is_x, Side side) {
+    auto along = get_along(rect, is_x);
+    if(side == Side::START) {
+      return along.m_start;
+    } else if(side == Side::CENTER) {
+      return get_middle(along);
     }
+    return along.m_end;
   };
-  auto before = find_before(row, along.m_start + threshold, center);
-  auto after = find_after(row, along.m_end - threshold, center);
-  if(before && after) {
-    auto room = after->m_start - before->m_end - length;
-    if(room >= 0) {
-      consider(before->m_end + room / 2);
+  for(auto is_x : {true, false}) {
+    auto& axis = is_x ? m_snap.m_x : m_snap.m_y;
+    auto groups = std::vector<std::pair<double, Interval>>();
+    auto sides = std::vector<std::optional<Side>>();
+    for(auto& alignment : axis.m_alignments) {
+      auto across = get_across(bounds, is_x);
+      if(m_line_end) {
+        auto coordinate = is_x ? m_line_end->m_y : m_line_end->m_x;
+        across = Interval(coordinate, coordinate);
+      }
+      auto target = get_across(m_targets[alignment.m_target].m_bounds, is_x);
+      auto extent = Interval(std::min(across.m_start, target.m_start),
+        std::max(across.m_end, target.m_end));
+      auto group = std::find_if(groups.begin(), groups.end(),
+        [&] (const auto& entry) {
+          return std::abs(entry.first - alignment.m_value) <= TOLERANCE;
+        });
+      if(group == groups.end()) {
+        groups.emplace_back(alignment.m_value, extent);
+        sides.push_back(alignment.m_side);
+      } else {
+        group->second.m_start =
+          std::min(group->second.m_start, extent.m_start);
+        group->second.m_end = std::max(group->second.m_end, extent.m_end);
+      }
+    }
+    for(auto i = std::size_t(0); i != groups.size(); ++i) {
+      auto value = groups[i].first;
+      if(m_line_end) {
+        value = is_x ? m_line_end->m_x : m_line_end->m_y;
+      } else if(sides[i]) {
+        value = get_side(bounds, is_x, *sides[i]);
+      }
+      m_lines.push_back(GuideLine(
+        make_point(is_x, value, groups[i].second.m_start),
+        make_point(is_x, value, groups[i].second.m_end)));
     }
   }
-  if(before) {
-    if(auto outer = find_before(row, before->m_start + TOLERANCE,
-        get_middle(*before))) {
-      auto gap = before->m_start - outer->m_end;
-      if(gap >= 0) {
-        consider(before->m_end + gap);
+  for(auto is_x : {true, false}) {
+    for(auto& match : is_x ? m_x_spacing : m_y_spacing) {
+      auto add = [&] (const Rect& first, const Rect& second) {
+        auto gap = Interval(get_along(first, is_x).m_end,
+          get_along(second, is_x).m_start);
+        gap.m_end = std::max(gap.m_end, gap.m_start);
+        auto extent = Interval(std::min(get_across(first, is_x).m_start,
+          get_across(second, is_x).m_start), std::max(
+            get_across(first, is_x).m_end, get_across(second, is_x).m_end));
+        m_spacings.push_back(
+          GuideSpacing(make_rect(is_x, gap, extent), is_x, match.m_value));
+      };
+      for(auto& gap : match.m_gaps) {
+        add(gap.m_first, gap.m_second);
+      }
+      if(match.m_is_before) {
+        add(match.m_neighbour, bounds);
+      } else {
+        add(bounds, match.m_neighbour);
       }
     }
   }
-  if(after) {
-    if(auto outer = find_after(row, after->m_end - TOLERANCE,
-        get_middle(*after))) {
-      auto gap = outer->m_start - after->m_end;
-      if(gap >= 0) {
-        consider(after->m_start - gap - length);
-      }
-    }
+  if(is_point || (bounds.m_width == 0 && bounds.m_height == 0)) {
+    return;
   }
-  return best;
-}
-
-void SmartGuides::add_lines(
-    bool is_x, const Rect& rect, const std::vector<double>& values) {
-  auto& entries = is_x ? m_x_entries : m_y_entries;
-  auto across = get_across(rect, is_x);
-  auto drawn = std::vector<double>();
-  for(auto value : values) {
-    if(std::any_of(drawn.begin(), drawn.end(), [&] (auto other) {
-        return std::abs(other - value) <= TOLERANCE;
-      })) {
+  for(auto is_x : {true, false}) {
+    if((is_x && !m_y_spacing.empty()) || (!is_x && !m_x_spacing.empty())) {
       continue;
     }
-    drawn.push_back(value);
-    auto start = across.m_start;
-    auto end = across.m_end;
-    auto is_shown = false;
-    auto i = std::lower_bound(entries.begin(), entries.end(),
-      value - TOLERANCE, [] (const auto& entry, auto bound) {
-        return entry.m_value < bound;
-      });
-    for(; i != entries.end() && i->m_value <= value + TOLERANCE; ++i) {
-      auto& target = m_targets[i->m_target];
-      if(!target.m_is_shown) {
-        continue;
+    auto& axis = is_x ? m_snap.m_x : m_snap.m_y;
+    struct Nearest {
+      double m_distance;
+      Side m_side;
+    };
+    auto before = std::optional<Nearest>();
+    auto after = std::optional<Nearest>();
+    auto across = get_across(bounds, is_x);
+    for(auto& alignment : axis.m_alignments) {
+      auto target = get_across(m_targets[alignment.m_target].m_bounds, is_x);
+      auto side = alignment.m_side.value_or(alignment.m_target_side);
+      auto keep = [&] (std::optional<Nearest>& nearest, double distance) {
+        if(!nearest || distance < nearest->m_distance) {
+          nearest = Nearest(distance, side);
+        }
+      };
+      if(target.m_end < across.m_start) {
+        keep(before, across.m_start - target.m_end);
+      } else if(across.m_end < target.m_start) {
+        keep(after, target.m_start - across.m_end);
+      } else if(!m_line_end) {
+        if(target.m_start < across.m_start) {
+          keep(before, across.m_start - target.m_start);
+        }
+        if(across.m_end < target.m_end) {
+          keep(after, target.m_end - across.m_end);
+        }
       }
-      auto extent = get_across(target.m_bounds, is_x);
-      start = std::min(start, extent.m_start);
-      end = std::max(end, extent.m_end);
-      is_shown = true;
     }
-    if(is_shown) {
-      m_lines.push_back(GuideLine(
-        make_point(is_x, value, start), make_point(is_x, value, end)));
+    auto line_coordinate = [&] (Side side) {
+      if(m_line_end) {
+        return is_x ? m_line_end->m_x : m_line_end->m_y;
+      }
+      return get_side(bounds, is_x, side);
+    };
+    if(before) {
+      auto line = line_coordinate(before->m_side);
+      m_distances.push_back(GuideDistance(make_point(is_x, line,
+        across.m_start), make_point(is_x, line,
+          across.m_start - before->m_distance), LabelSide::LEADING, is_x));
+    }
+    if(after) {
+      auto line = line_coordinate(after->m_side);
+      m_distances.push_back(GuideDistance(make_point(is_x, line,
+        across.m_end), make_point(is_x, line,
+          across.m_end + after->m_distance), LabelSide::LEADING, is_x));
     }
   }
 }
 
-void SmartGuides::add_spacing(bool is_x, const Rect& rect) {
-  auto along = get_along(rect, is_x);
-  auto across = get_across(rect, is_x);
-  auto center = get_middle(along);
-  auto row = std::vector<Neighbour>();
-  for(auto index : find_row(is_x, across.m_start, across.m_end)) {
-    auto& bounds = m_targets[index].m_bounds;
-    row.push_back(
-      Neighbour(get_along(bounds, is_x), get_across(bounds, is_x)));
+void SmartGuides::draw(const Matrix& view, CanvasOverlay& overlay) const {
+  auto scale = m_context->get_scale();
+  for(auto& line : m_lines) {
+    draw_line(view, line, ALIGNMENT_COLOR, overlay);
   }
-  auto add = [&] (Interval first, Interval first_across, Interval second,
-      Interval second_across) {
-    auto gap = second.m_start - first.m_end;
-    if(!(gap > TOLERANCE)) {
-      return;
-    }
-    auto middle = get_middle(first_across, second_across);
-    auto distance = GuideDistance(make_point(is_x, first.m_end, middle),
-      make_point(is_x, second.m_start, middle));
-    if(std::find(m_distances.begin(), m_distances.end(), distance) ==
-        m_distances.end()) {
-      m_distances.push_back(distance);
-    }
-  };
-  auto is_equal = [] (double left, double right) {
-    return std::abs(left - right) <= TOLERANCE;
-  };
-  auto before = find_before(row, along.m_start + TOLERANCE, center);
-  auto after = find_after(row, along.m_end - TOLERANCE, center);
-  if(before && after && is_equal(along.m_start - before->m_end,
-      after->m_start - along.m_end)) {
-    add(*before, get_across(row, *before), along, across);
-    add(along, across, *after, get_across(row, *after));
+  for(auto& spacing : m_spacings) {
+    draw_spacing(view, spacing, scale, overlay);
   }
-  if(before) {
-    if(auto outer = find_before(row, before->m_start + TOLERANCE,
-        get_middle(*before)); outer && is_equal(
-          along.m_start - before->m_end, before->m_start - outer->m_end)) {
-      add(*outer, get_across(row, *outer), *before, get_across(row, *before));
-      add(*before, get_across(row, *before), along, across);
+  for(auto& line : m_measured_lines) {
+    auto start = view.map(line.m_start);
+    auto end = view.map(line.m_end);
+    auto length = distance(start, end);
+    for(auto offset = 0.0; offset < length; offset += 2 * DASH_LENGTH) {
+      overlay.m_shapes.push_back(make_overlay_line(
+        interpolate(start, end, offset / length), interpolate(start, end,
+          std::min(offset + DASH_LENGTH, length) / length), LINE_WIDTH,
+        DISTANCE_COLOR));
     }
   }
-  if(after) {
-    if(auto outer = find_after(row, after->m_end - TOLERANCE,
-        get_middle(*after)); outer && is_equal(
-          after->m_start - along.m_end, outer->m_start - after->m_end)) {
-      add(along, across, *after, get_across(row, *after));
-      add(*after, get_across(row, *after), *outer, get_across(row, *outer));
-    }
+  for(auto& line : m_measured_edges) {
+    draw_line(view, line, ALIGNMENT_COLOR, overlay);
+  }
+  for(auto& distance : m_distances) {
+    draw_distance(view, distance, scale, false, overlay);
+  }
+  for(auto& distance : m_measured_distances) {
+    draw_distance(view, distance, scale, true, overlay);
   }
 }
 
@@ -1104,16 +1515,17 @@ void SmartGuides::draw_line(const Matrix& view, const GuideLine& line,
 }
 
 void SmartGuides::draw_distance(const Matrix& view,
-    const GuideDistance& distance, double scale,
+    const GuideDistance& distance, double scale, bool is_clamped,
     CanvasOverlay& overlay) const {
   auto start = view.map(distance.m_start);
   auto end = view.map(distance.m_end);
   auto length = Rellu::distance(start, end);
-  if(length == 0) {
+  if(length > 0) {
+    overlay.m_shapes.push_back(
+      make_overlay_line(start, end, LINE_WIDTH, DISTANCE_COLOR));
+  } else if(is_clamped) {
     return;
   }
-  overlay.m_shapes.push_back(
-    make_overlay_line(start, end, LINE_WIDTH, DISTANCE_COLOR));
   if(!(scale > 0)) {
     return;
   }
@@ -1121,7 +1533,7 @@ void SmartGuides::draw_distance(const Matrix& view,
   auto size = Point(label->width(), label->height()) / scale;
   auto bounds = m_context->get_size();
   auto clamp = [&] (Point point) {
-    if(!(bounds.m_width > 0) || !(bounds.m_height > 0)) {
+    if(!is_clamped || !(bounds.m_width > 0) || !(bounds.m_height > 0)) {
       return point;
     }
     return Point(std::clamp(point.m_x, 0.0, bounds.m_width),
@@ -1129,7 +1541,12 @@ void SmartGuides::draw_distance(const Matrix& view,
   };
   auto center = interpolate(clamp(start), clamp(end), 0.5);
   auto is_trailing = distance.m_side == LabelSide::TRAILING;
-  if(std::abs(end.m_x - start.m_x) >= std::abs(end.m_y - start.m_y)) {
+  auto is_horizontal = !distance.m_is_vertical;
+  if(length > 0) {
+    is_horizontal =
+      std::abs(end.m_x - start.m_x) >= std::abs(end.m_y - start.m_y);
+  }
+  if(is_horizontal) {
     if(is_trailing) {
       center.m_y += LABEL_OFFSET + FONT_ASCENT / 2;
     } else {
@@ -1139,6 +1556,36 @@ void SmartGuides::draw_distance(const Matrix& view,
     center.m_x += LABEL_OFFSET + size.m_x / 2 - LABEL_PADDING;
   } else {
     center.m_x -= LABEL_OFFSET + size.m_x / 2 - LABEL_PADDING;
+  }
+  overlay.m_images.push_back(OverlayImage(label, center - size / 2));
+}
+
+void SmartGuides::draw_spacing(const Matrix& view, const GuideSpacing& spacing,
+    double scale, CanvasOverlay& overlay) const {
+  auto mapped = view.map(spacing.m_bounds);
+  auto left = std::round(mapped.m_x);
+  auto top = std::round(mapped.m_y);
+  auto rect = Rect(left, top, std::round(mapped.get_right()) - left,
+    std::round(mapped.get_bottom()) - top);
+  if(rect.m_width > 0 && rect.m_height > 0) {
+    auto shape = OverlayShape();
+    shape.m_center = rect.get_center();
+    shape.m_size = rect.get_size();
+    shape.m_fill = SPACING_COLOR;
+    overlay.m_shapes.push_back(shape);
+  }
+  if(!(scale > 0)) {
+    return;
+  }
+  auto label = get_label(format_distance(spacing.m_length), scale);
+  auto size = Point(label->width(), label->height()) / scale;
+  auto center = Point(0, 0);
+  if(spacing.m_is_horizontal) {
+    center = Point(rect.get_center().m_x,
+      rect.get_top() - LABEL_OFFSET - FONT_ASCENT / 2);
+  } else {
+    center = Point(rect.get_left() - LABEL_OFFSET - size.m_x / 2 +
+      LABEL_PADDING, rect.get_center().m_y);
   }
   overlay.m_images.push_back(OverlayImage(label, center - size / 2));
 }

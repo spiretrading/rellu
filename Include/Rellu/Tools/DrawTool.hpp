@@ -20,7 +20,8 @@ namespace Rellu {
    * appears as soon as the drag spans it, follows the pointer and the
    * modifier keys, and is selected; the whole drag is one undoable step,
    * which the tool may complete when the drag is released.
-   * Both ends of the drag snap through the context's snap service.
+   * Both ends of the drag snap through the context's snap service, which
+   * also shows what the pointer snaps to while it hovers.
    * Escape abandons a drag and otherwise returns to the select tool. The
    * tool stays active once a node is drawn. The selection is drawn with
    * its handles through SelectionHandles, and a repeat grid's own handles
@@ -118,7 +119,8 @@ namespace Rellu {
       LayoutHandles m_layout_handles;
 
       void update(ToolContext& context, const PointerEvent& event);
-      void update_hover(ToolContext& context, Point position);
+      void update_hover(ToolContext& context, Point position,
+        Qt::KeyboardModifiers modifiers);
       void finish(ToolContext& context);
   };
 

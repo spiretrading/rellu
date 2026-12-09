@@ -93,9 +93,12 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(delta == Point(-100, 0));
     REQUIRE(guides.get_lines() ==
       std::vector{GuideLine(Point(100, 100), Point(100, 210))});
-    REQUIRE(guides.get_distances().empty());
+    REQUIRE(guides.get_distances() == std::vector{GuideDistance(
+      Point(100, 200), Point(100, 150), LabelSide::LEADING, true)});
+    REQUIRE(guides.get_spacings().empty());
     guides.end();
     REQUIRE(guides.get_lines().empty());
+    REQUIRE(guides.get_distances().empty());
   }
 
   TEST_CASE("center_alignment") {
@@ -124,7 +127,7 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(guides.snap_line(Point(10, 10), Point(148, 60), false, false,
       Qt::NoModifier) == LineEnds(Point(10, 10), Point(150, 60)));
     REQUIRE(guides.get_lines() ==
-      std::vector{GuideLine(Point(150, 10), Point(150, 150))});
+      std::vector{GuideLine(Point(150, 60), Point(150, 150))});
     REQUIRE(guides.snap_line(Point(0, 52), Point(97, 149), true, false,
       Qt::NoModifier) == LineEnds(Point(0, 52), Point(98, 150)));
     REQUIRE(guides.snap_line(Point(20, 60), Point(148, 60), true, false,
@@ -255,7 +258,7 @@ TEST_SUITE("SmartGuides") {
       Qt::NoModifier) == Point(103, 97));
   }
 
-  TEST_CASE("equal_spacing") {
+  TEST_CASE("no_centered_spacing") {
     auto document = Document();
     auto transaction = Transaction(document);
     auto artboard = add_artboard(transaction, Rect(0, 0, 400, 300));
@@ -269,12 +272,33 @@ TEST_SUITE("SmartGuides") {
     auto& guides = get_guides(tools);
     guides.begin(artboard, std::vector{moved});
     REQUIRE(guides.snap_move(Rect(300, 200, 40, 50), Point(-172, -100),
-      Qt::NoModifier) == Point(-170, -100));
-    REQUIRE(guides.get_distances() == std::vector{
-      GuideDistance(Point(100, 125), Point(130, 125)),
-      GuideDistance(Point(170, 125), Point(200, 125))});
-    REQUIRE(guides.get_distances().front().get_length() == 30);
+      Qt::NoModifier) == Point(-172, -100));
+    REQUIRE(guides.get_spacings().empty());
     REQUIRE(guides.get_lines().size() == 3);
+  }
+
+  TEST_CASE("equal_spacing") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = add_artboard(transaction, Rect(0, 0, 400, 300));
+    add_rectangle(transaction, artboard, Rect(10, 100, 40, 40));
+    add_rectangle(transaction, artboard, Rect(70, 100, 40, 40));
+    auto moved = add_rectangle(transaction, artboard, Rect(300, 200, 40, 10));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(artboard, std::vector{moved});
+    REQUIRE(guides.snap_move(Rect(300, 200, 40, 10), Point(-172, -75),
+      Qt::NoModifier) == Point(-170, -75));
+    REQUIRE(guides.get_spacings() == std::vector{
+      GuideSpacing(Rect(50, 100, 20, 40), true, 20),
+      GuideSpacing(Rect(110, 100, 20, 40), true, 20)});
+    REQUIRE(guides.get_lines().empty());
+    guides.snap_move(Rect(300, 200, 40, 10), Point(-172, -75),
+      Qt::ControlModifier);
+    REQUIRE(guides.get_spacings().empty());
   }
 
   TEST_CASE("chained_spacing") {
@@ -293,9 +317,9 @@ TEST_SUITE("SmartGuides") {
     auto delta = guides.snap_move(
       Rect(300, 250, 10, 20), Point(-192, -38), Qt::NoModifier);
     REQUIRE(delta == Point(-192, -40));
-    REQUIRE(guides.get_distances() == std::vector{
-      GuideDistance(Point(125, 100), Point(125, 130)),
-      GuideDistance(Point(113, 180), Point(113, 210))});
+    REQUIRE(guides.get_spacings() == std::vector{
+      GuideSpacing(Rect(100, 100, 50, 30), false, 30),
+      GuideSpacing(Rect(100, 180, 50, 30), false, 30)});
   }
 
   TEST_CASE("distance_labels") {
@@ -344,7 +368,7 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(is_pink);
     auto position = overlay.m_images.back().m_position;
     REQUIRE(position.m_x == doctest::Approx(185 - label.width() / 4.0));
-    REQUIRE(position.m_y == doctest::Approx(125 - SmartGuides::LABEL_OFFSET -
+    REQUIRE(position.m_y == doctest::Approx(100 - SmartGuides::LABEL_OFFSET -
       SmartGuides::FONT_ASCENT / 2 - label.height() / 4.0));
     auto alignments = std::size_t(0);
     auto distances = std::size_t(0);
@@ -386,11 +410,18 @@ TEST_SUITE("SmartGuides") {
     tools.get_context().set_grid_settings(settings);
     guides.begin(id, std::vector<NodeId>());
     REQUIRE(guides.snap_point(Point(104, 50), SnapAxes::HORIZONTAL,
-      Qt::NoModifier) == Point(102.5, 50));
+      Qt::NoModifier) == Point(102, 50));
     REQUIRE(guides.is_grid_snapped());
     REQUIRE(guides.snap_point(Point(379, 50), SnapAxes::HORIZONTAL,
-      Qt::NoModifier) == Point(380, 50));
+      Qt::NoModifier) == Point(378, 50));
     REQUIRE(guides.get_lines().empty());
+    REQUIRE(guides.snap_point(Point(111, 50), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(112, 50));
+    REQUIRE(guides.snap_point(Point(150, 7), SnapAxes::VERTICAL,
+      Qt::NoModifier) == Point(150, 0));
+    REQUIRE(guides.is_grid_snapped());
+    REQUIRE(guides.get_lines() ==
+      std::vector{GuideLine(Point(0, 0), Point(400, 0))});
     REQUIRE(guides.snap_point(Point(2, 50), SnapAxes::HORIZONTAL,
       Qt::NoModifier) == Point(0, 50));
     REQUIRE(!guides.is_grid_snapped());
@@ -418,14 +449,14 @@ TEST_SUITE("SmartGuides") {
       Qt::NoModifier) == Point(220, 132));
     REQUIRE(guides.is_grid_snapped());
     REQUIRE(guides.snap_point(Point(80, 133), SnapAxes::BOTH,
-      Qt::NoModifier) == Point(80, 132));
+      Qt::NoModifier) == Point(84, 132));
     REQUIRE(guides.is_grid_snapped());
     REQUIRE(guides.snap_point(Point(219, 133), SnapAxes::BOTH,
       Qt::ControlModifier) == Point(219, 133));
     REQUIRE(!guides.is_grid_snapped());
-    REQUIRE(guides.snap_point(Point(80, 300), SnapAxes::HORIZONTAL,
-      Qt::NoModifier) == Point(80, 300));
-    REQUIRE(!guides.is_grid_snapped());
+    REQUIRE(guides.snap_point(Point(151, 300), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(148, 300));
+    REQUIRE(guides.is_grid_snapped());
   }
 
   TEST_CASE("ruler_guides") {
@@ -570,6 +601,170 @@ TEST_SUITE("SmartGuides") {
     drag(tools, Point(500, 3), Point(600, 297));
     REQUIRE(get_bounds(document, selection.get_nodes().front()) ==
       Rect(500, 0, 100, 300));
+  }
+
+  TEST_CASE("guide_priority") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto id = add_artboard(transaction, Rect(0, 0, 400, 300));
+    add_rectangle(transaction, id, Rect(52, 200, 20, 20));
+    auto moved = add_rectangle(transaction, id, Rect(300, 100, 10, 10));
+    transaction.commit();
+    auto artboard = *document.get(id).get_artboard();
+    artboard.m_guides.push_back(Guide(Orientation::VERTICAL, 50));
+    set_artboard(document, id, artboard);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(id, std::vector<NodeId>());
+    REQUIRE(guides.snap_point(Point(54, 30), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(50, 30));
+    REQUIRE(guides.get_lines().empty());
+    REQUIRE(guides.snap_point(Point(58, 30), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(50, 30));
+    REQUIRE(guides.snap_point(Point(58.5, 30), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(62, 30));
+    guides.end();
+    guides.begin(id, std::vector{moved});
+    REQUIRE(guides.snap_move(Rect(300, 100, 10, 10), Point(-243, 0),
+      Qt::NoModifier) == Point(-250, 0));
+    REQUIRE(guides.snap_move(Rect(300, 100, 10, 10), Point(-257, 0),
+      Qt::NoModifier) == Point(-260, 0));
+    auto settings = GuideSettings();
+    settings.m_is_visible = false;
+    tools.get_context().set_guide_settings(settings);
+    REQUIRE(guides.snap_move(Rect(300, 100, 10, 10), Point(-243, 0),
+      Qt::NoModifier) == Point(-243, 0));
+  }
+
+  TEST_CASE("off_screen_targets") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = add_artboard(transaction, Rect(0, 0, 2000, 300));
+    add_rectangle(transaction, artboard, Rect(1500, 100, 50, 50));
+    add_rectangle(transaction, artboard, Rect(100, 100, 50, 50));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(artboard, std::vector<NodeId>());
+    REQUIRE(guides.snap_point(Point(103, 600), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(100, 600));
+    REQUIRE(guides.snap_point(Point(1503, 600), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(1503, 600));
+    tools.set_view(make_translation(-1000, 0), 1, Size(1000, 800));
+    REQUIRE(guides.snap_point(Point(1503, 600), SnapAxes::HORIZONTAL,
+      Qt::NoModifier) == Point(1500, 600));
+  }
+
+  TEST_CASE("pixel_rounding") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(board.m_artboard, std::vector{board.m_moved});
+    REQUIRE(guides.snap_move(Rect(200, 200, 10, 10), Point(30.4, -20.6),
+      Qt::NoModifier) == Point(30, -21));
+    REQUIRE(guides.snap_move(Rect(200.25, 200, 10, 10), Point(30.4, -20.6),
+      Qt::NoModifier) == Point(30, -21));
+    REQUIRE(guides.snap_move(Rect(200.25, 200, 10, 10), Point(-97.75, 0),
+      Qt::NoModifier) == Point(-100.25, 0));
+    REQUIRE(guides.snap_move(Rect(200, 200, 10, 10), Point(30.4, -20.6),
+      Qt::ControlModifier) == Point(30, -21));
+  }
+
+  TEST_CASE("constrained_move") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(board.m_artboard, std::vector{board.m_moved});
+    REQUIRE(guides.snap_move(Rect(200, 200, 10, 10), Point(0, -98),
+      Qt::ShiftModifier) == Point(0, -100));
+    REQUIRE(guides.snap_move(Rect(200, 148, 10, 10), Point(-97, 0),
+      Qt::ShiftModifier) == Point(-100, 0));
+    REQUIRE(guides.snap_move(Rect(200, 148, 10, 10), Point(-97, 0),
+      Qt::NoModifier) == Point(-100, 2));
+  }
+
+  TEST_CASE("draw_hover") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.set_tool("rectangle");
+    auto& guides = get_guides(tools);
+    hover(tools, Point(102, 60));
+    REQUIRE(guides.get_lines() ==
+      std::vector{GuideLine(Point(100, 60), Point(100, 150))});
+    hover(tools, Point(102, 60), Qt::ControlModifier);
+    REQUIRE(guides.get_lines().empty());
+    hover(tools, Point(130, 60));
+    REQUIRE(guides.get_lines().empty());
+    tools.leave();
+    REQUIRE(guides.get_lines().empty());
+  }
+
+  TEST_CASE("alignment_distances") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = add_artboard(transaction, Rect(0, 0, 400, 300));
+    add_rectangle(transaction, artboard, Rect(100, 20, 50, 30));
+    add_rectangle(transaction, artboard, Rect(100, 250, 30, 20));
+    auto moved = add_rectangle(transaction, artboard, Rect(300, 100, 40, 40));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin(artboard, std::vector{moved});
+    REQUIRE(guides.snap_move(Rect(300, 100, 40, 40), Point(-198, 3),
+      Qt::NoModifier) == Point(-200, 3));
+    REQUIRE(guides.get_lines() ==
+      std::vector{GuideLine(Point(100, 20), Point(100, 270))});
+    REQUIRE(guides.get_distances() == std::vector{
+      GuideDistance(Point(100, 103), Point(100, 50), LabelSide::LEADING, true),
+      GuideDistance(Point(100, 143), Point(100, 250), LabelSide::LEADING,
+        true)});
+  }
+
+  TEST_CASE("shift_axis") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.press(make_event(
+      Point(205, 205), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(
+      Point(225, 207), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(220, 200, 10, 10));
+    tools.move(make_event(
+      Point(230, 300), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(225, 200, 10, 10));
+    tools.move(make_event(
+      Point(230, 300), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(225, 295, 10, 10));
+    tools.move(make_event(
+      Point(230, 300), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(200, 295, 10, 10));
+    tools.release(make_event(
+      Point(230, 300), Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier));
+    REQUIRE(editor.undo());
+    tools.press(make_event(
+      Point(205, 205), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_event(
+      Point(215, 215), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier));
+    REQUIRE(get_bounds(document, board.m_moved) == Rect(200, 210, 10, 10));
+    tools.release(make_event(
+      Point(215, 215), Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier));
   }
 
   TEST_CASE("performance") {

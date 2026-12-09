@@ -138,6 +138,7 @@ namespace Rellu {
       std::vector<NodeId> m_nodes;
       SelectionBox m_box;
       Point m_delta;
+      std::optional<bool> m_is_horizontal;
       bool m_is_applied;
       bool m_is_copied;
       NodeId m_scope;

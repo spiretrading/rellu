@@ -957,6 +957,9 @@ void SelectionHandles::update_resize(
   auto rect = resize(m_box.m_rect, m_handle, local, is_proportional,
     is_alt(event.m_modifiers), is_flippable && !m_is_scroll_drag,
     m_is_scroll_drag ? MINIMUM_VIEWPORT : MINIMUM_SIZE);
+  if(transform.m_b == 0 && transform.m_c == 0) {
+    context.get_snap_service().place(transform.map(rect));
+  }
   if(rect == m_resized && rule == m_rule) {
     return;
   }

@@ -1056,6 +1056,7 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
   }
   m_box = *box;
   m_delta = Point(0, 0);
+  m_is_horizontal = std::nullopt;
   m_gesture = Gesture::MOVE;
   m_is_copied = false;
   context.get_editor().get_history().seal();
@@ -1098,29 +1099,25 @@ void SelectTool::update_move(ToolContext& context, const PointerEvent& event) {
   }
   auto raw = context.to_document(event.m_position) - m_press_document;
   if(is_shift(event.m_modifiers)) {
-    if(std::abs(raw.m_x) >= std::abs(raw.m_y)) {
+    if(!m_is_horizontal) {
+      m_is_horizontal = std::abs(raw.m_x) > std::abs(raw.m_y);
+    }
+    if(*m_is_horizontal) {
       raw.m_y = 0;
     } else {
       raw.m_x = 0;
     }
+  } else {
+    m_is_horizontal = std::nullopt;
   }
   auto bounds = m_box.m_transform.map(m_box.m_rect);
-  auto origin = bounds.get_top_left();
-  auto delta = Point(std::round(origin.m_x + raw.m_x) - origin.m_x,
-    std::round(origin.m_y + raw.m_y) - origin.m_y);
-  if(raw.m_x == 0) {
-    delta.m_x = 0;
-  }
-  if(raw.m_y == 0) {
+  raw = keep_on_canvas(bounds, raw);
+  auto delta = context.get_snap_service().snap_move(
+    bounds, raw, event.m_modifiers);
+  if(m_is_horizontal && *m_is_horizontal) {
     delta.m_y = 0;
-  }
-  delta = context.get_snap_service().snap_move(
-    bounds, delta, event.m_modifiers);
-  if(raw.m_x == 0) {
+  } else if(m_is_horizontal) {
     delta.m_x = 0;
-  }
-  if(raw.m_y == 0) {
-    delta.m_y = 0;
   }
   delta = keep_on_canvas(bounds, delta);
   auto step = delta - m_delta;

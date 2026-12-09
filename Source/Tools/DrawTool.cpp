@@ -92,7 +92,7 @@ void DrawTool::press(ToolContext& context, const PointerEvent& event) {
   if(m_handles.is_active()) {
     m_handles.release(context);
   }
-  update_hover(context, event.m_position);
+  update_hover(context, event.m_position, event.m_modifiers);
   if(m_handles.press(context, event) ||
       (!m_layout_handles.get_grid(context).is_nil() &&
         m_layout_handles.press(context, event))) {
@@ -114,7 +114,7 @@ void DrawTool::move(ToolContext& context, const PointerEvent& event) {
     if(!event.m_buttons.testFlag(Qt::LeftButton)) {
       m_layout_handles.release(context);
       m_handles.release(context);
-      update_hover(context, event.m_position);
+      update_hover(context, event.m_position, event.m_modifiers);
     } else if(m_layout_handles.is_active()) {
       m_layout_handles.move(context, event);
     } else {
@@ -123,7 +123,7 @@ void DrawTool::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   if(!m_is_pressed) {
-    update_hover(context, event.m_position);
+    update_hover(context, event.m_position, event.m_modifiers);
     return;
   }
   if(!event.m_buttons.testFlag(Qt::LeftButton)) {
@@ -140,7 +140,7 @@ void DrawTool::release(ToolContext& context, const PointerEvent& event) {
   if(m_layout_handles.is_active() || m_handles.is_active()) {
     m_layout_handles.release(context);
     m_handles.release(context);
-    update_hover(context, event.m_position);
+    update_hover(context, event.m_position, event.m_modifiers);
     return;
   } else if(!m_is_pressed) {
     return;
@@ -152,13 +152,14 @@ void DrawTool::release(ToolContext& context, const PointerEvent& event) {
     complete(context, m_header->m_id);
   }
   finish(context);
-  update_hover(context, event.m_position);
+  update_hover(context, event.m_position, event.m_modifiers);
 }
 
 void DrawTool::leave(ToolContext& context) {
   if(!is_busy()) {
     m_cursor = ToolCursor(m_crosshair);
     m_handles.leave();
+    context.get_snap_service().end();
   }
 }
 
@@ -240,19 +241,32 @@ void DrawTool::update(ToolContext& context, const PointerEvent& event) {
   if(context.get_editor().merge(std::move(command))) {
     m_is_applied = true;
   }
+  if(auto bounds = get_world_bounds(context.get_document(), m_header->m_id,
+      BoundsType::GEOMETRY, context.get_text_measurer())) {
+    context.get_snap_service().place(*bounds);
+  }
 }
 
-void DrawTool::update_hover(ToolContext& context, Point position) {
+void DrawTool::update_hover(ToolContext& context, Point position,
+    Qt::KeyboardModifiers modifiers) {
   m_cursor = ToolCursor(m_crosshair);
   auto layout = std::optional<ToolCursor>();
   if(!m_layout_handles.get_grid(context).is_nil()) {
     layout = m_layout_handles.hover(context, position);
   }
+  auto& snap = context.get_snap_service();
   if(auto cursor = m_handles.hover(context, position)) {
     m_cursor = *cursor;
+    snap.end();
+    return;
   } else if(layout) {
     m_cursor = *layout;
+    snap.end();
+    return;
   }
+  auto point = context.to_document(position);
+  snap.begin(find_parent(context, point), std::vector<NodeId>());
+  snap.snap_point(point, SnapAxes::BOTH, modifiers);
 }
 
 void DrawTool::finish(ToolContext& context) {
