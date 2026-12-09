@@ -138,8 +138,11 @@ namespace Rellu {
        * Keeps stack items where they are while they are dragged, the other
        * items of their stacks making room for them, until released.
        * @param nodes The items dragged.
+       * @param is_detached Whether the items are copies the most recent
+       *        step made, the other items keeping their places instead,
+       *        and the items placed as part of that step.
        */
-      void hold_layout(std::vector<NodeId> nodes);
+      void hold_layout(std::vector<NodeId> nodes, bool is_detached = false);
 
       /**
        * Releases the items held, placing them in their stacks as part of the

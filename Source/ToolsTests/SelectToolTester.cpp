@@ -2104,8 +2104,8 @@ TEST_SUITE("SelectTool") {
     auto stack = transaction.append(
       NodeId(), make_header("Stack", make_translation(100, 100)), group);
     auto last = add_rectangle(transaction, stack, Rect(0, 100, 100, 40));
-    add_rectangle(transaction, stack, Rect(0, 50, 100, 40));
-    add_rectangle(transaction, stack, Rect(0, 0, 100, 40));
+    auto middle = add_rectangle(transaction, stack, Rect(0, 50, 100, 40));
+    auto first = add_rectangle(transaction, stack, Rect(0, 0, 100, 40));
     auto payload = *document.get(stack).get_group();
     for(auto& child : document.get(stack).m_children) {
       payload.m_stack->m_spacing.emplace(child, 10);
@@ -2145,9 +2145,28 @@ TEST_SUITE("SelectTool") {
     overlay = tools.draw();
     REQUIRE(preview(overlay) == 0);
     REQUIRE(lines(overlay) == 1);
+    auto line = std::find_if(overlay.m_shapes.begin(), overlay.m_shapes.end(),
+      [&] (const auto& shape) {
+        return shape.m_fill == make_color(255, 74, 225);
+      });
+    REQUIRE(line->m_center.m_y == doctest::Approx(195));
+    REQUIRE(get_bounds(document, first).m_y == 100);
+    REQUIRE(get_bounds(document, middle).m_y == 150);
+    REQUIRE(get_bounds(document, last).m_y == 200);
+    auto copy = editor.get_selection().get_nodes().front();
+    REQUIRE(get_bounds(document, copy) == Rect(120, 180, 100, 40));
+    REQUIRE(tools.get_context().get_floating() == std::vector{copy});
     tools.release(make_event(Point(170, 200), Qt::LeftButton, Qt::NoButton,
       Qt::AltModifier));
     REQUIRE(preview(tools.draw()) == 0);
+    REQUIRE(document.get(stack).m_children ==
+      std::vector{last, copy, middle, first});
+    REQUIRE(get_bounds(document, copy).m_y == 200);
+    REQUIRE(get_bounds(document, last).m_y == 250);
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    editor.undo();
+    REQUIRE(document.get(stack).m_children.size() == 3);
+    REQUIRE(get_bounds(document, last).m_y == 200);
   }
 
   TEST_CASE("constraint_flip") {

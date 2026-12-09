@@ -119,14 +119,19 @@ void History::release_settling() {
   m_signal();
 }
 
-void History::hold_layout(std::vector<NodeId> nodes) {
+void History::hold_layout(std::vector<NodeId> nodes, bool is_detached) {
   synchronize();
   m_layout.m_floating = std::move(nodes);
+  m_layout.m_is_detached = is_detached;
   m_hold = get_depth();
+  if(is_detached && m_hold != 0) {
+    --m_hold;
+  }
 }
 
 void History::release_layout() {
   auto nodes = std::exchange(m_layout.m_floating, std::vector<NodeId>());
+  auto is_detached = std::exchange(m_layout.m_is_detached, false);
   if(nodes.empty()) {
     return;
   }
@@ -145,7 +150,11 @@ void History::release_layout() {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
-    if(refresh_layouts(*m_document, changes, m_layout)) {
+    auto options = m_layout;
+    options.m_floating = nodes;
+    options.m_is_detached = is_detached;
+    options.m_is_released = true;
+    if(refresh_layouts(*m_document, changes, options)) {
       refresh_compounds(*m_document,
         std::exchange(m_changes, ChangeSet()), m_filter, m_outliner);
     }

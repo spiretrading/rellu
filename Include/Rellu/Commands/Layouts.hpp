@@ -22,6 +22,19 @@ namespace Rellu {
      * other items of their stacks make room for them.
      */
     std::vector<NodeId> m_floating;
+
+    /**
+     * Whether the floating items are left out of their stacks, the other
+     * items keeping their places, as Adobe XD lays out stacks while copies
+     * of their items are dragged.
+     */
+    bool m_is_detached = false;
+
+    /**
+     * Whether the floating items are being released, placed in their
+     * stacks without regard to the gaps around where they were dragged.
+     */
+    bool m_is_released = false;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

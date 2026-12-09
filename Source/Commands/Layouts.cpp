@@ -56,6 +56,8 @@ namespace {
     std::optional<MarginPlan> m_margins;
     std::unordered_set<NodeId> m_moved;
     std::unordered_set<NodeId> m_floating;
+    std::unordered_set<NodeId> m_released;
+    bool m_is_detached = false;
   };
 
   struct Entry {
@@ -369,7 +371,8 @@ namespace {
     }
     auto bounds = std::unordered_map<NodeId, Rect>();
     for(auto& entry : entries) {
-      if(is_shown(document, entry)) {
+      if(is_shown(document, entry) &&
+          !(plan.m_is_detached && plan.m_floating.contains(entry))) {
         if(auto rect = measure_child(document, entry, *context.m_measurer)) {
           bounds.emplace(entry, *rect);
         }
@@ -446,7 +449,20 @@ namespace {
     auto baseline = plan.m_baseline ? &*plan.m_baseline : nullptr;
     if(!items.empty()) {
       auto start = std::optional<double>();
-      if(baseline) {
+      if(!plan.m_released.empty()) {
+        auto offset = 0.0;
+        for(auto& item : items) {
+          if(!plan.m_released.contains(item)) {
+            start = get_start(bounds.at(item));
+            if(!plan.m_is_detached) {
+              *start -= offset;
+            }
+            break;
+          }
+          offset += get_extent(bounds.at(item)) +
+            get_stack_margin(document, stack, item);
+        }
+      } else if(baseline) {
         for(auto& item : baseline->m_order) {
           auto value = get_start(baseline->m_bounds.at(item));
           start = start ? std::min(*start, value) : value;
@@ -468,7 +484,8 @@ namespace {
       }
       auto get_gap = [&] (const NodeId& previous, const NodeId& item) {
         auto margin = get_stack_margin(document, stack, previous);
-        if(!baseline) {
+        if(!baseline || plan.m_released.contains(previous) ||
+            plan.m_released.contains(item)) {
           return margin;
         }
         auto before = old_indexes.find(previous);
@@ -1517,10 +1534,16 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
             }
           }
           for(auto& child : node->m_children) {
-            if(floating.contains(child)) {
-              plan.m_floating.insert(child);
-              plan.m_moved.insert(child);
+            if(!floating.contains(child)) {
+              continue;
             }
+            plan.m_is_detached = options.m_is_detached;
+            if(options.m_is_released) {
+              plan.m_released.insert(child);
+            } else {
+              plan.m_floating.insert(child);
+            }
+            plan.m_moved.insert(child);
           }
         }
         arrange_stack(context, id, plan);

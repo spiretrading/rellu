@@ -1265,7 +1265,8 @@ void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {
   if(is_alt(event.m_modifiers)) {
     copy(context);
   }
-  context.get_editor().get_history().hold_layout(m_nodes);
+  context.get_editor().get_history().hold_layout(
+    m_nodes, m_is_copied && m_nodes != m_originals);
   record_stack_origins(context);
   m_layout_handles.begin_move(context);
   context.get_snap_service().begin(
@@ -1320,7 +1321,7 @@ void SelectTool::update_move(ToolContext& context, const PointerEvent& event) {
     } else {
       copy(context);
     }
-    history.hold_layout(m_nodes);
+    history.hold_layout(m_nodes, m_is_copied && m_nodes != m_originals);
     context.get_snap_service().begin(
       get_container(context.get_document(), m_nodes), m_nodes);
   }
@@ -1716,8 +1717,51 @@ void SelectTool::draw_stack_preview(
   }
   auto matrix =
     context.get_view() * get_world_transform(document, stack);
+  if(m_is_copied) {
+    auto copy = std::find_if(items.begin(), items.end(),
+      [&] (const auto& item) {
+        return find_origin(item.first) != nullptr;
+      });
+    if(copy == items.end() || !cross) {
+      return;
+    }
+    auto get_start = [&] (const Rect& rect) {
+      return is_vertical ? rect.m_y : rect.m_x;
+    };
+    auto get_end = [&] (const Rect& rect) {
+      return is_vertical ? rect.get_bottom() : rect.get_right();
+    };
+    auto key = (get_start(copy->second) + get_end(copy->second)) / 2;
+    auto others = std::vector<std::pair<NodeId, Rect>>();
+    for(auto& item : items) {
+      if(!find_origin(item.first)) {
+        others.push_back(item);
+      }
+    }
+    auto next = std::find_if(others.begin(), others.end(),
+      [&] (const auto& item) {
+        return (get_start(item.second) + get_end(item.second)) / 2 > key;
+      });
+    auto at = 0.0;
+    if(next == others.begin()) {
+      at = get_start(next->second);
+    } else {
+      auto& previous = *std::prev(next);
+      at = get_end(previous.second);
+      if(next != others.end()) {
+        at += std::max(
+          get_stack_margin(document, role, previous.first), 0.0) / 2;
+      }
+    }
+    auto from =
+      is_vertical ? Point(cross->first, at) : Point(at, cross->first);
+    auto to =
+      is_vertical ? Point(cross->second, at) : Point(at, cross->second);
+    overlay.m_shapes.push_back(make_overlay_line(matrix.map(from),
+      matrix.map(to), DUPLICATE_LINE_WIDTH, DUPLICATE_COLOR));
+    return;
+  }
   auto position = *start;
-  auto previous = NodeId();
   for(auto& [item, bounds] : items) {
     auto extent = is_vertical ? bounds.m_height : bounds.m_width;
     if(auto origin = find_origin(item)) {
@@ -1727,21 +1771,8 @@ void SelectTool::draw_stack_preview(
       } else {
         slot.m_x = position;
       }
-      if(!m_is_copied) {
-        add_preview_box(overlay, matrix, slot);
-      } else if(cross) {
-        auto gap = previous.is_nil() ? 0.0 :
-          std::max(get_stack_margin(document, role, previous), 0.0) / 2;
-        auto at = position - gap;
-        auto from = is_vertical ? Point(cross->first, at) :
-          Point(at, cross->first);
-        auto to = is_vertical ? Point(cross->second, at) :
-          Point(at, cross->second);
-        overlay.m_shapes.push_back(make_overlay_line(matrix.map(from),
-          matrix.map(to), DUPLICATE_LINE_WIDTH, DUPLICATE_COLOR));
-      }
+      add_preview_box(overlay, matrix, slot);
     }
     position += extent + get_stack_margin(document, role, item);
-    previous = item;
   }
 }
