@@ -157,8 +157,8 @@ namespace Rellu {
    * asset was clicked less than half a second before, selected with Ctrl or
    * Shift, renamed by a double-click, edited, grouped, highlighted on the
    * canvas and deleted, and components can be dragged onto the canvas,
-   * renamed, grouped, moved to groups, deleted, swapped for the selected
-   * instances and their main components edited. Its search field searches
+   * renamed, also by a double-click, grouped, moved to groups, deleted,
+   * swapped for the selected instances and their main components edited. Its search field searches
    * the assets as typed, its clear button and Escape clearing the search.
    */
   class AssetsPanel : public QWidget {
@@ -783,6 +783,7 @@ namespace Rellu {
         const std::vector<NodeId>& assets);
       void start_rename(const NodeId& id, std::function<void (QString)> done);
       void start_group_rename(const std::string& group);
+      void start_component_rename(const ComponentId& component);
       void update_selection();
       void highlight(const std::vector<NodeId>& ids);
       bool run(std::unique_ptr<Command> command, bool is_merged = false);

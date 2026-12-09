@@ -934,6 +934,8 @@ namespace {
 
   class ComponentRow : public QWidget {
     public:
+      std::function<void ()> m_double_click;
+
       ComponentRow(AssetsPanel& panel, const ComponentId& component)
           : m_panel(&panel),
             m_component(component) {
@@ -956,6 +958,12 @@ namespace {
       void mouseReleaseEvent(QMouseEvent* event) override {
         m_is_pressed = false;
         QWidget::mouseReleaseEvent(event);
+      }
+
+      void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if(event->button() == Qt::LeftButton && m_double_click) {
+          m_double_click();
+        }
       }
 
       void mouseMoveEvent(QMouseEvent* event) override {
@@ -2135,29 +2143,7 @@ QMenu* AssetsPanel::make_component_menu(
   auto rename = menu->addAction(translate("assets", "Rename"));
   rename->setEnabled(m_editor && !linked);
   QObject::connect(rename, &QAction::triggered, this, [this, component] {
-    auto row = m_component_rows.find(component);
-    if(row == m_component_rows.end() || !row->second) {
-      return;
-    }
-    auto label = row->second->findChild<QLabel*>("asset_label");
-    if(!label) {
-      return;
-    }
-    auto field = new QLineEdit(label->text(), row->second);
-    field->setObjectName("asset_rename");
-    field->setGeometry(label->geometry());
-    field->selectAll();
-    field->show();
-    field->setFocus();
-    QObject::connect(field, &QLineEdit::editingFinished, this,
-      [this, component, field = QPointer<QLineEdit>(field)] {
-        if(!field) {
-          return;
-        }
-        auto text = field->text();
-        field->deleteLater();
-        rename_component(component, text);
-      });
+    start_component_rename(component);
   });
   auto remove = menu->addAction(translate("assets", "Delete"));
   remove->setEnabled(
@@ -3037,8 +3023,40 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   });
 }
 
+void AssetsPanel::start_component_rename(const ComponentId& component) {
+  auto row = m_component_rows.find(component);
+  if(row == m_component_rows.end() || !row->second) {
+    return;
+  }
+  auto label = row->second->findChild<QLabel*>("asset_label");
+  if(!label) {
+    return;
+  }
+  auto field = new QLineEdit(label->text(), row->second);
+  field->setObjectName("asset_rename");
+  field->setGeometry(label->geometry());
+  field->selectAll();
+  field->show();
+  field->setFocus();
+  QObject::connect(field, &QLineEdit::editingFinished, this,
+    [this, component, field = QPointer<QLineEdit>(field)] {
+      if(!field) {
+        return;
+      }
+      auto text = field->text();
+      field->deleteLater();
+      rename_component(component, text);
+    });
+}
+
 QWidget* AssetsPanel::make_component_row(const Component& component) {
   auto row = new ComponentRow(*this, component.m_id);
+  auto id = component.m_id;
+  row->m_double_click = [this, id] {
+    if(m_editor && m_document && !is_linked(*m_document, id)) {
+      start_component_rename(id);
+    }
+  };
   auto thumbnail = get_thumbnail(component.m_id);
   if(thumbnail.isNull()) {
     thumbnail = make_component_thumbnail();
@@ -3449,7 +3467,6 @@ void AssetsPanel::reveal_assets(const std::vector<NodeId>& assets) {
 
 QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   auto row = new AssetRow();
-  row->setObjectName("asset_row");
   fill_row(*row, make_swatch_thumbnail(swatch), QString(),
     get_swatch_label(swatch));
   row->layout()->setSpacing(COLOR_LABEL_GAP);
@@ -3472,7 +3489,6 @@ QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
 
 QWidget* AssetsPanel::make_character_style_row(const CharacterStyle& style) {
   auto row = new AssetRow();
-  row->setObjectName("asset_row");
   fill_row(*row, QPixmap(), "Ag", get_character_style_label(style));
   if(auto preview = row->findChild<QLabel*>("character_style_preview")) {
     auto font = preview->font();

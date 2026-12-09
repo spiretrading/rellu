@@ -421,6 +421,31 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(runs().back().m_character_style.is_nil());
   }
 
+  TEST_CASE("component_rename_on_double_click") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto row = static_cast<QWidget*>(nullptr);
+    for(auto candidate : panel.findChildren<QWidget*>("asset_row")) {
+      if(candidate->toolTip() == "Button") {
+        row = candidate;
+      }
+    }
+    REQUIRE(row);
+    auto event = QMouseEvent(QEvent::MouseButtonDblClick, QPointF(5, 5),
+      QPointF(5, 5), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(row, &event);
+    auto field = row->findChild<QLineEdit*>("asset_rename");
+    REQUIRE(field);
+    field->setText("Primary");
+    Q_EMIT field->editingFinished();
+    REQUIRE(document.get_resources().m_components.at(ids.m_component).
+      m_name == "Primary");
+  }
+
   TEST_CASE("asset_groups") {
     auto document = Document();
     auto ids = build_test_document(document);
