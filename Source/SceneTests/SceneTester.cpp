@@ -645,6 +645,44 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), flatten(fresh)));
   }
 
+  TEST_CASE("distant_ghost_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto group = transaction.append(board, make_header(), Group());
+    transaction.append(group, make_header(make_translation(400, 10)),
+      make_text(u"Outside"));
+    transaction.commit();
+    auto region = Rect(300, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(make_scale(2, 2));
+    scene.set_text_region(Rect(1000, 0, 200, 200));
+    scene.set_ghosts({group});
+    auto settle = [&] {
+      do {
+        scene.update(region, std::chrono::hours(1));
+        scene.rasterize(region, std::chrono::hours(1));
+      } while(!scene.is_current() || !scene.is_rasterized());
+    };
+    auto is_rasterized = [&] (double scale) {
+      settle();
+      auto fresh = Scene(document, TOLERANCE);
+      fresh.set_text_transform(make_scale(scale, scale));
+      fresh.set_ghosts({group});
+      fresh.update();
+      REQUIRE(fresh.get_drawing()->get_lists().size() == 2);
+      auto& lists = scene.get_drawing()->get_lists();
+      REQUIRE(lists.size() == 2);
+      return is_equal(*lists[0], *fresh.get_drawing()->get_lists()[0]);
+    };
+    REQUIRE(!is_rasterized(2));
+    scene.set_text_region(region);
+    REQUIRE(is_rasterized(2));
+    scene.set_text_transform(make_scale(3, 3));
+    REQUIRE(is_rasterized(3));
+  }
+
   TEST_CASE("translated_ghosts") {
     auto document = Document();
     auto transaction = Transaction(document);

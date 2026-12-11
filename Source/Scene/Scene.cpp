@@ -105,18 +105,6 @@ namespace {
     return std::make_shared<const DrawList>(std::move(moved));
   }
 
-  NodeId find_root(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    for(auto depth = 0; node && !node->m_parent.is_nil() &&
-        depth != MAXIMUM_DEPTH; ++depth) {
-      node = document.find(node->m_parent);
-    }
-    if(!node) {
-      return NodeId();
-    }
-    return node->get_id();
-  }
-
   bool is_inside(const Rect& bounds, const Rect& frame) {
     return bounds.is_empty() || (bounds.m_x >= frame.get_left() &&
       bounds.m_y >= frame.get_top() &&
@@ -174,6 +162,11 @@ void Scene::set_text_transform(const std::optional<Matrix>& transform) {
   m_text_transform = transform;
   m_ghost_contents.clear();
   m_floating_contents.clear();
+  if(m_reveal_list || !m_ghost_lists.empty() || !m_floating_lists.empty()) {
+    m_ghost_drawings.clear();
+    m_is_ghost_dirty = true;
+    m_is_changed = true;
+  }
   mark_text();
 }
 
@@ -260,11 +253,8 @@ void Scene::set_revealed(const NodeId& id) {
 void Scene::build_ghosts() {
   m_ghost_lists.clear();
   m_reveal_list = nullptr;
+  m_builder.set_text_transform(m_text_transform);
   if(!m_revealed.is_nil()) {
-    if(auto fragment = m_fragments.find(find_root(*m_document, m_revealed));
-        fragment != m_fragments.end()) {
-      m_builder.set_text_transform(get_text_transform(fragment->second));
-    }
     auto list = m_builder.build_scroll_content(m_revealed, GHOST_OPACITY);
     if(!list.empty()) {
       m_reveal_list = std::make_shared<const DrawList>(std::move(list));
@@ -361,10 +351,6 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
     }
   }
   m_ghost_contents.erase(id);
-  if(auto fragment = m_fragments.find(artboard->get_id());
-      fragment != m_fragments.end()) {
-    m_builder.set_text_transform(get_text_transform(fragment->second));
-  }
   auto content = m_builder.build_unclipped(id);
   auto bounds = get_region(content).m_bounds;
   if(is_inside(bounds, frame)) {
@@ -420,10 +406,6 @@ std::shared_ptr<const DrawList> Scene::make_floating(const NodeId& id) {
     }
   }
   m_floating_contents.erase(id);
-  if(auto fragment = m_fragments.find(find_root(*m_document, id));
-      fragment != m_fragments.end()) {
-    m_builder.set_text_transform(get_text_transform(fragment->second));
-  }
   auto content = m_builder.build_floating(id);
   if(content.empty()) {
     return nullptr;
