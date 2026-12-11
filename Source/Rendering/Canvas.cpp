@@ -1,13 +1,17 @@
-#include <chrono>
 #include <exception>
+#include <utility>
 #include "Rellu/Rendering/Canvas.hpp"
 
 using namespace Rellu;
 
 Canvas::Canvas(QWidget* parent)
+  : Canvas(DeviceRecovery(), parent) {}
+
+Canvas::Canvas(DeviceRecovery recovery, QWidget* parent)
     : QRhiWidget(parent),
       m_rhi(nullptr),
-      m_has_failed(false) {
+      m_has_failed(false),
+      m_recovery(std::move(recovery)) {
   m_retry_timer.setSingleShot(true);
   m_retry_timer.callOnTimeout(this, [this] {
     update();
@@ -47,10 +51,10 @@ void Canvas::initialize(QRhiCommandBuffer* buffer) {
 void Canvas::render(QRhiCommandBuffer* buffer) {
   if(m_has_failed) {
     m_has_failed = false;
-    m_recovery.fail(std::chrono::steady_clock::now());
+    m_recovery.fail();
     m_rhi = nullptr;
   }
-  auto delay = m_recovery.get_delay(std::chrono::steady_clock::now());
+  auto delay = m_recovery.get_delay();
   if(delay.count() != 0) {
     if(!m_retry_timer.isActive()) {
       m_retry_timer.start(delay);
@@ -78,7 +82,7 @@ void Canvas::render(QRhiCommandBuffer* buffer) {
 
 void Canvas::releaseResources() {
   if(rhi() && rhi()->isDeviceLost()) {
-    m_recovery.fail(std::chrono::steady_clock::now());
+    m_recovery.fail();
   }
   m_has_failed = false;
   m_renderer.release();

@@ -21,6 +21,13 @@ namespace Rellu {
        */
       explicit Canvas(QWidget* parent = nullptr);
 
+      /**
+       * Constructs a Canvas.
+       * @param recovery Decides when to draw again after the GPU fails.
+       * @param parent The parent widget.
+       */
+      explicit Canvas(DeviceRecovery recovery, QWidget* parent = nullptr);
+
       /** Returns the renderer drawing the canvas. */
       CanvasRenderer& get_renderer();
 

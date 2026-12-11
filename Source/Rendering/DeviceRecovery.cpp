@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <utility>
 #include "Rellu/Rendering/DeviceRecovery.hpp"
 
 using namespace Rellu;
@@ -10,10 +11,15 @@ namespace {
   constexpr auto MEMORY = milliseconds(10000);
 }
 
-DeviceRecovery::DeviceRecovery() noexcept
-  : m_count(0) {}
+DeviceRecovery::DeviceRecovery()
+  : DeviceRecovery([] { return steady_clock::now(); }) {}
 
-void DeviceRecovery::fail(TimePoint time) {
+DeviceRecovery::DeviceRecovery(Clock clock) noexcept
+  : m_clock(std::move(clock)),
+    m_count(0) {}
+
+void DeviceRecovery::fail() {
+  auto time = m_clock();
   if(time - m_failure > MEMORY) {
     m_count = 0;
   }
@@ -21,11 +27,11 @@ void DeviceRecovery::fail(TimePoint time) {
   m_failure = time;
 }
 
-milliseconds DeviceRecovery::get_delay(TimePoint time) const {
+milliseconds DeviceRecovery::get_delay() const {
   if(m_count < 2) {
     return milliseconds(0);
   }
   auto pause = MINIMUM_PAUSE * (1 << (m_count - 2));
   return std::max(
-    ceil<milliseconds>(m_failure + pause - time), milliseconds(0));
+    ceil<milliseconds>(m_failure + pause - m_clock()), milliseconds(0));
 }

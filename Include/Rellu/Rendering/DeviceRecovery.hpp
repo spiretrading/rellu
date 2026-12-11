@@ -1,6 +1,7 @@
 #ifndef RELLU_RENDERING_DEVICE_RECOVERY_HPP
 #define RELLU_RENDERING_DEVICE_RECOVERY_HPP
 #include <chrono>
+#include <functional>
 
 namespace Rellu {
 
@@ -14,22 +15,26 @@ namespace Rellu {
       /** The type of a point in time. */
       using TimePoint = std::chrono::steady_clock::time_point;
 
-      /** Constructs a DeviceRecovery without any failure. */
-      DeviceRecovery() noexcept;
+      /** The type of function returning the current time. */
+      using Clock = std::function<TimePoint ()>;
+
+      /** Constructs a DeviceRecovery timed by the steady clock. */
+      DeviceRecovery();
 
       /**
-       * Records a failure.
-       * @param time When the device failed.
+       * Constructs a DeviceRecovery.
+       * @param clock The function returning the current time.
        */
-      void fail(TimePoint time);
+      explicit DeviceRecovery(Clock clock) noexcept;
 
-      /**
-       * Returns how long to wait before drawing, zero to draw now.
-       * @param time The current time.
-       */
-      std::chrono::milliseconds get_delay(TimePoint time) const;
+      /** Records that the device just failed. */
+      void fail();
+
+      /** Returns how long to wait before drawing, zero to draw now. */
+      std::chrono::milliseconds get_delay() const;
 
     private:
+      Clock m_clock;
       int m_count;
       TimePoint m_failure;
   };

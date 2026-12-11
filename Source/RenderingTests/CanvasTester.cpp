@@ -1,5 +1,6 @@
 #include <QtSystemDetection>
 #ifdef Q_OS_WIN
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <doctest/doctest.h>
@@ -12,12 +13,14 @@
 #include "Rellu/Rendering/Canvas.hpp"
 
 using namespace Rellu;
+using namespace std::chrono;
 
 namespace {
   const auto SIZE = QSize(96, 64);
 
   class TestCanvas : public Canvas {
     public:
+      using Canvas::Canvas;
       using Canvas::render;
   };
 
@@ -53,11 +56,14 @@ namespace {
   }
 
   struct Window {
+    DeviceRecovery::TimePoint m_now;
     std::unique_ptr<QRhi> m_rhi;
     TestCanvas m_canvas;
 
     Window()
-        : m_rhi(make_rhi()) {
+        : m_now(hours(1)),
+          m_rhi(make_rhi()),
+          m_canvas(DeviceRecovery([this] { return m_now; })) {
       m_canvas.resize(SIZE);
       get_private().rhi = m_rhi.get();
     }
@@ -144,6 +150,10 @@ TEST_SUITE("Canvas") {
       window.replace_device();
     }
     REQUIRE(window.paint() == make_image(CANVAS_BACKGROUND));
+    window.m_now += milliseconds(3999);
+    REQUIRE(window.paint() == make_image(CANVAS_BACKGROUND));
+    window.m_now += milliseconds(1);
+    REQUIRE(window.paint() == make_image(QColor(232, 0, 0)));
   }
 }
 #endif

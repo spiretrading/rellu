@@ -7,25 +7,25 @@ using namespace std::chrono;
 
 TEST_SUITE("DeviceRecovery") {
   TEST_CASE("repeated_failures") {
-    auto start = DeviceRecovery::TimePoint(hours(1));
-    auto recovery = DeviceRecovery();
-    REQUIRE(recovery.get_delay(start) == milliseconds(0));
-    recovery.fail(start);
-    REQUIRE(recovery.get_delay(start) == milliseconds(0));
-    recovery.fail(start);
-    REQUIRE(recovery.get_delay(start) == milliseconds(1000));
-    REQUIRE(
-      recovery.get_delay(start + milliseconds(400)) == milliseconds(600));
-    REQUIRE(
-      recovery.get_delay(start + milliseconds(1500)) == milliseconds(0));
-    recovery.fail(start);
-    REQUIRE(recovery.get_delay(start) == milliseconds(2000));
-    recovery.fail(start);
-    REQUIRE(recovery.get_delay(start) == milliseconds(4000));
-    recovery.fail(start);
-    REQUIRE(recovery.get_delay(start) == milliseconds(4000));
-    auto later = start + milliseconds(10001);
-    recovery.fail(later);
-    REQUIRE(recovery.get_delay(later) == milliseconds(0));
+    auto now = DeviceRecovery::TimePoint(hours(1));
+    auto recovery = DeviceRecovery([&] { return now; });
+    REQUIRE(recovery.get_delay() == milliseconds(0));
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(0));
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(1000));
+    now += milliseconds(400);
+    REQUIRE(recovery.get_delay() == milliseconds(600));
+    now += milliseconds(1100);
+    REQUIRE(recovery.get_delay() == milliseconds(0));
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(2000));
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(4000));
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(4000));
+    now += milliseconds(10001);
+    recovery.fail();
+    REQUIRE(recovery.get_delay() == milliseconds(0));
   }
 }
