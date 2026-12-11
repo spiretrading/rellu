@@ -609,12 +609,16 @@ void ImageSeriesCommand::apply(
     fills[index % 2] = m_fills.front();
     fills[1 - index % 2] = shape.m_style.m_fill;
   }
-  if(fills.empty() || is_in_instance(document, m_shape)) {
+  if(is_in_instance(document, m_shape)) {
     rename(m_shape);
     auto copy = shape;
     copy.m_style.m_fill = m_fills.front();
     transaction.replace_payload(m_shape, Box<Shape>(std::move(copy)));
     return;
+  }
+  auto cells = fills;
+  if(cells.empty()) {
+    cells.push_back(m_fills.front());
   }
   for(auto& counterpart : counterparts) {
     auto target = document.get(counterpart.m_node).get_shape();
@@ -623,7 +627,7 @@ void ImageSeriesCommand::apply(
     }
     rename(counterpart.m_node);
     auto copy = *target;
-    copy.m_style.m_fill = fills[counterpart.m_index % fills.size()];
+    copy.m_style.m_fill = cells[counterpart.m_index % cells.size()];
     copy.m_repeat_fills = fills;
     transaction.replace_payload(
       counterpart.m_node, Box<Shape>(std::move(copy)));

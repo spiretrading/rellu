@@ -1063,8 +1063,192 @@ TEST_SUITE("Layouts") {
       std::vector{scene.m_rectangles[1]}, image));
     REQUIRE(std::holds_alternative<ImageFill>(
       document.get(scene.m_rectangles[1]).get_shape()->m_style.m_fill));
+    REQUIRE(std::holds_alternative<ImageFill>(
+      document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill));
+    auto other = ImageFill();
+    other.m_image = generate_node_id();
+    history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_rectangles[1]}, other));
+    REQUIRE(document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill ==
+      Fill(image));
+    history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_rectangles[1]},
+      SolidFill(make_color(0, 0, 255))));
     REQUIRE(std::holds_alternative<SolidFill>(
       document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill));
+  }
+
+  TEST_CASE("cell_style") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto shape = *document.get(scene.m_rectangles[1]).get_shape();
+    shape.m_style.m_fill = SolidFill(make_color(0, 128, 0));
+    shape.m_style.m_stroke = Stroke();
+    shape.m_style.m_stroke->m_width = 3;
+    shape.m_style.m_effects.push_back(DropShadow());
+    transaction.replace_payload(scene.m_rectangles[1], Box<Shape>(shape));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto get_style = [&] (std::size_t cell) -> const Style& {
+      return document.get(scene.m_rectangles[cell]).get_shape()->m_style;
+    };
+    history.execute(std::make_unique<SetFillCommand>(
+      std::vector{scene.m_rectangles[0]},
+      SolidFill(make_color(0, 0, 255))));
+    REQUIRE(get_style(1).m_fill == get_style(0).m_fill);
+    REQUIRE(get_style(1).m_stroke == shape.m_style.m_stroke);
+    REQUIRE(get_style(1).m_effects == shape.m_style.m_effects);
+  }
+
+  TEST_CASE("cell_group") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto history = History(document);
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_rectangles[0], scene.m_texts[0]}));
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto& cell = document.get(scene.m_cells[i]);
+      REQUIRE(cell.m_children.size() == 1);
+      REQUIRE(document.get(cell.m_children.front()).m_children ==
+        std::vector{scene.m_rectangles[i], scene.m_texts[i]});
+    }
+    REQUIRE(get_content(document, scene.m_texts[2]) == u"Three");
+    history.execute(std::make_unique<UngroupCommand>(
+      std::vector{document.get(scene.m_cells[1]).m_children.front()}));
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      REQUIRE(document.get(scene.m_cells[i]).m_children ==
+        std::vector{scene.m_rectangles[i], scene.m_texts[i]});
+    }
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      REQUIRE(document.get(scene.m_cells[i]).m_children ==
+        std::vector{scene.m_rectangles[i], scene.m_texts[i]});
+    }
+  }
+
+  TEST_CASE("cell_stack_arrangement") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto stacks = std::vector<NodeId>();
+    auto lows = std::vector<NodeId>();
+    auto highs = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      auto stack = transaction.append(scene.m_cells[i],
+        make_header("Stack"), group);
+      lows.push_back(transaction.append(stack,
+        make_header("Low", make_translation(0, 20)),
+        make_rectangle_shape(10, 10)));
+      highs.push_back(transaction.append(stack,
+        make_header("High"), make_rectangle_shape(10, 10)));
+      stacks.push_back(stack);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{highs[1]}));
+    auto expected = document.get(lows[1]).m_header.m_transform;
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      REQUIRE(document.get(stacks[i]).m_children == std::vector{lows[i]});
+      REQUIRE(document.get(lows[i]).m_header.m_transform == expected);
+    }
+  }
+
+  TEST_CASE("cell_background_removal") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto backgrounds = std::vector<NodeId>();
+    auto lows = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      group.m_stack->m_has_background = true;
+      group.m_stack->m_padding = Margins(5, 5, 5, 5);
+      auto stack = transaction.append(
+        scene.m_cells[i], make_header("Stack"), group);
+      backgrounds.push_back(transaction.append(stack,
+        make_header("Background"), make_rectangle_shape(20, 30)));
+      lows.push_back(transaction.append(stack,
+        make_header("Low", make_translation(5, 15)),
+        make_rectangle_shape(10, 10)));
+      transaction.append(stack, make_header("High", make_translation(5, 5)),
+        make_rectangle_shape(10, 10));
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{backgrounds[1]}));
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto& stack = document.get(document.get(lows[i]).m_parent);
+      REQUIRE(stack.m_children.size() == 2);
+      REQUIRE(!stack.get_group()->m_stack->m_has_background);
+      require_frame(document, lows[i], Rect(5, 15, 10, 10));
+    }
+  }
+
+  TEST_CASE("inner_cell") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto outer = Group();
+    outer.m_repeat_grid =
+      RepeatGrid(Size(40, 100), 20, 10, 1, 2, Size(40, 210));
+    auto grid = transaction.append(
+      NodeId(), make_header("Outer", make_translation(100, 100)), outer);
+    auto inner = Group();
+    inner.m_repeat_grid =
+      RepeatGrid(Size(40, 40), 20, 20, 1, 2, Size(40, 100));
+    auto outer_cells = std::vector<NodeId>();
+    auto extras = std::vector<NodeId>();
+    auto grids = std::vector<NodeId>();
+    auto cells = std::vector<NodeId>();
+    auto dots = std::vector<NodeId>();
+    for(auto i = 0; i != 2; ++i) {
+      auto cell = transaction.append(
+        grid, make_header("", make_translation(0, 110 * i)), Group());
+      outer_cells.push_back(cell);
+      extras.push_back(transaction.append(
+        cell, make_header("Extra"), make_rectangle_shape(10, 10)));
+      grids.push_back(transaction.append(cell, make_header("Inner"), inner));
+      for(auto j = 0; j != 2; ++j) {
+        cells.push_back(transaction.append(grids.back(),
+          make_header("", make_translation(0, 60 * j)), Group()));
+        dots.push_back(transaction.append(cells.back(),
+          make_header("Dot"), make_rectangle_shape(40, 40)));
+      }
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetOpacityCommand>(
+      std::vector{dots[1]}, 0.5));
+    for(auto& dot : dots) {
+      REQUIRE(document.get(dot).m_header.m_opacity == 0.5);
+    }
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{dots[2]}));
+    for(auto& cell : cells) {
+      REQUIRE(document.get(cell).m_children.size() == 2);
+    }
+    for(auto& id : grids) {
+      REQUIRE(document.get(id).m_children.size() == 2);
+    }
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{extras[0]}, cells[0], 0));
+    for(auto& cell : cells) {
+      REQUIRE(document.get(cell).m_children.size() == 3);
+    }
+    for(auto i = std::size_t(0); i != 2; ++i) {
+      REQUIRE(document.get(outer_cells[i]).m_children ==
+        std::vector{grids[i]});
+    }
   }
 
   TEST_CASE("cell_text_color") {
@@ -1189,11 +1373,17 @@ TEST_SUITE("Layouts") {
     for(auto i = 1; i != 3; ++i) {
       auto& cell = document.get(scene.m_cells[i]);
       REQUIRE(cell.m_children.size() == 3);
+      auto& source = document.get(scene.m_cells[0]);
+      auto& expected = source.get_group()->m_stack->m_spacing;
       auto& spacing = cell.get_group()->m_stack->m_spacing;
-      for(auto& child : cell.m_children) {
+      REQUIRE(spacing.size() == expected.size());
+      for(auto j = std::size_t(0); j != 3; ++j) {
+        auto& child = cell.m_children[j];
         REQUIRE(!document.get(child).m_header.m_stack_margin);
-        if(child != scene.m_texts[i]) {
-          REQUIRE(spacing.contains(child));
+        auto entry = expected.find(source.m_children[j]);
+        REQUIRE(spacing.contains(child) == (entry != expected.end()));
+        if(entry != expected.end()) {
+          REQUIRE(spacing.at(child) == doctest::Approx(entry->second));
         }
       }
     }

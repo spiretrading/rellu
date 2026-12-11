@@ -365,11 +365,9 @@ TEST_SUITE("RepeatGridCommands") {
     history.execute(std::make_unique<ImageSeriesCommand>(child(0, 0),
       std::vector{fill_with(first)}, std::vector{first}, std::string()));
     REQUIRE(fill(0) == fill_with(first));
-    REQUIRE(fill(1) != fill_with(first));
-    history.execute(std::make_unique<ImageSeriesCommand>(child(1, 0),
-      std::vector{fill_with(first)}, std::vector{first}, std::string()));
     REQUIRE(fill(1) == fill_with(first));
-    REQUIRE(fill(2) != fill_with(first));
+    REQUIRE(fill(2) == fill_with(first));
+    REQUIRE(document.get(child(0, 0)).get_shape()->m_repeat_fills.empty());
     history.execute(std::make_unique<ImageSeriesCommand>(child(1, 0),
       std::vector{fill_with(third)}, std::vector{third}, std::string()));
     REQUIRE(fill(1) == fill_with(third));
