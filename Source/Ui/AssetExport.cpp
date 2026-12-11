@@ -187,6 +187,7 @@ namespace {
         }
       }
     } catch(const std::exception&) {
+      renderer.reset();
       return classify_failure(task.m_path);
     }
     return ExportFailure::NONE;

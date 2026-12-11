@@ -44,6 +44,7 @@ QImage ComponentThumbnails::render(
     image.setDevicePixelRatio(1);
     return image;
   } catch(const std::exception&) {
+    m_offscreen.reset();
     return QImage();
   }
 }

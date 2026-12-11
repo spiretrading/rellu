@@ -1,0 +1,149 @@
+#include <QtSystemDetection>
+#ifdef Q_OS_WIN
+#include <cstring>
+#include <memory>
+#include <doctest/doctest.h>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QImage>
+#include <private/qrhiwidget_p.h>
+#include <rhi/qrhi_platform.h>
+#include "Rellu/Geometry/Shapes.hpp"
+#include "Rellu/Rendering/Canvas.hpp"
+
+using namespace Rellu;
+
+namespace {
+  const auto SIZE = QSize(96, 64);
+
+  class TestCanvas : public Canvas {
+    public:
+      using Canvas::render;
+  };
+
+  std::unique_ptr<QRhi> make_rhi() {
+    auto parameters = QRhiD3D11InitParams();
+    return std::unique_ptr<QRhi>(QRhi::create(
+      QRhi::D3D11, &parameters, QRhi::PreferSoftwareRenderer));
+  }
+
+  bool lose(QRhi& rhi) {
+    auto make_texture = [&] {
+      return std::unique_ptr<QRhiTexture>(
+        rhi.newTexture(QRhiTexture::RGBA8, QSize(64, 64), 1));
+    };
+    auto source = make_texture();
+    auto destination = make_texture();
+    if(!source->create() || !destination->create()) {
+      return false;
+    }
+    auto buffer = static_cast<QRhiCommandBuffer*>(nullptr);
+    if(rhi.beginOffscreenFrame(&buffer) != QRhi::FrameOpSuccess) {
+      return false;
+    }
+    auto description = QRhiTextureCopyDescription();
+    description.setPixelSize(QSize(32, 32));
+    description.setSourceTopLeft(QPoint(-16, -16));
+    auto batch = rhi.nextResourceUpdateBatch();
+    batch->copyTexture(destination.get(), source.get(), description);
+    buffer->resourceUpdate(batch);
+    rhi.endOffscreenFrame();
+    auto created = make_texture()->create();
+    return !created && rhi.isDeviceLost();
+  }
+
+  struct Window {
+    std::unique_ptr<QRhi> m_rhi;
+    TestCanvas m_canvas;
+
+    Window()
+        : m_rhi(make_rhi()) {
+      m_canvas.resize(SIZE);
+      get_private().rhi = m_rhi.get();
+    }
+
+    QRhiWidgetPrivate& get_private() {
+      return *static_cast<QRhiWidgetPrivate*>(QWidgetPrivate::get(&m_canvas));
+    }
+
+    void replace_device() {
+      auto event = QEvent(QEvent::WindowAboutToChangeInternal);
+      QCoreApplication::sendEvent(&m_canvas, &event);
+      m_rhi = make_rhi();
+      get_private().rhi = m_rhi.get();
+    }
+
+    QImage paint() {
+      auto buffer = static_cast<QRhiCommandBuffer*>(nullptr);
+      if(m_rhi->beginOffscreenFrame(&buffer) != QRhi::FrameOpSuccess) {
+        return QImage();
+      }
+      auto is_changed = false;
+      auto result = QRhiReadbackResult();
+      get_private().ensureTexture(&is_changed);
+      if(get_private().colorTexture &&
+          (!is_changed || get_private().invokeInitialize(buffer))) {
+        m_canvas.render(buffer);
+        auto batch = m_rhi->nextResourceUpdateBatch();
+        batch->readBackTexture(
+          QRhiReadbackDescription(get_private().colorTexture), &result);
+        buffer->resourceUpdate(batch);
+      }
+      m_rhi->endOffscreenFrame();
+      auto image = QImage(SIZE, QImage::Format_RGBA8888_Premultiplied);
+      if(result.data.size() != image.sizeInBytes()) {
+        return QImage();
+      }
+      std::memcpy(image.bits(), result.data.constData(), result.data.size());
+      return image;
+    }
+  };
+
+  QImage make_image(const QColor& color) {
+    auto image = QImage(SIZE, QImage::Format_RGBA8888_Premultiplied);
+    image.fill(CANVAS_BACKGROUND);
+    for(auto y = 10; y != 30; ++y) {
+      for(auto x = 20; x != 60; ++x) {
+        image.setPixelColor(x, y, color);
+      }
+    }
+    return image;
+  }
+
+  std::shared_ptr<Drawing> make_drawing(BlendMode mode) {
+    auto list = std::make_shared<DrawList>();
+    auto layer = BeginLayerCommand();
+    layer.m_blend_mode = mode;
+    list->push_back(layer);
+    list->push_back(FillCommand(std::make_shared<const Path>(
+      make_rectangle(Rect(20, 10, 40, 20))), Matrix(),
+      SolidPaint(make_color(255, 0, 0))));
+    list->push_back(EndLayerCommand());
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({list});
+    return drawing;
+  }
+}
+
+TEST_SUITE("Canvas") {
+  TEST_CASE("lost_device") {
+    auto window = Window();
+    auto& renderer = window.m_canvas.get_renderer();
+    renderer.set_drawing(make_drawing(BlendMode::NORMAL));
+    window.paint();
+    if(!lose(*window.m_rhi)) {
+      MESSAGE("Skipped as the device cannot be lost");
+      return;
+    }
+    renderer.set_drawing(make_drawing(BlendMode::MULTIPLY));
+    REQUIRE_NOTHROW(window.paint());
+    window.replace_device();
+    REQUIRE(window.paint() == make_image(QColor(232, 0, 0)));
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(lose(*window.m_rhi));
+      window.replace_device();
+    }
+    REQUIRE(window.paint() == make_image(CANVAS_BACKGROUND));
+  }
+}
+#endif

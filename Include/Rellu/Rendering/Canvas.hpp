@@ -2,12 +2,16 @@
 #define RELLU_RENDERING_CANVAS_HPP
 #include <optional>
 #include <QRhiWidget>
+#include <QTimer>
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Rendering/CanvasRenderer.hpp"
+#include "Rellu/Rendering/DeviceRecovery.hpp"
 
 namespace Rellu {
 
-  /** Renders the design surface using the GPU. */
+  /**
+   * Renders the design surface using the GPU, again once the GPU has failed.
+   */
   class Canvas : public QRhiWidget {
     public:
 
@@ -42,6 +46,9 @@ namespace Rellu {
     private:
       CanvasRenderer m_renderer;
       QRhi* m_rhi;
+      bool m_has_failed;
+      DeviceRecovery m_recovery;
+      QTimer m_retry_timer;
       std::optional<Rect> m_view_region;
   };
 }

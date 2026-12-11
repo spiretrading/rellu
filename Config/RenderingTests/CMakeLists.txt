@@ -2,6 +2,11 @@ file(GLOB source_files ${RELLU_SOURCE_PATH}/RenderingTests/*.cpp)
 add_executable(RenderingTests ${source_files})
 target_include_directories(
   RenderingTests PRIVATE ${RELLU_SOURCE_PATH}/Rendering)
+if(WIN32)
+  target_include_directories(RenderingTests SYSTEM PRIVATE
+    ${QT_ROOT}/include/QtWidgets/6.12.0
+    ${QT_ROOT}/include/QtWidgets/6.12.0/QtWidgets)
+endif()
 target_link_libraries(RenderingTests PRIVATE RelluRendering)
 rellu_link_dependencies(RenderingTests PRIVATE DOCTEST QT_OFFSCREEN QT_WINDOWS)
 add_custom_command(TARGET RenderingTests POST_BUILD COMMAND RenderingTests)

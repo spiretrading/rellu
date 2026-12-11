@@ -1,10 +1,18 @@
+#include <chrono>
+#include <exception>
 #include "Rellu/Rendering/Canvas.hpp"
 
 using namespace Rellu;
 
 Canvas::Canvas(QWidget* parent)
-  : QRhiWidget(parent),
-    m_rhi(nullptr) {}
+    : QRhiWidget(parent),
+      m_rhi(nullptr),
+      m_has_failed(false) {
+  m_retry_timer.setSingleShot(true);
+  m_retry_timer.callOnTimeout(this, [this] {
+    update();
+  });
+}
 
 CanvasRenderer& Canvas::get_renderer() {
   return m_renderer;
@@ -27,18 +35,52 @@ void Canvas::initialize(QRhiCommandBuffer* buffer) {
   }
   m_renderer.release();
   m_rhi = rhi();
-  m_renderer.initialize(
-    *m_rhi, *renderTarget()->renderPassDescriptor(), sampleCount());
+  try {
+    m_renderer.initialize(
+      *m_rhi, *renderTarget()->renderPassDescriptor(), sampleCount());
+  } catch(const std::exception&) {
+    m_has_failed = true;
+    update();
+  }
 }
 
 void Canvas::render(QRhiCommandBuffer* buffer) {
-  m_renderer.render(*buffer, *renderTarget(), devicePixelRatio());
+  if(m_has_failed) {
+    m_has_failed = false;
+    m_recovery.fail(std::chrono::steady_clock::now());
+    m_rhi = nullptr;
+  }
+  auto delay = m_recovery.get_delay(std::chrono::steady_clock::now());
+  if(delay.count() != 0) {
+    if(!m_retry_timer.isActive()) {
+      m_retry_timer.start(delay);
+    }
+    buffer->beginPass(renderTarget(), m_renderer.get_background(),
+      QRhiDepthStencilClearValue(1, 0));
+    buffer->endPass();
+    return;
+  }
+  initialize(buffer);
+  if(m_has_failed) {
+    return;
+  }
+  try {
+    m_renderer.render(*buffer, *renderTarget(), devicePixelRatio());
+  } catch(const std::exception&) {
+    m_has_failed = true;
+    update();
+    return;
+  }
   if(!m_renderer.is_complete()) {
     update();
   }
 }
 
 void Canvas::releaseResources() {
+  if(rhi() && rhi()->isDeviceLost()) {
+    m_recovery.fail(std::chrono::steady_clock::now());
+  }
+  m_has_failed = false;
   m_renderer.release();
   m_rhi = nullptr;
 }

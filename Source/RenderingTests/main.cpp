@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 #include <doctest/doctest.h>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QtPlugin>
 #include "Rellu/Testing/FailureDialogs.hpp"
 
@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
   argc = static_cast<int>(arguments.size());
   arguments.push_back(nullptr);
   argv = arguments.data();
-  auto application = QGuiApplication(argc, argv);
+  auto application = QApplication(argc, argv);
   auto context = doctest::Context(argc, argv);
   return context.run();
 }
