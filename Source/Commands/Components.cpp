@@ -3010,6 +3010,142 @@ namespace {
         m_mains.reset();
       }
   };
+
+  std::unordered_set<ComponentId> find_nested_components(
+      const Document& document, const ComponentId& component) {
+    auto& components = document.get_resources().m_components;
+    auto nested = std::unordered_set<ComponentId>({component});
+    auto pending = std::vector<ComponentId>({component});
+    while(!pending.empty()) {
+      auto entry = components.find(pending.back());
+      pending.pop_back();
+      if(entry == components.end()) {
+        continue;
+      }
+      auto nodes = std::vector<NodeId>({entry->second.m_master});
+      for(auto& state : entry->second.m_states) {
+        nodes.push_back(state.m_tree);
+      }
+      while(!nodes.empty()) {
+        auto node = document.find(nodes.back());
+        nodes.pop_back();
+        if(!node) {
+          continue;
+        }
+        if(auto role = get_instance_role(*node)) {
+          if(nested.insert(role->m_component).second) {
+            pending.push_back(role->m_component);
+          }
+        }
+        nodes.insert(
+          nodes.end(), node->m_children.begin(), node->m_children.end());
+      }
+    }
+    return nested;
+  }
+
+  std::vector<NodeId> find_recursive_instances(
+      const Document& document, const ChangeSet& changes) {
+    auto pending = std::vector<NodeId>();
+    for(auto nodes : {&changes.m_inserted, &changes.m_moved}) {
+      for(auto& id : *nodes) {
+        auto node = document.find(id);
+        if(node && !find_instance(document, node->m_parent).is_nil()) {
+          pending.push_back(id);
+        }
+      }
+    }
+    auto instances = std::vector<NodeId>();
+    auto visited = std::unordered_set<NodeId>();
+    auto nested =
+      std::unordered_map<ComponentId, std::unordered_set<ComponentId>>();
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      if(!visited.insert(id).second) {
+        continue;
+      }
+      auto& node = document.get(id);
+      if(auto role = get_instance_role(node)) {
+        auto entry = nested.find(role->m_component);
+        if(entry == nested.end()) {
+          entry = nested.emplace(role->m_component,
+            find_nested_components(document, role->m_component)).first;
+        }
+        auto is_recursive = false;
+        for(auto owner = find_instance(document, node.m_parent);
+            !owner.is_nil() && !is_recursive;
+            owner = find_instance(document, document.get(owner).m_parent)) {
+          is_recursive = entry->second.contains(
+            get_instance_role(document.get(owner))->m_component);
+        }
+        if(is_recursive) {
+          instances.push_back(id);
+          continue;
+        }
+      }
+      pending.insert(
+        pending.end(), node.m_children.begin(), node.m_children.end());
+    }
+    return instances;
+  }
+
+  void detach_instance(
+      const Document& document, Transaction& transaction, const NodeId& id) {
+    materialize_references(document, transaction, std::vector{id});
+    auto pending = std::vector<NodeId>({id});
+    while(!pending.empty()) {
+      auto current = pending.back();
+      pending.pop_back();
+      auto node = document.get(current);
+      if(auto role = get_instance_role(node)) {
+        for(auto& state : role->m_states) {
+          if(document.find(state.m_tree)) {
+            transaction.remove(state.m_tree);
+          }
+        }
+        auto header = node.m_header;
+        header.m_opaque = OpaqueData();
+        transaction.replace_header(std::move(header));
+        auto group = *node.get_group();
+        group.m_component_instance = std::nullopt;
+        transaction.replace_payload(current, std::move(group));
+      }
+      pending.insert(
+        pending.end(), node.m_children.begin(), node.m_children.end());
+    }
+  }
+
+  std::optional<ChangeSet> amend(
+      Document& document, const auto& change) {
+    auto captured = std::optional<ChangeSet>();
+    auto transaction = Transaction(document, TransactionPurpose::AMEND);
+    change(transaction);
+    auto subscription = document.subscribe([&] (const ChangeSet& published) {
+      captured = published;
+    });
+    transaction.amend();
+    return captured;
+  }
+
+  bool append(ChangeSet& changes, const std::optional<ChangeSet>& captured) {
+    if(!captured || captured->is_empty()) {
+      return false;
+    }
+    changes.m_inserted.insert(changes.m_inserted.end(),
+      captured->m_inserted.begin(), captured->m_inserted.end());
+    changes.m_removed.insert(changes.m_removed.end(),
+      captured->m_removed.begin(), captured->m_removed.end());
+    changes.m_moved.insert(changes.m_moved.end(), captured->m_moved.begin(),
+      captured->m_moved.end());
+    changes.m_modified.insert(changes.m_modified.end(),
+      captured->m_modified.begin(), captured->m_modified.end());
+    changes.m_components.insert(changes.m_components.end(),
+      captured->m_components.begin(), captured->m_components.end());
+    changes.m_interactions.insert(changes.m_interactions.end(),
+      captured->m_interactions.begin(), captured->m_interactions.end());
+    return true;
+  }
 }
 
 InteractionId Rellu::derive_inherited_id(
@@ -3021,35 +3157,26 @@ InteractionId Rellu::derive_inherited_id(
 bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
-        changes.m_interactions.empty()) {
+        changes.m_interactions.empty() && changes.m_moved.empty()) {
     return false;
   }
-  auto captured = std::optional<ChangeSet>();
-  {
-    auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  auto is_changed = false;
+  if(auto instances = find_recursive_instances(document, changes);
+      !instances.empty()) {
+    is_changed = append(changes, amend(document, [&] (auto& transaction) {
+      for(auto& instance : instances) {
+        detach_instance(document, transaction, instance);
+      }
+    }));
+  }
+  if(changes.m_modified.empty() && changes.m_inserted.empty() &&
+      changes.m_interactions.empty()) {
+    return is_changed;
+  }
+  return append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, transaction);
     refresh.run(changes);
-    auto subscription = document.subscribe([&] (const ChangeSet& published) {
-      captured = published;
-    });
-    transaction.amend();
-  }
-  if(!captured || captured->is_empty()) {
-    return false;
-  }
-  changes.m_inserted.insert(changes.m_inserted.end(),
-    captured->m_inserted.begin(), captured->m_inserted.end());
-  changes.m_removed.insert(changes.m_removed.end(),
-    captured->m_removed.begin(), captured->m_removed.end());
-  changes.m_moved.insert(changes.m_moved.end(), captured->m_moved.begin(),
-    captured->m_moved.end());
-  changes.m_modified.insert(changes.m_modified.end(),
-    captured->m_modified.begin(), captured->m_modified.end());
-  changes.m_components.insert(changes.m_components.end(),
-    captured->m_components.begin(), captured->m_components.end());
-  changes.m_interactions.insert(changes.m_interactions.end(),
-    captured->m_interactions.begin(), captured->m_interactions.end());
-  return true;
+  })) || is_changed;
 }
 
 bool Rellu::refresh_component_sizes(Document& document,

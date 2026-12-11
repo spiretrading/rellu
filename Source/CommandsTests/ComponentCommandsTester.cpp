@@ -1581,6 +1581,31 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, rectangle) == make_color(0, 255, 0));
   }
 
+  TEST_CASE("own_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto inner = make_component(history, parts.m_group);
+    auto copy = add_instance(history, inner, parts.m_group, 5, 5);
+    REQUIRE(document.get(copy).get_group());
+    REQUIRE(!get_instance_role(document.get(copy)));
+    REQUIRE(!document.get(copy).m_children.empty());
+    for(auto& child : document.get(copy).m_children) {
+      REQUIRE(!document.get(child).get_reference());
+    }
+    REQUIRE(history.undo());
+    auto nested = add_instance(history, inner, parts.m_artboard, 200, 20);
+    auto outer = make_component(history, nested);
+    auto instance = add_instance(history, outer, parts.m_group, 5, 5);
+    REQUIRE(!get_instance_role(document.get(instance)));
+    for(auto& child : document.get(instance).m_children) {
+      REQUIRE(!get_instance_role(document.get(child)));
+    }
+    REQUIRE(get_world_bounds(document, parts.m_group));
+    REQUIRE(get_instance_role(document.get(
+      add_instance(history, outer, parts.m_artboard, 0, 150))));
+  }
+
   TEST_CASE("layout_roles") {
     auto document = Document();
     auto parts = build_parts(document);
