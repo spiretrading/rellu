@@ -80,13 +80,18 @@ namespace {
   void apply(TextStyle& style, const TextStyleEdit& edit) {
     auto& font = style.m_font;
     if(edit.m_family || edit.m_style || edit.m_postscript_name) {
+      auto previous = font;
       if(edit.m_family) {
         font.m_family = *edit.m_family;
       }
       if(edit.m_style) {
         font.m_style = *edit.m_style;
       }
-      font.m_postscript_name = edit.m_postscript_name.value_or(std::string());
+      auto name = edit.m_postscript_name.value_or(std::string());
+      if(!name.empty() || font.m_family != previous.m_family ||
+          font.m_style != previous.m_style) {
+        font.m_postscript_name = std::move(name);
+      }
     }
     if(edit.m_size) {
       font.m_size = *edit.m_size;

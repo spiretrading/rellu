@@ -220,6 +220,14 @@ TEST_SUITE("TextCommands") {
     auto edited = edit_style(style, edit);
     REQUIRE(edited.m_font.m_size == 30);
     REQUIRE(edited.m_color == style.m_color);
+    style.m_font = Font("Roboto", "Regular", "Roboto-Regular", 12);
+    auto font = TextStyleEdit();
+    font.m_family = "Roboto";
+    font.m_style = "Regular";
+    font.m_postscript_name = "";
+    REQUIRE(edit_style(style, font).m_font == style.m_font);
+    font.m_style = "Bold";
+    REQUIRE(edit_style(style, font).m_font.m_postscript_name.empty());
   }
 
   TEST_CASE("whole_style") {
