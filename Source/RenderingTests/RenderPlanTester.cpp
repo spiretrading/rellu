@@ -111,6 +111,33 @@ TEST_SUITE("RenderPlan") {
     REQUIRE(plan(empty, QSize(16, 16)).m_steps.size() == 1);
   }
 
+  TEST_CASE("clipped_blending") {
+    auto list = DrawList();
+    auto clip = BeginLayerCommand();
+    clip.m_clip = Rect(8, 8, 16, 16);
+    list.push_back(clip);
+    auto layer = BeginLayerCommand();
+    layer.m_blend_mode = BlendMode::SCREEN;
+    list.push_back(layer);
+    list.push_back(FillCommand(
+      share(make_rectangle(Rect(0, 0, 64, 64))), Matrix(),
+      SolidPaint(make_color(0, 255, 0))));
+    list.push_back(EndLayerCommand());
+    list.push_back(EndLayerCommand());
+    auto result = plan(list, QSize(64, 64));
+    auto count = 0;
+    for(auto& step : result.m_steps) {
+      if(auto copy = std::get_if<PlanCopy>(&step)) {
+        ++count;
+        REQUIRE(copy->m_region == QRect(0, 0, 32, 32));
+        REQUIRE(copy->m_position == QPoint(8, 8));
+        REQUIRE(result.m_textures[copy->m_source] == QSize(32, 32));
+        REQUIRE(result.m_textures[copy->m_destination] == QSize(64, 64));
+      }
+    }
+    REQUIRE(count == 1);
+  }
+
   TEST_CASE("projective_gradient") {
     auto projection = Projection(1.2, 0.1, -0.2, 0.9, 3, 4, 0.01, 0.02, 1);
     auto paint = GradientPaint(LinearGradient(Point(0, 0), Point(10, 0)),

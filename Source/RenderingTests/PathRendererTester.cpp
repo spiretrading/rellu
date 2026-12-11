@@ -638,6 +638,25 @@ TEST_SUITE("PathRenderer") {
     }
   }
 
+  TEST_CASE("clipped_blending") {
+    auto renderer = TestRenderer();
+    auto clip = begin_layer();
+    clip.m_clip = Rect(8, 8, 16, 16);
+    renderer.m_list.push_back(clip);
+    renderer.m_list.push_back(
+      fill(make_rectangle(Rect(0, 0, 64, 64)), make_color(255, 0, 255)));
+    renderer.m_list.push_back(begin_layer(1, BlendMode::MULTIPLY));
+    renderer.m_list.push_back(
+      fill(make_rectangle(Rect(0, 0, 64, 64)), make_color(255, 255, 0)));
+    renderer.m_list.push_back(EndLayerCommand());
+    renderer.m_list.push_back(EndLayerCommand());
+    auto expected = make_image(QSize(64, 64), QColor(0, 0, 0, 0),
+      {Layer(make_rectangle_coverage(clip.m_clip.value()),
+        make_color(255, 0, 0))});
+    require_match(
+      render(renderer, QSize(64, 64)), expected, ImageTolerance(0, 0));
+  }
+
   TEST_CASE("layer_opacity") {
     auto renderer = TestRenderer();
     auto red = make_color(255, 0, 0);

@@ -1720,8 +1720,12 @@ namespace {
       texels.moveTop(
         source.m_size.height() - texels.y() - texels.height());
     }
-    m_plan->m_steps.push_back(
-      PlanCopy(source.m_texture, texels, destination.m_texture));
+    auto copied = texels & QRect(QPoint(0, 0), source.m_size);
+    if(copied.isEmpty()) {
+      return;
+    }
+    m_plan->m_steps.push_back(PlanCopy(source.m_texture, copied,
+      destination.m_texture, copied.topLeft() - texels.topLeft()));
   }
 
   void plan_render(const DrawSequence& commands, const StripScene& scene,

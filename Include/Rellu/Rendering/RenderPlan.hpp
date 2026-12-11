@@ -148,7 +148,7 @@ namespace Rellu {
     std::vector<PlanDraw> m_draws;
   };
 
-  /** Copies a region of one texture to the origin of another. */
+  /** Copies a region of one texture to another. */
   struct PlanCopy {
 
     /** The index of the texture copied from. */
@@ -159,6 +159,9 @@ namespace Rellu {
 
     /** The index of the texture copied to. */
     int m_destination;
+
+    /** Where the region is copied to, in texels of the destination. */
+    QPoint m_position;
   };
 
   /** A step of a RenderPlan. */

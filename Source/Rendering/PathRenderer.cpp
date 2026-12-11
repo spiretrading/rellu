@@ -495,7 +495,7 @@ void PathRenderer::record_steps(QRhiCommandBuffer& buffer,
       auto description = QRhiTextureCopyDescription();
       description.setPixelSize(copy->m_region.size());
       description.setSourceTopLeft(copy->m_region.topLeft());
-      description.setDestinationTopLeft(QPoint(0, 0));
+      description.setDestinationTopLeft(copy->m_position);
       batch->copyTexture(
         m_surfaces[m_assignments[copy->m_destination]].m_texture.get(),
         m_surfaces[m_assignments[copy->m_source]].m_texture.get(),
