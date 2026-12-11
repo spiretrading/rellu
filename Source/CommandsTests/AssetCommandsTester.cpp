@@ -523,6 +523,11 @@ TEST_SUITE("AssetCommands") {
     REQUIRE(history.get_undo_label() == "Edit Character Style");
     REQUIRE(document.get(scene.m_text).get_text()->m_runs.front().m_style.
       m_font.m_size == 32);
+    edited.m_style.m_font.m_postscript_name.clear();
+    require_undoable(
+      history, std::make_unique<ReplaceCharacterStyleCommand>(edited));
+    REQUIRE(document.get(scene.m_text).get_text()->m_runs.front().m_style.
+      m_font.m_postscript_name == "Inter-Bold");
     require_undoable(history,
       std::make_unique<RenameCharacterStyleCommand>(id, "Title"));
     REQUIRE(document.get_resources().m_character_styles.front().m_name ==

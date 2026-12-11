@@ -548,7 +548,14 @@ namespace {
         }
         is_linked = true;
         if(style) {
+          auto previous = run.m_style.m_font;
           run.m_style = style->m_style;
+          auto& font = run.m_style.m_font;
+          if(font.m_postscript_name.empty() &&
+              font.m_family == previous.m_family &&
+              font.m_style == previous.m_style) {
+            font.m_postscript_name = previous.m_postscript_name;
+          }
         } else {
           run.m_character_style = CharacterStyleId();
         }
