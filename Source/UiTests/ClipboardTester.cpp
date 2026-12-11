@@ -21,6 +21,7 @@
 #include <QTemporaryDir>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
@@ -138,6 +139,88 @@ TEST_SUITE("Clipboard") {
     REQUIRE(children.back() == instance.get_id());
     REQUIRE(editor.undo());
     REQUIRE(document.get_children(ids.m_artboard).size() == 3);
+  }
+
+  TEST_CASE("instance_content") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(ids.m_instance, make_header("Group"), Group());
+    transaction.append(
+      group, make_header("Shape"), Reference(ids.m_master_shape));
+    transaction.commit();
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {group}));
+    auto paste = [&] (Document& target) {
+      auto editor = Editor(target);
+      REQUIRE(editor.execute(clipboard.make_paste_command()));
+      auto& copy = target.get(editor.get_selection().get_nodes().front());
+      REQUIRE(copy.m_header.m_name == "Group");
+      REQUIRE(copy.m_children.size() == 1);
+      return target.get(copy.m_children.front());
+    };
+    auto linked = paste(document);
+    REQUIRE(linked.get_reference());
+    REQUIRE(linked.get_reference()->m_source == ids.m_master_shape);
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto shape = paste(other);
+    REQUIRE(shape.m_payload == document.get(ids.m_master_shape).m_payload);
+    REQUIRE(other.get_resources().m_components.empty());
+  }
+
+  TEST_CASE("nested_instance") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
+    auto shape = NodeId();
+    {
+      auto transaction = Transaction(document);
+      shape = transaction.append(
+        board, make_header("Shape"), make_rectangle_shape(40, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make = [&] (std::vector<NodeId> nodes) {
+      auto command = std::make_unique<MakeComponentCommand>(std::move(nodes));
+      REQUIRE(editor.execute(std::move(command)));
+      return editor.get_selection().get_nodes().front();
+    };
+    auto get_component = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_component_instance->m_component;
+    };
+    auto inner = get_component(make({shape}));
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      inner, board, make_translation(0, 100))));
+    auto nested = editor.get_selection().get_nodes().front();
+    auto outer = get_component(make({nested}));
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      outer, board, make_translation(200, 100))));
+    auto instance = editor.get_selection().get_nodes().front();
+    auto copied = document.get(instance).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copied);
+      transaction.commit();
+    }
+    REQUIRE(get_component(copied) == inner);
+    auto mirrored = document.get(copied).m_children.front();
+    REQUIRE(document.get(mirrored).get_reference());
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {copied}));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto target = Editor(other);
+    REQUIRE(target.execute(clipboard.make_paste_command()));
+    auto& copy = other.get(target.get_selection().get_nodes().front());
+    REQUIRE(copy.get_group()->m_component_instance);
+    REQUIRE(copy.get_group()->m_component_instance->m_component == inner);
+    REQUIRE(other.get_resources().m_components.size() == 1);
+    other.get_nodes().for_each([&] (const auto& node) {
+      if(auto reference = node.get_reference()) {
+        REQUIRE(other.find(reference->m_source));
+      }
+    });
   }
 
   TEST_CASE("paste_without_container") {

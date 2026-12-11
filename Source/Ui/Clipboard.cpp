@@ -44,6 +44,7 @@
 #include "Rellu/Io/TiffDecoder.hpp"
 #include "Rellu/Io/XdClipboard.hpp"
 #include "Rellu/Localization/Localization.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
 #include "Rellu/Text/FontLibrary.hpp"
 #include "Rellu/Ui/Clipboard.hpp"
@@ -67,6 +68,7 @@ namespace {
   const auto IMAGE_DIRECTORY = QStringLiteral("Rellu Clipboard");
   constexpr auto TEXT_FRAME_SIZE = 300.0;
   constexpr auto SEQUENCE_PADDING = 10.0;
+  constexpr auto MAXIMUM_LINKS = 64;
   constexpr auto MINIMUM_OVERLAP = 10.0;
   constexpr auto ROUNDING_TOLERANCE = 0.001;
 
@@ -767,6 +769,12 @@ struct Clipboard::Content {
     std::vector<Entry> m_nodes;
   };
 
+  struct Stray {
+    NodeId m_reference;
+    NodeId m_instance;
+    NodeId m_state;
+  };
+
   std::vector<Tree> m_trees;
   std::vector<std::vector<Entry>> m_states;
   std::vector<Component> m_components;
@@ -775,6 +783,8 @@ struct Clipboard::Content {
   std::vector<Interaction> m_interactions;
   std::vector<Interaction> m_master_interactions;
   std::unordered_set<NodeId> m_instanced;
+  std::unordered_set<NodeId> m_sources;
+  std::shared_ptr<Content> m_detached;
   bool m_is_sequenced = false;
   std::unordered_set<NodeId> m_anchored;
   bool m_is_foreign = false;
@@ -888,6 +898,13 @@ struct Clipboard::Content {
         if(document.find(tree) && !visited.contains(tree)) {
           auto states = std::vector<NodeId>();
           m_masters.push_back(collect(document, tree, visited, states, ids));
+          for(auto j = std::size_t(0); j != states.size(); ++j) {
+            auto state = states[j];
+            if(!visited.contains(state)) {
+              m_masters.push_back(
+                collect(document, state, visited, states, ids));
+            }
+          }
         }
       }
     }
@@ -923,7 +940,291 @@ struct Clipboard::Content {
     }
   }
 
+  static NodeId get_root(const Document& document, NodeId id) {
+    while(!document.get(id).m_parent.is_nil()) {
+      id = document.get(id).m_parent;
+    }
+    return id;
+  }
+
+  static std::vector<Stray> find_strays(
+      const Document& document, const std::vector<NodeId>& roots) {
+    auto& resources = document.get_resources().m_components;
+    auto strays = std::vector<Stray>();
+    auto components = std::vector<ComponentId>();
+    auto trees = std::unordered_set<NodeId>();
+    auto pending = std::vector<Stray>();
+    for(auto& root : roots) {
+      pending.push_back(Stray(root, NodeId(), NodeId()));
+    }
+    while(!pending.empty()) {
+      auto entry = pending.back();
+      pending.pop_back();
+      auto node = document.find(entry.m_reference);
+      if(!node) {
+        continue;
+      }
+      if(node->get_reference()) {
+        strays.push_back(entry);
+      } else if(auto group = node->get_group();
+          group && group->m_component_instance) {
+        entry.m_instance = entry.m_reference;
+        entry.m_state = NodeId();
+        components.push_back(group->m_component_instance->m_component);
+        for(auto& state : group->m_component_instance->m_states) {
+          if(trees.insert(state.m_tree).second) {
+            pending.push_back(
+              Stray(state.m_tree, entry.m_instance, state.m_tree));
+          }
+        }
+      }
+      for(auto& child : node->m_children) {
+        pending.push_back(Stray(child, entry.m_instance, entry.m_state));
+      }
+    }
+    if(strays.empty()) {
+      return strays;
+    }
+    auto added = std::unordered_set<ComponentId>();
+    for(auto i = std::size_t(0); i != components.size(); ++i) {
+      auto component = resources.find(components[i]);
+      if(component == resources.end() ||
+          !added.insert(component->first).second) {
+        continue;
+      }
+      auto nested = std::vector<NodeId>({component->second.m_master});
+      for(auto& state : component->second.m_states) {
+        nested.push_back(state.m_tree);
+      }
+      while(!nested.empty()) {
+        auto id = nested.back();
+        nested.pop_back();
+        auto node = document.find(id);
+        if(!node || (node->m_parent.is_nil() && !trees.insert(id).second)) {
+          continue;
+        }
+        if(auto group = node->get_group();
+            group && group->m_component_instance) {
+          components.push_back(group->m_component_instance->m_component);
+          for(auto& state : group->m_component_instance->m_states) {
+            nested.push_back(state.m_tree);
+          }
+        }
+        nested.insert(
+          nested.end(), node->m_children.begin(), node->m_children.end());
+      }
+    }
+    std::erase_if(strays, [&] (const auto& stray) {
+      auto& source = document.get(stray.m_reference).get_reference()->m_source;
+      return !document.find(source) ||
+        trees.contains(get_root(document, source));
+    });
+    return strays;
+  }
+
+  static void duplicate(const Document& document,
+      const std::vector<NodeId>& roots, Document& copy) {
+    auto& resources = document.get_resources().m_components;
+    auto components = std::unordered_set<ComponentId>();
+    auto trees = std::vector<NodeId>();
+    auto visited = std::unordered_set<NodeId>();
+    auto pending = roots;
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      auto node = document.find(id);
+      if(!node || !visited.insert(id).second) {
+        continue;
+      }
+      if(auto reference = node->get_reference()) {
+        if(document.find(reference->m_source)) {
+          pending.push_back(get_root(document, reference->m_source));
+        }
+      } else if(auto group = node->get_group();
+          group && group->m_component_instance) {
+        auto& instance = *group->m_component_instance;
+        if(auto component = resources.find(instance.m_component);
+            component != resources.end()) {
+          components.insert(component->first);
+          pending.push_back(component->second.m_master);
+          for(auto& state : component->second.m_states) {
+            pending.push_back(state.m_tree);
+          }
+        }
+        for(auto& state : instance.m_states) {
+          pending.push_back(state.m_tree);
+        }
+      }
+      if(node->m_parent.is_nil() && !document.is_on_canvas(id)) {
+        trees.push_back(id);
+      }
+      pending.insert(
+        pending.end(), node->m_children.begin(), node->m_children.end());
+    }
+    auto transaction = Transaction(copy);
+    auto collected = std::unordered_set<NodeId>();
+    auto states = std::vector<NodeId>();
+    auto ignored = std::vector<ComponentId>();
+    for(auto& tree : trees) {
+      insert_tree(transaction,
+        collect(document, tree, collected, states, ignored), false);
+    }
+    for(auto& component : components) {
+      transaction.add_component(resources.at(component));
+    }
+    for(auto& root : roots) {
+      auto tree = get_root(document, root);
+      if(!collected.contains(tree)) {
+        insert_tree(transaction,
+          collect(document, tree, collected, states, ignored),
+          document.is_on_canvas(tree));
+      }
+    }
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      if(collected.contains(interaction.m_owner)) {
+        transaction.add_interaction(interaction);
+      }
+    }
+    transaction.commit();
+  }
+
+  static const ComponentInstance* find_role(
+      const Document& document, const NodeId& id) {
+    if(id.is_nil()) {
+      return nullptr;
+    }
+    auto group = document.get(id).get_group();
+    return group && group->m_component_instance ?
+      &*group->m_component_instance : nullptr;
+  }
+
+  static void inherit(const Document& document, Transaction& transaction,
+      const Stray& stray, const NodeId& source,
+      const std::vector<NodeId>& children) {
+    auto target = find_role(document, stray.m_instance);
+    auto mirrors = std::map<NodeId, NodeId>();
+    auto properties = std::map<NodeId, std::vector<std::string>>();
+    if(auto role = find_role(document,
+        find_instance(document, document.get(source).m_parent))) {
+      if(!target || role->m_component != target->m_component) {
+        return;
+      }
+      mirrors = role->m_sync_map;
+      properties = role->m_overrides.m_properties;
+    } else {
+      auto root = get_root(document, source);
+      document.get_nodes().for_each([&] (const auto& node) {
+        if(auto role = find_role(document, node.get_id())) {
+          for(auto& state : role->m_states) {
+            if(state.m_tree == root) {
+              mirrors = state.m_sync_map;
+              properties = state.m_overrides.m_properties;
+            }
+          }
+        }
+      });
+    }
+    if(!target) {
+      return;
+    }
+    auto payload = *document.get(stray.m_instance).get_group();
+    auto edit = [&] (auto& sync_map, auto& overrides) {
+      auto& sources = document.get(source).m_children;
+      for(auto i = std::size_t(0);
+          i != children.size() && i != sources.size(); ++i) {
+        if(auto entry = mirrors.find(sources[i]); entry != mirrors.end()) {
+          sync_map.insert_or_assign(children[i], entry->second);
+        }
+      }
+      if(auto entry = properties.find(source); entry != properties.end()) {
+        auto& names = overrides.m_properties[stray.m_reference];
+        for(auto& name : entry->second) {
+          if(std::find(names.begin(), names.end(), name) == names.end()) {
+            names.push_back(name);
+          }
+        }
+      }
+    };
+    auto& instance = *payload.m_component_instance;
+    if(stray.m_state.is_nil()) {
+      edit(instance.m_sync_map, instance.m_overrides);
+    } else {
+      for(auto& state : instance.m_states) {
+        if(state.m_tree == stray.m_state) {
+          edit(state.m_sync_map, state.m_overrides);
+        }
+      }
+    }
+    transaction.replace_payload(stray.m_instance, std::move(payload));
+  }
+
+  static void relink(const Document& document, Transaction& transaction,
+      const NodeId& id, const Node& source) {
+    auto reference = *document.get(id).get_reference();
+    auto& linked = *source.get_reference();
+    reference.m_source = linked.m_source;
+    if(!reference.m_transform) {
+      reference.m_transform = linked.m_transform;
+    }
+    auto children = std::vector<NodeId>();
+    if(!reference.m_has_children && linked.m_has_children) {
+      reference.m_has_children = true;
+      children = source.m_children;
+    }
+    transaction.replace_payload(id, std::move(reference));
+    for(auto& child : children) {
+      transaction.append(id, NodeHeader(), Reference(child));
+    }
+  }
+
+  static std::shared_ptr<Content> make_detached(const Document& document,
+      const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
+    auto scratch = Document();
+    duplicate(document, roots, scratch);
+    auto transaction = Transaction(scratch);
+    for(auto i = 0; i != MAXIMUM_LINKS; ++i) {
+      auto strays = find_strays(scratch, roots);
+      if(strays.empty()) {
+        break;
+      }
+      for(auto& stray : strays) {
+        auto node = scratch.find(stray.m_reference);
+        if(!node || !node->get_reference()) {
+          continue;
+        }
+        auto id = node->get_reference()->m_source;
+        auto source = scratch.find(id);
+        if(!source) {
+          continue;
+        } else if(!stray.m_instance.is_nil() && source->get_reference()) {
+          relink(scratch, transaction, stray.m_reference, Node(*source));
+        } else {
+          auto children =
+            materialize_reference(scratch, transaction, stray.m_reference);
+          if(!stray.m_instance.is_nil()) {
+            inherit(scratch, transaction, stray, id, children);
+          }
+        }
+      }
+    }
+    transaction.commit();
+    return collect_content(scratch, roots, measurer);
+  }
+
   static std::shared_ptr<Content> make(const Document& document,
+      const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
+    auto content = collect_content(document, roots, measurer);
+    for(auto& stray : find_strays(document, roots)) {
+      content->m_sources.insert(
+        document.get(stray.m_reference).get_reference()->m_source);
+    }
+    if(!content->m_sources.empty()) {
+      content->m_detached = make_detached(document, roots, measurer);
+    }
+    return content;
+  }
+
+  static std::shared_ptr<Content> collect_content(const Document& document,
       const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
     auto content = std::make_shared<Content>();
     auto visited = std::unordered_set<NodeId>();
@@ -1223,6 +1524,12 @@ class Clipboard::PasteCommand : public Command {
     void apply(const Document& document, Transaction& transaction) override {
       m_copies.clear();
       m_localization.clear();
+      if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
+          m_content->m_sources.end(), [&] (const auto& source) {
+            return !document.find(source);
+          })) {
+        m_content = m_content->m_detached;
+      }
       if(!m_content->m_source.empty() && !m_target.m_document.empty() &&
           m_content->m_source != m_target.m_document) {
         for(auto& component : m_content->m_components) {
@@ -2070,6 +2377,12 @@ bool Clipboard::copy(const Document& document,
   }
   content->m_source = source.m_id;
   content->m_path = source.m_path;
+  if(auto& detached = content->m_detached) {
+    detached->m_measurer = content->m_measurer;
+    detached->m_layout = content->m_layout;
+    detached->m_source = content->m_source;
+    detached->m_path = content->m_path;
+  }
   content->m_xd = write_xd_clipboard(document, items,
     content->get_bounds().value_or(Rect(0, 0, 0, 0)), layout, folder,
     source);
