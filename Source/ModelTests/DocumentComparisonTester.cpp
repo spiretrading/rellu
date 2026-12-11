@@ -84,6 +84,20 @@ TEST_SUITE("DocumentComparison") {
     REQUIRE(contains(find_differences(left, right), "flows differ"));
   }
 
+  TEST_CASE("override_order") {
+    auto left = Overrides();
+    auto first = generate_node_id();
+    auto second = generate_node_id();
+    left.m_added = {first, second};
+    left.m_removed = {second, first};
+    auto right = left;
+    std::swap(right.m_added[0], right.m_added[1]);
+    std::swap(right.m_removed[0], right.m_removed[1]);
+    REQUIRE(left == right);
+    right.m_added.pop_back();
+    REQUIRE(left != right);
+  }
+
   TEST_CASE("header_difference") {
     auto left = Document();
     build(left);

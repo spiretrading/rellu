@@ -1,5 +1,6 @@
 #ifndef RELLU_MODEL_COMPONENT_HPP
 #define RELLU_MODEL_COMPONENT_HPP
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -48,7 +49,11 @@ namespace Rellu {
      */
     std::map<NodeId, NodeId> m_owners;
 
-    bool operator ==(const Overrides&) const = default;
+    /**
+     * Tests whether two Overrides record the same changes, the added and
+     * removed nodes being listed in any order.
+     */
+    bool operator ==(const Overrides& overrides) const;
   };
 
   /** A named variation of a component. */
@@ -128,6 +133,26 @@ namespace Rellu {
 
     bool operator ==(const Component&) const = default;
   };
+
+  inline bool Overrides::operator ==(const Overrides& overrides) const {
+    auto is_same = [] (const auto& left, const auto& right) {
+      if(left == right) {
+        return true;
+      } else if(left.size() != right.size()) {
+        return false;
+      }
+      auto sorted_left = left;
+      auto sorted_right = right;
+      std::sort(sorted_left.begin(), sorted_left.end());
+      std::sort(sorted_right.begin(), sorted_right.end());
+      return sorted_left == sorted_right;
+    };
+    return is_same(m_added, overrides.m_added) &&
+      is_same(m_removed, overrides.m_removed) &&
+      m_reordered == overrides.m_reordered &&
+      m_properties == overrides.m_properties &&
+      m_owners == overrides.m_owners;
+  }
 
   inline bool ComponentLink::operator ==(const ComponentLink& link) const {
     return m_reference == link.m_reference &&
