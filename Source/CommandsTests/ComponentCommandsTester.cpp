@@ -3809,6 +3809,37 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(instance).m_children == order);
   }
 
+  TEST_CASE("restyled_main_sizes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto main = parts.m_group;
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    edit(history, document.get(instance).m_children.front(),
+      make_fill(document.get(instance).m_children.front(),
+        make_color(0, 0, 255)));
+    auto recorded = Size(112, 47);
+    {
+      auto transaction = Transaction(document);
+      auto definition = document.get_resources().m_components.at(component);
+      definition.m_size = recorded;
+      transaction.replace_component(definition);
+      for(auto& id : {main, instance}) {
+        auto group = *document.get(id).get_group();
+        group.m_component_instance->m_size = recorded;
+        transaction.replace_payload(id, group);
+      }
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetOpacityCommand>(
+      std::vector{document.get(main).m_children.back()}, 0.5));
+    REQUIRE(document.get_resources().m_components.at(component).m_size ==
+      recorded);
+    REQUIRE(get_role(document, instance).m_size == recorded);
+    REQUIRE(get_role(document, instance).m_overflow == Margins());
+  }
+
   TEST_CASE("structure_overrides") {
     auto document = Document();
     auto parts = build_parts(document);

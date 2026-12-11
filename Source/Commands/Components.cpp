@@ -67,6 +67,9 @@ namespace {
   constexpr auto MAXIMUM_LAYOUT_PASSES = 8;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto SIZE_TOLERANCE = 0.5;
+  constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
+    ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
+    ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto OVERFLOW_PRECISION = 1e-6;
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
@@ -6453,7 +6456,9 @@ bool Rellu::refresh_component_sizes(Document& document,
     changes.m_inserted.begin(), changes.m_inserted.end());
   touched.insert(touched.end(), changes.m_moved.begin(), changes.m_moved.end());
   for(auto& change : changes.m_modified) {
-    touched.push_back(change.m_id);
+    if(is_set(change.m_mask, SIZE_CHANGES)) {
+      touched.push_back(change.m_id);
+    }
   }
   auto visited = std::unordered_set<NodeId>();
   auto instances = std::vector<NodeId>();
