@@ -498,6 +498,11 @@ TEST_SUITE("PenTool") {
     tools.set_tool("pen");
     REQUIRE(setup.get_pen().get_path(tools.get_context()).is_nil());
     REQUIRE(setup.get_contours(id).front().m_anchors.size() == 2);
+    click(tools, Point(400, 400));
+    auto single = setup.get_drawn();
+    REQUIRE(single != id);
+    tools.set_tool("select");
+    REQUIRE(!setup.m_document.find(single));
   }
 
   TEST_CASE("snapping") {

@@ -81,6 +81,7 @@ namespace {
     public:
       BoundsBuilder() noexcept;
 
+      bool is_empty() const;
       void add(Point point);
       Rect get_bounds() const;
 
@@ -97,6 +98,10 @@ namespace {
       m_right(-std::numeric_limits<double>::infinity()),
       m_bottom(-std::numeric_limits<double>::infinity()) {}
 
+  bool BoundsBuilder::is_empty() const {
+    return m_left > m_right;
+  }
+
   void BoundsBuilder::add(Point point) {
     m_left = std::min(m_left, point.m_x);
     m_top = std::min(m_top, point.m_y);
@@ -105,7 +110,7 @@ namespace {
   }
 
   Rect BoundsBuilder::get_bounds() const {
-    if(m_left > m_right) {
+    if(is_empty()) {
       return Rect();
     }
     return Rect(m_left, m_top, m_right - m_left, m_bottom - m_top);
@@ -386,6 +391,9 @@ Rect Rellu::get_bounds(const Path& path) {
     } else {
       current = points[0];
     }
+    bounds.add(current);
+  }
+  if(is_pending && bounds.is_empty()) {
     bounds.add(current);
   }
   return bounds.get_bounds();

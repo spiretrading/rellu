@@ -201,7 +201,8 @@ TEST_SUITE("Path") {
     REQUIRE(get_bounds(Path()) == Rect());
     auto path = Path();
     path.move_to(Point(5, 5));
-    REQUIRE(get_bounds(path) == Rect());
+    REQUIRE(get_bounds(path) == Rect(5, 5, 0, 0));
+    REQUIRE(get_bounds(path, make_translation(10, 20)) == Rect(15, 25, 0, 0));
   }
 
   TEST_CASE("move_bounds") {

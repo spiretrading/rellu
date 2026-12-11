@@ -108,6 +108,7 @@ namespace Rellu {
       std::optional<EditablePath> load_selected(
         const ToolContext& context) const;
       bool is_over_end(const ToolContext& context, Point position) const;
+      bool remove_point(ToolContext& context);
       void edit_closed(ToolContext& context);
       void apply(ToolContext& context, const EditablePath& path,
         const std::string& label);

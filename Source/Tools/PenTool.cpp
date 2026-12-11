@@ -355,19 +355,10 @@ bool PenTool::key_press(ToolContext& context, const KeyEvent& event) {
         context.get_snap_service().end();
       }
       auto node = m_node;
+      auto is_removed = remove_point(context);
       finish();
       editor.get_history().seal();
-      if(!context.get_document().find(node)) {
-        return true;
-      }
-      if(path && path->m_contours.size() == 1 &&
-          path->m_contours.front().m_anchors.size() == 1) {
-        auto commands = std::vector<std::unique_ptr<Command>>();
-        commands.push_back(
-          std::make_unique<DeleteCommand>(std::vector{node}));
-        editor.execute(std::make_unique<CompositeCommand>(
-          "Cancel Path Drawing", std::move(commands)));
-        editor.get_history().seal();
+      if(is_removed || !context.get_document().find(node)) {
         return true;
       }
       editor.get_selection().select(node);
@@ -395,6 +386,7 @@ void PenTool::cancel(ToolContext& context) {
   if(m_is_dragging) {
     context.get_snap_service().end();
   }
+  remove_point(context);
   finish();
   context.get_editor().get_history().seal();
 }
@@ -411,6 +403,21 @@ ToolCursor PenTool::get_cursor() const {
     return ToolCursor(CursorKind::PEN_EXTEND);
   }
   return ToolCursor(CursorKind::PEN);
+}
+
+bool PenTool::remove_point(ToolContext& context) {
+  auto path = load_drawing(context);
+  if(!path || path->m_contours.size() != 1 ||
+      path->m_contours.front().m_anchors.size() != 1) {
+    return false;
+  }
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  commands.push_back(std::make_unique<DeleteCommand>(std::vector{m_node}));
+  auto& editor = context.get_editor();
+  editor.get_history().seal();
+  editor.execute(std::make_unique<CompositeCommand>(
+    "Cancel Path Drawing", std::move(commands)));
+  return true;
 }
 
 void PenTool::edit_closed(ToolContext& context) {
