@@ -42,6 +42,22 @@ namespace {
     bool m_is_main = false;
   };
 
+  bool is_mirrored(const XdNode& node) {
+    for(auto parent = node.m_parent; parent; parent = parent->m_parent) {
+      auto ux = get_ux(*parent->m_json);
+      auto json = ux ? ux->get_json().value("syncMap"_L1) : QJsonValue();
+      if(!json.isObject()) {
+        continue;
+      }
+      auto sync_map = json.toObject();
+      return std::any_of(sync_map.begin(), sync_map.end(),
+        [&] (const auto& id) {
+          return to_node_id(id.toString()) == node.m_header.m_id;
+        });
+    }
+    return false;
+  }
+
   bool is_added(const XdNode& node) {
     auto ux = get_ux(*node.m_parent->m_json);
     if(!ux) {
@@ -51,7 +67,7 @@ namespace {
       "addedGuids"_L1).toArray();
     return std::any_of(added.begin(), added.end(), [&] (const auto& id) {
       return to_node_id(id.toString()) == node.m_header.m_id;
-    });
+    }) && !is_mirrored(node);
   }
 
   void record_in_outer_scopes(XdNode& node, const OverrideScope* nearest,

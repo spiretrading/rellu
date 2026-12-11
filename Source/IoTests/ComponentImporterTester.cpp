@@ -278,6 +278,52 @@ TEST_SUITE("ComponentImporter") {
       get_group()->m_component_instance->m_overrides.m_properties.size() == 2);
   }
 
+  TEST_CASE("mirrored_added_layer_overrides") {
+    auto package = XdTestPackage();
+    package.m_resources = parse_json(R"({"symbols": [{"type": "group",
+      "name": "Inner", "id": "00000000-0000-0000-0000-0000000000a1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c1",
+      "width": 10, "height": 10}},
+      "group": {"children": []}},
+      {"type": "group", "name": "Outer",
+      "id": "00000000-0000-0000-0000-0000000000b1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c2",
+      "width": 10, "height": 10}}, "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000b2", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {}, "symbolOverrides": {"addedGuids":
+      ["00000000-0000-0000-0000-0000000000b3"]}}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000b3", "shape": {"type": "rect",
+      "x": 0, "y": 0, "width": 10, "height": 10}}]}}]}}]})");
+    package.m_pasteboard = parse_json_array(R"([{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d1", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c2", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000b2":
+      "00000000-0000-0000-0000-0000000000d2"}}},
+      "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d2", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000b3":
+      "00000000-0000-0000-0000-0000000000d3"}, "symbolOverrides": {
+      "addedGuids": ["00000000-0000-0000-0000-0000000000d3"]}}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000d3", "meta": {"ux": {
+      "symbolOverrides": {"propertyNames": ["fill"]}}},
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 10,
+      "height": 10}}]}}]}}])");
+    auto document = Document();
+    import_package(package, document);
+    for(auto instance : {"00000000-0000-0000-0000-0000000000d1",
+        "00000000-0000-0000-0000-0000000000d2"}) {
+      auto& overrides = document.get(id(instance)).get_group()->
+        m_component_instance->m_overrides;
+      REQUIRE(overrides.m_properties ==
+        std::map<NodeId, std::vector<std::string>>(
+          {{id("00000000-0000-0000-0000-0000000000d3"), {"fill"}}}));
+    }
+  }
+
   TEST_CASE("component") {
     auto document = Document();
     auto report = import_package(make_package(), document);
