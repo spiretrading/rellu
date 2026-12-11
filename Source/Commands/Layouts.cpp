@@ -1282,6 +1282,11 @@ namespace {
     }
   }
 
+  bool is_inserted(const Originals& originals, const NodeId& id) {
+    auto record = originals.m_records.find(id);
+    return record != originals.m_records.end() && !record->second;
+  }
+
   void copy_changes(Context& context, const Originals& originals,
       const NodeId& source_id, const NodeId& target_id, ChangeMask mask) {
     auto& document = *context.m_document;
@@ -1292,8 +1297,9 @@ namespace {
     }
     auto header = target.m_header;
     auto& from = source.m_header;
-    if(is_set(mask, ChangeMask::NAME) &&
-        !(source.get_text() && is_set(mask, ChangeMask::TEXT))) {
+    auto is_new = is_inserted(originals, source_id);
+    if(is_set(mask, ChangeMask::NAME) && (is_new ||
+        !(source.get_text() && is_set(mask, ChangeMask::TEXT)))) {
       header.m_name = from.m_name;
       header.m_has_custom_name = from.m_has_custom_name;
       header.m_has_external_name = from.m_has_external_name;
@@ -1363,7 +1369,13 @@ namespace {
         copy_changes(
           before ? &before->m_style : nullptr, text->m_style, copy.m_style);
       }
-      if(is_set(mask, ChangeMask::TEXT) && before) {
+      if(is_set(mask, ChangeMask::TEXT) && is_new) {
+        copy.m_content = text->m_content;
+        copy.m_base_style = text->m_base_style;
+        copy.m_paragraph_style = text->m_paragraph_style;
+        copy.m_runs = text->m_runs;
+        copy.m_layout = text->m_layout;
+      } else if(is_set(mask, ChangeMask::TEXT) && before) {
         copy_changes(*before, *text, copy);
       } else if(is_set(mask, ChangeMask::TEXT)) {
         copy.m_base_style = text->m_base_style;
@@ -1535,6 +1547,37 @@ namespace {
     }
   }
 
+  void drop_inserted(Context& context, const Originals& originals,
+      const std::vector<NodeId>& children, std::vector<NodeId>& previous,
+      std::vector<NodeId>& counterparts) {
+    auto is_new = [&] (const auto& id) {
+      return is_inserted(originals, id);
+    };
+    auto kept = counterparts;
+    std::erase_if(kept, is_new);
+    if(kept.size() != previous.size()) {
+      return;
+    }
+    auto inserted = children;
+    std::erase_if(inserted, [&] (const auto& id) {
+      return !is_new(id);
+    });
+    auto copies = counterparts;
+    std::erase_if(copies, [&] (const auto& id) {
+      return !is_new(id);
+    });
+    if(inserted.size() == copies.size()) {
+      previous.insert(previous.end(), inserted.begin(), inserted.end());
+      kept.insert(kept.end(), copies.begin(), copies.end());
+    } else {
+      for(auto& copy : copies) {
+        context.m_transaction->remove(copy);
+        context.m_is_changed = true;
+      }
+    }
+    counterparts = std::move(kept);
+  }
+
   void synchronize_children(Context& context, const Analysis& analysis,
       const Originals& originals, CellSync& sync, const NodeId& source,
       const NodeId& target, int depth) {
@@ -1564,6 +1607,9 @@ namespace {
       }
     }
     auto counterparts = target_node->m_children;
+    if(is_restructured && counterparts.size() != previous.size()) {
+      drop_inserted(context, originals, children, previous, counterparts);
+    }
     if(counterparts.size() != previous.size()) {
       return;
     }

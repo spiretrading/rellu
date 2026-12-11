@@ -1358,6 +1358,43 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("cell_new_text") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto history = History(document);
+    auto insertion = TextInsertion();
+    insertion.m_header = make_header("", make_translation(5, 5));
+    insertion.m_header.m_id = generate_node_id();
+    insertion.m_parent = scene.m_cells[1];
+    auto id = insertion.m_header.m_id;
+    auto text = make_cell_text(u"");
+    text.m_runs.clear();
+    history.execute(std::make_unique<EditTextCommand>(insertion, text));
+    history.merge(
+      std::make_unique<EditTextCommand>(id, make_cell_text(u"New")));
+    auto get_text = [&] (std::size_t cell) -> const Text& {
+      auto& children = document.get(scene.m_cells[cell]).m_children;
+      REQUIRE(children.size() == 3);
+      return *document.get(children.back()).get_text();
+    };
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      REQUIRE(*get_text(i).m_content == u"New");
+      REQUIRE(get_text(i).m_runs == get_text(1).m_runs);
+    }
+    history.seal();
+    history.execute(
+      std::make_unique<EditTextCommand>(id, make_cell_text(u"Other")));
+    REQUIRE(*get_text(1).m_content == u"Other");
+    REQUIRE(*get_text(0).m_content == u"New");
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    history.execute(std::make_unique<EditTextCommand>(insertion, text));
+    history.merge(std::make_unique<EditTextCommand>(id));
+    for(auto& cell : scene.m_cells) {
+      REQUIRE(document.get(cell).m_children.size() == 2);
+    }
+  }
+
   TEST_CASE("cell_text_color") {
     auto document = Document();
     auto scene = build_grid(document);
