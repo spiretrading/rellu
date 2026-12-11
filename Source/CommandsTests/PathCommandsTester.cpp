@@ -550,6 +550,40 @@ TEST_SUITE("PathCommands") {
       second)->get_compound()).m_header.m_name == "Union 2");
   }
 
+  TEST_CASE("boolean_stroke_positions") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto set_stroke = [&] (const NodeId& id, StrokeAlignment alignment) {
+      auto shape = *document.get(id).get_shape();
+      auto stroke = Stroke(make_color(0, 0, 0), 4);
+      stroke.m_alignment = alignment;
+      shape.m_style.m_stroke = stroke;
+      auto transaction = Transaction(document);
+      transaction.replace_payload(id, shape);
+      transaction.commit();
+    };
+    set_stroke(board.m_bottom, StrokeAlignment::INSIDE);
+    set_stroke(board.m_top, StrokeAlignment::OUTSIDE);
+    auto get_rectangle = [&] (const NodeId& id) {
+      return std::get<RectangleShape>(
+        get_shape(document, id).m_geometry).m_bounds;
+    };
+    auto bottom = get_rectangle(board.m_bottom);
+    auto top = get_rectangle(board.m_top);
+    auto history = History(document);
+    auto recorded = require_undoable(history, make_registry().make(
+      "object.path.add", document, std::vector{board.m_top, board.m_bottom}));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    for(auto& operand : {board.m_bottom, board.m_top, id}) {
+      REQUIRE(get_shape(document, operand).m_style.m_stroke->m_alignment ==
+        StrokeAlignment::CENTER);
+    }
+    REQUIRE(get_rectangle(board.m_bottom) == Rect(bottom.m_x + 2,
+      bottom.m_y + 2, bottom.m_width - 4, bottom.m_height - 4));
+    REQUIRE(get_rectangle(board.m_top) == Rect(top.m_x - 2, top.m_y - 2,
+      top.m_width + 4, top.m_height + 4));
+  }
+
   TEST_CASE("boolean_ungroup") {
     auto document = Document();
     auto board = build_board(document);

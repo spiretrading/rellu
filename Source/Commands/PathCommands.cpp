@@ -171,6 +171,93 @@ namespace {
     return nullptr;
   }
 
+  StrokeAlignment get_alignment(const Style& style) {
+    return style.m_stroke ? style.m_stroke->m_alignment :
+      StrokeAlignment::CENTER;
+  }
+
+  const Style* find_own_style(const Node& node) {
+    if(auto shape = node.get_shape()) {
+      return &shape->m_style;
+    } else if(auto text = node.get_text()) {
+      return &text->m_style;
+    }
+    return nullptr;
+  }
+
+  bool has_varying_alignment(const Document& document,
+      const std::vector<NodeId>& nodes, StrokeAlignment alignment) {
+    return std::any_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
+      auto& node = document.get(id);
+      if(auto style = find_own_style(node)) {
+        return get_alignment(*style) != alignment;
+      }
+      return has_varying_alignment(document, node.m_children, alignment);
+    });
+  }
+
+  double get_alignment_offset(StrokeAlignment alignment) {
+    if(alignment == StrokeAlignment::INSIDE) {
+      return 0;
+    } else if(alignment == StrokeAlignment::OUTSIDE) {
+      return 1;
+    }
+    return 0.5;
+  }
+
+  void align_stroke(const Document& document, Transaction& transaction,
+      const NodeId& id, StrokeAlignment alignment) {
+    auto& node = document.get(id);
+    if(!find_own_style(node)) {
+      for(auto& child : node.m_children) {
+        align_stroke(document, transaction, child, alignment);
+      }
+      return;
+    }
+    auto payload = node.m_payload;
+    auto shape = static_cast<Shape*>(nullptr);
+    auto style = static_cast<Style*>(nullptr);
+    if(auto boxed = std::get_if<Box<Shape>>(&payload)) {
+      shape = &boxed->edit();
+      style = &shape->m_style;
+    } else if(auto text = std::get_if<Box<Text>>(&payload)) {
+      style = &text->edit().m_style;
+    }
+    if(!style) {
+      return;
+    }
+    auto& stroke = style->m_stroke;
+    if(!stroke || stroke->m_alignment == alignment) {
+      return;
+    }
+    auto change = 2 * (get_alignment_offset(alignment) -
+      get_alignment_offset(stroke->m_alignment)) * stroke->m_width;
+    auto is_drawn = stroke->m_is_enabled && stroke->m_width > 0 && shape;
+    if(auto rectangle = is_drawn ?
+        std::get_if<RectangleShape>(&shape->m_geometry) : nullptr) {
+      auto& bounds = rectangle->m_bounds;
+      auto inset =
+        std::min({change, bounds.m_width - 1, bounds.m_height - 1});
+      bounds = Rect(bounds.m_x + inset / 2, bounds.m_y + inset / 2,
+        bounds.m_width - inset, bounds.m_height - inset);
+      for(auto radius : {&rectangle->m_radii.m_top_left,
+          &rectangle->m_radii.m_top_right, &rectangle->m_radii.m_bottom_right,
+          &rectangle->m_radii.m_bottom_left}) {
+        if(*radius > 0) {
+          *radius = std::max(*radius - inset / 2, 0.0);
+        }
+      }
+    } else if(auto ellipse = is_drawn ?
+        std::get_if<EllipseShape>(&shape->m_geometry) : nullptr) {
+      auto inset = std::min(
+        {change / 2, ellipse->m_x_radius - 1, ellipse->m_y_radius - 1});
+      ellipse->m_x_radius -= inset;
+      ellipse->m_y_radius -= inset;
+    }
+    stroke->m_alignment = alignment;
+    transaction.replace_payload(id, std::move(payload));
+  }
+
   CommandFactory make_boolean_factory(
       CompoundOperation operation, TextOutliner outliner) {
     return [=] (const auto& document, const auto& targets) ->
@@ -462,6 +549,16 @@ void BooleanCommand::apply(
   auto shape = Shape(CompoundShape(m_operation, Shared(Path())));
   if(auto style = find_style_source(document, nodes)) {
     shape.m_style = *style;
+    auto alignment = get_alignment(*style);
+    if(has_varying_alignment(document, nodes, alignment)) {
+      alignment = StrokeAlignment::CENTER;
+    }
+    for(auto& id : nodes) {
+      align_stroke(document, transaction, id, alignment);
+    }
+    if(shape.m_style.m_stroke) {
+      shape.m_style.m_stroke->m_alignment = alignment;
+    }
   }
   m_compound = transaction.insert(parent, index, std::move(header), shape);
   ReparentCommand(nodes, m_compound, 0).apply(document, transaction);
