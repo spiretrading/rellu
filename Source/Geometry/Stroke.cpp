@@ -16,7 +16,8 @@ using namespace Rellu;
 using namespace Rellu::Details;
 
 namespace {
-  constexpr auto MAXIMUM_BATCH = std::size_t(1000);
+  constexpr auto MAXIMUM_DASHES = std::size_t(1000);
+  constexpr auto BATCH_SIZE = std::size_t(100);
 
   struct Vertex {
     Point m_point;
@@ -473,10 +474,13 @@ namespace {
         dashes.push_back(std::move(piece));
       }
     }
+    if(dashes.size() <= MAXIMUM_DASHES) {
+      return clip(trace(dashes, pen));
+    }
     auto region = Clipper2Lib::Paths64();
-    for(auto i = std::size_t(0); i < dashes.size(); i += MAXIMUM_BATCH) {
+    for(auto i = std::size_t(0); i < dashes.size(); i += BATCH_SIZE) {
       auto batch = std::vector<Contour>(dashes.begin() + i,
-        dashes.begin() + std::min(i + MAXIMUM_BATCH, dashes.size()));
+        dashes.begin() + std::min(i + BATCH_SIZE, dashes.size()));
       auto part = clip(trace(batch, pen));
       region.insert(region.end(), std::make_move_iterator(part.begin()),
         std::make_move_iterator(part.end()));
