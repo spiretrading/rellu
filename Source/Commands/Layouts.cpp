@@ -580,8 +580,13 @@ namespace {
     }
   }
 
+  struct OriginalCell {
+    Rect m_bounds;
+    Size m_size;
+  };
+
   void arrange_grid(Context& context, const NodeId& id, bool is_measured,
-      const std::optional<Rect>& old_first) {
+      const std::optional<OriginalCell>& original) {
     auto& document = *context.m_document;
     auto node = document.find(id);
     if(!node || !node->get_group() || !node->get_group()->m_repeat_grid) {
@@ -601,12 +606,12 @@ namespace {
       }
       auto offset = first->get_top_left();
       cell_size = first->get_size();
-      if(old_first) {
-        offset = Point(first->m_x - old_first->m_x,
-          first->m_y - old_first->m_y);
-        cell_size = Size(
-          grid.m_cell_size.m_width + first->m_width - old_first->m_width,
-          grid.m_cell_size.m_height + first->m_height - old_first->m_height);
+      if(original) {
+        auto& bounds = original->m_bounds;
+        offset = Point(first->m_x - bounds.m_x, first->m_y - bounds.m_y);
+        cell_size =
+          Size(original->m_size.m_width + first->m_width - bounds.m_width,
+            original->m_size.m_height + first->m_height - bounds.m_height);
       }
       if(std::abs(offset.m_x) > TOLERANCE ||
           std::abs(offset.m_y) > TOLERANCE) {
@@ -899,15 +904,24 @@ namespace {
     return cleared;
   }
 
-  std::optional<Rect> get_original_first(const Context& context,
+  std::optional<OriginalCell> get_original_cell(const Context& context,
       const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
-    auto& cells = context.m_document->get(id).m_children;
-    if(!record || record->m_children.empty() || cells.empty() ||
+    auto group = record ? record->get_group() : nullptr;
+    auto& node = context.m_document->get(id);
+    auto& cells = node.m_children;
+    if(!group || record->m_children.empty() || cells.empty() ||
         record->m_children.front() != cells.front()) {
       return std::nullopt;
     }
-    return get_original_child_bounds(context, originals, id, cells.front());
+    auto bounds =
+      get_original_child_bounds(context, originals, id, cells.front());
+    if(!bounds) {
+      return std::nullopt;
+    }
+    auto& grid = group->m_repeat_grid ? *group->m_repeat_grid :
+      *node.get_group()->m_repeat_grid;
+    return OriginalCell(*bounds, grid.m_cell_size);
   }
 
   bool is_new_layout(
@@ -1538,7 +1552,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       }
     }
     auto baselines = std::unordered_map<NodeId, Baseline>();
-    auto firsts = std::unordered_map<NodeId, Rect>();
+    auto cells = std::unordered_map<NodeId, OriginalCell>();
     for(auto& group : groups) {
       auto& id = group.second;
       auto node = document.find(id);
@@ -1547,8 +1561,8 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       }
       auto& payload = *node->get_group();
       if(payload.m_repeat_grid) {
-        if(auto first = get_original_first(context, originals, id)) {
-          firsts.emplace(id, *first);
+        if(auto cell = get_original_cell(context, originals, id)) {
+          cells.emplace(id, *cell);
         }
         continue;
       }
@@ -1575,22 +1589,22 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       auto& payload = *node->get_group();
       auto baseline = baselines.find(id);
       if(payload.m_repeat_grid) {
-        auto old_first = std::optional<Rect>();
-        if(auto first = firsts.find(id); first != firsts.end()) {
-          old_first = first->second;
+        auto original = std::optional<OriginalCell>();
+        if(auto cell = cells.find(id); cell != cells.end()) {
+          original = cell->second;
         }
         auto is_propagated = false;
         if(!entry.m_cells.empty()) {
-          auto& cells = node->m_children;
-          auto source = std::find_first_of(cells.begin(), cells.end(),
+          auto& children = node->m_children;
+          auto source = std::find_first_of(children.begin(), children.end(),
             entry.m_cells.begin(), entry.m_cells.end());
-          if(source != cells.end()) {
+          if(source != children.end()) {
             propagate(context, analysis, originals, id, *source);
             is_propagated = true;
           }
         }
         if(entry.m_is_changed || is_propagated) {
-          arrange_grid(context, id, true, old_first);
+          arrange_grid(context, id, true, original);
         }
       } else if(payload.m_stack && entry.m_is_changed) {
         auto plan = StackPlan();

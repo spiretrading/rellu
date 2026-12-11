@@ -687,6 +687,20 @@ TEST_SUITE("Layouts") {
       Fill(SolidFill(make_color(0, 0, 255))));
   }
 
+  TEST_CASE("merged_cell_growth") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto history = History(document);
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(history.merge(std::make_unique<TranslateCommand>(
+        std::vector{scene.m_texts[0]}, Point(5, 0), "Nudge")));
+    }
+    REQUIRE(history.get_undo_count() == 1);
+    auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
+    REQUIRE(grid.m_cell_size == Size(55, 40));
+    REQUIRE(grid.m_size == Size(55, 140));
+  }
+
   TEST_CASE("cell_overrides") {
     auto document = Document();
     auto scene = build_grid(document);
