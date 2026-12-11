@@ -17,6 +17,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -305,6 +306,44 @@ namespace {
     std::printf("  main component with %zu instances (%zu on the artboard "
       "shown), %zu nodes\n", best_count, shown->second,
       count_nodes(document, main));
+    auto& component = document.get_resources().m_components.at(best->first);
+    auto resized = std::size_t(0);
+    visit_canvas(document, [&] (const Node& node) {
+      auto group = node.get_group();
+      if(group && group->m_component_instance &&
+          !group->m_component_instance->m_is_main &&
+          group->m_component_instance->m_component == best->first &&
+          group->m_component_instance->m_size != component.m_size) {
+        ++resized;
+      }
+    });
+    std::printf("  instances of another size than the component: %zu\n",
+      resized);
+    if(auto& children = document.get(main).m_children; !children.empty()) {
+      auto layer = children.front();
+      editor.get_selection().select(std::vector{layer});
+      for(auto i = 1; i <= 3; ++i) {
+        auto name = "move " + std::to_string(i) +
+          " of a layer of the main component";
+        stage.time(name.c_str(), editor, [&] {
+          return editor.execute(std::make_unique<TranslateCommand>(
+            std::vector{layer}, Point(2, 0)));
+        });
+      }
+      if(auto bounds = get_world_bounds(document, layer)) {
+        auto mapping = make_translation(bounds->m_x, bounds->m_y) *
+          make_scale(1.25, 1) * make_translation(-bounds->m_x, -bounds->m_y);
+        stage.time("resize of a layer of the main component", editor, [&] {
+          return editor.execute(std::make_unique<TransformCommand>(
+            std::vector{layer}, mapping, "Resize"));
+        });
+      }
+      stage.time("opacity of a layer of the main component", editor, [&] {
+        return editor.execute(std::make_unique<SetOpacityCommand>(
+          std::vector{layer}, 0.5));
+      });
+      editor.get_selection().clear();
+    }
     auto shape = find_descendant(document, main, [] (const Node& node) {
       auto shape = node.get_shape();
       return shape && std::holds_alternative<SolidFill>(shape->m_style.m_fill);
