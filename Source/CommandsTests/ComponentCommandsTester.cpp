@@ -1250,6 +1250,56 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(source).m_header.m_opacity == 0.75);
   }
 
+  TEST_CASE("moved_stack_item_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      list = transaction.append(
+        parts.m_group, make_header("List", make_translation(0, 50)), Group());
+      for(auto x : {120, 60, 0}) {
+        transaction.append(list, make_header("Item", make_translation(x, 0)),
+          make_rectangle_shape(40, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    list = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto items = document.get(list).m_children;
+    auto collect = [&] (const NodeId& root) {
+      auto transforms = std::vector<Matrix>();
+      for(auto& id :
+          document.get(document.get(root).m_children.back()).m_children) {
+        transforms.push_back(get_transform(document, id));
+      }
+      return transforms;
+    };
+    auto original = collect(parts.m_group);
+    auto move = [&] {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[1]}, Point(7, 3)));
+      auto expected = collect(parts.m_group);
+      REQUIRE(collect(master) == expected);
+      REQUIRE(collect(instance) == expected);
+      REQUIRE(history.undo());
+      REQUIRE(collect(instance) == original);
+      return expected;
+    };
+    auto expected = move();
+    REQUIRE(expected != original);
+    for(auto& id : items) {
+      refer(document, id);
+    }
+    REQUIRE(move() == expected);
+  }
+
   TEST_CASE("moved_copy") {
     auto document = Document();
     auto parts = build_parts(document);
