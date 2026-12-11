@@ -81,6 +81,25 @@ TEST_SUITE("TextImporter") {
     REQUIRE(!text.m_base_style.m_is_struck_through);
   }
 
+  TEST_CASE("unfilled_color") {
+    for(auto& content : {std::string(), std::string("ab")}) {
+      CAPTURE(content);
+      auto document = Document();
+      import_nodes(R"([{"type": "text",
+        "id": "09efb50d-acb7-47a2-a45e-5017439ce00e",
+        "meta": {"ux": {"singleTextObject": true, "rangedStyles": [)" +
+        make_range(static_cast<int>(content.size())) + R"(]}},
+        "style": {"fill": {"type": "none"}, "font": {
+        "postscriptName": "Roboto-Regular", "family": "Roboto",
+        "style": "Regular", "size": 12}}, "text": {
+        "frame": {"type": "positioned"}, "rawText": ")" + content +
+        R"("}}])", document);
+      auto& text = *document.get(TEXT_ID).get_text();
+      REQUIRE(text.m_content->size() == content.size());
+      REQUIRE(text.m_base_style.m_color == Color(1, 1, 1, 1));
+    }
+  }
+
   TEST_CASE("flip") {
     auto document = Document();
     auto report = ImportReport();

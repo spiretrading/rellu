@@ -311,6 +311,7 @@ void Rellu::add_text_importer(XdImporter& importer) {
         import.warn("Unsupported text frame");
       }
     }
+    auto is_colored = false;
     if(auto style = json.get_object("style"_L1)) {
       if(auto font = style->get_object("font"_L1)) {
         text.m_base_style.m_font = read_font(*font);
@@ -318,6 +319,7 @@ void Rellu::add_text_importer(XdImporter& importer) {
       if(auto fill = style->get_object("fill"_L1)) {
         if(auto color = read_solid_color(*fill)) {
           text.m_base_style.m_color = *color;
+          is_colored = true;
         }
       }
       if(auto attributes = style->get_object("textAttributes"_L1)) {
@@ -329,6 +331,9 @@ void Rellu::add_text_importer(XdImporter& importer) {
       if(auto ranges = ux->get_array("rangedStyles"_L1)) {
         if(length != 0) {
           text.m_runs = read_runs(*ranges, length, text.m_base_style, import);
+          if(!is_colored && !text.m_runs.empty()) {
+            text.m_base_style.m_color = text.m_runs.front().m_style.m_color;
+          }
         } else {
           for(auto i = std::size_t(0); i != ranges->get_size(); ++i) {
             if(auto range = ranges->get_object(i)) {
@@ -339,6 +344,9 @@ void Rellu::add_text_importer(XdImporter& importer) {
                 base.m_is_struck_through = caret.m_style.m_is_struck_through;
                 base.m_transform = caret.m_style.m_transform;
                 base.m_script = caret.m_style.m_script;
+                if(!is_colored) {
+                  base.m_color = caret.m_style.m_color;
+                }
               }
               range->consume_all();
             }
