@@ -2167,6 +2167,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_editor->get_history().seal();
     }
     m_edited_swatch = SwatchId();
+    m_edit_version.reset();
   });
   m_picker->set_change_handler([this] (const Fill& fill) {
     if(m_edited_swatch.is_nil() || !m_document) {
@@ -4385,8 +4386,18 @@ bool AssetsPanel::replace_swatch(const ColorSwatch& swatch) {
   if(!m_editor) {
     return false;
   }
-  auto is_merged = swatch.m_id == m_edited_swatch;
-  return run(std::make_unique<ReplaceSwatchCommand>(swatch), is_merged);
+  if(swatch.m_id != m_edited_swatch) {
+    return run(std::make_unique<ReplaceSwatchCommand>(swatch));
+  }
+  auto& document = m_editor->get_document();
+  auto is_undone =
+    m_edit_version == document.get_version() && m_editor->undo();
+  auto is_replaced = run(std::make_unique<ReplaceSwatchCommand>(swatch));
+  m_edit_version.reset();
+  if(is_replaced) {
+    m_edit_version = document.get_version();
+  }
+  return is_replaced || is_undone;
 }
 
 bool AssetsPanel::replace_character_style(const CharacterStyle& style) {
@@ -4434,6 +4445,7 @@ void AssetsPanel::edit_swatch(const SwatchId& swatch) {
     m_picker->hide();
   }
   m_editor->get_history().seal();
+  m_edit_version.reset();
   m_picker->set_gradient_enabled(!entry->m_gradient.empty());
   m_picker->set_fill(make_swatch_fill(*entry));
   m_picker->set_swatches({});

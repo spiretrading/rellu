@@ -704,15 +704,6 @@ void ReplaceSwatchCommand::apply(
   }
 }
 
-bool ReplaceSwatchCommand::merge(const Command& command) {
-  auto replace = dynamic_cast<const ReplaceSwatchCommand*>(&command);
-  if(!replace || replace->m_swatch.m_id != m_swatch.m_id) {
-    return false;
-  }
-  m_swatch = replace->m_swatch;
-  return true;
-}
-
 RenameSwatchCommand::RenameSwatchCommand(
   const SwatchId& id, std::string name) noexcept
   : m_id(id),

@@ -377,9 +377,6 @@ namespace Rellu {
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
 
-      /** Takes the swatch of a ReplaceSwatchCommand replacing the same one. */
-      bool merge(const Command& command) override;
-
     private:
       ColorSwatch m_swatch;
   };

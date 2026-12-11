@@ -1000,6 +1000,40 @@ TEST_SUITE("AssetsPanel") {
       make_color(0, 0, 128));
   }
 
+  TEST_CASE("color_editing_past_another_color") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{ids.m_ellipse}, SolidFill(make_color(0, 255, 0)))));
+    editor.get_selection().select(ids.m_ellipse);
+    REQUIRE(panel.add_colors());
+    auto other = panel.get_swatches().front();
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(panel.add_colors());
+    auto swatches = panel.get_swatches();
+    auto swatch = *std::find_if(swatches.begin(), swatches.end(),
+      [&] (const auto& id) {
+        return id != other;
+      });
+    auto count = editor.get_history().get_undo_count();
+    panel.edit_swatch(swatch);
+    auto& picker = panel.get_color_picker();
+    picker.apply_color(make_color(0, 255, 0));
+    picker.apply_color(make_color(0, 0, 255));
+    picker.hide();
+    REQUIRE(editor.get_history().get_undo_count() == count + 1);
+    REQUIRE(panel.get_swatches() == swatches);
+    auto get_color = [&] (const NodeId& id) {
+      return std::get<SolidFill>(
+        document.get(id).get_shape()->m_style.m_fill).m_color;
+    };
+    REQUIRE(get_color(ids.m_background) == make_color(0, 0, 255));
+    REQUIRE(get_color(ids.m_ellipse) == make_color(0, 255, 0));
+  }
+
   TEST_CASE("character_styles") {
     auto document = Document();
     auto ids = build_test_document(document);

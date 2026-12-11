@@ -2,6 +2,7 @@
 #define RELLU_UI_ASSETS_PANEL_HPP
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -664,7 +665,7 @@ namespace Rellu {
 
       /**
        * Replaces a color swatch, recoloring the fills linked to it, the
-       * replacements made while its picker is open merging into one step.
+       * replacements made while its picker is open making one step.
        * @param swatch The new swatch.
        * @return <code>true</code> iff the swatch changed.
        */
@@ -811,6 +812,7 @@ namespace Rellu {
       std::size_t m_removal_limit;
       ColorPicker* m_picker;
       SwatchId m_edited_swatch;
+      std::optional<std::uint64_t> m_edit_version;
       QPointer<StyleEditor> m_style_editor;
       std::vector<ComponentId> m_components;
       QWidget* m_content;
