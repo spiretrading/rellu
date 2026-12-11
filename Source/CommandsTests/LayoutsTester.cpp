@@ -778,8 +778,53 @@ TEST_SUITE("Layouts") {
       history.execute(
         make_bounds_command(document, scene.m_b, Rect(0, 0, 100, 60)));
       require_frame(document, scene.m_a, Rect(0, 120, 100, 20));
-      REQUIRE(get_transform(document, scene.m_background) ==
-        make_translation(-10, -10));
+      auto& stack = *document.get(scene.m_stack).get_group()->m_stack;
+      REQUIRE(!stack.m_has_background);
+      REQUIRE(stack.m_padding == Margins());
+      auto transform = get_transform(document, scene.m_background);
+      REQUIRE(transform.m_a == 1);
+      REQUIRE(transform.m_d == 1);
+    }
+  }
+
+  TEST_CASE("padding_background_removal") {
+    for(auto is_overlapping : {false, true}) {
+      CAPTURE(is_overlapping);
+      auto document = Document();
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(10, 40, -5, 20), true, true);
+      auto box = transaction.append(NodeId(), make_header("Box"), group);
+      auto background = transaction.append(box,
+        make_header("Background", make_translation(20, 40)),
+        make_rectangle_shape(160, 100));
+      auto offset = is_overlapping ? 0 : 300;
+      auto next = transaction.append(box,
+        make_header("Next", make_translation(30 + offset, 45)),
+        make_rectangle_shape(120, 80));
+      auto content = transaction.append(box,
+        make_header("Content", make_translation(40, 50)),
+        make_rectangle_shape(100, 60));
+      transaction.commit();
+      document.clear_history();
+      auto history = History(document);
+      history.execute(
+        std::make_unique<DeleteCommand>(std::vector{background}));
+      auto& padding = *document.get(box).get_group()->m_padding;
+      REQUIRE(padding.m_has_background == is_overlapping);
+      require_frame(document, next, Rect(30 + offset, 45, 120, 80));
+      if(is_overlapping) {
+        REQUIRE(padding.m_padding == Margins(5, 10, 15, 10));
+      } else {
+        REQUIRE(padding.m_padding == Margins(10, 40, 0, 20));
+      }
+      history.execute(
+        make_bounds_command(document, content, Rect(0, 0, 50, 20)));
+      if(is_overlapping) {
+        require_frame(document, next, Rect(30, 45, 70, 40));
+      } else {
+        require_frame(document, next, Rect(330, 45, 120, 80));
+      }
     }
   }
 

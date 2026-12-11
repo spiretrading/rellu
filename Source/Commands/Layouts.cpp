@@ -168,17 +168,27 @@ namespace {
     }
   }
 
-  bool can_be_background(const Node& node) {
-    auto group = node.get_group();
-    return !node.m_header.m_transform_3d &&
-      !(group && (group->m_stack || group->m_padding));
+  bool is_valid_background(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    if(node && node->get_reference()) {
+      auto resolution = resolve_reference(document.get_nodes(), id);
+      node = resolution ? document.find(resolution->m_source) : nullptr;
+    }
+    return node && can_be_background(*node);
+  }
+
+  bool is_overlapping(const Rect& left, const Rect& right) {
+    return left.get_right() > right.get_left() &&
+      right.get_right() > left.get_left() &&
+      left.get_bottom() > right.get_top() &&
+      right.get_bottom() > left.get_top();
   }
 
   void fit_background(Context& context, const NodeId& group,
       const NodeId& background, const Rect& content, const Margins& padding,
       const Baseline* baseline) {
     auto& document = *context.m_document;
-    if(!can_be_background(document.get(background))) {
+    if(!is_valid_background(document, background)) {
       return;
     }
     auto target = Rect(content.m_x - padding.m_left,
@@ -862,60 +872,106 @@ namespace {
       (group.m_padding && group.m_padding->m_has_background);
   }
 
-  void clear_background(
+  std::optional<Margins> measure_padding(
+      const Context& context, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto& children = document.get(id).m_children;
+    if(children.size() < 2 ||
+        !is_valid_background(document, children.front())) {
+      return std::nullopt;
+    }
+    auto background =
+      measure_child(document, children.front(), *context.m_measurer);
+    if(!background) {
+      return std::nullopt;
+    }
+    auto content = std::optional<Rect>();
+    for(auto i = std::size_t(1); i != children.size(); ++i) {
+      if(!is_shown(document, children[i])) {
+        continue;
+      }
+      if(auto bounds =
+          measure_child(document, children[i], *context.m_measurer)) {
+        if(!is_overlapping(*background, *bounds)) {
+          return std::nullopt;
+        }
+        content = unite(content, *bounds);
+      }
+    }
+    if(!content) {
+      return std::nullopt;
+    }
+    return Margins(content->get_top() - background->get_top(),
+      background->get_right() - content->get_right(),
+      background->get_bottom() - content->get_bottom(),
+      content->get_left() - background->get_left());
+  }
+
+  void drop_background(
       Context& context, const NodeId& id, const NodeId& background) {
     auto& document = *context.m_document;
-    auto is_inside = false;
-    auto ancestor = document.find(background);
-    for(auto depth = 0; ancestor && !is_inside && depth != MAXIMUM_DEPTH;
-        ++depth) {
-      is_inside = ancestor->m_parent == id;
-      ancestor = document.find(ancestor->m_parent);
-    }
     auto payload = *document.get(id).get_group();
-    auto& stack = *payload.m_stack;
-    stack.m_has_background = false;
-    if(is_inside) {
-      stack.m_padding = Margins();
+    auto& padding = payload.m_stack ? payload.m_stack->m_padding :
+      payload.m_padding->m_padding;
+    auto& is_background = payload.m_stack ?
+      payload.m_stack->m_has_background : payload.m_padding->m_has_background;
+    if(auto measured = payload.m_stack ? std::nullopt :
+        measure_padding(context, id)) {
+      padding = *measured;
     } else {
-      stack.m_padding = Margins(std::max(0.0, stack.m_padding.m_top),
-        std::max(0.0, stack.m_padding.m_right),
-        std::max(0.0, stack.m_padding.m_bottom),
-        std::max(0.0, stack.m_padding.m_left));
+      auto is_inside = false;
+      auto ancestor = document.find(background);
+      for(auto depth = 0; ancestor && !is_inside && depth != MAXIMUM_DEPTH;
+          ++depth) {
+        is_inside = ancestor->m_parent == id;
+        ancestor = document.find(ancestor->m_parent);
+      }
+      is_background = false;
+      if(is_inside) {
+        padding = Margins();
+      } else {
+        padding = Margins(std::max(0.0, padding.m_top),
+          std::max(0.0, padding.m_right), std::max(0.0, padding.m_bottom),
+          std::max(0.0, padding.m_left));
+      }
     }
     context.m_transaction->replace_payload(id, std::move(payload));
     context.m_is_changed = true;
   }
 
-  void restore_background(Context& context, const Analysis& analysis,
-      const Originals& originals, const NodeId& id) {
+  bool refresh_background(Context& context, const Analysis& analysis,
+      const Originals& originals, const NodeId& id, bool is_changed) {
     auto& document = *context.m_document;
     auto node = document.find(id);
     auto group = node ? node->get_group() : nullptr;
-    auto record = originals.m_records.find(id);
-    if(!group || !has_background(*group) ||
-        record == originals.m_records.end() || !record->second) {
-      return;
+    if(!group || !has_background(*group) || node->m_children.empty()) {
+      return false;
     }
-    auto original = record->second->get_group();
-    if(!original || !has_background(*original) ||
-        record->second->m_children.empty()) {
-      return;
-    }
-    auto& background = record->second->m_children.front();
     auto& children = node->m_children;
-    if(children.empty() || children.front() == background) {
-      return;
+    auto front = children.front();
+    auto background = front;
+    auto record = find_original(context, originals, id);
+    auto original = record ? record->get_group() : nullptr;
+    if(original && has_background(*original) && !record->m_children.empty()) {
+      background = record->m_children.front();
     }
-    if(std::find(children.begin(), children.end(), background) ==
-        children.end()) {
-      if(group->m_stack && !analysis.m_arrived.contains(children.front())) {
-        clear_background(context, id, background);
+    if(front != background) {
+      if(std::find(children.begin(), children.end(), background) !=
+          children.end()) {
+        context.m_transaction->move(background, id, 0);
+        context.m_is_changed = true;
+        return false;
       }
-      return;
+      if(!analysis.m_arrived.contains(front)) {
+        drop_background(context, id, background);
+        return true;
+      }
     }
-    context.m_transaction->move(background, id, 0);
-    context.m_is_changed = true;
+    if(is_changed && !is_valid_background(document, front)) {
+      drop_background(context, id, background);
+      return true;
+    }
+    return false;
   }
 
   std::optional<MarginPlan> make_margin_plan(
@@ -1497,6 +1553,20 @@ namespace {
   }
 }
 
+bool Rellu::can_be_background(const Node& node) {
+  if(node.m_header.m_transform_3d) {
+    return false;
+  }
+  if(auto shape = node.get_shape()) {
+    return !shape->m_video &&
+      !std::holds_alternative<LineShape>(shape->m_geometry);
+  } else if(auto group = node.get_group()) {
+    return !group->m_repeat_grid && !group->m_scroll_group &&
+      !group->m_stack && !group->m_padding && !group->m_component_instance;
+  }
+  return false;
+}
+
 int Rellu::count_repeat_cells(double size, double cell, double spacing) {
   auto pitch = cell + spacing;
   if(!(pitch > 0) || !(size > 0)) {
@@ -1737,10 +1807,14 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     for(auto& group : groups) {
       auto& id = group.second;
       auto& entry = analysis.m_entries.at(id);
-      restore_background(context, analysis, originals, id);
+      auto is_dropped = refresh_background(
+        context, analysis, originals, id, entry.m_is_changed);
       auto node = document.find(id);
       if(!node || !node->get_group()) {
         continue;
+      }
+      if(is_dropped && node->get_group()->m_padding) {
+        baselines.erase(id);
       }
       auto& payload = *node->get_group();
       auto baseline = baselines.find(id);

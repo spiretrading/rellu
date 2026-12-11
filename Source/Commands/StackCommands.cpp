@@ -110,20 +110,6 @@ namespace {
     layout_stack(document, transaction, id, measurer);
   }
 
-  bool can_be_background(const Node& node) {
-    if(node.m_header.m_transform_3d) {
-      return false;
-    }
-    if(auto shape = node.get_shape()) {
-      return !shape->m_video &&
-        !std::holds_alternative<LineShape>(shape->m_geometry);
-    } else if(auto group = node.get_group()) {
-      return !group->m_repeat_grid && !group->m_scroll_group &&
-        !group->m_stack && !group->m_padding && !group->m_component_instance;
-    }
-    return false;
-  }
-
   bool has_background_candidate(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     auto& children = document.get(id).m_children;

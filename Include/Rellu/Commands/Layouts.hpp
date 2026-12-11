@@ -168,6 +168,13 @@ namespace Rellu {
     const NodeId& id, const TextMeasurer& measurer);
 
   /**
+   * Returns whether a node can be the background of a stack or a padded
+   * group.
+   * @param node The node to test.
+   */
+  bool can_be_background(const Node& node);
+
+  /**
    * Places the cells of a repeat grid after its first in rows and columns of
    * its cell size and spacing.
    * @param document The document holding the grid.
