@@ -387,7 +387,8 @@ void BoundsMeasurement::record(const NodeId& id,
     int depth) {
   auto rects = std::vector<Rect>();
   auto previous_depth = std::exchange(m_depth, depth);
-  auto had_reference = std::exchange(m_has_reference, false);
+  auto had_reference = std::exchange(
+    m_has_reference, m_document->get(id).get_reference() != nullptr);
   m_accumulator.m_record = &rects;
   add_content(source, children, transform, depth + 1, false);
   m_accumulator.m_record = nullptr;

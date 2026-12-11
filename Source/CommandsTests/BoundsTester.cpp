@@ -323,6 +323,35 @@ TEST_SUITE("Bounds") {
       document, scene.m_group, BoundsType::GEOMETRY, measurer));
   }
 
+  TEST_CASE("cache_replayed_references") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto cache = BoundsCache();
+    auto measure = [&] {
+      auto memo = BoundsMemo(document, cache);
+      return get_local_bounds(document, scene.m_instance,
+        BoundsType::GEOMETRY, estimate_text_bounds);
+    };
+    auto resize = [&] (const NodeId& id, double width) {
+      auto transaction = Transaction(document);
+      transaction.replace_payload(id, make_rectangle_shape(width, 30));
+      transaction.commit();
+    };
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      added = transaction.append(scene.m_instance, make_header("Added"),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    REQUIRE(measure() == Rect(0, 0, 80, 30));
+    resize(added, 12);
+    REQUIRE(measure() == Rect(0, 0, 80, 30));
+    resize(scene.m_background, 120);
+    resize(added, 14);
+    REQUIRE(measure() == Rect(0, 0, 120, 30));
+  }
+
   TEST_CASE("cache_structure") {
     auto document = Document();
     auto scene = build_scene(document);
