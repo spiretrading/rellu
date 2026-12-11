@@ -1375,6 +1375,14 @@ TEST_SUITE("ComponentCommands") {
         std::make_unique<MakeEditableCommand>(std::vector{left}, "Edit"));
       REQUIRE(document.get(get_button(instance)).get_reference());
       REQUIRE(history.undo());
+      if(is_stack) {
+        auto button = get_button(instance);
+        edit(history, button, std::make_unique<SetStackSpacingCommand>(
+          std::vector{button}, 25, estimate_text_bounds));
+        REQUIRE(collect(instance) ==
+          std::vector{Rect(45, 0, 40, 20), original.back()});
+        REQUIRE(history.undo());
+      }
       auto main = parts.m_group;
       for(auto& id : std::vector<NodeId>(
           document.get(get_button(main)).m_children)) {

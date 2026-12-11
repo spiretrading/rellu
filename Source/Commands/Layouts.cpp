@@ -1945,15 +1945,47 @@ namespace {
     return shape && std::holds_alternative<CompoundShape>(shape->m_geometry);
   }
 
-  bool is_same_layout(const Group& left, Group right) {
+  bool has_same_spacing(
+      const Document& document, const Node& source, const Node& copy) {
+    if(source.m_children.size() != copy.m_children.size()) {
+      return true;
+    }
+    auto find = [] (const Node& node, const NodeId& item) {
+      auto& spacing = node.get_group()->m_stack->m_spacing;
+      auto entry = spacing.find(item);
+      return entry == spacing.end() ? std::nullopt :
+        std::optional(entry->second);
+    };
+    for(auto i = std::size_t(0); i != copy.m_children.size(); ++i) {
+      auto& item = source.m_children[i];
+      auto margin = find(source, item);
+      auto copied = find(copy, copy.m_children[i]);
+      if(copied && !margin && document.find(item)) {
+        margin = get_item_margin(document, item);
+      }
+      if(copied != margin) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool is_same_layout(
+      const Document& document, const Node& source, const Node& copy) {
+    auto& left = *source.get_group();
+    auto right = *copy.get_group();
     right.m_component_instance = left.m_component_instance;
     if(left.m_stack && right.m_stack) {
+      if(!has_same_spacing(document, source, copy)) {
+        return false;
+      }
       right.m_stack->m_spacing = left.m_stack->m_spacing;
     }
     return left == right;
   }
 
-  ChangeMask find_content_changes(const Node& before, const Node& after) {
+  ChangeMask find_content_changes(
+      const Document& document, const Node& before, const Node& after) {
     if(before.get_kind() != after.get_kind()) {
       return ChangeMask::REFERENCE;
     }
@@ -1965,16 +1997,15 @@ namespace {
     if(auto text = before.get_text(); text && *text != *after.get_text()) {
       mask |= ChangeMask::TEXT;
     }
-    if(auto group = before.get_group();
-        group && !is_same_layout(*group, *after.get_group())) {
+    if(before.get_group() && !is_same_layout(document, before, after)) {
       mask |= ChangeMask::ROLES;
     }
     return mask;
   }
 
-  ChangeMask find_rendered_changes(
+  ChangeMask find_rendered_changes(const Document& document,
       const Node& source, const Matrix& transform, const Node& after) {
-    auto mask = find_content_changes(source, after);
+    auto mask = find_content_changes(document, source, after);
     auto& header = source.m_header;
     if(transform != after.m_header.m_transform ||
         header.m_transform_3d != after.m_header.m_transform_3d) {
@@ -2074,7 +2105,8 @@ namespace {
         if(rendered.get_kind() != node.get_kind()) {
           return std::nullopt;
         }
-        return find_rendered_changes(rendered, shown->m_transform, node);
+        return find_rendered_changes(
+          *m_document, rendered, shown->m_transform, node);
       }
 
       bool add(const NodeId& parent, const NodeId& source) {
@@ -2193,7 +2225,7 @@ namespace {
     if(!source || source->get_reference()) {
       return mask;
     }
-    auto changes = find_rendered_changes(*source,
+    auto changes = find_rendered_changes(document, *source,
       transform.value_or(source->m_header.m_transform), *after);
     if(!is_expanded && (mirror.m_has_children ?
         before.m_children != after->m_children :
