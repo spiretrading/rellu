@@ -143,6 +143,15 @@ namespace Rellu {
         get_original_records() const;
 
       /**
+       * Returns the components the most recent change that can be undone
+       * modified, as they were before it, each paired with its id, an empty
+       * value standing for a component the change added. The list is empty
+       * if there is no change to undo.
+       */
+      const std::vector<std::pair<ComponentId, std::optional<Component>>>&
+        get_original_components() const;
+
+      /**
        * Reverts the most recent committed or redone change, throwing
        * std::logic_error while a transaction is open.
        * @return <code>true</code> iff there was a change to undo.

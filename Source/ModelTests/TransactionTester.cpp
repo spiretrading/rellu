@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 #include <doctest/doctest.h>
@@ -753,6 +754,32 @@ TEST_SUITE("Transaction") {
       transaction.append(compound, make_header("Text"), make_text(u"Text"));
     REQUIRE(document.get_children(compound) ==
       std::vector<NodeId>({operand, group, reference, text}));
+    transaction.commit();
+  }
+
+  TEST_CASE("original_records") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto original = document.get(sample.m_text);
+    auto transaction = Transaction(document);
+    REQUIRE(transaction.get_original_records().empty());
+    auto header = original.m_header;
+    header.m_name = "First";
+    transaction.replace_header(header);
+    header.m_name = "Second";
+    transaction.replace_header(header);
+    auto added =
+      transaction.append(sample.m_artboard, make_header("Added"), Group());
+    auto& records = transaction.get_original_records();
+    REQUIRE(records.size() == 3);
+    auto find = [&] (const NodeId& id) {
+      return std::find_if(records.begin(), records.end(),
+        [&] (const auto& record) { return record.first == id; });
+    };
+    REQUIRE(*find(sample.m_text)->second == original);
+    REQUIRE(!find(added)->second);
+    REQUIRE(!std::ranges::contains(
+      find(sample.m_artboard)->second->m_children, added));
     transaction.commit();
   }
 }

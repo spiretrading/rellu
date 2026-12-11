@@ -589,4 +589,53 @@ TEST_SUITE("Undo") {
     REQUIRE(!inserted->second);
     REQUIRE(find(sample.m_loose) == records.end());
   }
+
+  TEST_CASE("original_components") {
+    auto document = Document();
+    REQUIRE(document.get_original_components().empty());
+    auto first = ComponentId();
+    auto tree = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto component = Component();
+      component.m_name = "First";
+      component.m_master =
+        transaction.insert_root(make_header("First"), Group());
+      tree = transaction.insert_root(make_header("Second"), Group());
+      component.m_size = Size(10, 20);
+      first = transaction.add_component(component);
+      REQUIRE(transaction.commit());
+    }
+    auto original = document.get_resources().m_components.at(first);
+    auto second = ComponentId();
+    {
+      auto transaction = Transaction(document);
+      auto component = original;
+      component.m_size = Size(30, 40);
+      transaction.replace_component(component);
+      auto added = Component();
+      added.m_name = "Second";
+      added.m_master = tree;
+      second = transaction.add_component(added);
+      REQUIRE(transaction.commit());
+    }
+    {
+      auto transaction = Transaction(document);
+      auto component = document.get_resources().m_components.at(first);
+      component.m_size = Size(50, 60);
+      transaction.replace_component(component);
+      REQUIRE(transaction.amend());
+    }
+    auto& components = document.get_original_components();
+    REQUIRE(components.size() == 2);
+    auto find = [&] (const ComponentId& id) {
+      return std::find_if(components.begin(), components.end(),
+        [&] (const auto& entry) { return entry.first == id; });
+    };
+    REQUIRE(find(first)->second == original);
+    REQUIRE(!find(second)->second);
+    document.undo();
+    REQUIRE(document.get_original_components().size() == 1);
+    REQUIRE(!document.get_original_components().front().second);
+  }
 }

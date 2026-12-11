@@ -145,6 +145,16 @@ const std::vector<std::pair<NodeId, std::shared_ptr<const Node>>>&
   return m_undo.back().m_nodes;
 }
 
+const std::vector<std::pair<ComponentId, std::optional<Component>>>&
+    Document::get_original_components() const {
+  static const auto EMPTY =
+    std::vector<std::pair<ComponentId, std::optional<Component>>>();
+  if(m_undo.empty()) {
+    return EMPTY;
+  }
+  return m_undo.back().m_components;
+}
+
 bool Document::undo() {
   if(m_has_transaction) {
     throw std::logic_error("Undo while a transaction is open.");

@@ -284,6 +284,59 @@ TEST_SUITE("ComponentCommands") {
       made.get_main());
   }
 
+  TEST_CASE("recorded_sizes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(parts.m_label);
+      parts.m_label = transaction.append(parts.m_group,
+        make_header("Dot", make_translation(10, 10)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    {
+      auto transaction = Transaction(document);
+      auto entry = document.get_resources().m_components.at(component);
+      entry.m_size.m_height += 12;
+      transaction.replace_component(entry);
+      for(auto& id : {parts.m_group, instance}) {
+        auto group = *document.get(id).get_group();
+        group.m_component_instance->m_size.m_height += 12;
+        transaction.replace_payload(id, std::move(group));
+      }
+      transaction.commit();
+    }
+    auto get_sizes = [&] {
+      return std::vector({
+        document.get_resources().m_components.at(component).m_size,
+        get_role(document, parts.m_group).m_size,
+        get_role(document, instance).m_size});
+    };
+    auto sizes = std::vector<Size>(3, Size(80, 42));
+    REQUIRE(get_sizes() == sizes);
+    auto count = history.get_undo_count();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_label}, Point(2, 1)));
+    REQUIRE(get_sizes() == sizes);
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_label}, Point(0, -30)));
+    auto bounds = *get_local_bounds(document, parts.m_group);
+    REQUIRE(bounds.m_height > 30);
+    REQUIRE(get_sizes() ==
+      std::vector<Size>(3, Size(80, bounds.m_height + 12)));
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_label}, Point(0, 30)));
+    REQUIRE(get_sizes() == sizes);
+    while(history.get_undo_count() != count) {
+      history.undo();
+    }
+    REQUIRE(get_sizes() == sizes);
+  }
+
   TEST_CASE("held_sizes") {
     auto document = Document();
     auto parts = build_parts(document);

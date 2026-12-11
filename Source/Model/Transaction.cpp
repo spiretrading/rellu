@@ -965,6 +965,11 @@ bool Transaction::amend() {
   return is_recorded;
 }
 
+const std::vector<std::pair<NodeId, std::shared_ptr<const Node>>>&
+    Transaction::get_original_records() const {
+  return m_revision.m_nodes;
+}
+
 bool Transaction::commit_unrecorded() {
   check_open();
   check_purpose();

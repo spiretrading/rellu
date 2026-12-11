@@ -272,6 +272,14 @@ namespace Rellu {
        */
       bool commit_unrecorded();
 
+      /**
+       * Returns the records of the nodes the transaction modified, as they
+       * were before it, each paired with its node's id, a null record
+       * standing for a node the transaction inserted.
+       */
+      const std::vector<std::pair<NodeId, std::shared_ptr<const Node>>>&
+        get_original_records() const;
+
     private:
       Document* m_document;
       Document::Revision m_revision;

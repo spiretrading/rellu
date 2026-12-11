@@ -2030,6 +2030,328 @@ namespace {
     return NodeId(bytes);
   }
 
+  void accumulate(std::optional<Rect>& bounds, const Rect& rect) {
+    if(!bounds) {
+      bounds = rect;
+      return;
+    }
+    auto left = std::min(bounds->get_left(), rect.get_left());
+    auto top = std::min(bounds->get_top(), rect.get_top());
+    auto right = std::max(bounds->get_right(), rect.get_right());
+    auto bottom = std::max(bounds->get_bottom(), rect.get_bottom());
+    bounds = Rect(left, top, right - left, bottom - top);
+  }
+
+  class Baseline {
+    public:
+      Baseline(const Document& document, const Transaction& transaction,
+          const TextMeasurer& measurer)
+          : m_document(&document),
+            m_transaction(&transaction),
+            m_measurer(&measurer),
+            m_count(0) {
+        for(auto& entry : document.get_original_records()) {
+          m_records.emplace(entry.first, entry.second.get());
+        }
+        auto originals = std::unordered_map<ComponentId, const Component*>();
+        for(auto& entry : document.get_original_components()) {
+          originals.emplace(
+            entry.first, entry.second ? &*entry.second : nullptr);
+        }
+        for(auto& entry : document.get_resources().m_components) {
+          auto component = &entry.second;
+          if(auto original = originals.find(entry.first);
+              original != originals.end()) {
+            component = original->second;
+          }
+          if(!component) {
+            continue;
+          }
+          m_sizes.emplace(component->m_master, component->m_size);
+          for(auto& state : component->m_states) {
+            m_sizes.emplace(state.m_tree, state.m_size);
+          }
+        }
+        for(auto& entry : m_records) {
+          mark(entry.first);
+        }
+      }
+
+      const Node* find(const NodeId& id) {
+        synchronize();
+        if(auto entry = m_records.find(id); entry != m_records.end()) {
+          return entry->second;
+        }
+        return m_document->find(id);
+      }
+
+      std::optional<Size> get_tree_size(const NodeId& tree) const {
+        if(auto entry = m_sizes.find(tree); entry != m_sizes.end()) {
+          return entry->second;
+        }
+        return std::nullopt;
+      }
+
+      std::optional<Size> get_role_size(const NodeId& id) {
+        if(auto node = find(id)) {
+          if(auto role = get_instance_role(*node)) {
+            return role->m_size;
+          }
+        }
+        return std::nullopt;
+      }
+
+      std::optional<Size> get_role_state_size(
+          const NodeId& owner, const NodeId& tree) {
+        if(auto node = find(owner)) {
+          if(auto role = get_instance_role(*node)) {
+            for(auto& state : role->m_states) {
+              if(state.m_tree == tree) {
+                return state.m_size;
+              }
+            }
+          }
+        }
+        return std::nullopt;
+      }
+
+      std::optional<Size> measure(const NodeId& id) {
+        auto record = find(id);
+        if(!record) {
+          return std::nullopt;
+        }
+        auto bounds = std::optional<Rect>();
+        if(!is_affected(id, 0)) {
+          bounds = get_local_bounds(
+            *m_document, id, BoundsType::GEOMETRY, *m_measurer);
+        } else if(auto placement = place(*record)) {
+          add_content(bounds, *placement->m_source, *placement->m_children,
+            Matrix(), 0);
+        }
+        if(!bounds) {
+          return std::nullopt;
+        }
+        return Size(bounds->m_width, bounds->m_height);
+      }
+
+      std::optional<Size> follow(const NodeId& id,
+          const std::optional<Size>& size, const std::optional<Size>& start) {
+        if(!size || !start || !is_known(*start)) {
+          return size;
+        } else if(!find(id)) {
+          return size;
+        } else if(!is_affected(id, 0)) {
+          return start;
+        }
+        auto original = measure(id);
+        if(!original) {
+          return size;
+        }
+        auto growth = subtract(*size, *original);
+        if(std::abs(growth.m_width) <= OVERFLOW_PRECISION) {
+          growth.m_width = 0;
+        }
+        if(std::abs(growth.m_height) <= OVERFLOW_PRECISION) {
+          growth.m_height = 0;
+        }
+        return Size(start->m_width + growth.m_width,
+          start->m_height + growth.m_height);
+      }
+
+    private:
+      struct Placement {
+        const Node* m_source;
+        const std::vector<NodeId>* m_children;
+        Matrix m_transform;
+      };
+      const Document* m_document;
+      const Transaction* m_transaction;
+      const TextMeasurer* m_measurer;
+      std::size_t m_count;
+      std::unordered_map<NodeId, const Node*> m_records;
+      std::unordered_map<NodeId, Size> m_sizes;
+      std::unordered_set<NodeId> m_changed;
+      std::unordered_map<NodeId, bool> m_affected;
+
+      void synchronize() {
+        auto& records = m_transaction->get_original_records();
+        if(m_count == records.size()) {
+          return;
+        }
+        for(; m_count != records.size(); ++m_count) {
+          auto& entry = records[m_count];
+          if(m_records.emplace(entry.first, entry.second.get()).second) {
+            mark(entry.first);
+          }
+        }
+        m_affected.clear();
+      }
+
+      void mark(const NodeId& id) {
+        auto pending = std::vector{id};
+        while(!pending.empty()) {
+          auto current = pending.back();
+          pending.pop_back();
+          if(current.is_nil() || !m_changed.insert(current).second) {
+            continue;
+          }
+          if(auto entry = m_records.find(current);
+              entry != m_records.end() && entry->second) {
+            pending.push_back(entry->second->m_parent);
+          }
+          if(auto node = m_document->find(current)) {
+            pending.push_back(node->m_parent);
+          }
+        }
+      }
+
+      bool is_affected(const NodeId& id, int depth) {
+        if(m_changed.contains(id)) {
+          return true;
+        } else if(depth > MAXIMUM_DEPTH) {
+          return false;
+        } else if(auto entry = m_affected.find(id);
+            entry != m_affected.end()) {
+          return entry->second;
+        }
+        m_affected.emplace(id, false);
+        auto node = m_document->find(id);
+        if(!node) {
+          return false;
+        }
+        auto is_changed = false;
+        auto children = &node->m_children;
+        if(node->get_reference()) {
+          auto source = node;
+          for(auto length = 0; length <= MAXIMUM_DEPTH; ++length) {
+            auto reference = source->get_reference();
+            if(!reference) {
+              break;
+            } else if(m_changed.contains(reference->m_source)) {
+              is_changed = true;
+              break;
+            }
+            source = m_document->find(reference->m_source);
+            if(!source) {
+              break;
+            }
+          }
+          if(!is_changed) {
+            if(auto resolution =
+                resolve_reference(m_document->get_nodes(), id)) {
+              children = &m_document->get(resolution->m_child_source).
+                m_children;
+            }
+          }
+        }
+        for(auto i = children->begin(); !is_changed && i != children->end();
+            ++i) {
+          is_changed = is_affected(*i, depth + 1);
+        }
+        m_affected[id] = is_changed;
+        return is_changed;
+      }
+
+      std::optional<Placement> place(const Node& record) {
+        if(record.get_reference()) {
+          auto transform = static_cast<const Matrix*>(nullptr);
+          auto child_source = static_cast<const Node*>(nullptr);
+          auto node = &record;
+          for(auto length = 0; length <= MAXIMUM_DEPTH; ++length) {
+            auto reference = node->get_reference();
+            if(!reference) {
+              break;
+            }
+            if(!transform && reference->m_transform) {
+              transform = &*reference->m_transform;
+            }
+            if(!child_source && reference->m_has_children) {
+              child_source = node;
+            }
+            node = find(reference->m_source);
+            if(!node) {
+              return std::nullopt;
+            }
+          }
+          if(node->get_reference()) {
+            return std::nullopt;
+          }
+          return Placement(node,
+            &(child_source ? child_source : node)->m_children,
+            transform ? *transform : node->m_header.m_transform);
+        } else if(auto artboard = record.get_artboard()) {
+          return Placement(&record, &record.m_children,
+            make_translation(artboard->m_frame.m_x, artboard->m_frame.m_y));
+        }
+        return Placement(&record, &record.m_children,
+          record.m_header.m_transform);
+      }
+
+      void add_child(std::optional<Rect>& bounds, const NodeId& id,
+          const Matrix& parent, int depth) {
+        if(depth > MAXIMUM_DEPTH) {
+          return;
+        }
+        auto record = find(id);
+        if(!record) {
+          return;
+        }
+        auto placement = place(*record);
+        if(!placement || !placement->m_source->m_header.m_is_visible) {
+          return;
+        }
+        auto matrix = parent * placement->m_transform;
+        if(!is_affected(id, 0)) {
+          if(auto child = get_bounds(
+              *m_document, id, matrix, BoundsType::GEOMETRY, *m_measurer)) {
+            accumulate(bounds, *child);
+          }
+          return;
+        }
+        add_content(bounds, *placement->m_source, *placement->m_children,
+          matrix, depth + 1);
+      }
+
+      void add_content(std::optional<Rect>& bounds, const Node& source,
+          const std::vector<NodeId>& children, const Matrix& matrix,
+          int depth) {
+        if(auto artboard = source.get_artboard()) {
+          accumulate(bounds, matrix.map(
+            Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
+        } else if(auto shape = source.get_shape()) {
+          auto path = to_path(shape->m_geometry);
+          if(!path.is_empty()) {
+            accumulate(bounds, get_bounds(path, matrix));
+          }
+        } else if(auto text = source.get_text()) {
+          accumulate(bounds, matrix.map((*m_measurer)(*text)));
+        } else if(auto group = source.get_group();
+            group && group->m_mask && !group->m_mask->m_shapes.empty()) {
+          for(auto& shape : group->m_mask->m_shapes) {
+            auto path = to_path(shape.m_geometry);
+            if(!path.is_empty()) {
+              accumulate(
+                bounds, get_bounds(path, matrix * shape.m_transform));
+            }
+          }
+        } else if(auto group = source.get_group();
+            group && group->m_scroll_group) {
+          auto content = std::optional<Rect>();
+          for(auto& child : children) {
+            add_child(content, child, Matrix(), depth);
+          }
+          if(content) {
+            accumulate(bounds, matrix.map(
+              get_scroll_frame(*group->m_scroll_group, *content)));
+          }
+        } else {
+          for(auto& child : children) {
+            add_child(bounds, child, matrix, depth);
+          }
+        }
+      }
+  };
+
   class Refresh {
     public:
       Refresh(const Document& document, Transaction* transaction)
@@ -2076,6 +2398,7 @@ namespace {
       }
 
       void lay_out(const ChangeSet& changes, const TextMeasurer& measurer) {
+        m_baseline.emplace(*m_document, *m_transaction, measurer);
         for(auto& id : changes.m_inserted) {
           note_placement(id);
         }
@@ -2428,6 +2751,7 @@ namespace {
       std::unordered_set<NodeId> m_stable_contexts;
       std::deque<Event> m_sources;
       std::optional<std::unordered_map<NodeId, const Node*>> m_originals;
+      std::optional<Baseline> m_baseline;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
       mutable std::once_flag m_owners_flag;
@@ -5125,7 +5449,9 @@ namespace {
             make_layout(layout->second, tree, *bounds, job.m_target,
               cached_measurer);
           }
-          auto change = subtract(bounds->get_size(), original->m_size);
+          auto change = subtract(*m_baseline->follow(tree,
+            bounds->get_size(), m_baseline->get_tree_size(tree)),
+            original->m_size);
           auto is_whole = placement.m_is_whole ||
             std::abs(change.m_width) > SIZE_TOLERANCE ||
             std::abs(change.m_height) > SIZE_TOLERANCE;
@@ -6678,6 +7004,7 @@ bool Rellu::refresh_component_sizes(Document& document,
   }
   auto is_changed = false;
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  auto baseline = Baseline(document, transaction, measurer);
   auto measured = std::unordered_map<NodeId, std::optional<Size>>();
   auto measure = [&] (const NodeId& id) {
     if(auto entry = measured.find(id); entry != measured.end()) {
@@ -6700,7 +7027,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     return Growth(Size(0, 0), Size(0, 0));
   };
   for(auto& id : roots) {
-    auto size = measure(id);
+    auto size = baseline.follow(id, measure(id), baseline.get_tree_size(id));
     auto component = components.at(masters.at(id));
     if(!size || *size == component.m_size) {
       continue;
@@ -6719,8 +7046,8 @@ bool Rellu::refresh_component_sizes(Document& document,
     transaction.replace_component(std::move(component));
     is_changed = true;
   }
-  auto fit_state = [&] (
-      auto& candidates, const NodeId& id, const Growth& growth) {
+  auto fit_state = [&] (auto& candidates, const NodeId& id,
+      const Growth& growth, const std::optional<Size>& start) {
     auto is_edited = false;
     for(auto& state : candidates) {
       if(state.m_tree != id) {
@@ -6733,7 +7060,8 @@ bool Rellu::refresh_component_sizes(Document& document,
           state.m_size = *measured;
           is_edited = true;
         }
-      } else if(fit(state.m_size, state.m_overflow, measure(id), growth)) {
+      } else if(fit(state.m_size, state.m_overflow,
+          baseline.follow(id, measure(id), start), growth)) {
         growths.emplace(id, Growth(subtract(state.m_size, size),
           subtract(get_total(state.m_overflow), overflow)));
         is_edited = true;
@@ -6751,7 +7079,8 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     auto component = components.at(entry->second);
     auto growth = get_growth(component.m_master);
-    if(fit_state(component.m_states, id, growth)) {
+    if(fit_state(component.m_states, id, growth,
+        baseline.get_tree_size(id))) {
       transaction.replace_component(std::move(component));
       is_changed = true;
     }
@@ -6793,7 +7122,8 @@ bool Rellu::refresh_component_sizes(Document& document,
     auto& role = *group.m_component_instance;
     auto is_edited = drop_missing(role.m_overrides);
     if(role.m_is_main || !is_known(role.m_size)) {
-      auto size = measure(id);
+      auto size =
+        baseline.follow(id, measure(id), baseline.get_role_size(id));
       if(size && *size != role.m_size || role.m_overflow != Margins()) {
         role.m_size = size.value_or(role.m_size);
         role.m_overflow = Margins();
@@ -6802,7 +7132,8 @@ bool Rellu::refresh_component_sizes(Document& document,
     } else {
       auto growth = get_growth(get_source_tree(document, role));
       auto size = i < touched_count || role.m_overrides != Overrides() ?
-        measure(id) : std::nullopt;
+        baseline.follow(id, measure(id), baseline.get_role_size(id)) :
+        std::nullopt;
       is_edited |= fit(role.m_size, role.m_overflow, size, growth);
     }
     if(is_edited) {
@@ -6823,7 +7154,8 @@ bool Rellu::refresh_component_sizes(Document& document,
         growth = get_growth(get_state_tree(document, role, state.m_id));
       }
     }
-    if(fit_state(role.m_states, id, growth)) {
+    if(fit_state(role.m_states, id, growth,
+        baseline.get_role_state_size(owner->second, id))) {
       transaction.replace_payload(owner->second, std::move(group));
       is_changed = true;
     }
