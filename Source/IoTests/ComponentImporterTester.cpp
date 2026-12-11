@@ -153,6 +153,57 @@ TEST_SUITE("ComponentImporter") {
     REQUIRE(nested_properties.at(shape) == std::vector<std::string>({"fill"}));
   }
 
+  TEST_CASE("repaired_references") {
+    auto package = XdTestPackage();
+    package.m_resources = parse_json(R"({"symbols": [{"type": "group",
+      "name": "Inner", "id": "00000000-0000-0000-0000-0000000000a1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c1",
+      "width": 10, "height": 10}},
+      "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000a2", "group": {"children": [
+      {"type": "shape", "id": "00000000-0000-0000-0000-0000000000a3",
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 10,
+      "height": 10}}]}}]}},
+      {"type": "group", "name": "Outer",
+      "id": "00000000-0000-0000-0000-0000000000b1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c2",
+      "width": 10, "height": 10}},
+      "group": {"children": [{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000b2", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000a2":
+      "00000000-0000-0000-0000-0000000000b3"}}},
+      "group": {"children": [{"type": "syncRef",
+      "guid": "00000000-0000-0000-0000-0000000000b3",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a2"}]}}]}}]})");
+    package.m_pasteboard = parse_json_array(R"([{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d1", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c2", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000b2":
+      "00000000-0000-0000-0000-0000000000d2"}}},
+      "group": {"children": [{"type": "syncRef",
+      "guid": "00000000-0000-0000-0000-0000000000d2",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000b2"}]}}])");
+    auto document = Document();
+    import_package(package, document);
+    auto glyphs = id("00000000-0000-0000-0000-0000000000b3");
+    REQUIRE(document.get(glyphs).get_group());
+    REQUIRE(document.get(document.get(glyphs).m_children.front()).get_shape());
+    auto& instance = document.get(id("00000000-0000-0000-0000-0000000000d1"));
+    REQUIRE(instance.m_children.size() == 1);
+    auto& nested = document.get(instance.m_children.front());
+    REQUIRE(nested.get_id() == id("00000000-0000-0000-0000-0000000000d2"));
+    auto& role = *nested.get_group()->m_component_instance;
+    REQUIRE(role.m_component == id("00000000-0000-0000-0000-0000000000c1"));
+    auto& copy = document.get(nested.m_children.front());
+    REQUIRE(copy.get_reference()->m_source == glyphs);
+    REQUIRE(copy.get_reference()->m_has_children);
+    REQUIRE(copy.m_children.size() == 1);
+    REQUIRE(role.m_sync_map == std::map<NodeId, NodeId>({
+      {copy.get_id(), glyphs}, {copy.m_children.front(),
+        document.get(glyphs).m_children.front()}}));
+  }
+
   TEST_CASE("added_instance_overrides") {
     auto package = XdTestPackage();
     package.m_resources = parse_json(R"({"symbols": [{"type": "group",

@@ -350,7 +350,7 @@ TEST_SUITE("Clipboard") {
       role.m_component_instance->m_overrides.m_properties.emplace(
         source_layer, std::vector<std::string>({"opacity"}));
       transaction.replace_payload(source, role);
-      layer = materialize_reference(document, transaction, copied).front();
+      layer = document.get(copied).m_children.front();
       materialize_reference(document, transaction, layer);
       role = *document.get(copied).get_group();
       role.m_component_instance->m_sync_map =

@@ -127,10 +127,10 @@ TEST_SUITE("Components") {
     REQUIRE(node.m_children == children);
     REQUIRE(document.get(children.front()).get_reference()->m_source ==
       nested.m_nested_reference);
-    REQUIRE(role->m_sync_map.at(children.front()) == nested.m_icon_shape);
-    auto& outer = *get_instance_role(document.get(nested.m_instance));
-    REQUIRE(outer.m_sync_map.at(children.front()) ==
+    REQUIRE(role->m_sync_map.at(children.front()) ==
       nested.m_nested_reference);
+    auto& outer = *get_instance_role(document.get(nested.m_instance));
+    REQUIRE(!outer.m_sync_map.contains(children.front()));
     REQUIRE(get_index(document, reference) == 1);
   }
 

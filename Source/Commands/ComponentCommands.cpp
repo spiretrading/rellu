@@ -296,16 +296,6 @@ namespace {
     }
   }
 
-  NodeId find_master(const Component& component, const NodeId& source) {
-    for(auto& state : component.m_states) {
-      if(auto entry = state.m_sync_map.find(source);
-          entry != state.m_sync_map.end()) {
-        return entry->second;
-      }
-    }
-    return source;
-  }
-
   std::optional<Node> resolve_node(const Document& document,
       const NodeId& id) {
     auto node = document.find(id);
@@ -367,6 +357,14 @@ namespace {
           find_state(*m_component, new_state);
         if(new_component_state && new_component_state->m_tree != tree) {
           new_component_state = nullptr;
+        }
+        for(auto& state : m_component->m_states) {
+          if(m_document->find(state.m_tree)) {
+            auto nodes = std::vector<NodeId>();
+            collect(*m_document, state.m_tree, nodes);
+            nodes.erase(nodes.begin());
+            m_masters.merge(find_sources(*m_document, state.m_tree, nodes));
+          }
         }
         auto nodes = std::vector<NodeId>();
         collect(*m_document, m_instance, nodes);
@@ -472,6 +470,7 @@ namespace {
       ComponentInstance m_role;
       const Component* m_component;
       const ComponentState* m_state = nullptr;
+      std::unordered_map<NodeId, NodeId> m_masters;
       std::unordered_map<NodeId, NodeId> m_old;
       std::unordered_map<NodeId, std::pair<Node, std::vector<std::string>>>
         m_values;
@@ -508,20 +507,20 @@ namespace {
       }
 
       NodeId to_master(const NodeId& source) const {
-        if(m_state) {
-          if(auto entry = m_state->m_sync_map.find(source);
-              entry != m_state->m_sync_map.end()) {
-            return entry->second;
-          }
+        if(auto entry = m_masters.find(source); entry != m_masters.end()) {
+          return entry->second;
         }
-        return find_master(*m_component, source);
+        return source;
       }
 
       NodeId to_source(const NodeId& master) const {
         if(m_state) {
-          for(auto& entry : m_state->m_sync_map) {
-            if(entry.second == master) {
-              return entry.first;
+          auto nodes = std::vector<NodeId>();
+          collect(*m_document, m_state->m_tree, nodes);
+          for(auto& node : nodes) {
+            if(auto entry = m_masters.find(node);
+                entry != m_masters.end() && entry->second == master) {
+              return node;
             }
           }
         }

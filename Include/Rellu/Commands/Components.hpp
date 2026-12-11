@@ -57,6 +57,15 @@ namespace Rellu {
     const NodeId& instance, const std::vector<NodeId>& ids);
 
   /**
+   * Gives the component instances of a document read from a file the layers
+   * and sync maps XD gives them, if any differ from those XD writes.
+   * @param document The document to repair.
+   * @param transaction The transaction to repair the document within.
+   * @return <code>true</code> iff the document needed repair.
+   */
+  bool repair_components(const Document& document, Transaction& transaction);
+
+  /**
    * Finds the properties of nodes within a component instance that the
    * instance, or an instance it is nested in, overrides.
    * @param document The document holding the nodes.

@@ -1,4 +1,5 @@
 #include <chrono>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 
 using namespace Rellu;
@@ -21,6 +22,9 @@ XdImporter Rellu::make_xd_importer() {
   add_resource_importer(importer);
   add_canvas_importer(importer);
   add_preservation_importer(importer);
+  importer.add_document_importer(XdPhase::PRESERVATION, [] (XdImport& import) {
+    repair_components(import.get_document(), import.get_transaction());
+  });
   return importer;
 }
 

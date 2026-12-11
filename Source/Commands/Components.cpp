@@ -1242,6 +1242,99 @@ bool Rellu::edit_rendered_header(const Document& document,
   return true;
 }
 
+namespace {
+  NodeId find_root(const Document& document, const NodeId& id) {
+    auto root = id;
+    while(!document.get(root).m_parent.is_nil()) {
+      root = document.get(root).m_parent;
+    }
+    return root;
+  }
+
+  bool is_definition(const Document& document, const NodeId& root) {
+    if(document.is_on_canvas(root)) {
+      return false;
+    }
+    auto& components = document.get_resources().m_components;
+    return std::any_of(components.begin(), components.end(),
+      [&] (const auto& component) {
+        auto& states = component.second.m_states;
+        return component.second.m_master == root ||
+          std::any_of(states.begin(), states.end(),
+            [&] (const auto& state) { return state.m_tree == root; });
+      });
+  }
+
+  void record_sources(const Document& document, Transaction& transaction,
+      const NodeId& parent,
+      const std::unordered_map<NodeId, NodeId>& sources) {
+    if(sources.empty()) {
+      return;
+    }
+    auto record = [&] (auto& sync_map) {
+      for(auto& entry : sources) {
+        sync_map.insert_or_assign(entry.first, entry.second);
+      }
+    };
+    if(auto instance = find_instance(document, parent);
+        !instance.is_nil()) {
+      edit_role(document, transaction, instance, [&] (auto& role) {
+        record(role.m_sync_map);
+      });
+      return;
+    }
+    auto root = find_root(document, parent);
+    auto& components = document.get_resources().m_components;
+    for(auto& entry : components) {
+      for(auto& state : entry.second.m_states) {
+        if(state.m_tree == root) {
+          edit_state(document, transaction, entry.first, state.m_id,
+            [&] (auto& state) {
+              record(state.m_sync_map);
+            });
+          return;
+        }
+      }
+    }
+  }
+
+  void expand_reference(
+      const Document& document, Transaction& transaction, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node || !node->get_reference()) {
+      return;
+    }
+    auto resolution = resolve_reference(document.get_nodes(), id);
+    if(!resolution) {
+      return;
+    }
+    auto group = document.get(resolution->m_source).get_group();
+    if(is_definition(document, find_root(document, id)) ||
+        group && (group->m_component_instance || group->m_mask)) {
+      materialize_reference(document, transaction, id);
+    } else if(!node->get_reference()->m_has_children) {
+      auto sources = document.get(resolution->m_child_source).m_children;
+      if(sources.empty()) {
+        return;
+      }
+      auto reference = *node->get_reference();
+      reference.m_has_children = true;
+      transaction.replace_payload(id, std::move(reference));
+      auto mapping = std::unordered_map<NodeId, NodeId>();
+      for(auto& source : sources) {
+        auto header = NodeHeader();
+        header.m_id = generate_node_id();
+        mapping.emplace(header.m_id, source);
+        transaction.append(id, std::move(header), Reference(source));
+      }
+      record_sources(document, transaction, id, mapping);
+    }
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      expand_reference(document, transaction, child);
+    }
+  }
+}
+
 std::vector<NodeId> Rellu::materialize_reference(
     const Document& document, Transaction& transaction, const NodeId& id) {
   auto node = document.find(id);
@@ -1290,12 +1383,7 @@ std::vector<NodeId> Rellu::materialize_reference(
     if(auto& role = group->m_component_instance) {
       auto sync_map = std::map<NodeId, NodeId>();
       for(auto i = std::size_t(0); i != sources.size(); ++i) {
-        auto mirrored = sources[i];
-        if(auto entry = role->m_sync_map.find(sources[i]);
-            entry != role->m_sync_map.end()) {
-          mirrored = entry->second;
-        }
-        sync_map.emplace(children[i], mirrored);
+        sync_map.emplace(children[i], sources[i]);
       }
       role->m_sync_map = std::move(sync_map);
       if(is_in_copy(document, parent)) {
@@ -1346,20 +1434,9 @@ std::vector<NodeId> Rellu::materialize_reference(
     }
     mapping.emplace(children[i], sources[i]);
   }
-  if(!mapping.empty()) {
-    auto owner = find_instance(document, parent);
-    for(auto ancestor = owner; !ancestor.is_nil();
-        ancestor = find_instance(
-          document, document.get(ancestor).m_parent)) {
-      edit_role(document, transaction, ancestor, [&] (auto& role) {
-        auto tree = get_source_tree(document, role);
-        for(auto& entry : mapping) {
-          if(ancestor == owner || is_ancestor(document, tree, entry.second)) {
-            role.m_sync_map.insert_or_assign(entry.first, entry.second);
-          }
-        }
-      });
-    }
+  record_sources(document, transaction, id, mapping);
+  for(auto& child : children) {
+    expand_reference(document, transaction, child);
   }
   return children;
 }
@@ -1690,6 +1767,91 @@ namespace {
         sync_interactions(changes);
       }
 
+      void conform(const ChangeSet& changes) {
+        auto pending = std::vector<NodeId>();
+        auto ids = std::vector<NodeId>();
+        auto add = [&] (const Node& node) {
+          if(node.get_reference()) {
+            pending.push_back(node.get_id());
+          }
+          if(auto role = get_instance_role(node)) {
+            collect_displaced(node.get_id(), role->m_sync_map, ids);
+          }
+        };
+        for(auto& id : changes.m_inserted) {
+          if(auto node = m_document->find(id)) {
+            ids.push_back(id);
+            add(*node);
+          }
+        }
+        for(auto& change : changes.m_modified) {
+          auto node = m_document->find(change.m_id);
+          if(!node) {
+            continue;
+          }
+          if(is_set(change.m_mask, ChangeMask::ROLES | ChangeMask::CHILDREN)) {
+            ids.push_back(change.m_id);
+            add(*node);
+          }
+          if(is_set(change.m_mask, ChangeMask::CHILDREN) &&
+              is_definition(change.m_id)) {
+            for(auto& dependent : get_dependents(find_tree(change.m_id))) {
+              for(auto& copy : get_copies(dependent, change.m_id)) {
+                if(m_document->get(copy).get_reference()) {
+                  pending.push_back(copy);
+                }
+              }
+            }
+          }
+        }
+        for(auto& id : changes.m_components) {
+          if(auto component = find_component(id)) {
+            for(auto& state : component->m_states) {
+              collect_displaced(state.m_tree, state.m_sync_map, ids);
+            }
+          }
+        }
+        std::stable_partition(pending.begin(), pending.end(),
+          [&] (const auto& id) { return is_definition(id); });
+        for(auto& id : pending) {
+          conform_reference(id, ids);
+        }
+        m_inverses.clear();
+        conform_sync_maps(ids);
+        m_inverses.clear();
+      }
+
+      bool repair() {
+        auto is_conformed = true;
+        auto changes = ChangeSet();
+        m_document->get_nodes().for_each([&] (const Node& node) {
+          auto& id = node.get_id();
+          if(auto role = get_instance_role(node)) {
+            changes.m_inserted.push_back(id);
+            is_conformed = is_conformed && !has_displaced(id, role->m_sync_map);
+          } else if(node.get_reference()) {
+            changes.m_inserted.push_back(id);
+            auto resolution =
+              resolve_reference(m_document->get_nodes(), id);
+            if(resolution) {
+              is_conformed = is_conformed && is_conforming(node, *resolution);
+            }
+          }
+        });
+        for(auto& entry : m_document->get_resources().m_components) {
+          changes.m_components.push_back(entry.first);
+          for(auto& state : entry.second.m_states) {
+            is_conformed =
+              is_conformed && !has_displaced(state.m_tree, state.m_sync_map);
+          }
+        }
+        if(is_conformed) {
+          return false;
+        }
+        conform(changes);
+        return true;
+      }
+
       std::unordered_map<NodeId, NodeId> find_sources(
           const NodeId& instance, const std::vector<NodeId>& ids) const {
         auto sources = std::unordered_map<NodeId, NodeId>();
@@ -1740,6 +1902,128 @@ namespace {
       std::optional<std::unordered_map<NodeId, const Node*>> m_originals;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
+
+      bool is_definition(const NodeId& id) const {
+        auto tree = find_tree(id);
+        return m_masters.contains(tree) || m_states.contains(tree);
+      }
+
+      std::optional<Context> find_scope(const NodeId& id) const {
+        auto node = m_document->find(id);
+        if(!node || node->m_parent.is_nil()) {
+          return std::nullopt;
+        }
+        auto scope = find_context(node->m_parent);
+        if(scope && scope->m_kind == ContextKind::MASTER) {
+          return std::nullopt;
+        }
+        return scope;
+      }
+
+      bool is_conforming(const Node& reference,
+          const ResolvedReference& resolution) const {
+        auto& source = m_document->get(resolution.m_source);
+        auto group = source.get_group();
+        return !is_definition(reference.get_id()) &&
+          (!group || !group->m_component_instance && !group->m_mask) &&
+          (reference.get_reference()->m_has_children ||
+            m_document->get(resolution.m_child_source).m_children.empty());
+      }
+
+      bool has_displaced(const NodeId& root,
+          const std::map<NodeId, NodeId>& sync_map) const {
+        auto ids = std::vector<NodeId>();
+        collect_displaced(root, sync_map, ids);
+        return !ids.empty();
+      }
+
+      void collect_displaced(const NodeId& root,
+          const std::map<NodeId, NodeId>& sync_map,
+          std::vector<NodeId>& ids) const {
+        for(auto& entry : sync_map) {
+          if(auto scope = find_scope(entry.first);
+              scope && scope->m_root != root) {
+            ids.push_back(entry.first);
+          }
+        }
+      }
+
+      void conform_reference(const NodeId& id, std::vector<NodeId>& ids) {
+        auto node = m_document->find(id);
+        if(!node || !node->get_reference()) {
+          return;
+        }
+        expand_reference(*m_document, *m_transaction, id);
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        ids.insert(ids.end(), nodes.begin(), nodes.end());
+      }
+
+      void conform_sync_maps(const std::vector<NodeId>& ids) {
+        auto entries = std::map<NodeId, std::map<NodeId, NodeId>>();
+        auto displaced = std::map<NodeId, std::unordered_set<NodeId>>();
+        auto contexts = std::map<NodeId, Context>();
+        for(auto& id : ids) {
+          auto scope = find_scope(id);
+          if(!scope) {
+            continue;
+          }
+          contexts.emplace(scope->m_root, *scope);
+          auto outermost = *scope;
+          for(auto outer = find_outer_context(*scope);
+              outer && outer->m_kind != ContextKind::MASTER;
+              outer = find_outer_context(*outer)) {
+            outermost = *outer;
+            contexts.emplace(outer->m_root, *outer);
+            displaced[outer->m_root].insert(id);
+          }
+          auto source = NodeId();
+          if(outermost.m_root == scope->m_root ||
+              mirrors_instance(outermost, scope->m_root)) {
+            source = get_source(outermost, id);
+          }
+          if(source.is_nil()) {
+            source = get_source(*scope, id);
+          }
+          if(m_document->find(source)) {
+            entries[scope->m_root].insert_or_assign(id, source);
+            auto reference = m_document->get(id).get_reference();
+            if(reference && reference->m_source != source) {
+              auto payload = *reference;
+              payload.m_source = source;
+              m_transaction->replace_payload(id, std::move(payload));
+            }
+          }
+        }
+        for(auto& context : contexts) {
+          auto sync_map = get_sync_map(context.second);
+          if(!sync_map) {
+            continue;
+          }
+          auto conformed = *sync_map;
+          for(auto& entry : entries[context.first]) {
+            conformed.insert_or_assign(entry.first, entry.second);
+          }
+          auto& removed = displaced[context.first];
+          std::erase_if(conformed, [&] (const auto& entry) {
+            return removed.contains(entry.first);
+          });
+          if(conformed != *sync_map) {
+            edit_sync_map(context.second, [&] (auto& sync_map) {
+              sync_map = conformed;
+            });
+          }
+        }
+      }
+
+      bool mirrors_instance(
+          const Context& context, const NodeId& instance) const {
+        auto role = get_nested_role(instance);
+        auto source = get_nested_role(get_source(context, instance));
+        return role && source && role->m_component == source->m_component &&
+          get_source_tree(*m_document, *role) ==
+            get_source_tree(*m_document, *source);
+      }
 
       const Component* find_component(const ComponentId& id) const {
         auto& components = m_document->get_resources().m_components;
@@ -3427,6 +3711,11 @@ std::unordered_map<NodeId, NodeId> Rellu::find_sources(
   return Refresh(document, nullptr).find_sources(instance, ids);
 }
 
+bool Rellu::repair_components(
+    const Document& document, Transaction& transaction) {
+  return Refresh(document, &transaction).repair();
+}
+
 std::unordered_map<NodeId, std::vector<std::string>> Rellu::find_overridden(
     const Document& document, const NodeId& instance,
     const std::vector<NodeId>& ids) {
@@ -3458,9 +3747,11 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
       changes.m_interactions.empty()) {
     return is_changed;
   }
+  is_changed |= append(changes, amend(document, [&] (auto& transaction) {
+    Refresh(document, &transaction).run(changes);
+  }));
   return append(changes, amend(document, [&] (auto& transaction) {
-    auto refresh = Refresh(document, &transaction);
-    refresh.run(changes);
+    Refresh(document, &transaction).conform(changes);
   })) || is_changed;
 }
 
