@@ -1342,6 +1342,39 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("cell_last_stack_margin") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto stacks = std::vector<NodeId>();
+    auto lows = std::vector<NodeId>();
+    auto highs = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      auto stack = transaction.append(scene.m_cells[i],
+        make_header("Stack"), group);
+      lows.push_back(transaction.append(stack,
+        make_header("Low", make_translation(0, 20)),
+        make_rectangle_shape(10, 10)));
+      highs.push_back(transaction.append(stack,
+        make_header("High"), make_rectangle_shape(10, 10)));
+      group.m_stack->m_spacing.emplace(highs.back(), 10);
+      group.m_stack->m_spacing.emplace(lows.back(), 7);
+      transaction.replace_payload(stack, group);
+      stacks.push_back(stack);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(make_bounds_command(
+      document, highs[1], Rect(0, 0, 10, 15), estimate_text_bounds));
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto& spacing = document.get(stacks[i]).get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.at(lows[i]) == 7);
+    }
+  }
+
   TEST_CASE("cell_background_removal") {
     auto document = Document();
     auto scene = build_grid(document);

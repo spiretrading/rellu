@@ -74,6 +74,7 @@ namespace {
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
     bool m_is_copied = false;
+    std::optional<bool> m_is_restructured;
   };
 
   struct Entry {
@@ -521,7 +522,8 @@ namespace {
       apply_margin_rules(context, entries, *plan.m_margins, spacing);
     }
     auto common = get_common_margin(spacing);
-    auto is_restructured = !plan.m_margins ||
+    auto is_restructured = plan.m_is_restructured ?
+      *plan.m_is_restructured || desired != children : !plan.m_margins ||
       !plan.m_margins->m_arrivals.empty() ||
       plan.m_margins->m_initial != entries || desired != children ||
       plan.m_margins->m_had_background != stack.m_has_background;
@@ -1153,6 +1155,23 @@ namespace {
       plan.m_arrivals.emplace(child, is_stacked);
     }
     return plan;
+  }
+
+  bool is_restructured(const Context& context, const Originals& originals,
+      const NodeId& id) {
+    auto plan = make_margin_plan(context, originals, id);
+    auto node = context.m_document->find(id);
+    auto group = node ? node->get_group() : nullptr;
+    if(!plan || !group || !group->m_stack) {
+      return true;
+    }
+    auto entries =
+      std::vector<NodeId>(node->m_children.rbegin(), node->m_children.rend());
+    if(group->m_stack->m_has_background && !entries.empty()) {
+      entries.pop_back();
+    }
+    return !plan->m_arrivals.empty() || plan->m_initial != entries ||
+      plan->m_had_background != group->m_stack->m_has_background;
   }
 
   std::vector<NodeId> find_cleared_margins(
@@ -1933,6 +1952,8 @@ namespace {
         auto& entry = analysis.m_entries.at(layout.m_id);
         auto plan = StackPlan();
         plan.m_baseline = std::move(layout.m_baseline);
+        plan.m_is_restructured =
+          is_restructured(context, originals, layout.m_id);
         for(auto& item : entry.m_translated) {
           auto counterpart = find_counterpart(context, sync, item);
           if(!entry.m_reshaped.contains(item) && !counterpart.is_nil()) {
