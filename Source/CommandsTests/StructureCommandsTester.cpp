@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Fixture.hpp"
 
@@ -360,6 +361,56 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(!document.find(scene.m_ellipse));
     REQUIRE(document.get_prototype().m_interactions.empty());
     REQUIRE(command->get_selection() == std::vector<NodeId>());
+  }
+
+  TEST_CASE("delete_emptied_parents") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto inner = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      inner = transaction.append(scene.m_group, make_header("Inner"), Group());
+      dot = transaction.append(inner, make_header("Dot"),
+        make_rectangle_shape(5, 5));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(std::vector{dot}, true));
+    REQUIRE(!document.find(inner));
+    REQUIRE(document.find(scene.m_group));
+    history.undo();
+    require_undoable(history, std::make_unique<DeleteCommand>(
+      std::vector{scene.m_ellipse, dot, scene.m_text}, true));
+    REQUIRE(!document.find(scene.m_group));
+    REQUIRE(document.find(scene.m_artboard));
+    history.undo();
+    history.execute(std::make_unique<DeleteCommand>(std::vector{dot}));
+    REQUIRE(document.get(inner).m_children.empty());
+    history.undo();
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(std::vector{scene.m_path}, true));
+    REQUIRE(document.find(scene.m_mask));
+    auto commands = CommandRegistry();
+    add_standard_commands(commands);
+    REQUIRE(history.execute(
+      commands.make("edit.delete", document, std::vector{dot})));
+    REQUIRE(!document.find(inner));
+  }
+
+  TEST_CASE("delete_emptied_cell") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto grid = history.execute(std::make_unique<RepeatGridCommand>(
+      std::vector{scene.m_rectangle}))->get_selection()->front();
+    auto cell = document.get(grid).m_children.front();
+    auto layer = document.get(cell).m_children.front();
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(std::vector{layer}, true));
+    REQUIRE(!document.find(grid));
   }
 
   TEST_CASE("duplicate") {

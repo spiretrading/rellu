@@ -587,6 +587,34 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
   return std::make_unique<MaskCommand>(std::move(items), mask, measurer);
 }
 
+void Rellu::remove_layers(const Document& document, Transaction& transaction,
+    std::vector<NodeId> nodes) {
+  for(auto i = std::size_t(0); i < nodes.size(); ++i) {
+    auto id = nodes[i];
+    auto node = document.find(id);
+    if(!node || is_tree_root(document, id)) {
+      continue;
+    }
+    auto parent = document.find(node->m_parent);
+    auto rendered = parent ? find_rendered_node(document, parent->get_id()) :
+      nullptr;
+    auto group = rendered ? rendered->get_group() : nullptr;
+    auto role = parent ? get_instance_role(*parent) : nullptr;
+    if(parent && parent->m_children.size() == 1 && !parent->get_artboard() &&
+        !(group && group->m_mask) && !(role && role->m_is_main) &&
+        (!parent->m_parent.is_nil() || document.is_on_canvas(node->m_parent))) {
+      auto container = find_rendered_node(document, parent->m_parent);
+      auto container_group = container ? container->get_group() : nullptr;
+      if(container_group && container_group->m_repeat_grid) {
+        nodes.push_back(parent->m_parent);
+      } else {
+        nodes.push_back(node->m_parent);
+      }
+    }
+    transaction.remove(id);
+  }
+}
+
 bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
   auto node = find_rendered_node(document, id);
   if(!node) {
@@ -777,15 +805,22 @@ std::optional<std::vector<NodeId>> UngroupCommand::get_selection() const {
   return m_selection;
 }
 
-DeleteCommand::DeleteCommand(std::vector<NodeId> nodes) noexcept
-  : m_nodes(std::move(nodes)) {}
+DeleteCommand::DeleteCommand(
+  std::vector<NodeId> nodes, bool is_emptying) noexcept
+  : m_nodes(std::move(nodes)),
+    m_is_emptying(is_emptying) {}
 
 std::string DeleteCommand::get_label() const {
   return "Delete";
 }
 
 void DeleteCommand::apply(const Document& document, Transaction& transaction) {
-  for(auto& id : get_top_level(document, m_nodes)) {
+  auto nodes = get_top_level(document, m_nodes);
+  if(m_is_emptying) {
+    remove_layers(document, transaction, std::move(nodes));
+    return;
+  }
+  for(auto& id : nodes) {
     transaction.remove(id);
   }
 }

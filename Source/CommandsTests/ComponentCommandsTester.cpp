@@ -762,6 +762,41 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("delete_emptied_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto inner = history.execute(std::make_unique<GroupCommand>(
+      std::vector{parts.m_label}))->get_selection()->front();
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto count = document.get(instance).m_children.size();
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(std::vector{parts.m_label}, true));
+    REQUIRE(!document.find(inner));
+    REQUIRE(document.get(instance).m_children.size() == count - 1);
+    history.undo();
+    auto copy = find_copy(
+      document, instance, get_master_node(document, parts.m_group, inner));
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{copy}, "Edit"));
+    auto label = document.get(copy).m_children.front();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{label}, true));
+    REQUIRE(!document.find(copy));
+    REQUIRE(document.find(inner));
+    REQUIRE(document.get(instance).m_children.size() == count - 1);
+    REQUIRE(!get_role(document, instance).m_overrides.m_removed.empty());
+    history.undo();
+    REQUIRE(document.find(copy));
+    auto layers = document.get(parts.m_group).m_children;
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(layers, true));
+    REQUIRE(document.get(parts.m_group).m_children.empty());
+    REQUIRE(document.find(instance));
+    REQUIRE(document.get_resources().m_components.contains(component));
+  }
+
   TEST_CASE("missing_override_layers") {
     auto document = Document();
     auto parts = build_parts(document);

@@ -181,6 +181,20 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Removes layers as Adobe XD's Delete does: a parent that a removal leaves
+   * empty goes too, and so do the parents that its removal leaves empty in
+   * turn, except an artboard, a mask, whose shapes remain, a main component
+   * and the root of a component's tree; a repeat grid's cell left empty
+   * takes the whole repeat grid with it.
+   * @param document The document holding the layers.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param nodes The layers to remove, none of them a descendant of
+   *        another.
+   */
+  void remove_layers(const Document& document, Transaction& transaction,
+    std::vector<NodeId> nodes);
+
+  /**
    * Tests whether a node is a group, mask or boolean group that ungrouping
    * dissolves, which excludes component instances.
    * @param document The document holding the node.
@@ -236,8 +250,11 @@ namespace Rellu {
       /**
        * Constructs a DeleteCommand.
        * @param nodes The nodes to remove.
+       * @param is_emptying Whether the parents left empty are removed as
+       *        remove_layers removes them, as Adobe XD's Delete does.
        */
-      explicit DeleteCommand(std::vector<NodeId> nodes) noexcept;
+      explicit DeleteCommand(
+        std::vector<NodeId> nodes, bool is_emptying = false) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -245,6 +262,7 @@ namespace Rellu {
 
     private:
       std::vector<NodeId> m_nodes;
+      bool m_is_emptying;
   };
 
   /** Lists the ways a DuplicateCommand makes copies. */

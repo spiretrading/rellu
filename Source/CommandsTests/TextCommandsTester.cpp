@@ -1,5 +1,6 @@
 #include <string>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Fixture.hpp"
 
@@ -324,9 +325,12 @@ TEST_SUITE("TextCommands") {
     REQUIRE(!history.merge(std::make_unique<EditTextCommand>(id)));
     REQUIRE(!document.find(id));
     REQUIRE(history.get_undo_count() == 0);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{scene.m_ellipse}));
     require_undoable(history, std::make_unique<EditTextCommand>(scene.m_text));
     REQUIRE(history.get_undo_label() == "Delete");
     REQUIRE(!document.find(scene.m_text));
+    REQUIRE(!document.find(scene.m_group));
   }
 
   TEST_CASE("text_style_command") {

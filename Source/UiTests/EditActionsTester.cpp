@@ -93,6 +93,7 @@ TEST_SUITE("EditActions") {
       };
       auto require_cut = [&] {
         REQUIRE(!is_shown(ids.m_reference));
+        REQUIRE(is_shown(ids.m_instance) == is_main);
         for(auto& copy : copies) {
           REQUIRE(is_shown(copy) == !is_main);
         }

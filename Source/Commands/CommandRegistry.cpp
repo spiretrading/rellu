@@ -77,7 +77,7 @@ namespace {
     if(nodes.empty()) {
       return nullptr;
     }
-    return std::make_unique<DeleteCommand>(std::move(nodes));
+    return std::make_unique<DeleteCommand>(std::move(nodes), true);
   }
 
   std::unique_ptr<Command> make_duplicate(

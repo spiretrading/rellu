@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Model/Transaction.hpp"
@@ -481,7 +482,7 @@ void EditTextCommand::apply(
     throw std::invalid_argument("The node edited is not text.");
   }
   if(!m_text) {
-    transaction.remove(m_id);
+    remove_layers(document, transaction, std::vector{m_id});
     return;
   }
   if(!(*node->get_text() == *m_text)) {
