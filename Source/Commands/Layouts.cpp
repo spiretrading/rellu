@@ -124,6 +124,30 @@ namespace {
       is_near(left.m_tx, right.m_tx) && is_near(left.m_ty, right.m_ty);
   }
 
+  bool is_reshaped(const Shape& original, const Shape& shape) {
+    if(original.m_geometry.index() != shape.m_geometry.index()) {
+      return true;
+    }
+    auto before = std::get_if<PathShape>(&original.m_geometry);
+    auto after = std::get_if<PathShape>(&shape.m_geometry);
+    if(!before || !after) {
+      return false;
+    }
+    auto resized = transform(*before->m_path, make_rect_mapping(
+      get_bounds(*before->m_path), get_bounds(*after->m_path)));
+    auto& left = resized.get_segments();
+    auto& right = after->m_path->get_segments();
+    return !std::equal(left.begin(), left.end(), right.begin(), right.end(),
+      [] (const auto& left, const auto& right) {
+        return left.m_type == right.m_type && std::equal(
+          left.m_points.begin(), left.m_points.end(), right.m_points.begin(),
+          [] (const auto& left, const auto& right) {
+            return is_near(left.m_x, right.m_x) &&
+              is_near(left.m_y, right.m_y);
+          });
+      });
+  }
+
   bool has_layout(const Node& node) {
     auto group = node.get_group();
     return group &&
@@ -237,7 +261,9 @@ namespace {
       auto& original = *baseline->m_background_record;
       auto& node = document.get(background);
       if(original.get_kind() == node.get_kind() &&
-          (original.get_shape() || original.get_text())) {
+          (original.get_shape() &&
+            !is_reshaped(*original.get_shape(), *node.get_shape()) ||
+            original.get_text())) {
         auto header = node.m_header;
         header.m_transform = original.m_header.m_transform;
         context.m_transaction->replace_header(std::move(header));

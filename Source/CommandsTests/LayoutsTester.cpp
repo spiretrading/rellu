@@ -5,6 +5,7 @@
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -775,6 +776,34 @@ TEST_SUITE("Layouts") {
       std::make_unique<DeleteCommand>(std::vector{scene.m_c}));
     require_frame(document, scene.m_b, Rect(0, 0, 100, 60));
     require_frame(document, scene.m_background, Rect(-10, -10, 120, 110));
+  }
+
+  TEST_CASE("stack_background_path") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto history = History(document);
+    auto frame = Rect(-10, -10, 120, 130);
+    for(auto apex : {0, 20, 40}) {
+      CAPTURE(apex);
+      auto path = Path();
+      path.move_to(Point(apex, 0));
+      path.line_to(Point(60, 60));
+      path.line_to(Point(0, 60));
+      path.close();
+      history.execute(std::make_unique<SetPathCommand>("Edit",
+        scene.m_background, PathShape(Shared(path))));
+      require_frame(document, scene.m_background, frame);
+      auto& geometry = std::get<PathShape>(
+        document.get(scene.m_background).get_shape()->m_geometry);
+      auto point = document.get(scene.m_background).m_header.m_transform.map(
+        geometry.m_path->get_segments().front().m_points.front());
+      REQUIRE(point.m_x == doctest::Approx(-10 + 2 * apex));
+    }
+    auto shape = *document.get(scene.m_background).get_shape();
+    history.execute(make_bounds_command(
+      document, scene.m_background, Rect(0, 0, 400, 400)));
+    require_frame(document, scene.m_background, frame);
+    REQUIRE(*document.get(scene.m_background).get_shape() == shape);
   }
 
   TEST_CASE("stack_unfit_background") {
