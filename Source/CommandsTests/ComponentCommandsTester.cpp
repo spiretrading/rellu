@@ -189,6 +189,32 @@ namespace {
     private:
       NodeId m_id;
   };
+  class InsertReferencesCommand : public Command {
+    public:
+      InsertReferencesCommand(NodeId parent, NodeId source)
+        : m_parent(parent),
+          m_source(source) {}
+
+      std::string get_label() const override {
+        return "Insert References";
+      }
+
+      void apply(
+          const Document& document, Transaction& transaction) override {
+        if(document.get(m_parent).get_reference()) {
+          materialize_reference(document, transaction, m_parent);
+        }
+        auto group = transaction.append(
+          m_parent, make_header("Pasted"), Group());
+        auto header = NodeHeader();
+        header.m_id = generate_node_id();
+        transaction.append(group, std::move(header), Reference(m_source));
+      }
+
+    private:
+      NodeId m_parent;
+      NodeId m_source;
+  };
 }
 
 TEST_SUITE("ComponentCommands") {
@@ -3073,6 +3099,66 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(get_fill(document, dot) == make_color(0, 0, 255));
       require_xd_form(document);
     }
+  }
+
+  TEST_CASE("pasted_references") {
+    for(auto is_edited : {false, true}) {
+      CAPTURE(is_edited);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      history.execute(std::make_unique<GroupCommand>(
+        document.get(parts.m_group).m_children));
+      auto component = make_component(history, parts.m_group);
+      auto instance =
+        add_instance(history, component, parts.m_artboard, 200, 0);
+      auto parent = document.get(instance).m_children.front();
+      auto rectangle = document.get(parent).m_children.front();
+      auto source = document.get(rectangle).get_reference()->m_source;
+      if(is_edited) {
+        edit(history, rectangle,
+          make_fill(rectangle, make_color(0, 0, 255)));
+      }
+      auto sync_map = get_role(document, instance).m_sync_map;
+      history.execute(
+        std::make_unique<InsertReferencesCommand>(parent, source));
+      REQUIRE(get_role(document, instance).m_sync_map == sync_map);
+      auto& group = document.get(document.get(parent).m_children.back());
+      REQUIRE(group.m_children.size() == 1);
+      REQUIRE(!document.get(group.m_children.front()).get_reference());
+      require_xd_form(document);
+    }
+  }
+
+  TEST_CASE("pasted_references_in_nested_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto source = document.get(document.get_resources().m_components.at(
+      inner).m_master).m_children.front();
+    add_instance(history, inner, parts.m_group, 2, 2);
+    auto outer = make_component(history, parts.m_group);
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{document.get(instance).m_children.back()}, "Edit"));
+    auto nested = document.get(instance).m_children.back();
+    auto sync_map = get_role(document, nested).m_sync_map;
+    REQUIRE(sync_map.size() == 1);
+    REQUIRE(sync_map.begin()->second != source);
+    history.execute(
+      std::make_unique<InsertReferencesCommand>(nested, source));
+    REQUIRE(get_role(document, nested).m_sync_map == sync_map);
+    auto& group = document.get(document.get(nested).m_children.back());
+    REQUIRE(!document.get(group.m_children.front()).get_reference());
+    require_xd_form(document);
   }
 
   TEST_CASE("regrouped_removed_layer") {

@@ -2044,15 +2044,22 @@ namespace {
       }
 
       void detach_duplicates(const ChangeSet& changes) {
-        auto ids = changes.m_inserted;
+        auto ids = std::vector<NodeId>();
         for(auto& id : changes.m_moved) {
           if(m_document->find(id)) {
             collect_subtree(*m_document, id, ids);
           }
         }
+        ids.insert(
+          ids.end(), changes.m_inserted.begin(), changes.m_inserted.end());
+        std::erase_if(ids, [&] (const auto& id) {
+          auto node = m_document->find(id);
+          return !node || !node->get_reference();
+        });
         auto inserted =
           std::unordered_set<NodeId>(ids.begin(), ids.end());
         auto copied = std::map<NodeId, std::unordered_set<NodeId>>();
+        auto sources = std::unordered_map<NodeId, NodeId>();
         for(auto& id : ids) {
           auto node = m_document->find(id);
           auto reference = node ? node->get_reference() : nullptr;
@@ -2071,7 +2078,11 @@ namespace {
               }
             }
           }
-          if(entry->second.insert(reference->m_source).second) {
+          auto source = find_conformed_source(id, sources);
+          if(!m_document->find(source)) {
+            source = reference->m_source;
+          }
+          if(entry->second.insert(source).second) {
             continue;
           }
           auto detached = std::vector<NodeId>();
