@@ -204,6 +204,43 @@ TEST_SUITE("ComponentImporter") {
         document.get(glyphs).m_children.front()}}));
   }
 
+  TEST_CASE("missing_sources") {
+    auto package = XdTestPackage();
+    package.m_resources = parse_json(R"({"symbols": [{"type": "group",
+      "name": "Card", "id": "00000000-0000-0000-0000-0000000000a1",
+      "meta": {"ux": {"symbolId": "00000000-0000-0000-0000-0000000000c1",
+      "width": 10, "height": 10}},
+      "group": {"children": [{"type": "shape",
+      "id": "00000000-0000-0000-0000-0000000000a2",
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 10,
+      "height": 10}}]}}]})");
+    package.m_pasteboard = parse_json_array(R"([{"type": "group",
+      "id": "00000000-0000-0000-0000-0000000000d1", "meta": {"ux": {
+      "symbolId": "00000000-0000-0000-0000-0000000000c1", "width": 10,
+      "height": 10, "syncMap": {"00000000-0000-0000-0000-0000000000a2":
+      "00000000-0000-0000-0000-0000000000d2",
+      "00000000-0000-0000-0000-0000000000a3":
+      "00000000-0000-0000-0000-0000000000d3"}}},
+      "group": {"children": [{"type": "syncRef",
+      "guid": "00000000-0000-0000-0000-0000000000d2",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a2"},
+      {"type": "syncRef", "guid": "00000000-0000-0000-0000-0000000000d3",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a3",
+      "group": {"children": [{"type": "syncRef",
+      "guid": "00000000-0000-0000-0000-0000000000d4",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a4"}]}}]}}])");
+    auto document = Document();
+    auto report = import_package(package, document);
+    auto& instance = document.get(id("00000000-0000-0000-0000-0000000000d1"));
+    auto layer = id("00000000-0000-0000-0000-0000000000d2");
+    REQUIRE(instance.m_children == std::vector{layer});
+    REQUIRE(instance.get_group()->m_component_instance->m_sync_map ==
+      std::map<NodeId, NodeId>(
+        {{layer, id("00000000-0000-0000-0000-0000000000a2")}}));
+    REQUIRE(!document.find(id("00000000-0000-0000-0000-0000000000d3")));
+    REQUIRE(!report.m_warnings.empty());
+  }
+
   TEST_CASE("added_instance_overrides") {
     auto package = XdTestPackage();
     package.m_resources = parse_json(R"({"symbols": [{"type": "group",

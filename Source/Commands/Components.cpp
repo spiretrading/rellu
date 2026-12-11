@@ -1882,6 +1882,7 @@ namespace {
       bool repair() {
         auto is_conformed = true;
         auto changes = ChangeSet();
+        auto unresolved = std::vector<NodeId>();
         m_document->get_nodes().for_each([&] (const Node& node) {
           auto& id = node.get_id();
           if(auto role = get_instance_role(node)) {
@@ -1897,6 +1898,8 @@ namespace {
               resolve_reference(m_document->get_nodes(), id);
             if(resolution) {
               is_conformed = is_conformed && is_conforming(node, *resolution);
+            } else if(find_scope(id)) {
+              unresolved.push_back(id);
             }
           }
         });
@@ -1907,11 +1910,18 @@ namespace {
               is_conformed && !has_displaced(state.m_tree, state.m_sync_map);
           }
         }
-        if(is_conformed) {
-          return false;
+        if(!is_conformed) {
+          conform(changes);
         }
-        conform(changes);
-        return true;
+        for(auto& id : unresolved) {
+          if(m_document->find(id)) {
+            edit_sync_map(*find_scope(id), [&] (auto& sync_map) {
+              sync_map.erase(id);
+            });
+            m_transaction->remove(id);
+          }
+        }
+        return !is_conformed || !unresolved.empty();
       }
 
       std::unordered_map<NodeId, NodeId> find_sources(

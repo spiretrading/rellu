@@ -58,7 +58,8 @@ namespace Rellu {
 
   /**
    * Gives the component instances of a document read from a file the layers
-   * and sync maps XD gives them, if any differ from those XD writes.
+   * and sync maps XD gives them, if any differ from those XD writes, without
+   * the layers referring to missing ones.
    * @param document The document to repair.
    * @param transaction The transaction to repair the document within.
    * @return <code>true</code> iff the document needed repair.
