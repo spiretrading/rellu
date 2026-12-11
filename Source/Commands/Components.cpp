@@ -3569,16 +3569,13 @@ bool Rellu::refresh_component_sizes(Document& document,
     auto owners = std::optional<std::unordered_map<NodeId, NodeId>>();
     for(auto& id : trees) {
       auto size = measure(id);
-      if(!size) {
-        continue;
-      }
       auto resize = [&] (auto& candidates) {
         auto is_resized = false;
         for(auto& state : candidates) {
           if(state.m_tree != id) {
             continue;
           }
-          if(state.m_size != *size) {
+          if(size && state.m_size != *size) {
             state.m_size = *size;
             is_resized = true;
           }

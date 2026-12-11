@@ -908,6 +908,35 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, state_rectangle) == make_color(0, 0, 255));
   }
 
+  TEST_CASE("emptied_state_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto component = make_component(history, icon);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto& components = document.get_resources().m_components;
+    auto dot = document.get(
+      components.at(component).m_states.front().m_tree).m_children.front();
+    history.execute(make_fill(dot, make_color(0, 0, 255)));
+    REQUIRE(!components.at(component).m_states.front().m_overrides.
+      m_properties.empty());
+    auto master = components.at(component).m_master;
+    auto master_dot = document.get(master).m_children.front();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{master_dot}));
+    REQUIRE(!document.find(dot));
+    REQUIRE(components.at(component).m_states.front().m_overrides.
+      m_properties.empty());
+  }
+
   TEST_CASE("removed_state_override") {
     auto document = Document();
     auto parts = build_parts(document);
