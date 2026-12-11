@@ -52,6 +52,76 @@ namespace {
 }
 
 TEST_SUITE("EditActions") {
+  TEST_CASE("component_layers") {
+    for(auto is_main : {false, true}) {
+      auto fixture = Fixture();
+      auto& actions = fixture.m_actions;
+      auto document = Document();
+      auto ids = build_test_document(document);
+      auto copies = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        for(auto i = 0; i != 2; ++i) {
+          auto group = *document.get(ids.m_instance).get_group();
+          auto instance = transaction.append(
+            ids.m_artboard, make_header("Button"), group);
+          copies.push_back(transaction.append(instance, make_header(""),
+            Reference(ids.m_master_shape)));
+        }
+        for(auto& copy : {ids.m_reference, copies[0], copies[1]}) {
+          auto& instance = document.get(copy).m_parent;
+          auto group = *document.get(instance).get_group();
+          auto& role = *group.m_component_instance;
+          role.m_sync_map.emplace(copy, ids.m_master_shape);
+          role.m_is_main = is_main && copy == ids.m_reference;
+          transaction.replace_payload(instance, group);
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto editor = Editor(document);
+      fixture.m_edit_actions->set_editor(&editor);
+      editor.get_selection().select(ids.m_reference);
+      REQUIRE(fixture.is_enabled("edit.copy"));
+      REQUIRE(fixture.is_enabled("edit.copy_svg"));
+      REQUIRE(fixture.is_enabled("edit.cut"));
+      REQUIRE(actions.trigger("edit.copy"));
+      REQUIRE(!editor.get_history().can_undo());
+      REQUIRE(document.get(ids.m_reference).get_reference());
+      auto is_shown = [&] (const NodeId& id) {
+        return document.find(id) != nullptr;
+      };
+      auto require_cut = [&] {
+        REQUIRE(!is_shown(ids.m_reference));
+        for(auto& copy : copies) {
+          REQUIRE(is_shown(copy) == !is_main);
+        }
+      };
+      auto require_whole = [&] {
+        REQUIRE(document.get(ids.m_reference).get_reference());
+        for(auto& copy : copies) {
+          REQUIRE(document.get(copy).get_reference());
+        }
+      };
+      REQUIRE(actions.trigger("edit.cut"));
+      REQUIRE(editor.get_history().get_undo_label() == "Cut");
+      require_cut();
+      REQUIRE(editor.undo());
+      require_whole();
+      REQUIRE(editor.redo());
+      require_cut();
+      REQUIRE(editor.undo());
+      editor.get_selection().clear();
+      REQUIRE(actions.trigger("edit.paste"));
+      require_whole();
+      auto& pasted =
+        document.get(editor.get_selection().get_nodes().front());
+      REQUIRE(pasted.get_shape());
+      REQUIRE(pasted.m_parent == ids.m_artboard);
+      fixture.m_edit_actions->set_editor(nullptr);
+    }
+  }
+
   TEST_CASE("enabled_states") {
     auto fixture = Fixture();
     auto& actions = fixture.m_actions;

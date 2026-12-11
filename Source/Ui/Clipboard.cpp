@@ -369,9 +369,20 @@ namespace {
     });
   }
 
+  bool is_shown_locked(const Document& document, NodeId id) {
+    while(!id.is_nil()) {
+      auto header = find_rendered_header(document, id);
+      if(!header || header->m_is_locked) {
+        return true;
+      }
+      id = document.get(id).m_parent;
+    }
+    return false;
+  }
+
   bool can_copy(const Document& document, const NodeId& id) {
     auto& node = document.get(id);
-    return !node.get_reference() && !is_locked_node(document, id) &&
+    return !is_shown_locked(document, id) &&
       (!node.m_parent.is_nil() || document.is_on_canvas(id));
   }
 
@@ -2427,6 +2438,18 @@ bool Clipboard::copy(const Document& document,
   auto roots = get_copied_nodes(document, nodes, measurer);
   if(roots.empty()) {
     return false;
+  }
+  if(std::any_of(roots.begin(), roots.end(), [&] (const auto& id) {
+      return document.get(id).get_reference();
+    })) {
+    auto scratch = Document();
+    Content::duplicate(document, roots, scratch);
+    auto transaction = Transaction(scratch);
+    for(auto& root : roots) {
+      materialize_reference(scratch, transaction, root);
+    }
+    transaction.commit();
+    return copy(scratch, roots, measurer, layout, source);
   }
   auto scratch = std::unique_ptr<Document>();
   auto content = Content::make(document, roots, measurer, scratch);

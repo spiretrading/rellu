@@ -76,7 +76,7 @@ TEST_SUITE("Clipboard") {
     REQUIRE(clipboard.is_empty());
     REQUIRE(!clipboard.make_paste_command());
     REQUIRE(!Clipboard::is_copyable(document, std::vector<NodeId>()));
-    REQUIRE(!Clipboard::is_copyable(document, {ids.m_reference}));
+    REQUIRE(Clipboard::is_copyable(document, {ids.m_reference}));
     REQUIRE(!Clipboard::is_copyable(document, {ids.m_master}));
     REQUIRE(Clipboard::is_copyable(document, {ids.m_reference, ids.m_card}));
     REQUIRE(!clipboard.copy(document, {ids.m_master}));
@@ -227,6 +227,32 @@ TEST_SUITE("Clipboard") {
     auto editor = Editor(other);
     REQUIRE(editor.execute(clipboard.make_paste_command()));
     REQUIRE(other.get_resources().m_images.contains(image.m_id));
+  }
+
+  TEST_CASE("instance_layer") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_reference}));
+    REQUIRE(document.get(ids.m_reference).get_reference());
+    auto fill = document.get(ids.m_master_shape);
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    for(auto target : {&document, &other}) {
+      auto editor = Editor(*target);
+      REQUIRE(editor.execute(clipboard.make_paste_command()));
+      auto& copy = target->get(editor.get_selection().get_nodes().front());
+      REQUIRE(target->get(copy.m_parent).get_artboard());
+      REQUIRE(copy.m_header.m_name == "Fill");
+      REQUIRE(copy.m_payload == fill.m_payload);
+      REQUIRE(editor.undo());
+    }
+    auto header = fill.m_header;
+    header.m_is_locked = true;
+    auto transaction = Transaction(document);
+    transaction.replace_header(header);
+    transaction.commit();
+    REQUIRE(!Clipboard::is_copyable(document, {ids.m_reference}));
   }
 
   TEST_CASE("nested_instance") {
