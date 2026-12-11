@@ -1921,7 +1921,6 @@ namespace {
           for(auto context = find_context(id); context;
               context = find_outer_context(*context)) {
             if(context->m_kind != ContextKind::MASTER &&
-                context->m_kind != ContextKind::STATE &&
                 modified.contains(get_source(*context, id))) {
               return true;
             }
