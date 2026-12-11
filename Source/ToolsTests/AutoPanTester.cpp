@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Tools/AutoPan.hpp"
+#include "Rellu/Tools/PrototypeTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
 
@@ -114,5 +115,53 @@ TEST_SUITE("AutoPan") {
     run(tasks);
     REQUIRE(tasks.empty());
     REQUIRE(tools.get_context().get_view().map(Point(0, 0)).m_y == 0);
+  }
+
+  TEST_CASE("guides_and_wires") {
+    auto document = Document();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(100, 100, 400, 300);
+      auto board =
+        transaction.append(NodeId(), make_header("Board"), artboard);
+      rectangle = transaction.append(board, make_header("Rectangle",
+        make_translation(50, 50)), make_rectangle_shape(50, 50));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(800, 600));
+    auto tasks = Tasks();
+    tools.get_context().set_scheduler([&] (auto milliseconds, auto task) {
+      tasks.emplace_back(milliseconds, std::move(task));
+    });
+    tools.press(PointerEvent(
+      Point(99, 250), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_drag(Point(300, 250)));
+    REQUIRE(tasks.empty());
+    tools.move(make_drag(Point(795, 250)));
+    REQUIRE(tasks.size() == 1);
+    tools.release(PointerEvent(
+      Point(795, 250), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    run(tasks);
+    REQUIRE(tasks.empty());
+    tools.set_view(Matrix(), 1, Size(800, 600));
+    tools.set_tool("prototype");
+    editor.get_selection().select(rectangle);
+    auto handle = dynamic_cast<PrototypeTool&>(
+      tools.get_tool()).get_handle(tools.get_context());
+    REQUIRE(handle);
+    tools.press(PointerEvent(
+      *handle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+    tools.move(make_drag(Point(500, 300)));
+    REQUIRE(tasks.empty());
+    tools.move(make_drag(Point(795, 300)));
+    REQUIRE(tasks.size() == 1);
+    tools.cancel();
+    run(tasks);
+    REQUIRE(tasks.empty());
   }
 }
