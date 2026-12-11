@@ -3,7 +3,9 @@
 #include <charconv>
 #include <cstdint>
 #include <deque>
+#include <execution>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -941,6 +943,17 @@ namespace {
       collect_subtree(document, child, nodes);
     }
   }
+
+  void collect_materialized(const Document& document, const NodeId& id,
+      std::vector<NodeId>& nodes) {
+    auto& node = document.get(id);
+    if(!node.get_reference()) {
+      nodes.push_back(id);
+    }
+    for(auto& child : node.m_children) {
+      collect_materialized(document, child, nodes);
+    }
+  }
 }
 
 namespace {
@@ -1869,13 +1882,13 @@ namespace {
         for(auto& id : pending) {
           conform_reference(id, ids);
         }
-        m_inverses.clear();
+        clear_inverses();
         for(auto& entry : displaced) {
           ids.push_back(entry.second);
         }
         conform_sync_maps(ids, displaced);
         drop_missing(changes);
-        m_inverses.clear();
+        clear_inverses();
         remove_dangling(changes);
       }
 
@@ -1958,6 +1971,7 @@ namespace {
         NodeId m_tree;
         ComponentId m_component;
       };
+      using Inverse = std::unordered_map<NodeId, std::vector<NodeId>>;
       struct InteractionIndex {
         std::unordered_map<InteractionId, std::size_t> m_positions;
         std::unordered_map<NodeId, std::vector<std::size_t>> m_owners;
@@ -1968,13 +1982,14 @@ namespace {
       std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
       std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
         m_instances;
-      std::unordered_map<NodeId,
-        std::unordered_map<NodeId, std::vector<NodeId>>> m_inverses;
+      std::unordered_map<NodeId, Inverse> m_inverses;
+      std::unordered_map<NodeId, Inverse> m_materialized_inverses;
       std::deque<Event> m_sources;
       std::optional<std::unordered_map<NodeId, const Node*>> m_originals;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
-      mutable std::optional<std::unordered_map<NodeId, NodeId>> m_owners;
+      mutable std::once_flag m_owners_flag;
+      mutable std::unordered_map<NodeId, NodeId> m_owners;
       std::unordered_map<NodeId, std::unordered_map<NodeId, NodeId>>
         m_known_sources;
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
@@ -2042,7 +2057,7 @@ namespace {
           });
         }
         if(!copied.empty()) {
-          m_inverses.clear();
+          clear_inverses();
         }
       }
 
@@ -2052,10 +2067,11 @@ namespace {
         }
         auto nodes = std::vector<NodeId>();
         collect_subtree(*m_document, context.m_root, nodes);
+        auto found = get_sources(context, nodes);
         auto sources = std::unordered_map<NodeId, NodeId>();
-        for(auto& node : nodes) {
-          if(auto source = get_source(context, node); !source.is_nil()) {
-            sources.emplace(node, source);
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          if(!found[i].is_nil()) {
+            sources.emplace(nodes[i], found[i]);
           }
         }
         m_known_sources.emplace(context.m_root, std::move(sources));
@@ -2108,17 +2124,16 @@ namespace {
       }
 
       NodeId find_owner(const NodeId& tree) const {
-        if(!m_owners) {
-          m_owners.emplace();
+        std::call_once(m_owners_flag, [&] {
           m_document->get_nodes().for_each([&] (const Node& node) {
             if(auto role = get_instance_role(node)) {
               for(auto& state : role->m_states) {
-                m_owners->emplace(state.m_tree, node.get_id());
+                m_owners.emplace(state.m_tree, node.get_id());
               }
             }
           });
-        }
-        if(auto owner = m_owners->find(tree); owner != m_owners->end()) {
+        });
+        if(auto owner = m_owners.find(tree); owner != m_owners.end()) {
           return owner->second;
         }
         return NodeId();
@@ -2746,7 +2761,7 @@ namespace {
         }
         materialize_reference(*m_document, *m_transaction, id);
         m_transaction->replace_header(std::move(header));
-        m_inverses.clear();
+        clear_inverses();
       }
 
       NodeId get_source(const Context& context, const NodeId& id) const {
@@ -2965,10 +2980,16 @@ namespace {
         }
       }
 
+      void clear_inverses() {
+        m_inverses.clear();
+        m_materialized_inverses.clear();
+      }
+
       void invalidate(const Context& context) {
         for(auto current = std::optional(context); current;
             current = find_outer_context(*current)) {
           m_inverses.erase(current->m_root);
+          m_materialized_inverses.erase(current->m_root);
         }
       }
 
@@ -3362,7 +3383,7 @@ namespace {
         auto node = m_document->find(id);
         if(node && node->get_reference()) {
           materialize_reference(*m_document, *m_transaction, id);
-          m_inverses.clear();
+          clear_inverses();
         }
         return id;
       }
@@ -3620,7 +3641,7 @@ namespace {
           });
         });
         if(is_changed) {
-          m_inverses.clear();
+          clear_inverses();
           m_sources.push_back(Event(source, ChangeMask::CHILDREN));
           record_nested(source, ChangeMask::CHILDREN);
         }
@@ -3670,23 +3691,82 @@ namespace {
           const Context& context, const NodeId& source) {
         auto entry = m_inverses.find(context.m_root);
         if(entry == m_inverses.end()) {
-          auto inverse = std::unordered_map<NodeId, std::vector<NodeId>>();
           auto nodes = std::vector<NodeId>();
           collect_subtree(*m_document, context.m_root, nodes);
-          for(auto& node : nodes) {
-            auto mirrored = get_source(context, node);
-            if(!mirrored.is_nil()) {
-              inverse[mirrored].push_back(node);
-            }
-          }
-          entry = m_inverses.emplace(context.m_root, std::move(inverse)).first;
+          entry = m_inverses.emplace(
+            context.m_root, invert(context, nodes)).first;
         }
+        return find_copies(entry->second, source);
+      }
+
+      const std::vector<NodeId>& get_materialized_copies(
+          const Context& context, const NodeId& source) {
+        if(auto entry = m_inverses.find(context.m_root);
+            entry != m_inverses.end()) {
+          return find_copies(entry->second, source);
+        }
+        auto entry = m_materialized_inverses.find(context.m_root);
+        if(entry == m_materialized_inverses.end()) {
+          prepare_materialized_copies({context});
+          entry = m_materialized_inverses.find(context.m_root);
+        }
+        return find_copies(entry->second, source);
+      }
+
+      void prepare_materialized_copies(const std::vector<Context>& contexts) {
+        struct Job {
+          const Context* m_context;
+          Inverse m_inverse;
+        };
+        auto jobs = std::vector<Job>();
+        for(auto& context : contexts) {
+          if(!m_inverses.contains(context.m_root) &&
+              !m_materialized_inverses.contains(context.m_root)) {
+            jobs.push_back(Job(&context, Inverse()));
+          }
+        }
+        std::for_each(std::execution::par, jobs.begin(), jobs.end(),
+          [&] (auto& job) {
+            auto nodes = std::vector<NodeId>();
+            collect_materialized(*m_document, job.m_context->m_root, nodes);
+            job.m_inverse = invert(*job.m_context, nodes);
+          });
+        for(auto& job : jobs) {
+          m_materialized_inverses.emplace(
+            job.m_context->m_root, std::move(job.m_inverse));
+        }
+      }
+
+      const std::vector<NodeId>& find_copies(
+          const Inverse& inverse, const NodeId& source) const {
         static const auto none = std::vector<NodeId>();
-        auto copies = entry->second.find(source);
-        if(copies == entry->second.end()) {
+        auto copies = inverse.find(source);
+        if(copies == inverse.end()) {
           return none;
         }
         return copies->second;
+      }
+
+      std::vector<NodeId> get_sources(
+          const Context& context, const std::vector<NodeId>& nodes) const {
+        auto sources = std::vector<NodeId>(nodes.size());
+        std::transform(std::execution::par, nodes.begin(), nodes.end(),
+          sources.begin(), [&] (const auto& id) {
+            return get_source(context, id);
+          });
+        return sources;
+      }
+
+      Inverse invert(
+          const Context& context, const std::vector<NodeId>& nodes) const {
+        auto sources = get_sources(context, nodes);
+        auto inverse = Inverse();
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          if(!sources[i].is_nil()) {
+            inverse[sources[i]].push_back(nodes[i]);
+          }
+        }
+        return inverse;
       }
 
       NodeId find_tree(const NodeId& id) const {
@@ -3709,8 +3789,16 @@ namespace {
         if(tree.is_nil()) {
           return;
         }
-        for(auto& dependent : get_dependents(tree)) {
-          auto copies = get_copies(dependent, event.m_id);
+        auto is_structural = is_set(event.m_mask, ChangeMask::CHILDREN);
+        auto dependents = get_dependents(tree);
+        if(is_structural) {
+          m_materialized_inverses.clear();
+        } else {
+          prepare_materialized_copies(dependents);
+        }
+        for(auto& dependent : dependents) {
+          auto copies = is_structural ? get_copies(dependent, event.m_id) :
+            get_materialized_copies(dependent, event.m_id);
           for(auto& copy : copies) {
             sync_copy(dependent, copy, event.m_id, event.m_mask);
           }
