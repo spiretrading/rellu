@@ -566,6 +566,12 @@ TEST_SUITE("SceneBuilder") {
       shape.m_style.m_stroke->m_dashes = {4, 2};
       return shape;
     };
+    auto circle = make_stroked(10, make_color(0, 0, 0), 1);
+    circle.m_geometry = EllipseShape(Point(5, 5), 5, 5);
+    auto undashed = make_stroked(10, make_color(0, 0, 0), 1);
+    undashed.m_style.m_stroke->m_dashes.clear();
+    auto inner = undashed;
+    inner.m_style.m_stroke->m_alignment = StrokeAlignment::INSIDE;
     auto transaction = Transaction(document);
     auto first = transaction.append(NodeId(), make_header(),
       make_stroked(10, make_color(0, 0, 0), 1));
@@ -573,13 +579,23 @@ TEST_SUITE("SceneBuilder") {
       make_stroked(10, make_color(255, 0, 0), 1));
     transaction.append(NodeId(), make_header(make_translation(40, 0)),
       make_stroked(10, make_color(0, 0, 0), 2));
+    for(auto& shape : {circle, undashed, inner, circle, undashed, inner}) {
+      transaction.append(NodeId(), make_header(), shape);
+    }
+    transaction.append(NodeId(), make_header(),
+      make_stroked(10, make_color(0, 0, 0), 1));
     transaction.commit();
     auto builder = SceneBuilder(document, TOLERANCE);
     auto list = builder.build();
-    REQUIRE(list.size() == 3);
+    REQUIRE(list.size() == 10);
     auto path = get_fill(list, 0).m_path;
     REQUIRE(get_fill(list, 1).m_path == path);
+    REQUIRE(get_fill(list, 9).m_path == path);
     REQUIRE(get_bounds(*get_fill(list, 2).m_path) == Rect(-1, -1, 12, 12));
+    for(auto i = 3; i != 6; ++i) {
+      REQUIRE(get_fill(list, i).m_path != path);
+      REQUIRE(get_fill(list, i + 3).m_path == get_fill(list, i).m_path);
+    }
     auto edit = [&] (const Shape& shape) {
       auto transaction = Transaction(document);
       transaction.replace_payload(first, shape);

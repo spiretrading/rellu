@@ -1699,6 +1699,11 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
         bounds.m_height, stroke->m_width}) {
       key = 31 * key + std::hash<double>()(value);
     }
+    for(auto value : stroke->m_dashes) {
+      key = 31 * key + std::hash<double>()(value);
+    }
+    key = 31 * key + shape.m_geometry.index();
+    key = 31 * key + static_cast<std::size_t>(stroke->m_alignment);
     auto twin = m_outline_owners.find(key);
     auto entry = twin != m_outline_owners.end() ?
       m_outlines.find(twin->second) : m_outlines.end();
