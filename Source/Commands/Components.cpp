@@ -1704,6 +1704,20 @@ namespace {
         return sources;
       }
 
+      std::unordered_map<NodeId, Names> find_overridden(
+          const NodeId& instance, const std::vector<NodeId>& ids) const {
+        auto overridden = std::unordered_map<NodeId, Names>();
+        if(auto context = find_context(instance)) {
+          for(auto& id : ids) {
+            auto names = get_overridden(*context, id);
+            if(!names.empty()) {
+              overridden.emplace(id, std::move(names));
+            }
+          }
+        }
+        return overridden;
+      }
+
     private:
       struct MainInstance {
         NodeId m_instance;
@@ -3374,6 +3388,12 @@ std::unordered_map<NodeId, NodeId> Rellu::find_sources(
     const Document& document, const NodeId& instance,
     const std::vector<NodeId>& ids) {
   return Refresh(document, nullptr).find_sources(instance, ids);
+}
+
+std::unordered_map<NodeId, std::vector<std::string>> Rellu::find_overridden(
+    const Document& document, const NodeId& instance,
+    const std::vector<NodeId>& ids) {
+  return Refresh(document, nullptr).find_overridden(instance, ids);
 }
 
 InteractionId Rellu::derive_inherited_id(

@@ -23,6 +23,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
@@ -170,6 +171,35 @@ TEST_SUITE("Clipboard") {
     REQUIRE(other.get_resources().m_components.empty());
   }
 
+  TEST_CASE("instance_images") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto image = ImageResource();
+    image.m_id = generate_node_id();
+    image.m_media_type = "image/png";
+    image.m_data = Shared(std::vector<std::byte>({std::byte(1)}));
+    auto transaction = Transaction(document);
+    transaction.add_image(image);
+    auto shape = *document.get(ids.m_master_shape).get_shape();
+    auto fill = ImageFill();
+    fill.m_image = image.m_id;
+    fill.m_size = Size(8, 8);
+    shape.m_style.m_fill = fill;
+    transaction.replace_payload(ids.m_master_shape, Box<Shape>(shape));
+    auto group =
+      transaction.append(ids.m_instance, make_header("Group"), Group());
+    transaction.append(
+      group, make_header("Shape"), Reference(ids.m_master_shape));
+    transaction.commit();
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {group}));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto editor = Editor(other);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    REQUIRE(other.get_resources().m_images.contains(image.m_id));
+  }
+
   TEST_CASE("nested_instance") {
     auto document = Document();
     auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
@@ -221,6 +251,76 @@ TEST_SUITE("Clipboard") {
         REQUIRE(other.find(reference->m_source));
       }
     });
+  }
+
+  TEST_CASE("nested_instance_sources") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
+    auto shape = NodeId();
+    {
+      auto transaction = Transaction(document);
+      shape = transaction.append(
+        board, make_header("Shape"), make_rectangle_shape(40, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make = [&] (std::vector<NodeId> nodes) {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::move(nodes))));
+      return editor.get_selection().get_nodes().front();
+    };
+    auto get_component = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_component_instance->m_component;
+    };
+    auto inner = get_component(make({shape}));
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      inner, board, make_translation(0, 100))));
+    auto nested = editor.get_selection().get_nodes().front();
+    auto outer = get_component(make({nested}));
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      outer, board, make_translation(200, 100))));
+    auto instance = editor.get_selection().get_nodes().front();
+    auto copied = document.get(instance).m_children.front();
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = document.get_resources().m_components.at(outer).m_master;
+      auto source = document.get(master).m_children.front();
+      auto source_layer = document.get(source).m_children.front();
+      materialize_reference(document, transaction, source_layer);
+      auto header = document.get(source_layer).m_header;
+      header.m_opacity = 0.25;
+      transaction.replace_header(header);
+      auto role = *document.get(source).get_group();
+      role.m_component_instance->m_overrides.m_properties.emplace(
+        source_layer, std::vector<std::string>({"opacity"}));
+      transaction.replace_payload(source, role);
+      layer = materialize_reference(document, transaction, copied).front();
+      materialize_reference(document, transaction, layer);
+      role = *document.get(copied).get_group();
+      role.m_component_instance->m_sync_map =
+        std::map<NodeId, NodeId>({{layer, source_layer}});
+      role.m_component_instance->m_overrides = Overrides();
+      transaction.replace_payload(copied, role);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {copied}));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto target = Editor(other);
+    REQUIRE(target.execute(clipboard.make_paste_command()));
+    auto copy = target.get_selection().get_nodes().front();
+    auto pasted = other.get(copy).m_children.front();
+    REQUIRE(other.get(pasted).m_header.m_opacity == 0.25);
+    auto master = other.get_resources().m_components.at(inner).m_master;
+    auto source = other.get(master).m_children.front();
+    target.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{source}, 0.5));
+    REQUIRE(other.get(pasted).m_header.m_opacity == 0.25);
+    target.execute(std::make_unique<SetBlendModeCommand>(
+      std::vector{source}, BlendMode::MULTIPLY));
+    REQUIRE(other.get(pasted).m_header.m_blend_mode == BlendMode::MULTIPLY);
   }
 
   TEST_CASE("paste_without_container") {

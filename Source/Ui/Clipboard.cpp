@@ -1062,6 +1062,9 @@ struct Clipboard::Content {
         pending.end(), node->m_children.begin(), node->m_children.end());
     }
     auto transaction = Transaction(copy);
+    for(auto& image : document.get_resources().m_images) {
+      transaction.add_image(image.second);
+    }
     auto collected = std::unordered_set<NodeId>();
     auto states = std::vector<NodeId>();
     auto ignored = std::vector<ComponentId>();
@@ -1177,6 +1180,61 @@ struct Clipboard::Content {
     }
   }
 
+  static void release_instances(const Document& document,
+      const NodeId& root, std::vector<Entry>& entries) {
+    if(find_instance(document, document.get(root).m_parent).is_nil()) {
+      return;
+    }
+    auto roles = std::unordered_map<NodeId, ComponentInstance*>();
+    auto nearest = std::unordered_map<NodeId, NodeId>();
+    auto outermost = std::unordered_map<NodeId, NodeId>();
+    auto owners = std::unordered_map<NodeId, NodeId>();
+    auto layers = std::unordered_map<NodeId, std::vector<NodeId>>();
+    for(auto& entry : entries) {
+      auto& id = entry.m_header.m_id;
+      auto owner = NodeId();
+      if(auto parent = nearest.find(entry.m_parent);
+          parent != nearest.end()) {
+        owner = parent->second;
+      }
+      if(!owner.is_nil()) {
+        owners.emplace(id, owner);
+        layers[outermost.at(owner)].push_back(id);
+      }
+      if(auto group = std::get_if<Group>(&entry.m_payload);
+          group && group->m_component_instance) {
+        roles.emplace(id, &*group->m_component_instance);
+        nearest.emplace(id, id);
+        outermost.emplace(id, owner.is_nil() ? id : outermost.at(owner));
+        layers[outermost.at(id)];
+      } else {
+        nearest.emplace(id, owner);
+      }
+    }
+    for(auto& layer : layers) {
+      auto& instance = layer.first;
+      for(auto& source : find_sources(document, instance, layer.second)) {
+        roles.at(owners.at(source.first))->m_sync_map.insert_or_assign(
+          source.first, source.second);
+      }
+      auto ids = layer.second;
+      ids.push_back(instance);
+      for(auto& entry : find_overridden(document, instance, ids)) {
+        auto add = [&] (const NodeId& role) {
+          roles.at(role)->m_overrides.m_properties.insert_or_assign(
+            entry.first, entry.second);
+        };
+        add(instance);
+        if(auto owner = owners.find(entry.first); owner != owners.end()) {
+          add(owner->second);
+        }
+        if(roles.contains(entry.first)) {
+          add(entry.first);
+        }
+      }
+    }
+  }
+
   static std::shared_ptr<Content> make_detached(const Document& document,
       const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
     auto scratch = Document();
@@ -1248,6 +1306,7 @@ struct Clipboard::Content {
         }
       }
       tree.m_nodes = collect(document, root, visited, states, components);
+      release_instances(document, root, tree.m_nodes);
       content->m_trees.push_back(std::move(tree));
     }
     for(auto i = std::size_t(0); i != states.size(); ++i) {

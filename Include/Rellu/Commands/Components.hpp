@@ -57,6 +57,18 @@ namespace Rellu {
     const NodeId& instance, const std::vector<NodeId>& ids);
 
   /**
+   * Finds the properties of nodes within a component instance that the
+   * instance, or an instance it is nested in, overrides.
+   * @param document The document holding the nodes.
+   * @param instance The component instance's id.
+   * @param ids The ids of nodes within the instance.
+   * @return The names of the overridden properties by the nodes' ids.
+   */
+  std::unordered_map<NodeId, std::vector<std::string>> find_overridden(
+    const Document& document, const NodeId& instance,
+    const std::vector<NodeId>& ids);
+
+  /**
    * Tests whether a property of a node within a component instance is
    * recorded as overridden.
    * @param document The document holding the node.
