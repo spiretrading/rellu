@@ -1625,6 +1625,9 @@ std::vector<NodeId> Rellu::materialize_reference(
   } else if(margin && !container) {
     header.m_stack_margin = margin;
   }
+  if(is_stacked) {
+    header.m_stack_margin = std::nullopt;
+  }
   auto holder = NodeId();
   if(!own.empty()) {
     holder = transaction.insert(parent, index + 1, NodeHeader(), Group());

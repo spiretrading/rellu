@@ -134,6 +134,49 @@ TEST_SUITE("Components") {
     REQUIRE(get_index(document, reference) == 1);
   }
 
+  TEST_CASE("materialize_stacked_reference") {
+    auto document = Document();
+    auto master = NodeId();
+    auto source = NodeId();
+    auto stack = NodeId();
+    auto reference = NodeId();
+    {
+      auto transaction = Transaction(document);
+      master = transaction.insert_root(make_header("Button"), Group());
+      auto header = make_header("Dot");
+      header.m_stack_margin = 0;
+      source = transaction.append(master, header, make_rectangle_shape(4, 4));
+      auto component = Component();
+      component.m_name = "Button";
+      component.m_master = master;
+      auto id = transaction.add_component(component);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+      auto instance = Group();
+      instance.m_component_instance =
+        ComponentInstance(id, StateId(), Size(4, 4));
+      auto instance_id =
+        transaction.append(board, make_header("Button"), instance);
+      auto group = Group();
+      group.m_stack = Stack();
+      stack = transaction.append(instance_id, make_header("Stack"), group);
+      auto reference_header = NodeHeader();
+      reference_header.m_id = generate_node_id();
+      reference = transaction.append(
+        stack, std::move(reference_header), Reference(source));
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, reference);
+      transaction.commit();
+    }
+    REQUIRE(!document.get(reference).m_header.m_stack_margin);
+    REQUIRE(document.get(stack).get_group()->m_stack->m_spacing.at(
+      reference) == 0);
+  }
+
   TEST_CASE("materialize_references") {
     auto document = Document();
     auto nested = build_nested(document);
