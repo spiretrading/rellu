@@ -11,6 +11,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -1002,8 +1003,55 @@ namespace {
     return std::vector{run};
   }
 
-  void copy_changes(Context& context, const NodeId& source_id,
-      const NodeId& target_id, ChangeMask mask) {
+  TextStyleEdit get_changes(const TextStyle& before, const TextStyle& after) {
+    auto edit = TextStyleEdit();
+    auto add = [] (auto& change, const auto& before, const auto& after) {
+      if(!(before == after)) {
+        change = after;
+      }
+    };
+    if(before.m_font.m_family != after.m_font.m_family ||
+        before.m_font.m_style != after.m_font.m_style ||
+        before.m_font.m_postscript_name != after.m_font.m_postscript_name) {
+      edit.m_family = after.m_font.m_family;
+      edit.m_style = after.m_font.m_style;
+      edit.m_postscript_name = after.m_font.m_postscript_name;
+    }
+    add(edit.m_size, before.m_font.m_size, after.m_font.m_size);
+    add(edit.m_letter_spacing, before.m_letter_spacing,
+      after.m_letter_spacing);
+    add(edit.m_color, before.m_color, after.m_color);
+    add(edit.m_is_underlined, before.m_is_underlined, after.m_is_underlined);
+    add(edit.m_is_struck_through, before.m_is_struck_through,
+      after.m_is_struck_through);
+    add(edit.m_transform, before.m_transform, after.m_transform);
+    add(edit.m_script, before.m_script, after.m_script);
+    return edit;
+  }
+
+  void copy_changes(const Text& before, const Text& after, Text& text) {
+    text.m_base_style = edit_style(text.m_base_style,
+      get_changes(before.m_base_style, after.m_base_style));
+    if(!(before.m_paragraph_style == after.m_paragraph_style)) {
+      text.m_paragraph_style = after.m_paragraph_style;
+    }
+    if(has_same_styles(before.m_runs, after.m_runs)) {
+      return;
+    }
+    if(before.m_runs.empty() || after.m_runs.empty() ||
+        has_same_styles(before.m_runs, text.m_runs)) {
+      text.m_runs = restyle(after, text.m_content->size());
+      return;
+    }
+    auto changes = get_changes(
+      before.m_runs.front().m_style, after.m_runs.front().m_style);
+    for(auto& run : text.m_runs) {
+      run.m_style = edit_style(run.m_style, changes);
+    }
+  }
+
+  void copy_changes(Context& context, const Originals& originals,
+      const NodeId& source_id, const NodeId& target_id, ChangeMask mask) {
     auto& document = *context.m_document;
     auto& source = document.get(source_id);
     auto& target = document.get(target_id);
@@ -1068,13 +1116,24 @@ namespace {
       }
     } else if(auto text = updated.get_text()) {
       auto copy = *current.get_text();
+      auto before = static_cast<const Text*>(nullptr);
+      if(auto record = originals.m_records.find(source_id);
+          record != originals.m_records.end() && record->second) {
+        before = record->second->get_text();
+      }
       if(is_set(mask, ChangeMask::GEOMETRY)) {
         copy.m_frame = text->m_frame;
       }
       if(is_set(mask, ChangeMask::STYLE)) {
+        auto fill = copy.m_style.m_fill;
         copy.m_style = text->m_style;
+        if(before && before->m_style.m_fill == text->m_style.m_fill) {
+          copy.m_style.m_fill = fill;
+        }
       }
-      if(is_set(mask, ChangeMask::TEXT)) {
+      if(is_set(mask, ChangeMask::TEXT) && before) {
+        copy_changes(*before, *text, copy);
+      } else if(is_set(mask, ChangeMask::TEXT)) {
         copy.m_base_style = text->m_base_style;
         copy.m_paragraph_style = text->m_paragraph_style;
         if(!has_same_styles(text->m_runs, copy.m_runs)) {
@@ -1255,7 +1314,7 @@ namespace {
     synchronize_children(context, analysis, originals, source, target, depth);
     if(auto mask = analysis.m_masks.find(source);
         mask != analysis.m_masks.end()) {
-      copy_changes(context, source, target, mask->second);
+      copy_changes(context, originals, source, target, mask->second);
     }
   }
 

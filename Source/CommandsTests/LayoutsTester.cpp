@@ -823,6 +823,44 @@ TEST_SUITE("Layouts") {
       document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill));
   }
 
+  TEST_CASE("cell_text_color") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto color = make_color(0, 0, 255);
+    {
+      auto transaction = Transaction(document);
+      auto text = *document.get(scene.m_texts[1]).get_text();
+      text.m_style.m_fill = SolidFill(color);
+      text.m_base_style.m_color = color;
+      text.m_runs.front().m_style.m_color = color;
+      transaction.replace_payload(scene.m_texts[1], text);
+      transaction.commit();
+    }
+    document.clear_history();
+    auto history = History(document);
+    auto require_text = [&] (double size) {
+      auto& text = *document.get(scene.m_texts[1]).get_text();
+      REQUIRE(text.m_style.m_fill == Fill(SolidFill(color)));
+      REQUIRE(text.m_base_style.m_color == color);
+      REQUIRE(text.m_base_style.m_font.m_size == size);
+      REQUIRE(text.m_runs.front().m_style.m_color == color);
+      REQUIRE(text.m_runs.front().m_style.m_font.m_size == size);
+    };
+    for(auto size : {20.0, 30.0}) {
+      auto edit = TextStyleEdit();
+      edit.m_size = size;
+      REQUIRE(history.merge(std::make_unique<SetTextStyleCommand>(
+        std::vector{scene.m_texts[0]}, edit)));
+      require_text(size);
+    }
+    auto edit = TextStyleEdit();
+    color = make_color(0, 255, 0);
+    edit.m_color = color;
+    REQUIRE(history.execute(std::make_unique<SetTextStyleCommand>(
+      std::vector{scene.m_texts[0]}, edit)));
+    require_text(30);
+  }
+
   TEST_CASE("cell_component_content") {
     auto document = Document();
     auto scene = build_grid(document);
