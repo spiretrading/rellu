@@ -1721,20 +1721,28 @@ void SelectionHandles::update_rotate(
   }
   m_rotation_drag->update(degrees, is_shift(event.m_modifiers));
   auto angle = m_rotation_drag->get_turn() * std::numbers::pi / 180;
-  auto step = angle - m_angle;
+  if(m_is_applied && angle == m_angle) {
+    return;
+  }
+  auto& editor = context.get_editor();
+  if(m_is_applied) {
+    editor.undo();
+    m_is_applied = false;
+  }
+  m_angle = angle;
   auto& document = context.get_document();
   auto command = std::unique_ptr<TransformCommand>();
   if(m_nodes.size() == 1 && is_repeat_grid(document, m_nodes.front())) {
     command = std::make_unique<TransformCommand>(m_nodes,
-      make_rotation(step, center), "Rotate Repeat Grid",
+      make_rotation(angle, center), "Rotate Repeat Grid",
       TransformMode::ROTATE);
     command->set_rotations(m_rotation_drag->get_rotations());
   } else {
     command = make_rotate_command(
-      m_nodes, step, center, m_rotation_drag->get_rotations());
+      m_nodes, angle, center, m_rotation_drag->get_rotations());
   }
   auto& fractions = m_rotation_drag->get_fractions();
-  if(!m_is_applied && std::any_of(fractions.begin(), fractions.end(),
+  if(std::any_of(fractions.begin(), fractions.end(),
       [] (const auto& fraction) { return fraction != 0; })) {
     auto adjustments = std::vector<Matrix>();
     for(auto fraction : fractions) {
@@ -1743,9 +1751,7 @@ void SelectionHandles::update_rotate(
     }
     command->set_adjustments(std::move(adjustments));
   }
-  m_is_applied = static_cast<bool>(context.get_editor().merge(
-    std::move(command)));
-  m_angle = angle;
+  m_is_applied = static_cast<bool>(editor.execute(std::move(command)));
 }
 
 void SelectionHandles::update_radius(

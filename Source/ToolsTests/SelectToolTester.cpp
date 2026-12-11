@@ -778,6 +778,48 @@ TEST_SUITE("SelectTool") {
     REQUIRE(document.get(board.m_rectangle).m_header.m_rotation == 45);
   }
 
+  TEST_CASE("rotate_stack_item") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(100, 100)), group);
+    auto second = add_rectangle(transaction, stack, Rect(0, 50, 100, 30));
+    auto first = add_rectangle(transaction, stack, Rect(0, 0, 100, 40));
+    auto payload = *document.get(stack).get_group();
+    payload.m_stack->m_spacing.emplace(first, 10);
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_context().enter(stack);
+    editor.get_selection().select(first);
+    auto rotate = [&] (int count) {
+      hover(tools, Point(205, 95));
+      REQUIRE(tools.get_cursor().m_kind == CursorKind::ROTATE);
+      tools.press(make_event(
+        Point(205, 95), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+      for(auto i = 1; i <= count; ++i) {
+        auto angle = std::numbers::pi / 2 * i / count;
+        tools.move(make_event(make_rotation(angle, Point(150, 120)).map(
+          Point(205, 95)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier));
+      }
+      tools.release(make_event(
+        Point(175, 175), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+      REQUIRE(editor.get_history().get_undo_count() == 1);
+    };
+    rotate(1);
+    auto bounds =
+      std::pair(get_bounds(document, first), get_bounds(document, second));
+    REQUIRE(editor.undo());
+    rotate(9);
+    REQUIRE(get_bounds(document, first) == bounds.first);
+    REQUIRE(get_bounds(document, second) == bounds.second);
+  }
+
   TEST_CASE("nudge") {
     auto document = Document();
     auto board = build_board(document);
