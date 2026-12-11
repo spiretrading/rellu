@@ -71,6 +71,7 @@ namespace {
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto PARALLEL_SIZES = std::size_t(8);
+  constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
@@ -1986,6 +1987,13 @@ namespace {
     Margins m_overflow;
   };
 
+  struct LayoutJob {
+    const Context* m_context;
+    std::pair<double, double> m_growth;
+    Rect m_target;
+    Point m_offset;
+  };
+
   constexpr auto HIGH_SEED = 0xCBF29CE484222325ULL;
   constexpr auto LOW_SEED = 0x84222325CBF29CE4ULL;
 
@@ -2414,6 +2422,7 @@ namespace {
       std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
         m_instances;
       std::unordered_map<NodeId, Inverse> m_inverses;
+      std::unordered_map<NodeId, Inverse> m_prepared_inverses;
       std::unordered_map<NodeId, Inverse> m_materialized_inverses;
       std::map<NodeId, SyncMapEdit> m_sync_map_edits;
       std::unordered_set<NodeId> m_stable_contexts;
@@ -3782,6 +3791,7 @@ namespace {
 
       void clear_inverses() {
         m_inverses.clear();
+        m_prepared_inverses.clear();
         m_materialized_inverses.clear();
         m_stable_contexts.clear();
       }
@@ -3790,6 +3800,7 @@ namespace {
         for(auto current = std::optional(context); current;
             current = find_outer_context(*current)) {
           m_inverses.erase(current->m_root);
+          m_prepared_inverses.erase(current->m_root);
           m_materialized_inverses.erase(current->m_root);
           m_stable_contexts.erase(current->m_root);
         }
@@ -4810,10 +4821,14 @@ namespace {
           const Context& context, const NodeId& source) {
         auto entry = m_inverses.find(context.m_root);
         if(entry == m_inverses.end()) {
-          auto nodes = std::vector<NodeId>();
-          collect_subtree(*m_document, context.m_root, nodes);
-          entry = m_inverses.emplace(
-            context.m_root, invert(context, nodes)).first;
+          if(auto prepared = m_prepared_inverses.extract(context.m_root)) {
+            entry = m_inverses.insert(std::move(prepared)).position;
+          } else {
+            auto nodes = std::vector<NodeId>();
+            collect_subtree(*m_document, context.m_root, nodes);
+            entry = m_inverses.emplace(
+              context.m_root, invert(context, nodes)).first;
+          }
         }
         return find_copies(entry->second, source);
       }
@@ -4869,10 +4884,15 @@ namespace {
       std::vector<NodeId> get_sources(
           const Context& context, const std::vector<NodeId>& nodes) const {
         auto sources = std::vector<NodeId>(nodes.size());
-        std::transform(std::execution::par, nodes.begin(), nodes.end(),
-          sources.begin(), [&] (const auto& id) {
-            return get_source(context, id);
-          });
+        auto get = [&] (const auto& id) {
+          return get_source(context, id);
+        };
+        if(nodes.size() < PARALLEL_SOURCES) {
+          std::transform(nodes.begin(), nodes.end(), sources.begin(), get);
+        } else {
+          std::transform(std::execution::par, nodes.begin(), nodes.end(),
+            sources.begin(), get);
+        }
         return sources;
       }
 
@@ -5043,9 +5063,11 @@ namespace {
         if(!original || !m_document->find(tree)) {
           return;
         }
+        auto dependents = get_dependents(tree);
         auto bounds = std::optional<Rect>();
         auto layouts = std::map<std::pair<double, double>, Document>();
-        for(auto& dependent : get_dependents(tree)) {
+        auto jobs = std::vector<LayoutJob>();
+        for(auto& dependent : dependents) {
           auto extent = get_extent(dependent);
           if(dependent.m_kind == ContextKind::MAIN || !extent ||
               has_same_layout(*extent, *original)) {
@@ -5076,10 +5098,32 @@ namespace {
           if(target.m_width <= 0 || target.m_height <= 0) {
             continue;
           }
-          auto [layout, is_new] = layouts.try_emplace(
-            std::pair(growth.m_width, growth.m_height));
+          jobs.push_back(LayoutJob(&dependent,
+            std::pair(growth.m_width, growth.m_height), target, offset));
+        }
+        if(jobs.empty()) {
+          return;
+        }
+        prepare_inverses(jobs);
+        auto measurements = std::unordered_map<
+          std::size_t, std::vector<std::pair<Text, Rect>>>();
+        auto cached_measurer = TextMeasurer([&] (const auto& text) {
+          auto& entries = measurements[
+            std::hash<std::u16string_view>()(*text.m_content)];
+          for(auto& entry : entries) {
+            if(entry.first == text) {
+              return entry.second;
+            }
+          }
+          auto measured = measurer(text);
+          entries.emplace_back(text, measured);
+          return measured;
+        });
+        for(auto& job : jobs) {
+          auto [layout, is_new] = layouts.try_emplace(job.m_growth);
           if(is_new) {
-            make_layout(layout->second, tree, *bounds, target, measurer);
+            make_layout(layout->second, tree, *bounds, job.m_target,
+              cached_measurer);
           }
           auto change = subtract(bounds->get_size(), original->m_size);
           auto is_whole = placement.m_is_whole ||
@@ -5088,9 +5132,30 @@ namespace {
           auto children = is_whole ? m_document->get(tree).m_children :
             placement.m_children;
           for(auto& child : children) {
-            place_copies(
-              dependent, layout->second, child, offset, measurer, 0);
+            place_copies(*job.m_context, layout->second, child, job.m_offset,
+              cached_measurer, 0);
           }
+        }
+        m_prepared_inverses.clear();
+      }
+
+      void prepare_inverses(const std::vector<LayoutJob>& jobs) {
+        auto contexts = std::vector<const Context*>();
+        for(auto& job : jobs) {
+          if(!m_inverses.contains(job.m_context->m_root)) {
+            contexts.push_back(job.m_context);
+          }
+        }
+        auto inverses = std::vector<Inverse>(contexts.size());
+        std::transform(std::execution::par, contexts.begin(), contexts.end(),
+          inverses.begin(), [&] (const auto& context) {
+            auto nodes = std::vector<NodeId>();
+            collect_subtree(*m_document, context->m_root, nodes);
+            return invert(*context, nodes);
+          });
+        for(auto i = std::size_t(0); i != contexts.size(); ++i) {
+          m_prepared_inverses.emplace(
+            contexts[i]->m_root, std::move(inverses[i]));
         }
       }
 
