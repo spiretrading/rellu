@@ -6,6 +6,7 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -809,6 +810,97 @@ TEST_SUITE("Layouts") {
       REQUIRE(grid.m_row_spacing == 50 - height);
       REQUIRE(grid.m_size == Size(40, 140));
     }
+  }
+
+  TEST_CASE("cell_growth_before_origin") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto history = History(document);
+    for(auto i = 1; i != 3; ++i) {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{scene.m_rectangles[1]}, Point(-15, -10), "Move"));
+      require_frame(document, scene.m_rectangles[2],
+        Rect(-15 * i, -10 * i, 40, 20));
+      REQUIRE(get_transform(document, scene.m_grid) ==
+        make_translation(100, 100));
+      for(auto j = 0; j != 3; ++j) {
+        REQUIRE(get_transform(document, scene.m_cells[j]) ==
+          make_translation(0, 50 * j));
+      }
+      auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
+      REQUIRE(grid.m_cell_size == Size(40 + 15 * i, 40 + 10 * i));
+      REQUIRE(grid.m_row_spacing == 10 - 10 * i);
+      REQUIRE(grid.m_size == Size(40, 140));
+    }
+  }
+
+  TEST_CASE("largest_cell") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    transaction.append(
+      scene.m_cells[1], make_header("Wide"), make_rectangle_shape(70, 10));
+    auto group = *document.get(scene.m_grid).get_group();
+    group.m_repeat_grid->m_cell_size = Size(70, 40);
+    group.m_repeat_grid->m_column_spacing = -10;
+    transaction.replace_payload(scene.m_grid, group);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(make_bounds_command(
+      document, scene.m_rectangles[0], Rect(0, 0, 60, 20)));
+    REQUIRE(*document.get(scene.m_grid).get_group() == group);
+    history.execute(make_bounds_command(
+      document, scene.m_rectangles[0], Rect(0, 0, 79.5, 20)));
+    auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
+    REQUIRE(grid.m_cell_size == Size(80, 40));
+    REQUIRE(grid.m_column_spacing == -20);
+  }
+
+  TEST_CASE("unmeasured_cell_edits") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto group = *document.get(scene.m_grid).get_group();
+    group.m_repeat_grid->m_cell_size = Size(30.5, 35.5);
+    transaction.replace_payload(scene.m_grid, group);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto nodes = std::vector{scene.m_rectangles[0]};
+    history.execute(std::make_unique<SetFillCommand>(
+      nodes, SolidFill(make_color(0, 0, 255))));
+    auto stroke = StrokeEdit();
+    stroke.m_width = 8;
+    history.execute(std::make_unique<SetStrokeCommand>(nodes, stroke));
+    history.execute(std::make_unique<SetBlendModeCommand>(
+      nodes, BlendMode::MULTIPLY));
+    REQUIRE(
+      document.get(scene.m_rectangles[2]).get_shape()->m_style.m_stroke->
+        m_width == 8);
+    REQUIRE(*document.get(scene.m_grid).get_group() == group);
+  }
+
+  TEST_CASE("cell_placement") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    transaction.replace_header([&] {
+      auto header = document.get(scene.m_cells[2]).m_header;
+      header.m_transform = make_translation(0, 97);
+      return header;
+    }());
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(make_bounds_command(
+      document, scene.m_rectangles[0], Rect(0, 0, 60, 30)));
+    REQUIRE(get_transform(document, scene.m_cells[2]) ==
+      make_translation(0, 97));
+    history.execute(std::make_unique<SetRepeatGridSpacingCommand>(
+      std::vector{scene.m_grid}, Orientation::VERTICAL, 20));
+    REQUIRE(get_transform(document, scene.m_cells[2]) ==
+      make_translation(0, 120));
   }
 
   TEST_CASE("cell_overrides") {

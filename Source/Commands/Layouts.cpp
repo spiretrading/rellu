@@ -586,9 +586,52 @@ namespace {
   }
 
   struct OriginalCell {
-    Rect m_bounds;
-    Size m_size;
+    RepeatGrid m_grid;
+    std::vector<NodeId> m_cells;
+    std::vector<Matrix> m_transforms;
+    Size m_extent;
   };
+
+  std::optional<Size> get_cell_extent(
+      const std::vector<NodeId>& cells, auto measure) {
+    auto extent = std::optional<Size>();
+    for(auto& cell : cells) {
+      if(auto bounds = measure(cell)) {
+        auto size = Size(std::ceil(bounds->m_width - TOLERANCE),
+          std::ceil(bounds->m_height - TOLERANCE));
+        if(extent) {
+          size = Size(std::max(extent->m_width, size.m_width),
+            std::max(extent->m_height, size.m_height));
+        }
+        extent = size;
+      }
+    }
+    return extent;
+  }
+
+  Size get_pitch(const RepeatGrid& grid) {
+    return Size(grid.m_cell_size.m_width + grid.m_column_spacing,
+      grid.m_cell_size.m_height + grid.m_row_spacing);
+  }
+
+  bool is_rearranged(const Document& document, const RepeatGrid& grid,
+      const std::vector<NodeId>& cells, const OriginalCell& original) {
+    auto pitch = get_pitch(grid);
+    auto original_pitch = get_pitch(original.m_grid);
+    if(grid.m_column_count != original.m_grid.m_column_count ||
+        !is_near(pitch.m_width, original_pitch.m_width) ||
+        !is_near(pitch.m_height, original_pitch.m_height) ||
+        cells != original.m_cells) {
+      return true;
+    }
+    for(auto i = std::size_t(0); i != cells.size(); ++i) {
+      if(!is_near(get_transform(document, cells[i]),
+          original.m_transforms[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   void arrange_grid(Context& context, const NodeId& id, bool is_measured,
       const std::optional<OriginalCell>& original) {
@@ -602,46 +645,44 @@ namespace {
     if(cells.empty()) {
       return;
     }
-    auto cell_size = grid.m_cell_size;
-    if(is_measured) {
-      auto first =
-        measure_child(document, cells.front(), *context.m_measurer);
-      if(!first) {
-        return;
+    if(!is_measured || !original ||
+        is_rearranged(document, grid, cells, *original)) {
+      auto base = get_transform(document, cells.front());
+      if(original && cells.front() != original->m_cells.front() &&
+          std::find(original->m_cells.begin(), original->m_cells.end(),
+            cells.front()) != original->m_cells.end()) {
+        base = original->m_transforms.front();
+        place(context, cells.front(), base);
       }
-      auto offset = first->get_top_left();
-      cell_size = first->get_size();
-      if(original) {
-        auto& bounds = original->m_bounds;
-        offset = Point(first->m_x - bounds.m_x, first->m_y - bounds.m_y);
-        cell_size =
-          Size(original->m_size.m_width + first->m_width - bounds.m_width,
-            original->m_size.m_height + first->m_height - bounds.m_height);
-      }
-      if(std::abs(offset.m_x) > TOLERANCE ||
-          std::abs(offset.m_y) > TOLERANCE) {
-        place(context, id, get_transform(document, id) *
-          make_translation(offset.m_x, offset.m_y));
-        for(auto& cell : cells) {
-          place(context, cell, make_translation(-offset.m_x, -offset.m_y) *
-            get_transform(document, cell));
-        }
+      auto pitch = get_pitch(grid);
+      auto columns = std::max(grid.m_column_count, 1);
+      for(auto i = std::size_t(1); i < cells.size(); ++i) {
+        auto row = static_cast<int>(i) / columns;
+        auto column = static_cast<int>(i) % columns;
+        place(context, cells[i], make_translation(
+          column * pitch.m_width, row * pitch.m_height) * base);
       }
     }
-    grid.m_column_spacing -= cell_size.m_width - grid.m_cell_size.m_width;
-    grid.m_row_spacing -= cell_size.m_height - grid.m_cell_size.m_height;
-    auto base = get_transform(document, cells.front());
-    auto columns = std::max(grid.m_column_count, 1);
-    for(auto i = std::size_t(1); i < cells.size(); ++i) {
-      auto row = static_cast<int>(i) / columns;
-      auto column = static_cast<int>(i) % columns;
-      place(context, cells[i], make_translation(
-        column * (cell_size.m_width + grid.m_column_spacing),
-        row * (cell_size.m_height + grid.m_row_spacing)) * base);
+    if(!is_measured) {
+      return;
     }
-    if(!is_near(cell_size.m_width, grid.m_cell_size.m_width) ||
-        !is_near(cell_size.m_height, grid.m_cell_size.m_height)) {
-      grid.m_cell_size = cell_size;
+    auto size = get_cell_extent(cells, [&] (const auto& cell) {
+      return measure_child(document, cell, *context.m_measurer);
+    });
+    if(!size) {
+      return;
+    }
+    if(original) {
+      auto& cell_size = original->m_grid.m_cell_size;
+      size = Size(
+        cell_size.m_width + size->m_width - original->m_extent.m_width,
+        cell_size.m_height + size->m_height - original->m_extent.m_height);
+    }
+    if(!is_near(size->m_width, grid.m_cell_size.m_width) ||
+        !is_near(size->m_height, grid.m_cell_size.m_height)) {
+      grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
+      grid.m_row_spacing -= size->m_height - grid.m_cell_size.m_height;
+      grid.m_cell_size = *size;
       auto payload = *document.get(id).get_group();
       payload.m_repeat_grid = grid;
       context.m_transaction->replace_payload(id, std::move(payload));
@@ -911,20 +952,23 @@ namespace {
       const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
     auto group = record ? record->get_group() : nullptr;
-    auto& node = context.m_document->get(id);
-    auto& cells = node.m_children;
-    if(!group || record->m_children.empty() || cells.empty() ||
-        record->m_children.front() != cells.front()) {
+    if(!group || !group->m_repeat_grid || record->m_children.empty()) {
       return std::nullopt;
     }
-    auto bounds =
-      get_original_child_bounds(context, originals, id, cells.front());
-    if(!bounds) {
+    auto extent = get_cell_extent(record->m_children, [&] (const auto& cell) {
+      return get_original_child_bounds(context, originals, id, cell);
+    });
+    if(!extent) {
       return std::nullopt;
     }
-    auto& grid = group->m_repeat_grid ? *group->m_repeat_grid :
-      *node.get_group()->m_repeat_grid;
-    return OriginalCell(*bounds, grid.m_cell_size);
+    auto transforms = std::vector<Matrix>();
+    for(auto& cell : record->m_children) {
+      auto original = find_original(context, originals, cell);
+      transforms.push_back(original ?
+        get_original_transform(context, originals, *original) : Matrix());
+    }
+    return OriginalCell(*group->m_repeat_grid, record->m_children,
+      std::move(transforms), *extent);
   }
 
   bool is_new_layout(
@@ -1666,17 +1710,15 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
         if(auto cell = cells.find(id); cell != cells.end()) {
           original = cell->second;
         }
-        auto is_propagated = false;
         if(!entry.m_cells.empty()) {
           auto& children = node->m_children;
           auto source = std::find_first_of(children.begin(), children.end(),
             entry.m_cells.begin(), entry.m_cells.end());
           if(source != children.end()) {
             propagate(context, analysis, originals, id, *source);
-            is_propagated = true;
           }
         }
-        if(entry.m_is_changed || is_propagated) {
+        if(entry.m_is_changed) {
           arrange_grid(context, id, true, original);
         }
       } else if(payload.m_stack &&

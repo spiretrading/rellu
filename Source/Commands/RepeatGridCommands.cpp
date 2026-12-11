@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <stdexcept>
 #include <unordered_set>
@@ -254,8 +255,9 @@ void RepeatGridCommand::apply(
     header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   }
   auto group = Group();
-  group.m_repeat_grid = RepeatGrid(bounds->get_size(), DEFAULT_REPEAT_SPACING,
-    DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
+  group.m_repeat_grid = RepeatGrid(
+    Size(std::ceil(bounds->m_width), std::ceil(bounds->m_height)),
+    DEFAULT_REPEAT_SPACING, DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
   if(is_cell) {
     ReparentCommand(nodes, m_grid, 0).apply(document, transaction);
