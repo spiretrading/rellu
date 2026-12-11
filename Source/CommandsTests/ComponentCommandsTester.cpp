@@ -3806,6 +3806,102 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("nested_instance_switched_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Base"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto add_state = [&] (const ComponentId& component) {
+      auto command = history.execute(std::make_unique<AddStateCommand>(
+        component, "State", StateKind::NEW));
+      return static_cast<const AddStateCommand&>(*command).get_state();
+    };
+    auto show = [&] (const NodeId& id, const StateId& state) {
+      edit(history, id, std::make_unique<SetInstanceStateCommand>(
+        std::vector{id}, state));
+    };
+    auto hover = add_state(inner);
+    auto base = document.get(icon).m_children.front();
+    edit(history, base, make_fill(base, make_color(0, 255, 255)));
+    history.execute(std::make_unique<InsertNodeCommand>(
+      "Rectangle", icon, make_header("Extra"), make_rectangle_shape(4, 4)));
+    auto pressed = add_state(inner);
+    show(icon, inner);
+    add_instance(history, inner, parts.m_group, 2, 2);
+    auto outer = make_component(history, parts.m_group);
+    auto main = parts.m_group;
+    auto outer_state = add_state(outer);
+    show(main, outer);
+    auto plain = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto own = add_instance(history, outer, parts.m_artboard, 200, 50);
+    auto other = add_instance(history, outer, parts.m_artboard, 200, 100);
+    auto get_nested = [&] (const NodeId& id) {
+      return document.get(id).m_children.back();
+    };
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{get_nested(own), get_nested(other)}, "Edit"));
+    base = document.get(get_nested(own)).m_children.front();
+    edit(history, base, make_fill(base, make_color(0, 255, 0)));
+    show(get_nested(other), pressed);
+    auto count = history.get_undo_count();
+    show(get_nested(main), hover);
+    REQUIRE(history.get_undo_count() == count + 1);
+    auto& component = document.get_resources().m_components.at(outer);
+    auto master = component.m_master;
+    auto tree = component.m_states.front().m_tree;
+    REQUIRE(component.m_states.front().m_id == outer_state);
+    auto require_state = [&] (const NodeId& id, const StateId& state,
+        const Color& color, std::size_t size) {
+      auto nested = get_nested(id);
+      auto& node = resolve_node(document, nested);
+      REQUIRE(get_instance_role(node)->m_state == state);
+      auto& children = document.get(nested).m_children.empty() ?
+        node.m_children : document.get(nested).m_children;
+      REQUIRE(children.size() == size);
+      CAPTURE(document.get(id).m_header.m_name);
+      REQUIRE(get_fill(document, children.front()) == color);
+    };
+    auto require_switched = [&] {
+      for(auto& id : {main, master, tree, plain}) {
+        require_state(id, hover, make_color(0, 255, 255), 2);
+      }
+      require_state(own, hover, make_color(0, 255, 0), 2);
+      require_state(other, pressed, make_color(0, 255, 255), 2);
+      require_xd_form(document);
+    };
+    require_switched();
+    REQUIRE(history.undo());
+    require_state(plain, StateId(), make_color(255, 0, 0), 1);
+    REQUIRE(history.redo());
+    require_switched();
+    base = document.get(get_nested(main)).m_children.front();
+    edit(history, base, make_fill(base, make_color(0, 0, 255)));
+    for(auto& id : {main, master, tree, plain}) {
+      require_state(id, hover, make_color(0, 0, 255), 2);
+    }
+    require_state(own, hover, make_color(0, 255, 0), 2);
+    auto extra = document.get(get_nested(main)).m_children.back();
+    edit(history, extra, make_fill(extra, make_color(10, 20, 30)));
+    for(auto& id : {main, master, tree, own}) {
+      REQUIRE(get_fill(document, document.get(get_nested(id)).
+        m_children.back()) == make_color(10, 20, 30));
+    }
+    show(get_nested(main), inner);
+    for(auto& id : {main, master, tree, plain}) {
+      require_state(id, StateId(), make_color(0, 0, 255), 1);
+    }
+    require_state(own, StateId(), make_color(0, 255, 0), 1);
+    require_state(other, pressed, make_color(0, 255, 255), 2);
+    require_xd_form(document);
+  }
+
   TEST_CASE("moved_out_of_nested_instance") {
     auto document = Document();
     auto parts = build_parts(document);

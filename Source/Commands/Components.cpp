@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -1993,6 +1994,7 @@ namespace {
         keep_sources(changes);
         unlink_moved(changes);
         detach_duplicates(changes);
+        follow_states(changes);
         note_sources(changes);
         for(auto& change : changes.m_modified) {
           if(is_set(change.m_mask, OWN_HEADER_CHANGES)) {
@@ -2616,6 +2618,72 @@ namespace {
         auto previous = original ? get_instance_role(*original) : nullptr;
         return previous && (previous->m_state != role->m_state ||
           previous->m_component != role->m_component);
+      }
+
+      bool shows_other_state(
+          const NodeId& id, const ComponentInstance& instance) const {
+        auto node = m_document->find(id);
+        auto role = node ? get_instance_role(*node) : nullptr;
+        return role && role->m_component == instance.m_component &&
+          get_source_tree(*m_document, *role) !=
+            get_source_tree(*m_document, instance);
+      }
+
+      void follow_states(const ChangeSet& changes) {
+        for(auto& change : changes.m_modified) {
+          auto node = m_document->find(change.m_id);
+          if(!node || !is_set(change.m_mask, ChangeMask::ROLES) ||
+              !has_switched(*node)) {
+            continue;
+          }
+          auto role = *get_instance_role(*node);
+          auto context = find_context(node->m_parent);
+          if(context && context->m_kind == ContextKind::MAIN) {
+            auto source = get_source(*context, change.m_id);
+            if(shows_other_state(source, role)) {
+              show_state(source, role);
+            }
+          } else if(is_definition(find_tree(change.m_id))) {
+            show_state(change.m_id, role);
+          }
+        }
+      }
+
+      void show_state(const NodeId& id, const ComponentInstance& shown) {
+        auto nodes = std::vector<NodeId>({id});
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          auto node = nodes[i];
+          for(auto& dependent : get_dependents(find_tree(node))) {
+            for(auto& copy : get_copies(dependent, node)) {
+              if(shows_other_state(copy, shown) && !contains(nodes, copy) &&
+                  !contains(get_overridden(dependent, copy), "stateId")) {
+                nodes.push_back(copy);
+              }
+            }
+          }
+        }
+        for(auto& node : nodes | std::views::reverse) {
+          if(!shows_other_state(node, shown)) {
+            continue;
+          }
+          SetInstanceStateCommand(std::vector{node}, shown.m_state).apply(
+            *m_document, *m_transaction);
+          if(is_definition(find_tree(node))) {
+            materialize_references(
+              *m_document, *m_transaction, m_document->get(node).m_children);
+          }
+        }
+        m_instances = std::nullopt;
+        clear_inverses();
+        for(auto& node : nodes) {
+          if(is_definition(find_tree(node))) {
+            auto layers = std::vector<NodeId>();
+            collect_subtree(*m_document, node, layers);
+            for(auto& layer : layers) {
+              m_sources.push_back(Event(layer, PROPERTY_CHANGES));
+            }
+          }
+        }
       }
 
       void append_mapped(const Node& node, std::vector<NodeId>& ids) const {
