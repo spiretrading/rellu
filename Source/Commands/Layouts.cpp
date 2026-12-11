@@ -853,10 +853,16 @@ namespace {
       }
       return bounds;
     }
+    auto group = record->get_group();
+    auto is_scrolled = group && group->m_scroll_group;
+    auto inner = is_scrolled ? Matrix() : matrix;
     auto bounds = std::optional<Rect>();
     for(auto& child : record->m_children) {
       bounds = unite(bounds,
-        get_original_bounds(context, originals, child, matrix, depth + 1));
+        get_original_bounds(context, originals, child, inner, depth + 1));
+    }
+    if(is_scrolled && bounds) {
+      return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
     }
     return bounds;
   }

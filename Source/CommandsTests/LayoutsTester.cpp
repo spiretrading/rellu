@@ -1626,4 +1626,32 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_b, Rect(0, 55, 100, 30));
     require_frame(document, scene.m_a, Rect(0, 98, 100, 20));
   }
+
+  TEST_CASE("padded_scroll_group") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding(Margins(10, 10, 10, 10));
+    group.m_padding->m_has_background = true;
+    auto panel = transaction.append(NodeId(), make_header("Panel"), group);
+    auto background = transaction.append(panel,
+      make_header("Background", make_translation(-10, -10)),
+      make_rectangle_shape(120, 70));
+    auto scroll = Group();
+    scroll.m_scroll_group =
+      ScrollGroup(ScrollDirection::VERTICAL, Size(100, 50));
+    auto viewport =
+      transaction.append(panel, make_header("Viewport"), scroll);
+    auto bottom = transaction.append(viewport, make_header("Bottom"),
+      make_rectangle_shape(100, 200));
+    transaction.append(viewport, make_header("Top"),
+      make_rectangle_shape(100, 20));
+    transaction.commit();
+    document.clear_history();
+    auto expected = get_frame(document, background);
+    auto history = History(document);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{bottom}, Arrangement::BRING_TO_FRONT));
+    REQUIRE(get_frame(document, background) == expected);
+  }
 }
