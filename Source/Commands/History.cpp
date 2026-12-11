@@ -504,6 +504,11 @@ bool History::refresh() {
       return false;
     }
   }
+  refresh_mask_ids(*m_document, changes);
+  m_changes = ChangeSet();
+  if(is_reverted()) {
+    return false;
+  }
   refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
   m_changes = ChangeSet();
   if(is_reverted()) {

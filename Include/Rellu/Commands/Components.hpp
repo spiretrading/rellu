@@ -361,6 +361,16 @@ namespace Rellu {
     const TextMeasurer& measurer);
 
   /**
+   * Gives the shapes of the masks that the most recent revision added or
+   * copied ids of their own, as part of that revision, as Adobe XD gives
+   * every layer of a document its own id.
+   * @param document The document changed.
+   * @param changes The changes the most recent revision made.
+   * @return <code>true</code> iff an id changed.
+   */
+  bool refresh_mask_ids(Document& document, const ChangeSet& changes);
+
+  /**
    * Updates the sizes Adobe XD records for the masters and component
    * instances containing the nodes the most recent revision changed, and
    * drops the property overrides those instances and the components'

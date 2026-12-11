@@ -2,6 +2,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -163,8 +164,19 @@ namespace {
         maps.emplace(node.get_id(), role->m_sync_map);
       }
     });
+    auto masks = std::set<NodeId>();
+    document.get_nodes().for_each([&] (const auto& node) {
+      if(auto group = node.get_group(); group && group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          masks.insert(shape.m_id);
+        }
+      }
+    });
     for(auto& map : maps) {
       for(auto& entry : map.second) {
+        if(masks.contains(entry.first)) {
+          continue;
+        }
         REQUIRE(find_scope(document, entry.first) == map.first);
         REQUIRE(document.find(entry.second));
       }
@@ -1474,6 +1486,59 @@ TEST_SUITE("ComponentCommands") {
     for(auto i = std::size_t(0); i != icons.size(); ++i) {
       REQUIRE(*get_world_bounds(document, icons[i]) == places[i]);
     }
+  }
+
+  TEST_CASE("copied_masks") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto mask = generate_node_id();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      auto shape = MaskShape();
+      shape.m_id = mask;
+      shape.m_geometry = make_rectangle_shape(60, 20).m_geometry;
+      group.m_mask = Mask(std::vector{shape});
+      auto clip = transaction.append(parts.m_group, make_header("Clip"), group);
+      transaction.append(clip, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto first = add_instance(history, component, parts.m_artboard, 200, 20);
+    history.execute(std::make_unique<DuplicateCommand>(std::vector{first}));
+    auto ids = std::vector<NodeId>();
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto group = node.get_group(); group && group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          REQUIRE(!shape.m_id.is_nil());
+          ids.push_back(shape.m_id);
+        }
+      }
+    });
+    REQUIRE(ids.size() == 4);
+    REQUIRE(std::set(ids.begin(), ids.end()).size() == ids.size());
+    REQUIRE(std::ranges::contains(ids, mask));
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto& source =
+      *document.get(document.get(master).m_children.back()).get_group();
+    auto source_mask = source.m_mask->m_shapes.front().m_id;
+    document.get_nodes().for_each([&] (const Node& node) {
+      auto role = get_instance_role(node);
+      if(!role || role->m_is_main) {
+        return;
+      }
+      auto clip = document.get(node.m_children.back()).get_group();
+      auto copy_mask = clip->m_mask->m_shapes.front().m_id;
+      REQUIRE(role->m_sync_map.at(copy_mask) == source_mask);
+    });
+    history.execute(std::make_unique<SetOpacityCommand>(
+      std::vector{parts.m_rectangle}, 0.5));
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto role = get_instance_role(node); role && !role->m_is_main) {
+        REQUIRE(role->m_sync_map.size() == 5);
+      }
+    });
   }
 
   TEST_CASE("overflowing_instance") {

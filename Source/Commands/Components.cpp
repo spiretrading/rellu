@@ -2086,6 +2086,82 @@ namespace {
         write_sync_maps();
       }
 
+      void renew_masks(const std::vector<NodeId>& changed) {
+        auto owners = std::unordered_map<NodeId, NodeId>();
+        for(auto& id : m_document->get_nodes().find_if(
+            [] (const Node& node) {
+              auto group = node.get_group();
+              return group && group->m_mask;
+            })) {
+          if(!std::ranges::contains(changed, id)) {
+            for(auto& shape : m_document->get(id).get_group()->m_mask->
+                m_shapes) {
+              owners.emplace(shape.m_id, id);
+            }
+          }
+        }
+        for(auto& id : changed) {
+          auto group = *m_document->get(id).get_group();
+          auto& shapes = group.m_mask->m_shapes;
+          auto renewed = std::map<NodeId, NodeId>();
+          for(auto& shape : shapes) {
+            if(shape.m_id.is_nil() || !owners.emplace(shape.m_id, id).second) {
+              auto previous = shape.m_id;
+              shape.m_id = generate_node_id();
+              owners.emplace(shape.m_id, id);
+              renewed.emplace(previous, shape.m_id);
+            }
+          }
+          if(!renewed.empty()) {
+            m_transaction->replace_payload(id, group);
+          }
+          map_masks(id, shapes, renewed);
+        }
+        write_sync_maps();
+      }
+
+      void map_masks(const NodeId& id, const std::vector<MaskShape>& shapes,
+          const std::map<NodeId, NodeId>& renewed) {
+        auto context = find_context(id);
+        if(!context || context->m_kind == ContextKind::MASTER) {
+          return;
+        }
+        auto source = m_document->find(get_source(*context, id));
+        auto group = source ? source->get_group() : nullptr;
+        if(!group || !group->m_mask ||
+            group->m_mask->m_shapes.size() != shapes.size()) {
+          return;
+        }
+        auto& source_shapes = group->m_mask->m_shapes;
+        auto sync_map = get_sync_map(*context);
+        auto is_mapped = sync_map && std::ranges::all_of(
+          std::views::iota(std::size_t(0), shapes.size()), [&] (auto i) {
+            auto entry = sync_map->find(shapes[i].m_id);
+            return source_shapes[i].m_id.is_nil() ||
+              entry != sync_map->end() &&
+                entry->second == source_shapes[i].m_id;
+          });
+        if(!sync_map || is_mapped && renewed.empty()) {
+          return;
+        }
+        edit_sync_map(*context, [&] (auto& sync_map) {
+          for(auto& entry : renewed) {
+            sync_map.erase(entry.first);
+          }
+          std::erase_if(sync_map, [&] (const auto& entry) {
+            return !m_document->find(entry.first) && std::ranges::any_of(
+              source_shapes, [&] (const auto& shape) {
+                return shape.m_id == entry.second;
+              });
+          });
+          for(auto i = std::size_t(0); i != shapes.size(); ++i) {
+            if(!source_shapes[i].m_id.is_nil()) {
+              sync_map.insert_or_assign(shapes[i].m_id, source_shapes[i].m_id);
+            }
+          }
+        });
+      }
+
       void drop_repeated(const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
         for(auto& change : repeated.m_modified) {
@@ -2773,14 +2849,30 @@ namespace {
         }
         for(auto& context : contexts) {
           auto sync_map = get_sync_map(context.second);
-          if(sync_map && std::any_of(sync_map->begin(), sync_map->end(),
+          if(!sync_map || std::all_of(sync_map->begin(), sync_map->end(),
               [&] (const auto& entry) {
-                return !m_document->find(entry.first);
+                return m_document->find(entry.first);
               })) {
+            continue;
+          }
+          auto masks = std::unordered_set<NodeId>();
+          auto nodes = std::vector<NodeId>();
+          collect_subtree(*m_document, context.first, nodes);
+          for(auto& id : nodes) {
+            auto group = m_document->get(id).get_group();
+            if(group && group->m_mask) {
+              for(auto& shape : group->m_mask->m_shapes) {
+                masks.insert(shape.m_id);
+              }
+            }
+          }
+          auto is_missing = [&] (const auto& entry) {
+            return !m_document->find(entry.first) &&
+              !masks.contains(entry.first);
+          };
+          if(std::any_of(sync_map->begin(), sync_map->end(), is_missing)) {
             edit_sync_map(context.second, [&] (auto& sync_map) {
-              std::erase_if(sync_map, [&] (const auto& entry) {
-                return !m_document->find(entry.first);
-              });
+              std::erase_if(sync_map, is_missing);
             });
           }
         }
@@ -6314,6 +6406,33 @@ bool Rellu::refresh_resized_instances(Document& document,
   return append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).lay_out(changes, measurer);
   }));
+}
+
+bool Rellu::refresh_mask_ids(Document& document, const ChangeSet& changes) {
+  auto has_mask = [&] (const NodeId& id) {
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    return group && group->m_mask && !group->m_mask->m_shapes.empty();
+  };
+  auto changed = std::vector<NodeId>();
+  for(auto& id : changes.m_inserted) {
+    if(has_mask(id)) {
+      changed.push_back(id);
+    }
+  }
+  for(auto& change : changes.m_modified) {
+    if(is_set(change.m_mask, ChangeMask::REFERENCE) &&
+        has_mask(change.m_id) &&
+        !std::ranges::contains(changed, change.m_id)) {
+      changed.push_back(change.m_id);
+    }
+  }
+  if(changed.empty()) {
+    return false;
+  }
+  auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  Refresh(document, &transaction).renew_masks(changed);
+  return transaction.amend();
 }
 
 bool Rellu::refresh_component_sizes(Document& document,
