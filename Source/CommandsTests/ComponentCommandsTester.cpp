@@ -814,6 +814,61 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("states_of_instances") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto own = NodeId();
+    {
+      auto transaction = Transaction(document);
+      own = transaction.append(NodeId(), make_header("Hover State"), Group());
+      auto group = *document.get(instance).get_group();
+      auto copy = ComponentState();
+      copy.m_id = state;
+      copy.m_name = "Hover State";
+      copy.m_tree = own;
+      for(auto& child : document.get(tree).m_children) {
+        copy.m_sync_map.emplace(
+          transaction.append(own, make_header(""), Reference(child)), child);
+      }
+      group.m_component_instance->m_states.push_back(copy);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+    }
+    auto require_copied = [&] {
+      auto& children = document.get(tree).m_children;
+      auto& copies = document.get(own).m_children;
+      REQUIRE(copies.size() == children.size());
+      auto& sync_map =
+        get_role(document, instance).m_states.front().m_sync_map;
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        REQUIRE(document.get(copies[i]).get_reference()->m_source ==
+          children[i]);
+        REQUIRE(sync_map.at(copies[i]) == children[i]);
+      }
+    };
+    require_copied();
+    auto kept = document.get(own).m_children.back();
+    history.execute(std::make_unique<DeleteCommand>(
+      std::vector{document.get(parts.m_group).m_children.front()}));
+    REQUIRE(document.get(tree).m_children.size() == 1);
+    require_copied();
+    REQUIRE(document.get(own).m_children.front() == kept);
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+      parts.m_group, make_header("Dot"), make_rectangle_shape(4, 4)));
+    REQUIRE(document.get(tree).m_children.size() == 2);
+    require_copied();
+    REQUIRE(history.undo());
+    require_copied();
+  }
+
   TEST_CASE("state_copies_shown_state") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -1984,9 +2039,32 @@ TEST_SUITE("ComponentCommands") {
     dot = document.get(nested).m_children.front();
     edit(history, dot, make_fill(dot, make_color(0, 0, 255)));
     REQUIRE(get_fill(document, copied_dot) == make_color(0, 0, 255));
+    history.execute(std::make_unique<SetFillCommand>(
+      std::vector{dot, copied_dot}, Fill(SolidFill(make_color(7, 7, 7)))));
+    REQUIRE(get_fill(document, copied_dot) == make_color(7, 7, 7));
+    REQUIRE(get_overridden(document, nested, dot) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_role(document, copy).m_overrides.m_properties.empty());
+    REQUIRE(document.get_resources().m_components.at(component).
+      m_states.back().m_overrides.m_properties.empty());
+    history.execute(make_fill(copied_dot, make_color(8, 8, 8)));
+    REQUIRE(get_overridden(document, copy, copied_dot) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(history.undo());
     dot = document.get(icon).m_children.front();
     edit(history, dot, make_fill(dot, make_color(9, 9, 9)));
-    REQUIRE(get_fill(document, copied_dot) == make_color(0, 0, 255));
+    REQUIRE(get_fill(document, copied_dot) == make_color(7, 7, 7));
+    auto shown = document.get(document.get(parts.m_group).m_children.back()).
+      m_children.front();
+    edit(history, shown, make_fill(shown, make_color(5, 5, 5)));
+    REQUIRE(get_fill(document, copied_dot) == make_color(5, 5, 5));
+    REQUIRE(document.get_resources().m_components.at(component).m_states.
+      back().m_overrides.m_properties.at(copied_dot) ==
+        std::vector<std::string>{"fill"});
+    dot = document.get(nested).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(4, 4, 4)));
+    REQUIRE(get_fill(document, dot) == make_color(4, 4, 4));
+    REQUIRE(get_fill(document, copied_dot) == make_color(5, 5, 5));
   }
 
   TEST_CASE("nested_layer_of_main") {
@@ -2093,6 +2171,112 @@ TEST_SUITE("ComponentCommands") {
     while(history.redo()) {
       require_xd_form(document);
     }
+  }
+
+  TEST_CASE("ungroup_nested_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      auto glyphs = transaction.append(icon, make_header("Glyphs"), Group());
+      transaction.append(
+        glyphs, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto outer = make_component(history, parts.m_group);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    history.execute(std::make_unique<AddStateCommand>(
+      outer, "State 2", StateKind::NEW));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group},
+      document.get_resources().m_components.at(outer).m_default_state));
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto copy = document.get(instance).m_children.back();
+    auto dot = document.get(copy).m_children.back();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    auto group = document.get(copy).m_children.front();
+    auto& component = document.get_resources().m_components.at(outer);
+    auto tree = component.m_states.front().m_tree;
+    auto state_children = document.get(
+      document.get(tree).m_children.back()).m_children;
+    nested = document.get(parts.m_group).m_children.back();
+    auto main_children = document.get(nested).m_children;
+    auto master_children = document.get(document.get(
+      component.m_master).m_children.back()).m_children;
+    require_xd_form(document);
+    auto require_last = [&] (const auto& parent, const auto& children) {
+      auto nodes = document.get(parent).m_children;
+      REQUIRE(std::vector(nodes.end() - 2, nodes.end()) == children);
+    };
+    history.execute(std::make_unique<UngroupComponentCommand>(
+      std::vector{nested}));
+    require_last(parts.m_group, main_children);
+    require_last(component.m_master, master_children);
+    require_last(tree, state_children);
+    require_last(instance, std::vector{group, dot});
+    REQUIRE(get_fill(document, dot) == make_color(0, 255, 0));
+    require_xd_form(document);
+    auto master_dot = master_children.back();
+    auto& sync_map = get_role(document, instance).m_sync_map;
+    REQUIRE(sync_map.at(dot) == master_dot);
+    REQUIRE(sync_map.at(group) == master_children.front());
+    REQUIRE(document.get_resources().m_components.at(outer).m_states.front().
+      m_sync_map.at(state_children.back()) == master_dot);
+  }
+
+  TEST_CASE("delete_in_nested_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      auto group = transaction.append(icon, make_header("Dots"), Group());
+      transaction.append(
+        group, make_header("Dot 2"), make_rectangle_shape(4, 4));
+      transaction.append(
+        group, make_header("Dot 3"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto inner = make_component(history, icon);
+    auto outer = make_component(history, parts.m_group);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    history.execute(std::make_unique<AddStateCommand>(
+      outer, "State 2", StateKind::NEW));
+    auto& component = document.get_resources().m_components.at(outer);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, component.m_default_state));
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    nested = document.get(parts.m_group).m_children.back();
+    auto trees = std::vector<NodeId>({parts.m_group, component.m_master,
+      component.m_states.front().m_tree, instance});
+    auto require_children = [&] (std::size_t count, std::size_t group_count) {
+      for(auto& tree : trees) {
+        auto& copy = document.get(document.get(tree).m_children.back());
+        REQUIRE(get_instance_role(copy));
+        REQUIRE(copy.m_children.size() == count);
+        REQUIRE(document.get(copy.m_children.back()).m_children.size() ==
+          group_count);
+      }
+      require_xd_form(document);
+    };
+    require_children(2, 2);
+    auto remove = [&] (const NodeId& id) {
+      edit(history, id,
+        std::make_unique<DeleteCommand>(std::vector{id}));
+    };
+    remove(document.get(document.get(nested).m_children.back()).
+      m_children.front());
+    require_children(2, 1);
+    remove(document.get(nested).m_children.front());
+    require_children(1, 1);
   }
 
   TEST_CASE("nested_sync_map") {

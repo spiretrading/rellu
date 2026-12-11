@@ -215,12 +215,12 @@ namespace {
     if(outermost.is_nil()) {
       return id;
     }
-    auto main = get_instance_role(document.get(outermost));
-    if(!main->m_is_main) {
+    if(!get_instance_role(document.get(outermost))->m_is_main) {
       return id;
     }
-    auto entry = main->m_sync_map.find(id);
-    if(entry == main->m_sync_map.end()) {
+    auto sources = find_sources(document, outermost, std::vector{id});
+    auto entry = sources.find(id);
+    if(entry == sources.end()) {
       return NodeId();
     }
     auto owner = document.find(entry->second);
