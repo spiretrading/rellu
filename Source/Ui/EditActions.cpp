@@ -366,6 +366,7 @@ void EditActions::set_editor(Editor* editor) {
   m_selection_subscription.release();
   m_history_subscription.release();
   m_text_selection_subscription.release();
+  m_context_subscription.release();
   m_bounds_cache.clear();
   m_editor = editor;
   if(m_editor) {
@@ -384,6 +385,16 @@ void EditActions::set_editor(Editor* editor) {
             update();
           }
         });
+    m_context_subscription = m_editor->get_context().subscribe(
+      [this, is_empty = m_editor->get_context().get_interactions().empty()]
+          () mutable {
+        if(m_editor->get_context().get_interactions().empty() != is_empty) {
+          is_empty = !is_empty;
+          if(m_workspace == Workspace::PROTOTYPE) {
+            update();
+          }
+        }
+      });
   }
   update();
 }

@@ -716,9 +716,14 @@ TEST_SUITE("EditActions") {
     auto drag = add(DragTrigger(), transition);
     auto back = add(KeyTrigger("K"), PreviousArtboard());
     auto& edit = editor.get_context();
+    editor.get_selection().clear();
+    REQUIRE(!actions.get("edit.delete").isEnabled());
+    edit.set_interactions(ids.m_instance, {drag});
+    REQUIRE(actions.get("edit.delete").isEnabled());
+    edit.set_interactions(NodeId(), {});
+    REQUIRE(!actions.get("edit.delete").isEnabled());
     editor.get_selection().select(ids.m_instance);
     edit.set_interactions(ids.m_instance, {drag});
-    fixture.m_edit_actions->update();
     REQUIRE(actions.trigger("edit.delete"));
     REQUIRE(get_interactions(document, ids.m_instance).size() == 2);
     REQUIRE(document.find(ids.m_instance));

@@ -315,6 +315,7 @@ namespace Rellu {
       Subscription m_selection_subscription;
       Subscription m_history_subscription;
       Subscription m_text_selection_subscription;
+      Subscription m_context_subscription;
       std::vector<std::string> m_names;
       std::vector<std::string> m_command_actions;
       bool m_is_stale;
