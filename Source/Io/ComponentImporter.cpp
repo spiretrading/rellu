@@ -86,6 +86,17 @@ namespace {
     }
   }
 
+  bool is_nested(const XdNode& node) {
+    for(auto parent = node.m_parent; parent; parent = parent->m_parent) {
+      auto ux = get_ux(*parent->m_json);
+      if(ux && (ux->get_json().contains("symbolId"_L1) ||
+          ux->get_json().contains("repeatGrid"_L1))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void ignore_component_keys(XdObject& ux) {
     ux.ignore({"componentType"_L1, "canonicalPaddingTop"_L1,
       "canonicalPaddingRight"_L1, "canonicalPaddingBottom"_L1,
@@ -276,7 +287,8 @@ namespace {
     instance.m_overflow = read_overflow(ux);
     instance.m_sync_map = read_sync_map(ux);
     instance.m_overrides = read_overrides(ux, node.m_header.m_id);
-    instance.m_is_main = ux.get_bool("isMaster"_L1, false);
+    instance.m_is_main =
+      ux.get_bool("isMaster"_L1, false) && !is_nested(node);
     instance.m_is_name_inherited =
       ux.get_bool("isCustomNameInherited"_L1, false);
     ignore_component_keys(ux);

@@ -2033,6 +2033,7 @@ namespace {
 
       void run(const ChangeSet& changes) {
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
+        demote_nested_mains(changes);
         deduplicate_mains(changes);
         renumber_copies(changes);
         keep_sources(changes);
@@ -3981,6 +3982,56 @@ namespace {
           }
         }
         invalidate(context);
+      }
+
+      void demote_nested_mains(const ChangeSet& changes) {
+        auto roots = std::vector<NodeId>(
+          changes.m_inserted.begin(), changes.m_inserted.end());
+        roots.insert(
+          roots.end(), changes.m_moved.begin(), changes.m_moved.end());
+        for(auto& change : changes.m_modified) {
+          if(is_set(change.m_mask, ChangeMask::ROLES)) {
+            roots.push_back(change.m_id);
+          }
+        }
+        auto visited = std::unordered_set<NodeId>();
+        for(auto& root : roots) {
+          auto pending = std::vector<NodeId>({root});
+          while(!pending.empty()) {
+            auto id = pending.back();
+            pending.pop_back();
+            auto node = m_document->find(id);
+            if(!node || !visited.insert(id).second) {
+              continue;
+            }
+            auto role = get_instance_role(*node);
+            if(role && role->m_is_main && is_nested_main(id)) {
+              edit_role(*m_document, *m_transaction, id, [] (auto& role) {
+                role.m_is_main = false;
+              });
+              m_instances = std::nullopt;
+            }
+            pending.insert(
+              pending.end(), node->m_children.begin(), node->m_children.end());
+          }
+        }
+      }
+
+      bool is_nested_main(const NodeId& id) const {
+        auto current = m_document->get(id).m_parent;
+        for(auto depth = 0; !current.is_nil() && depth != MAXIMUM_DEPTH;
+            ++depth) {
+          auto node = m_document->find(current);
+          if(!node) {
+            return false;
+          }
+          auto group = node->get_group();
+          if(group && (group->m_component_instance || group->m_repeat_grid)) {
+            return true;
+          }
+          current = node->m_parent;
+        }
+        return false;
       }
 
       void deduplicate_mains(const ChangeSet& changes) {

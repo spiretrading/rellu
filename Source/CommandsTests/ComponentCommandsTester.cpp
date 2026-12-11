@@ -2674,7 +2674,7 @@ TEST_SUITE("ComponentCommands") {
     auto recorded = require_undoable(history, std::move(command));
     auto main = static_cast<const MakeComponentCommand&>(*recorded).get_main();
     REQUIRE(document.get(main).m_parent == instance);
-    REQUIRE(get_role(document, main).m_is_main);
+    REQUIRE(!get_role(document, main).m_is_main);
     REQUIRE(document.get(main).m_children == std::vector{copy});
     REQUIRE(!document.get(copy).get_reference());
     auto& role = get_role(document, instance);
@@ -3807,6 +3807,42 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(master).m_children ==
       std::vector{masters[0], masters[2], masters[1]});
     REQUIRE(document.get(instance).m_children == order);
+  }
+
+  TEST_CASE("nested_mains") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    make_component(history, icon);
+    auto component = make_component(history, parts.m_group);
+    auto main = parts.m_group;
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    auto is_main = [&] (const NodeId& id) {
+      auto role = get_instance_role(document.get(id));
+      return role && role->m_is_main;
+    };
+    auto label = document.get(instance).m_children.back();
+    auto made = edit(history, label,
+      std::make_unique<MakeComponentCommand>(std::vector{label}));
+    auto nested =
+      static_cast<const MakeComponentCommand&>(*made).get_main();
+    REQUIRE(get_instance_role(document.get(nested)));
+    REQUIRE(!is_main(nested));
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{icon}, main, document.get(main).m_children.size()));
+    REQUIRE(!is_main(icon));
+    REQUIRE(history.undo());
+    REQUIRE(is_main(icon));
+    REQUIRE(history.redo());
+    REQUIRE(!is_main(icon));
+    require_xd_form(document);
   }
 
   TEST_CASE("restyled_main_sizes") {
