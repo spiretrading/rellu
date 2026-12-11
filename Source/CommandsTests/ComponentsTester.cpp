@@ -541,6 +541,51 @@ TEST_SUITE("Components") {
     REQUIRE(document.get(nested.m_icon_shape).m_header.m_opacity == 1);
   }
 
+  TEST_CASE("duplicated_group_of_main") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto inner = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      inner = transaction.append(
+        nested.m_button_master, make_header("Inner"), Group());
+      dot = transaction.append(
+        inner, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto restored = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        nested.m_button, make_translation(0, 300)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*restored).get_main();
+    auto shown = document.get(main).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      if(document.get(shown).get_reference()) {
+        materialize_reference(document, transaction, shown);
+      }
+      transaction.commit();
+    }
+    auto command = history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{shown}));
+    auto copy = static_cast<const DuplicateCommand&>(*command).
+      get_copies().front();
+    REQUIRE(document.get(inner).m_children == std::vector{dot});
+    auto& children = document.get(nested.m_button_master).m_children;
+    REQUIRE(children.size() == 4);
+    auto copied = children.back();
+    REQUIRE(copied != inner);
+    REQUIRE(document.get(copied).m_children.size() == 1);
+    auto copied_dot = document.get(copied).m_children.front();
+    auto main_dot = document.get(copy).m_children.front();
+    history.execute(make_instance_edit(document, std::vector{main_dot},
+      std::make_unique<SetOpacityCommand>(std::vector{main_dot}, 0.5)));
+    REQUIRE(document.get(copied_dot).m_header.m_opacity == 0.5);
+    REQUIRE(document.get(dot).m_header.m_opacity == 1);
+  }
+
   TEST_CASE("nested_propagation") {
     auto document = Document();
     auto nested = build_nested(document);

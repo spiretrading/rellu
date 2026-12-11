@@ -2504,6 +2504,48 @@ namespace {
         }
       }
 
+      bool is_duplicate(const Context& context, const NodeId& id,
+          const Node& source, const NodeId& parent) {
+        if(source.m_parent == parent ||
+            find_tree(source.get_id()) != find_tree(parent)) {
+          return false;
+        }
+        auto copies = get_copies(context, source.get_id());
+        return std::any_of(copies.begin(), copies.end(),
+          [&] (const auto& copy) {
+            return copy != id && m_document->find(copy) &&
+              get_source(context, m_document->get(copy).m_parent) ==
+                source.m_parent;
+          });
+      }
+
+      void push_duplicate(const Context& context, const NodeId& id,
+          const NodeId& source, const NodeId& parent) {
+        auto mapping = std::unordered_map<NodeId, NodeId>();
+        clone_subtree(*m_document, *m_transaction, source, parent,
+          m_document->get(parent).m_children.size(), mapping);
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        auto mapped = std::unordered_map<NodeId, NodeId>();
+        for(auto& node : nodes) {
+          auto copy = mapping.find(get_source(context, node));
+          if(copy == mapping.end()) {
+            continue;
+          }
+          mapped.emplace(node, copy->second);
+          if(auto reference = m_document->get(node).get_reference()) {
+            auto retargeted = *reference;
+            retargeted.m_source = copy->second;
+            m_transaction->replace_payload(node, std::move(retargeted));
+          }
+        }
+        edit_sync_map(context, [&] (auto& sync_map) {
+          for(auto& entry : mapped) {
+            sync_map.insert_or_assign(entry.first, entry.second);
+          }
+        });
+      }
+
       void push_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         if(auto reference = m_document->get(id).get_reference();
@@ -2518,15 +2560,10 @@ namespace {
           auto child_source = get_source(context, child);
           auto source_node = child_source.is_nil() ? nullptr :
             m_document->find(child_source);
-          if(source_node && !claimed.insert(child_source).second) {
-            if(auto reference = m_document->get(child).get_reference()) {
-              auto mapping = std::unordered_map<NodeId, NodeId>();
-              auto copy = clone_subtree(*m_document, *m_transaction,
-                child_source, source, m_document->get(source).m_children.size(),
-                mapping);
-              auto retargeted = *reference;
-              retargeted.m_source = copy;
-              m_transaction->replace_payload(child, std::move(retargeted));
+          if(source_node && (!claimed.insert(child_source).second ||
+              is_duplicate(context, child, *source_node, source))) {
+            if(m_document->get(child).get_reference()) {
+              push_duplicate(context, child, child_source, source);
             } else {
               push_copy(context, child, source,
                 m_document->get(source).m_children.size());
