@@ -1569,6 +1569,43 @@ TEST_SUITE("ComponentCommands") {
       std::invalid_argument);
   }
 
+  TEST_CASE("edit_restored_main_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto rectangle = document.get(instance).m_children.front();
+    edit(history, rectangle,
+      std::make_unique<SetOpacityCommand>(std::vector{rectangle}, 0.5));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(rectangle).get_shape();
+      shape.m_style.m_fill = SolidFill(make_color(0, 0, 255));
+      transaction.replace_payload(rectangle, std::move(shape));
+      auto header = document.get(rectangle).m_header;
+      header.m_is_locked = true;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(500, 0)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto main_rectangle = document.get(main).m_children.front();
+    REQUIRE(document.get(main_rectangle).get_reference());
+    edit(history, main_rectangle, std::make_unique<SetVisibilityCommand>(
+      std::vector{main_rectangle}, false));
+    auto& header = document.get(rectangle).m_header;
+    REQUIRE(!header.m_is_visible);
+    REQUIRE(header.m_is_locked);
+    REQUIRE(header.m_opacity == 0.5);
+    REQUIRE(get_fill(document, rectangle) == make_color(0, 0, 255));
+  }
+
   TEST_CASE("linked_component") {
     auto document = Document();
     auto parts = build_parts(document);

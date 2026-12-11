@@ -3478,9 +3478,11 @@ namespace {
           auto target = m_document->get(source);
           if(values && assign(target, *values, mask & PROPERTY_CHANGES,
               is_root, Names(), false)) {
+            auto changes = find_changes(m_document->get(source), target) &
+              mask & PROPERTY_CHANGES;
             write(*m_document, *m_transaction, source, target);
-            m_sources.push_back(Event(source, mask & PROPERTY_CHANGES));
-            record_nested(source, mask & PROPERTY_CHANGES);
+            m_sources.push_back(Event(source, changes));
+            record_nested(source, changes);
           }
         }
         if(is_set(mask, ChangeMask::CHILDREN)) {

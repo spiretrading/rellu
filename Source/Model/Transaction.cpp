@@ -243,20 +243,6 @@ namespace {
     return diff(*previous, *current);
   }
 
-  ChangeMask diff(const Node& previous, const Node& current) {
-    auto mask = diff(previous.m_header, current.m_header);
-    if(previous.m_children != current.m_children) {
-      mask |= ChangeMask::CHILDREN;
-    }
-    if(previous.m_payload.index() != current.m_payload.index()) {
-      return mask | PAYLOAD_MASK;
-    }
-    return mask | std::visit([&] (const auto& payload) {
-      using Type = std::decay_t<decltype(payload)>;
-      return diff(std::get<Type>(previous.m_payload), payload);
-    }, current.m_payload);
-  }
-
   template<typename T>
   auto find_by_id(std::vector<T>& values, const NodeId& id) {
     return std::find_if(values.begin(), values.end(),
@@ -454,7 +440,7 @@ namespace {
           return true;
         }
       } else if(auto current = nodes.find(entry.first)) {
-        if(diff(*entry.second, *current) != ChangeMask::NONE) {
+        if(find_changes(*entry.second, *current) != ChangeMask::NONE) {
           return true;
         }
       } else {
@@ -480,7 +466,7 @@ namespace {
           changes.m_inserted.push_back(entry.first);
         }
       } else if(auto current = nodes.find(entry.first)) {
-        auto mask = diff(*entry.second, *current);
+        auto mask = find_changes(*entry.second, *current);
         if(mask != ChangeMask::NONE) {
           changes.m_modified.push_back(NodeChange(entry.first, mask));
         }
@@ -1333,4 +1319,18 @@ void Transaction::remove_dangling_interactions() {
 void Transaction::finish() {
   m_is_open = false;
   m_document->m_has_transaction = false;
+}
+
+ChangeMask Rellu::find_changes(const Node& previous, const Node& current) {
+  auto mask = diff(previous.m_header, current.m_header);
+  if(previous.m_children != current.m_children) {
+    mask |= ChangeMask::CHILDREN;
+  }
+  if(previous.m_payload.index() != current.m_payload.index()) {
+    return mask | PAYLOAD_MASK;
+  }
+  return mask | std::visit([&] (const auto& payload) {
+    using Type = std::decay_t<decltype(payload)>;
+    return diff(std::get<Type>(previous.m_payload), payload);
+  }, current.m_payload);
 }

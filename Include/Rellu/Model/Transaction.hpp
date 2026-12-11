@@ -38,7 +38,8 @@ namespace Rellu {
    *
    * A header inserted or replaced without a 3D transform has its rotation
    * fit to its transform with fit_rotation, as Adobe XD keeps a node's
-   * rotation when its transform is set.
+   * rotation when its transform is set. One with a 3D transform has the
+   * entries of it that its transform gives set to the transform's.
    */
   class Transaction {
     public:
@@ -311,6 +312,13 @@ namespace Rellu {
       void remove_dangling_interactions();
       void finish();
   };
+
+  /**
+   * Returns what differs between two versions of a node.
+   * @param previous The earlier version.
+   * @param current The later version.
+   */
+  ChangeMask find_changes(const Node& previous, const Node& current);
 }
 
 #endif
