@@ -3777,7 +3777,9 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(overrides.m_removed == std::vector{source});
       REQUIRE(overrides.m_added == std::vector{moved});
       REQUIRE(overrides.m_owners == std::map<NodeId, NodeId>{{moved, copy}});
+      REQUIRE(!get_role(document, instance).m_sync_map.contains(moved));
       REQUIRE(document.get(moved).m_parent == copy);
+      REQUIRE(get_fill(document, moved) == make_color(255, 0, 0));
       require_xd_form(document);
     };
     require_moved();
@@ -3786,12 +3788,188 @@ TEST_SUITE("ComponentCommands") {
         parent, make_header("Added"), make_rectangle_shape(4, 4)));
       require_moved();
     }
+    history.execute(make_fill(parts.m_rectangle, make_color(0, 0, 255)));
+    require_moved();
+    REQUIRE(document.get(copy).m_children.size() == 3);
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{parts.m_rectangle}, main_frame, 0));
+    require_moved();
+    auto& children = document.get(copy).m_children;
+    REQUIRE(children.size() == 4);
+    auto returned = find_copy(document, instance, source);
+    REQUIRE(
+      std::find(children.begin(), children.end(), returned) != children.end());
+    REQUIRE(get_fill(document, returned) == make_color(0, 0, 255));
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_rectangle}));
+    require_moved();
+    REQUIRE(document.get(copy).m_children.size() == 3);
+    for(auto i = 0; i != 5; ++i) {
+      REQUIRE(history.undo());
+    }
+    require_moved();
     edit(history, moved, std::make_unique<ReparentCommand>(
       std::vector{moved}, instance, 0));
-    auto& overrides = get_role(document, instance).m_overrides;
-    REQUIRE(overrides.m_removed.empty());
-    REQUIRE(overrides.m_added.empty());
+    auto& role = get_role(document, instance);
+    REQUIRE(role.m_overrides.m_removed == std::vector{source});
+    REQUIRE(role.m_overrides.m_added == std::vector{moved});
+    REQUIRE(role.m_overrides.m_owners.empty());
+    REQUIRE(!role.m_sync_map.contains(moved));
     require_xd_form(document);
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(get_role(document, instance).m_sync_map.at(moved) == source);
+    REQUIRE(get_role(document, instance).m_overrides == Overrides());
+    require_xd_form(document);
+  }
+
+  TEST_CASE("group_within_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto rectangle = document.get(instance).m_children.front();
+    auto source = get_role(document, instance).m_sync_map.at(rectangle);
+    edit(history, rectangle,
+      std::make_unique<GroupCommand>(std::vector{rectangle}));
+    auto group = document.get(instance).m_children.front();
+    auto require_unlinked = [&] (const NodeId& added) {
+      auto& role = get_role(document, instance);
+      REQUIRE(role.m_sync_map.size() == 1);
+      REQUIRE(role.m_overrides.m_removed == std::vector{source});
+      REQUIRE(role.m_overrides.m_added == std::vector{added});
+      REQUIRE(!document.get(rectangle).get_reference());
+      require_xd_form(document);
+    };
+    REQUIRE(document.get(rectangle).m_parent == group);
+    require_unlinked(group);
+    history.execute(make_fill(parts.m_rectangle, make_color(0, 0, 255)));
+    REQUIRE(get_fill(document, rectangle) == make_color(255, 0, 0));
+    edit(history, group,
+      std::make_unique<UngroupCommand>(std::vector{group}));
+    REQUIRE(document.get(rectangle).m_parent == instance);
+    require_unlinked(rectangle);
+  }
+
+  TEST_CASE("nested_instance_moved_within_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    auto frame = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto i = 0; i != 3; ++i) {
+        transaction.append(
+          icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      }
+      frame =
+        transaction.append(parts.m_group, make_header("Frame"), Group());
+      transaction.append(
+        frame, make_header("Edge"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto dots = document.get(document.get_resources().m_components.at(
+      inner).m_master).m_children;
+    auto nested_main = add_instance(history, inner, parts.m_group, 2, 2);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{nested_main}, "Edit"));
+    auto main_dots = document.get(nested_main).m_children;
+    edit(history, main_dots[0],
+      make_fill(main_dots[0], make_color(0, 0, 255)));
+    edit(history, main_dots[1],
+      std::make_unique<DeleteCommand>(std::vector{main_dots[1]}));
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+      nested_main, make_header("Added"), make_rectangle_shape(4, 4)));
+    auto outer = make_component(history, parts.m_group);
+    nested_main = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto nested = document.get(instance).m_children.back();
+    auto copy = *(document.get(instance).m_children.end() - 2);
+    auto children = document.get(nested).m_children;
+    REQUIRE(children.size() == 3);
+    edit(history, children[1],
+      make_fill(children[1], make_color(0, 255, 0)));
+    edit(history, nested, std::make_unique<ReparentCommand>(
+      std::vector{nested}, copy, 0));
+    REQUIRE(document.get(nested).m_parent == copy);
+    REQUIRE(document.get(nested).m_children == children);
+    REQUIRE(!get_role(document, instance).m_sync_map.contains(nested));
+    auto require_local = [&] {
+      auto& role = get_role(document, nested);
+      REQUIRE(role.m_sync_map == std::map<NodeId, NodeId>(
+        {{children[0], dots[0]}, {children[1], dots[2]}}));
+      REQUIRE(role.m_overrides.m_removed == std::vector{dots[1]});
+      REQUIRE(role.m_overrides.m_added == std::vector{children[2]});
+      REQUIRE(get_overridden(document, nested, children[0]) ==
+        std::vector<std::string>{"fill"});
+      REQUIRE(get_overridden(document, nested, children[1]) ==
+        std::vector<std::string>{"fill"});
+      REQUIRE(!document.get(children[2]).get_reference());
+      require_xd_form(document);
+    };
+    require_local();
+    auto icon_dot = document.get(icon).m_children.front();
+    history.execute(make_fill(icon_dot, make_color(9, 9, 9)));
+    REQUIRE(get_fill(document, children[0]) == make_color(0, 0, 255));
+    history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{icon_dot}, 0.5));
+    REQUIRE(
+      resolve_node(document, children[0]).m_header.m_opacity == 0.5);
+    require_local();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{nested_main}));
+    REQUIRE(document.find(nested));
+    require_local();
+  }
+
+  TEST_CASE("layer_moved_within_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto frame = NodeId();
+    {
+      auto transaction = Transaction(document);
+      frame =
+        transaction.append(parts.m_group, make_header("Frame"), Group());
+      transaction.append(
+        frame, make_header("Edge"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto get_component = [&] () -> const Component& {
+      return document.get_resources().m_components.at(component);
+    };
+    auto tree = get_component().m_states.front().m_tree;
+    auto moved = document.get(tree).m_children.front();
+    auto source = document.get(get_component().m_master).m_children.front();
+    auto main_children = document.get(parts.m_group).m_children;
+    auto main_moved = main_children.front();
+    edit(history, main_moved, std::make_unique<ReparentCommand>(
+      std::vector{main_moved}, main_children.back(), 0));
+    auto require_moved = [&] {
+      auto& state = get_component().m_states.front();
+      REQUIRE(
+        document.get(moved).m_parent == document.get(tree).m_children.back());
+      REQUIRE(!state.m_sync_map.contains(moved));
+      REQUIRE(state.m_overrides.m_removed == std::vector{source});
+      REQUIRE(state.m_overrides.m_added == std::vector{moved});
+      REQUIRE(get_master_node(document, parts.m_group, main_moved) == moved);
+      REQUIRE(get_fill(document, moved) == make_color(255, 0, 0));
+      require_xd_form(document);
+    };
+    require_moved();
+    REQUIRE(document.get(source).m_parent == get_component().m_master);
+    history.execute(make_fill(source, make_color(0, 0, 255)));
+    require_moved();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{source}));
+    require_moved();
   }
 
   TEST_CASE("layer_moved_between_instances") {
