@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
@@ -124,16 +125,17 @@ namespace Rellu {
       void set_settle_exemption(SettleExemption exemption);
 
       /**
-       * Defers settling nodes onto or off artboards and updating which
-       * groups have a background while a gesture making several steps, such
-       * as a drag, is under way, until released.
+       * Defers settling nodes onto or off artboards, updating which groups
+       * have a background and updating the sizes recorded for components
+       * while a gesture making several steps, such as a drag, is under way,
+       * until released.
        */
       void hold_settling();
 
       /**
-       * Settles the nodes and updates the backgrounds the steps made since
-       * hold_settling call for, as part of the most recent step if that step
-       * was made since.
+       * Settles the nodes and updates the backgrounds and sizes the steps
+       * made since hold_settling call for, as part of the most recent step if
+       * that step was made since.
        */
       void release_settling();
 
@@ -288,6 +290,9 @@ namespace Rellu {
       std::optional<std::size_t> m_settle_hold;
       std::vector<NodeId> m_pending;
       std::unordered_set<NodeId> m_pending_layouts;
+      std::unordered_set<NodeId> m_pending_inserts;
+      std::unordered_map<NodeId, ChangeMask> m_pending_sizes;
+      std::unordered_set<NodeId> m_pending_moves;
       ChangeSet m_changes;
       Signal m_signal;
       Subscription m_subscription;
@@ -298,6 +303,8 @@ namespace Rellu {
       void push(Step step);
       void synchronize();
       bool refresh();
+      void hold_sizes(const ChangeSet& changes);
+      void release_sizes();
       bool settle(std::vector<NodeId> nodes);
       void finish(const std::vector<NodeId>& layouts);
       void on_change(const ChangeSet& changes);

@@ -284,6 +284,50 @@ TEST_SUITE("ComponentCommands") {
       made.get_main());
   }
 
+  TEST_CASE("held_sizes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto command = require_undoable(history,
+      std::make_unique<MakeComponentCommand>(std::vector{parts.m_group}));
+    auto& made = static_cast<const MakeComponentCommand&>(*command);
+    auto main = made.get_main();
+    auto component = made.get_component();
+    auto get_sizes = [&] {
+      return std::vector({get_role(document, main).m_size,
+        document.get_resources().m_components.at(component).m_size});
+    };
+    auto sizes = get_sizes();
+    auto count = history.get_undo_count();
+    history.hold_settling();
+    for(auto i = 0; i != 2; ++i) {
+      history.merge(std::make_unique<TranslateCommand>(
+        std::vector{parts.m_rectangle}, Point(-100, 0)));
+      REQUIRE(get_sizes() == sizes);
+    }
+    history.release_settling();
+    REQUIRE(history.get_undo_count() == count + 1);
+    auto measure = [&] {
+      auto bounds = get_local_bounds(document, main, BoundsType::GEOMETRY);
+      return Size(bounds->m_width, bounds->m_height);
+    };
+    auto size = measure();
+    REQUIRE(size != sizes.front());
+    REQUIRE(get_sizes() == std::vector({size, size}));
+    history.hold_settling();
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_rectangle}, Point(-100, 0)));
+    history.release_settling();
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(measure() != size);
+    size = measure();
+    REQUIRE(get_sizes() == std::vector({size, size}));
+    history.undo();
+    REQUIRE(get_sizes() == sizes);
+    history.redo();
+    REQUIRE(get_sizes() == std::vector({size, size}));
+  }
+
   TEST_CASE("make_component_from_nodes") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -1349,6 +1393,71 @@ TEST_SUITE("ComponentCommands") {
     require_followed(std::make_unique<TransformCommand>(std::vector{frame},
       make_rect_mapping(bounds, target), "Resize", TransformMode::DRAG,
       ResizeRule::RESPONSIVE, estimate_text_bounds));
+  }
+
+  TEST_CASE("held_resized_instance") {
+    auto run = [] (bool is_held) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      {
+        auto transaction = Transaction(document);
+        transaction.remove(parts.m_label);
+        auto header = make_header("Icon", make_translation(60, 10));
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_right = true;
+        header.m_constraints.m_width = true;
+        header.m_constraints.m_top = true;
+        header.m_constraints.m_height = true;
+        transaction.append(
+          parts.m_group, header, make_rectangle_shape(10, 10));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto wide = add_instance(history, component, parts.m_artboard, 200, 100);
+      auto same = add_instance(history, component, parts.m_artboard, 200, 0);
+      auto resize = [&] (const NodeId& id, const Size& size, bool is_merged) {
+        auto bounds = *get_world_bounds(document, id);
+        auto target =
+          Rect(bounds.m_x, bounds.m_y, size.m_width, size.m_height);
+        auto command = std::make_unique<TransformCommand>(std::vector{id},
+          make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
+          ResizeRule::RESPONSIVE, estimate_text_bounds);
+        if(is_merged) {
+          history.merge(std::move(command));
+        } else {
+          edit(history, id, std::move(command));
+        }
+      };
+      resize(wide, Size(120, 40), false);
+      auto background = document.get(parts.m_group).m_children[0];
+      history.seal();
+      if(is_held) {
+        history.hold_settling();
+      }
+      resize(background, Size(85, 32), true);
+      resize(background, Size(90, 35), true);
+      if(is_held) {
+        history.release_settling();
+      }
+      auto result = std::vector<Rect>();
+      for(auto& root : {wide, same}) {
+        for(auto& id : document.get(root).m_children) {
+          result.push_back(
+            *get_bounds(document, id, get_transform(document, id)));
+        }
+        auto& role = get_role(document, root);
+        result.push_back(Rect(0, 0, role.m_size.m_width,
+          role.m_size.m_height));
+      }
+      auto& size =
+        document.get_resources().m_components.at(component).m_size;
+      result.push_back(Rect(0, 0, size.m_width, size.m_height));
+      return result;
+    };
+    auto direct = run(false);
+    REQUIRE(direct[2] == Rect(0, 0, 130, 45));
+    REQUIRE(run(true) == direct);
   }
 
   TEST_CASE("resized_instance") {

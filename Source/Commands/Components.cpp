@@ -70,6 +70,7 @@ namespace {
   constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
+  constexpr auto PARALLEL_SIZES = std::size_t(8);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
@@ -6492,6 +6493,54 @@ bool Rellu::refresh_mask_ids(Document& document, const ChangeSet& changes) {
   return transaction.amend();
 }
 
+namespace {
+  std::optional<Size> measure_size(const Document& document,
+      const NodeId& id, const TextMeasurer& measurer) {
+    if(auto bounds =
+        get_local_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
+      return Size(bounds->m_width, bounds->m_height);
+    }
+    return std::nullopt;
+  }
+
+  void measure_sizes(const Document& document,
+      const std::vector<NodeId>& nodes, const TextMeasurer& measurer,
+      std::unordered_map<NodeId, std::optional<Size>>& sizes) {
+    if(nodes.size() < PARALLEL_SIZES) {
+      return;
+    }
+    auto mutex = std::mutex();
+    auto texts = std::unordered_map<const Text*, Rect>();
+    auto collector = TextMeasurer([&] (const auto& text) {
+      auto lock = std::lock_guard(mutex);
+      texts.emplace(&text, Rect());
+      return Rect();
+    });
+    auto measured = std::vector<std::optional<Size>>(nodes.size());
+    std::for_each(std::execution::par, nodes.begin(), nodes.end(),
+      [&] (const auto& id) {
+        measure_size(document, id, collector);
+      });
+    for(auto& entry : texts) {
+      entry.second = measurer(*entry.first);
+    }
+    auto shared_measurer = TextMeasurer([&] (const auto& text) {
+      if(auto entry = texts.find(&text); entry != texts.end()) {
+        return entry->second;
+      }
+      auto lock = std::lock_guard(mutex);
+      return measurer(text);
+    });
+    std::transform(std::execution::par, nodes.begin(), nodes.end(),
+      measured.begin(), [&] (const auto& id) {
+        return measure_size(document, id, shared_measurer);
+      });
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      sizes.insert_or_assign(nodes[i], measured[i]);
+    }
+  }
+}
+
 bool Rellu::refresh_component_sizes(Document& document,
     const ChangeSet& changes, const TextMeasurer& measurer) {
   auto& components = document.get_resources().m_components;
@@ -6561,12 +6610,12 @@ bool Rellu::refresh_component_sizes(Document& document,
   }
   auto is_changed = false;
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
-  auto measure = [&] (const NodeId& id) -> std::optional<Size> {
-    if(auto bounds =
-        get_local_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
-      return Size(bounds->m_width, bounds->m_height);
+  auto measured = std::unordered_map<NodeId, std::optional<Size>>();
+  auto measure = [&] (const NodeId& id) {
+    if(auto entry = measured.find(id); entry != measured.end()) {
+      return entry->second;
     }
-    return std::nullopt;
+    return measure_size(document, id, measurer);
   };
   auto drop_missing = [&] (Overrides& overrides) {
     auto properties = std::erase_if(overrides.m_properties,
@@ -6661,6 +6710,15 @@ bool Rellu::refresh_component_sizes(Document& document,
       }
     }
   }
+  auto wanted = std::vector<NodeId>();
+  for(auto i = std::size_t(0); i != instances.size(); ++i) {
+    auto& role = *get_instance_role(document.get(instances[i]));
+    if(role.m_is_main || !is_known(role.m_size) || i < touched_count ||
+        role.m_overrides != Overrides()) {
+      wanted.push_back(instances[i]);
+    }
+  }
+  measure_sizes(document, wanted, measurer, measured);
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
     auto group = *document.get(id).get_group();

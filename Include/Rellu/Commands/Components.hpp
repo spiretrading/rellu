@@ -377,7 +377,8 @@ namespace Rellu {
    * states keep of layers no longer present, as part of that revision.
    * @param document The document changed.
    * @param changes The changes the most recent revision made.
-   * @param measurer The function measuring text.
+   * @param measurer The function measuring text, called by one thread at a
+   *        time.
    * @return <code>true</code> iff a size or override changed.
    */
   bool refresh_component_sizes(Document& document, const ChangeSet& changes,

@@ -106,6 +106,48 @@ TEST_SUITE("Components") {
     REQUIRE(!is_linked(document, nested.m_button));
   }
 
+  TEST_CASE("shared_sizes") {
+    auto document = Document();
+    auto component = ComponentId();
+    auto instances = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Button"), Group());
+      auto label = transaction.append(
+        master, make_header("Label", make_translation(5, 5)), Group());
+      transaction.append(label, make_header("Text"), make_text(u"Text"));
+      auto button = Component();
+      button.m_name = "Button";
+      button.m_master = master;
+      component = transaction.add_component(button);
+      for(auto i = 0; i != 9; ++i) {
+        instances.push_back(insert_instance(document, transaction, component,
+          NodeId(), 0, make_translation(100 * i, 0)));
+      }
+      transaction.append(instances.back(), make_header("Added"),
+        make_rectangle_shape(100, 4));
+      transaction.commit();
+    }
+    auto count = 0;
+    auto measurer = TextMeasurer([&] (const auto&) {
+      ++count;
+      return Rect(0, 0, 30, 10);
+    });
+    auto changes = ChangeSet();
+    for(auto& instance : instances) {
+      changes.m_modified.push_back(
+        NodeChange(instance, ChangeMask::CHILDREN));
+    }
+    REQUIRE(refresh_component_sizes(document, changes, measurer));
+    REQUIRE(count == 1);
+    for(auto i = std::size_t(0); i != 8; ++i) {
+      REQUIRE(get_instance_role(document.get(instances[i]))->m_size ==
+        Size(30, 10));
+    }
+    REQUIRE(get_instance_role(document.get(instances.back()))->m_size ==
+      Size(100, 15));
+  }
+
   TEST_CASE("materialize_reference") {
     auto document = Document();
     auto nested = build_nested(document);

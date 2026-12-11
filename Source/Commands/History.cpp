@@ -95,6 +95,9 @@ void History::hold_settling() {
   m_settle_hold = get_depth();
   m_pending.clear();
   m_pending_layouts.clear();
+  m_pending_inserts.clear();
+  m_pending_sizes.clear();
+  m_pending_moves.clear();
 }
 
 void History::release_settling() {
@@ -105,7 +108,12 @@ void History::release_settling() {
   auto nodes = std::exchange(m_pending, std::vector<NodeId>());
   auto layouts = std::exchange(m_pending_layouts, {});
   synchronize();
-  if(get_depth() <= hold || m_document->get_undo_count() != get_depth()) {
+  auto is_extended = get_depth() > hold;
+  auto is_merged = get_depth() == hold && m_redo.empty() &&
+    !(m_pending_inserts.empty() && m_pending_sizes.empty() &&
+      m_pending_moves.empty());
+  if(m_document->get_undo_count() != get_depth() ||
+      !is_extended && !is_merged) {
     return;
   }
   std::erase_if(nodes, [&] (const auto& id) {
@@ -115,8 +123,11 @@ void History::release_settling() {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
-    finish(std::vector<NodeId>(layouts.begin(), layouts.end()));
-    settle(std::move(nodes));
+    release_sizes();
+    if(is_extended && m_document->get_undo_count() == get_depth()) {
+      finish(std::vector<NodeId>(layouts.begin(), layouts.end()));
+      settle(std::move(nodes));
+    }
     m_changes = ChangeSet();
   }
   if(m_document->get_undo_count() < get_depth()) {
@@ -514,10 +525,14 @@ bool History::refresh() {
   if(is_reverted()) {
     return false;
   }
-  refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
-  m_changes = ChangeSet();
-  if(is_reverted()) {
-    return false;
+  if(m_settle_hold) {
+    hold_sizes(changes);
+  } else {
+    refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
+    m_changes = ChangeSet();
+    if(is_reverted()) {
+      return false;
+    }
   }
   auto layouts = get_changed_layouts(*m_document, changes);
   auto nodes = get_settled_nodes(*m_document, changes);
@@ -538,6 +553,28 @@ bool History::refresh() {
   auto is_settled = settle(std::move(nodes));
   m_changes = ChangeSet();
   return is_settled;
+}
+
+void History::hold_sizes(const ChangeSet& changes) {
+  m_pending_moves.insert(changes.m_moved.begin(), changes.m_moved.end());
+  m_pending_inserts.insert(
+    changes.m_inserted.begin(), changes.m_inserted.end());
+  for(auto& change : changes.m_modified) {
+    m_pending_sizes[change.m_id] |= change.m_mask;
+  }
+}
+
+void History::release_sizes() {
+  auto inserts = std::exchange(m_pending_inserts, {});
+  auto sizes = std::exchange(m_pending_sizes, {});
+  auto moves = std::exchange(m_pending_moves, {});
+  auto changes = ChangeSet();
+  changes.m_inserted.assign(inserts.begin(), inserts.end());
+  for(auto& size : sizes) {
+    changes.m_modified.push_back(NodeChange(size.first, size.second));
+  }
+  changes.m_moved.assign(moves.begin(), moves.end());
+  refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
 }
 
 void History::finish(const std::vector<NodeId>& layouts) {
