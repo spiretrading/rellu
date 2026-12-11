@@ -7,6 +7,7 @@
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
@@ -582,7 +583,7 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
 }
 
 bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
-  auto node = document.find(id);
+  auto node = find_rendered_node(document, id);
   if(!node) {
     return false;
   }
@@ -615,6 +616,8 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       unchanged.push_back(id);
       continue;
     }
+    auto is_reference = static_cast<bool>(document.get(id).get_reference());
+    materialize_reference(document, transaction, id);
     auto& group = document.get(id);
     auto header = group.m_header;
     auto children = group.m_children;
@@ -657,7 +660,7 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
     for(auto i = std::size_t(0); i != masks.size(); ++i) {
       auto& mask = masks[i];
       auto mask_header = NodeHeader();
-      if(!document.find(mask.m_id)) {
+      if(!is_reference && !document.find(mask.m_id)) {
         mask_header.m_id = mask.m_id;
       }
       mask_header.m_name = mask.m_name;

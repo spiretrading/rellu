@@ -223,6 +223,15 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Returns the node a node renders, which for a reference is its source.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @return The node, or <code>nullptr</code> if the node is unknown or is a
+   *         reference that does not resolve.
+   */
+  const Node* find_rendered_node(const Document& document, const NodeId& id);
+
+  /**
    * Returns the header a node renders with, which for a reference is its
    * source's.
    * @param document The document holding the node.

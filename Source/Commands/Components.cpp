@@ -27,6 +27,7 @@
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -1295,19 +1296,22 @@ std::vector<std::string> Rellu::find_differences(
   return compare(*resolved, *resolved_source, PROPERTY_CHANGES, false);
 }
 
-const NodeHeader* Rellu::find_rendered_header(
+const Node* Rellu::find_rendered_node(
     const Document& document, const NodeId& id) {
   auto node = document.find(id);
-  if(!node) {
-    return nullptr;
-  }
-  if(!node->get_reference()) {
-    return &node->m_header;
+  if(!node || !node->get_reference()) {
+    return node;
   }
   if(auto resolution = resolve_reference(document.get_nodes(), id)) {
-    if(auto source = document.find(resolution->m_source)) {
-      return &source->m_header;
-    }
+    return document.find(resolution->m_source);
+  }
+  return nullptr;
+}
+
+const NodeHeader* Rellu::find_rendered_header(
+    const Document& document, const NodeId& id) {
+  if(auto node = find_rendered_node(document, id)) {
+    return &node->m_header;
   }
   return nullptr;
 }
@@ -1732,6 +1736,7 @@ namespace {
       dynamic_cast<const ReparentCommand*>(&command) ||
       dynamic_cast<const GroupCommand*>(&command) ||
       dynamic_cast<const UngroupCommand*>(&command) ||
+      dynamic_cast<const UngroupGridCommand*>(&command) ||
       dynamic_cast<const DeleteCommand*>(&command) ||
       dynamic_cast<const DuplicateCommand*>(&command) ||
       dynamic_cast<const InsertNodeCommand*>(&command) ||

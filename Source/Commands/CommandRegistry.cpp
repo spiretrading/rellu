@@ -117,7 +117,8 @@ namespace {
     }
     auto masks = std::count_if(nodes.begin(), nodes.end(),
       [&] (const auto& id) {
-        auto group = document.get(id).get_group();
+        auto node = find_rendered_node(document, id);
+        auto group = node ? node->get_group() : nullptr;
         return group && group->m_mask && is_ungroupable(document, id);
       });
     if(masks == ungroupable) {

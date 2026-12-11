@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -169,6 +170,11 @@ namespace {
     return copy;
   }
 
+  bool is_rendered_grid(const Document& document, const NodeId& id) {
+    auto node = find_rendered_node(document, id);
+    return node && node->get_group() && node->get_group()->m_repeat_grid;
+  }
+
   const RepeatGrid& get_grid(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     if(!node || !node->get_group() || !node->get_group()->m_repeat_grid) {
@@ -287,9 +293,10 @@ std::string UngroupGridCommand::get_label() const {
 void UngroupGridCommand::apply(
     const Document& document, Transaction& transaction) {
   for(auto& id : get_top_level(document, m_nodes)) {
-    if(!is_repeat_grid(document, id)) {
+    if(!is_rendered_grid(document, id)) {
       continue;
     }
+    materialize_reference(document, transaction, id);
     auto group = *document.get(id).get_group();
     group.m_repeat_grid = std::nullopt;
     transaction.replace_payload(id, std::move(group));
@@ -489,7 +496,7 @@ std::unique_ptr<Command> Rellu::make_ungroup_grid_command(
     const Document& document, const std::vector<NodeId>& targets) {
   auto nodes = get_top_level(document, targets);
   if(nodes.empty() || !std::all_of(nodes.begin(), nodes.end(),
-      [&] (const auto& id) { return is_repeat_grid(document, id); })) {
+      [&] (const auto& id) { return is_rendered_grid(document, id); })) {
     return nullptr;
   }
   return std::make_unique<UngroupGridCommand>(std::move(nodes));

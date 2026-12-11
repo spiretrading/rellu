@@ -268,6 +268,20 @@ namespace {
     return instances;
   }
 
+  std::vector<NodeId> get_ungroupable_instances(
+      const Document& document, const std::vector<NodeId>& targets) {
+    auto instances = std::vector<NodeId>();
+    for(auto& id : get_top_level(document, targets)) {
+      auto node = find_rendered_node(document, id);
+      auto role = node ? get_instance_role(*node) : nullptr;
+      if(role && (!document.get(id).get_reference() ||
+          !is_linked(document, role->m_component))) {
+        instances.push_back(id);
+      }
+    }
+    return instances;
+  }
+
   const Component& get_component(
       const Document& document, const ComponentId& id) {
     auto& components = document.get_resources().m_components;
@@ -1062,11 +1076,12 @@ std::string UngroupComponentCommand::get_label() const {
 void UngroupComponentCommand::apply(
     const Document& document, Transaction& transaction) {
   m_selection.clear();
-  auto instances = get_instances(document, m_nodes);
+  auto instances = get_ungroupable_instances(document, m_nodes);
   if(instances.empty()) {
     throw std::invalid_argument("There is no component instance to ungroup.");
   }
   for(auto& id : instances) {
+    materialize_reference(document, transaction, id);
     materialize_own(document, transaction, id);
     auto header = document.get(id).m_header;
     header.m_opaque = OpaqueData();
@@ -2213,7 +2228,7 @@ std::unique_ptr<Command> Rellu::make_unlink_component(
 
 std::unique_ptr<Command> Rellu::make_ungroup_component(
     const Document& document, const std::vector<NodeId>& targets) {
-  auto instances = get_instances(document, targets);
+  auto instances = get_ungroupable_instances(document, targets);
   if(instances.empty()) {
     return nullptr;
   }

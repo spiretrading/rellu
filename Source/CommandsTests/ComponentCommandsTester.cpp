@@ -590,6 +590,165 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!commands.make("object.ungroup_component", document, children));
   }
 
+  TEST_CASE("ungroup_layers") {
+    enum class Kind {
+      GROUP,
+      MASK,
+      COMPOUND,
+      GRID,
+      INSTANCE
+    };
+    for(auto kind : {Kind::GROUP, Kind::MASK, Kind::COMPOUND, Kind::GRID,
+        Kind::INSTANCE}) {
+      CAPTURE(static_cast<int>(kind));
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      auto commands = CommandRegistry();
+      add_standard_commands(commands);
+      add_component_commands(commands);
+      auto nodes = std::vector{parts.m_rectangle, parts.m_label};
+      auto inner = NodeId();
+      auto label = std::string("Ungroup");
+      if(kind == Kind::COMPOUND) {
+        auto dot = history.execute(std::make_unique<InsertNodeCommand>(
+          "Rectangle", parts.m_group, make_header("Dot"),
+          make_rectangle_shape(90, 10)));
+        auto made = history.execute(std::make_unique<BooleanCommand>(
+          std::vector{parts.m_rectangle,
+            static_cast<const InsertNodeCommand&>(*dot).get_node()},
+          CompoundOperation::UNION));
+        inner = made->get_selection()->front();
+      } else if(kind == Kind::GRID) {
+        inner = history.execute(std::make_unique<RepeatGridCommand>(nodes))->
+          get_selection()->front();
+        label = "Ungroup Grid";
+      } else {
+        inner = history.execute(std::make_unique<GroupCommand>(nodes))->
+          get_selection()->front();
+      }
+      if(kind == Kind::MASK) {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        auto mask = MaskShape();
+        mask.m_id = generate_node_id();
+        mask.m_geometry = make_rectangle_shape(60, 20).m_geometry;
+        group.m_mask = Mask(std::vector{mask});
+        transaction.replace_payload(inner, group);
+        transaction.commit();
+        label = "Ungroup Mask";
+      } else if(kind == Kind::INSTANCE) {
+        auto nested = inner;
+        make_component(history, nested);
+        inner = nested;
+        label = "Ungroup Component";
+      }
+      auto component = make_component(history, parts.m_group);
+      auto first = add_instance(history, component, parts.m_artboard, 200, 20);
+      auto second =
+        add_instance(history, component, parts.m_artboard, 200, 100);
+      auto get_bounds = [&] (const NodeId& id) {
+        return *get_world_bounds(document, id);
+      };
+      auto bounds = std::vector{get_bounds(parts.m_group),
+        get_bounds(first), get_bounds(second)};
+      auto count = document.get(first).m_children.size();
+      auto ungroup = [&] (const NodeId& instance) {
+        auto& children = document.get(instance).m_children;
+        auto child = *std::find_if(children.begin(), children.end(),
+          [&] (const auto& id) {
+            auto& node = resolve_node(document, id);
+            return node.get_group() || node.get_shape() &&
+              std::holds_alternative<CompoundShape>(
+                node.get_shape()->m_geometry);
+          });
+        auto command = commands.make(
+          "object.ungroup", document, std::vector{child});
+        REQUIRE(command);
+        REQUIRE(command->get_label() == label);
+        REQUIRE(require_undoable(history, std::move(command)));
+      };
+      auto is_ungrouped = [&] (const NodeId& instance) {
+        auto& children = document.get(instance).m_children;
+        if(kind == Kind::GRID) {
+          auto& node = resolve_node(document, children.front());
+          return !node.get_group()->m_repeat_grid;
+        }
+        return children.size() > count;
+      };
+      auto require_bounds = [&] {
+        REQUIRE(get_bounds(parts.m_group) == bounds[0]);
+        REQUIRE(get_bounds(first) == bounds[1]);
+        REQUIRE(get_bounds(second) == bounds[2]);
+      };
+      ungroup(first);
+      REQUIRE(is_ungrouped(first));
+      REQUIRE(!is_ungrouped(second));
+      REQUIRE(!is_ungrouped(parts.m_group));
+      if(kind != Kind::MASK) {
+        require_bounds();
+      }
+      history.undo();
+      ungroup(parts.m_group);
+      REQUIRE(is_ungrouped(parts.m_group));
+      REQUIRE(is_ungrouped(first));
+      REQUIRE(is_ungrouped(second));
+      if(kind != Kind::MASK) {
+        require_bounds();
+      }
+    }
+  }
+
+  TEST_CASE("ungroup_stack_item") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto stack = Group();
+      stack.m_stack = Stack();
+      list = transaction.append(parts.m_group, make_header("List"), stack);
+      transaction.append(list, make_header("Bottom", make_translation(0, 70)),
+        make_rectangle_shape(40, 20));
+      auto row = transaction.append(
+        list, make_header("Row", make_translation(0, 30)), Group());
+      transaction.append(row, make_header("Box"), make_rectangle_shape(40, 30));
+      transaction.append(row, make_header("Mark", make_translation(8, 8)),
+        make_rectangle_shape(10, 10));
+      auto top = transaction.append(
+        list, make_header("Top"), make_rectangle_shape(40, 20));
+      stack.m_stack->m_spacing.emplace(row, 10);
+      stack.m_stack->m_spacing.emplace(top, 10);
+      transaction.replace_payload(list, stack);
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+    history.execute(std::make_unique<RestoreMainComponentCommand>(
+      component, make_translation(20, 20)));
+    auto main = find_main_component(document, component);
+    list = document.get(main).m_children.back();
+    REQUIRE(document.get(list).get_reference());
+    auto row = document.get(list).m_children[1];
+    history.execute(
+      std::make_unique<UngroupCommand>(std::vector{row}));
+    auto get_places = [&] (const NodeId& root) {
+      auto places = std::vector<Rect>();
+      for(auto& child :
+          document.get(document.get(root).m_children.back()).m_children) {
+        auto bounds = *get_local_bounds(document, child);
+        places.push_back(get_transform(document, child).map(bounds));
+      }
+      return places;
+    };
+    auto places = get_places(main);
+    REQUIRE(places.size() == 4);
+    REQUIRE(places == get_places(
+      document.get_resources().m_components.at(component).m_master));
+  }
+
   TEST_CASE("duplicate_main_reference") {
     auto document = Document();
     auto parts = build_parts(document);
