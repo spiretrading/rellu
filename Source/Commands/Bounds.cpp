@@ -18,6 +18,7 @@ namespace {
   constexpr auto CHARACTER_WIDTH = 0.5;
   constexpr auto STROKE_TOLERANCE = 0.001;
   constexpr auto SHADOW_EXTENT = 3.0;
+  constexpr auto MINIMUM_EXTENT = 1e-5;
   constexpr auto VIEWPORT_EXTENT = 1e9;
   constexpr auto CACHE_CAPACITY = std::size_t(1) << 21;
   constexpr auto DIRTY_CAPACITY = std::size_t(1) << 14;
@@ -733,11 +734,11 @@ BoundsMemo::~BoundsMemo() {
 
 Matrix Rellu::make_rect_mapping(const Rect& from, const Rect& to) {
   auto x_scale = 1.0;
-  if(from.m_width != 0) {
+  if(std::abs(from.m_width) >= MINIMUM_EXTENT) {
     x_scale = to.m_width / from.m_width;
   }
   auto y_scale = 1.0;
-  if(from.m_height != 0) {
+  if(std::abs(from.m_height) >= MINIMUM_EXTENT) {
     y_scale = to.m_height / from.m_height;
   }
   return Matrix(x_scale, 0, 0, y_scale, to.m_x - x_scale * from.m_x,

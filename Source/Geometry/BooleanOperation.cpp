@@ -71,7 +71,8 @@ Path Rellu::combine(const Path& left, const Path& right,
     return combine(drop_unrepresentable(left), drop_unrepresentable(right),
       operation, tolerance);
   }
-  auto precision = get_precision(tolerance, extent);
+  auto precision =
+    get_precision(limit_tolerance(tolerance, extent), extent);
   return to_path(
     apply(normalize(left, precision), right, operation, precision));
 }
@@ -93,7 +94,8 @@ Path Rellu::combine(std::span<const Path> operands,
     }
     return combine(representable, operation, tolerance);
   }
-  auto precision = get_precision(tolerance, extent);
+  auto precision =
+    get_precision(limit_tolerance(tolerance, extent), extent);
   auto region = normalize(operands.front(), precision);
   for(auto& operand : operands.subspan(1)) {
     region = apply(region, operand, operation, precision);

@@ -515,7 +515,8 @@ Path Rellu::outline_stroke(
   if(!(stroke.m_width <= MAXIMUM_COORDINATE)) {
     return Path();
   }
-  auto precision = get_precision(tolerance, extent + 2 * stroke.m_width);
+  auto precision = get_precision(
+    limit_tolerance(tolerance, extent), extent + 2 * stroke.m_width);
   auto scale = std::pow(10.0, precision.m_digits);
   if(!(stroke.m_width * scale >= 2)) {
     return Path();
@@ -575,7 +576,8 @@ Path Rellu::dash_line(
   if(!(extent <= MAXIMUM_COORDINATE)) {
     return dash_line(drop_unrepresentable(path), stroke, tolerance);
   }
-  auto precision = get_precision(tolerance, extent + 2 * stroke.m_width);
+  auto precision = get_precision(
+    limit_tolerance(tolerance, extent), extent + 2 * stroke.m_width);
   auto scale = std::pow(10.0, precision.m_digits);
   auto contours = make_contours(path, precision.m_tolerance, scale);
   auto pattern = make_pattern(stroke, scale);

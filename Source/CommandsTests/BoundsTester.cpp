@@ -407,5 +407,7 @@ TEST_SUITE("Bounds") {
       Matrix(2, 0, 0, 4, 5, 5));
     REQUIRE(make_rect_mapping(Rect(10, 0, 0, 10), Rect(20, 0, 0, 20)) ==
       Matrix(1, 0, 0, 2, 10, 0));
+    REQUIRE(make_rect_mapping(Rect(10, 0, 1e-14, 10), Rect(20, 0, 1e-5, 20)) ==
+      Matrix(1, 0, 0, 2, 10, 0));
   }
 }

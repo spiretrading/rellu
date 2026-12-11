@@ -37,6 +37,15 @@ namespace Rellu::Details {
   Path drop_unrepresentable(const Path& path);
 
   /**
+   * Returns the finest tolerance worth approximating a path's curves to.
+   * @param tolerance The tolerance requested.
+   * @param extent The largest magnitude of the path's coordinates.
+   * @return The <i>tolerance</i>, or the finest relative to the
+   *         <i>extent</i> if that is larger.
+   */
+  double limit_tolerance(double tolerance, double extent);
+
+  /**
    * Returns the precision at which Clipper2 approximates a region,
    * coarsened as needed to represent large coordinates.
    * @param tolerance The maximum distance, which must be positive, between

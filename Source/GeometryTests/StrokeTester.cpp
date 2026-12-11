@@ -227,7 +227,7 @@ TEST_SUITE("StrokeGeometry") {
       rectangle, make_stroke(2, StrokeJoin::MITER, 1.4), 0.01)) ==
         doctest::Approx(78));
     auto spike =
-      make_path({Point(0, 0), Point(1e7, 0), Point(0, 0.2)}, false);
+      make_path({Point(0, 0), Point(1e6, 0), Point(0, 0.02)}, false);
     REQUIRE(outline_stroke(
       spike, make_stroke(3e7, StrokeJoin::MITER, INFINITE), 0.01) ==
         outline_stroke(spike, make_stroke(3e7, StrokeJoin::BEVEL), 0.01));
@@ -518,6 +518,16 @@ TEST_SUITE("StrokeGeometry") {
     REQUIRE(count_subpaths(stroke) == 1);
     REQUIRE(get_area(stroke) == doctest::Approx(1e13));
     REQUIRE(is_near(get_bounds(stroke), Rect(1e16, -5e5, 1e7, 1e6), 10));
+  }
+
+  TEST_CASE("fine_tolerance") {
+    auto curve = Path();
+    curve.move_to(Point(0, 0));
+    curve.cubic_to(Point(0, 100), Point(100, 100), Point(100, 0));
+    auto stroke =
+      outline_stroke(curve, make_stroke(1, StrokeCap::BUTT), 1e-10);
+    REQUIRE(stroke.get_segments().size() < 50000);
+    REQUIRE(is_near(get_bounds(stroke), Rect(-0.5, 0, 101, 75.5), 1e-4));
   }
 
   TEST_CASE("tolerance") {

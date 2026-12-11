@@ -9,6 +9,7 @@ using namespace Rellu::Details;
 
 namespace {
   constexpr auto MAXIMUM_SCALED_COORDINATE = 1e12;
+  constexpr auto MINIMUM_RELATIVE_TOLERANCE = 1e-8;
 
   bool is_representable(const Segment& segment) {
     return std::all_of(segment.m_points.begin(), segment.m_points.end(),
@@ -66,6 +67,10 @@ Path Details::drop_unrepresentable(const Path& path) {
     start = end;
   }
   return result;
+}
+
+double Details::limit_tolerance(double tolerance, double extent) {
+  return std::max(tolerance, MINIMUM_RELATIVE_TOLERANCE * extent);
 }
 
 Precision Details::get_precision(double tolerance, double extent) {
