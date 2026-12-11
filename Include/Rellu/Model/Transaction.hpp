@@ -308,6 +308,7 @@ namespace Rellu {
       void validate_component(
         const Component& component, const ComponentId& owner) const;
       void remove_subtree(const NodeId& id);
+      void remove_dangling_interactions();
       void finish();
   };
 }

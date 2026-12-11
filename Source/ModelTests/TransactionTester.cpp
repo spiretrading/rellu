@@ -367,6 +367,37 @@ TEST_SUITE("Transaction") {
     transaction.commit();
   }
 
+  TEST_CASE("removed_destinations") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto transaction = Transaction(document);
+    auto artboard = transaction.append(NodeId(), NodeHeader(), Artboard());
+    auto layer = transaction.append(sample.m_artboard, NodeHeader(), Group());
+    auto kept = transaction.append(sample.m_artboard, NodeHeader(), Group());
+    transaction.remove_interaction(sample.m_interaction);
+    transaction.add_interaction(Interaction(NodeId(), sample.m_text,
+      TapTrigger(), ArtboardTransition(artboard)));
+    transaction.add_interaction(
+      Interaction(NodeId(), sample.m_text, TapTrigger(), Overlay(artboard)));
+    transaction.add_interaction(Interaction(
+      NodeId(), sample.m_text, TapTrigger(), ScrollTransition(layer)));
+    auto interaction = transaction.add_interaction(Interaction(
+      NodeId(), sample.m_text, TapTrigger(), ScrollTransition(kept)));
+    transaction.commit();
+    auto removal = Transaction(document);
+    auto header = document.get(kept).m_header;
+    removal.remove(artboard);
+    removal.remove(layer);
+    removal.remove(kept);
+    removal.append(sample.m_artboard, header, Group());
+    removal.commit();
+    auto& interactions = document.get_prototype().m_interactions;
+    REQUIRE(interactions.size() == 1);
+    REQUIRE(interactions.front().m_id == interaction);
+    document.undo();
+    REQUIRE(interactions.size() == 4);
+  }
+
   TEST_CASE("invalid_nodes") {
     auto document = Document();
     auto sample = build_sample(document);

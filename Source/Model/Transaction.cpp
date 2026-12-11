@@ -3,12 +3,24 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include "Rellu/Geometry/Equality.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
 using namespace Rellu;
 
 namespace {
+  NodeId get_destination(const Action& action) {
+    if(auto transition = std::get_if<ArtboardTransition>(&action)) {
+      return transition->m_destination;
+    } else if(auto overlay = std::get_if<Overlay>(&action)) {
+      return overlay->m_destination;
+    } else if(auto scroll = std::get_if<ScrollTransition>(&action)) {
+      return scroll->m_destination;
+    }
+    return NodeId();
+  }
+
   constexpr auto PAYLOAD_MASK = ChangeMask::GEOMETRY | ChangeMask::STYLE |
     ChangeMask::TEXT | ChangeMask::ROLES | ChangeMask::ARTBOARD |
     ChangeMask::REFERENCE;
@@ -905,6 +917,7 @@ bool Transaction::commit() {
 }
 
 bool Transaction::record() {
+  remove_dangling_interactions();
   auto changes = make_change_set(*m_document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
   finish();
@@ -926,6 +939,7 @@ bool Transaction::amend() {
   if(document.m_undo.empty()) {
     return record();
   }
+  remove_dangling_interactions();
   auto changes = make_change_set(document, m_revision, m_moved,
     !m_removed.empty(), !m_moved.empty());
   finish();
@@ -1284,6 +1298,26 @@ void Transaction::remove_subtree(const NodeId& id) {
       prototype.m_home_artboard = NodeId();
     }
     std::erase_if(prototype.m_flows, is_started);
+  }
+}
+
+void Transaction::remove_dangling_interactions() {
+  auto& interactions = m_document->m_prototype.m_interactions;
+  if(m_removed.empty() || interactions.empty()) {
+    return;
+  }
+  auto removed = std::unordered_set<NodeId>();
+  for(auto& id : m_removed) {
+    if(!m_document->m_nodes.contains(id)) {
+      removed.insert(id);
+    }
+  }
+  auto is_dangling = [&] (const auto& interaction) {
+    return removed.contains(get_destination(interaction.m_action));
+  };
+  if(std::any_of(interactions.begin(), interactions.end(), is_dangling)) {
+    touch_interactions();
+    std::erase_if(interactions, is_dangling);
   }
 }
 
