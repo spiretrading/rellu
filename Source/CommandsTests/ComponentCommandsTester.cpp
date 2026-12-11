@@ -1390,6 +1390,53 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("nested_property_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto frame = NodeId();
+    {
+      auto transaction = Transaction(document);
+      frame =
+        transaction.append(parts.m_artboard, make_header("Frame"), Group());
+      transaction.append(
+        frame, make_header("Edge"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    add_instance(history, component, frame, 0, 100);
+    auto outer = make_component(history, frame);
+    history.execute(std::make_unique<AddStateCommand>(
+      outer, "Hover State", StateKind::HOVER));
+    auto get_state = [&] () -> const ComponentState& {
+      return document.get_resources().m_components.at(outer).
+        m_states.front();
+    };
+    auto instance = add_instance(history, outer, parts.m_artboard, 0, 200);
+    auto set = [&] (const NodeId& id, bool is_overridden) {
+      auto transaction = Transaction(document);
+      REQUIRE(set_property_overridden(
+        document, transaction, id, "opacity", is_overridden));
+      transaction.commit();
+    };
+    auto names = std::vector<std::string>{"opacity"};
+    auto nested = document.get(instance).m_children.back();
+    auto layer = document.get(nested).m_children.front();
+    set(layer, true);
+    REQUIRE(get_overridden(document, nested, layer) == names);
+    REQUIRE(get_overridden(document, instance, layer) == names);
+    set(layer, false);
+    REQUIRE(get_overridden(document, nested, layer).empty());
+    REQUIRE(get_overridden(document, instance, layer).empty());
+    nested = document.get(get_state().m_tree).m_children.back();
+    layer = document.get(nested).m_children.front();
+    set(layer, true);
+    REQUIRE(get_overridden(document, nested, layer) == names);
+    REQUIRE(get_state().m_overrides.m_properties.at(layer) == names);
+    set(layer, false);
+    REQUIRE(!get_state().m_overrides.m_properties.contains(layer));
+  }
+
   TEST_CASE("moved_copy") {
     auto document = Document();
     auto parts = build_parts(document);

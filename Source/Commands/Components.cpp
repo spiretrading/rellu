@@ -1158,33 +1158,6 @@ bool Rellu::is_property_overridden(
     names->second.end(), name) != names->second.end();
 }
 
-bool Rellu::set_property_overridden(const Document& document,
-    Transaction& transaction, const NodeId& id, std::string_view name,
-    bool is_overridden) {
-  if(is_property_overridden(document, id, name) == is_overridden) {
-    return false;
-  }
-  auto owner = find_instance(document, document.get(id).m_parent);
-  if(owner.is_nil() || get_instance_role(document.get(owner))->m_is_main) {
-    return false;
-  }
-  if(is_overridden) {
-    materialize_reference(document, transaction, id);
-  }
-  edit_role(document, transaction, owner, [&] (auto& role) {
-    auto& properties = role.m_overrides.m_properties;
-    if(is_overridden) {
-      add_name(properties[id], name);
-    } else if(auto names = properties.find(id); names != properties.end()) {
-      std::erase(names->second, name);
-      if(names->second.empty()) {
-        properties.erase(names);
-      }
-    }
-  });
-  return true;
-}
-
 std::vector<NodeId> Rellu::find_instances(
     const Document& document, const ComponentId& component) {
   auto instances = std::vector<NodeId>();
@@ -1354,6 +1327,31 @@ namespace {
     return tree;
   }
 
+  void edit_tree(const Document& document, Transaction& transaction,
+      const Tree& tree, auto edit) {
+    auto edit_own = [&] (auto& states) {
+      for(auto& state : states) {
+        if(state.m_tree == tree.m_root) {
+          edit(state);
+        }
+      }
+    };
+    if(!tree.m_owner.is_nil()) {
+      edit_role(document, transaction, tree.m_owner, [&] (auto& role) {
+        edit_own(role.m_states);
+      });
+      return;
+    }
+    for(auto& entry : document.get_resources().m_components) {
+      for(auto& state : entry.second.m_states) {
+        if(state.m_tree == tree.m_root) {
+          edit_state(document, transaction, entry.first, state.m_id, edit);
+          return;
+        }
+      }
+    }
+  }
+
   void record_sources(const Document& document, Transaction& transaction,
       const NodeId& parent, const Tree& tree,
       const std::unordered_map<NodeId, NodeId>& sources) {
@@ -1372,28 +1370,9 @@ namespace {
       });
       return;
     }
-    if(!tree.m_owner.is_nil()) {
-      edit_role(document, transaction, tree.m_owner, [&] (auto& role) {
-        for(auto& state : role.m_states) {
-          if(state.m_tree == tree.m_root) {
-            record(state.m_sync_map);
-          }
-        }
-      });
-      return;
-    }
-    auto& components = document.get_resources().m_components;
-    for(auto& entry : components) {
-      for(auto& state : entry.second.m_states) {
-        if(state.m_tree == tree.m_root) {
-          edit_state(document, transaction, entry.first, state.m_id,
-            [&] (auto& state) {
-              record(state.m_sync_map);
-            });
-          return;
-        }
-      }
-    }
+    edit_tree(document, transaction, tree, [&] (auto& state) {
+      record(state.m_sync_map);
+    });
   }
 
   void expand_references(const Document& document, Transaction& transaction,
@@ -1578,6 +1557,48 @@ std::vector<NodeId> Rellu::materialize_reference(
     expand_references(document, transaction, id, tree, children);
   }
   return children;
+}
+
+bool Rellu::set_property_overridden(const Document& document,
+    Transaction& transaction, const NodeId& id, std::string_view name,
+    bool is_overridden) {
+  if(is_property_overridden(document, id, name) == is_overridden) {
+    return false;
+  }
+  auto is_main = [&] (const NodeId& instance) {
+    return get_instance_role(document.get(instance))->m_is_main;
+  };
+  auto owner = find_instance(document, document.get(id).m_parent);
+  if(owner.is_nil() || is_main(owner)) {
+    return false;
+  }
+  if(is_overridden) {
+    materialize_reference(document, transaction, id);
+  }
+  auto edit = [&] (Overrides& overrides) {
+    auto& properties = overrides.m_properties;
+    if(is_overridden) {
+      add_name(properties[id], name);
+    } else if(auto names = properties.find(id); names != properties.end()) {
+      std::erase(names->second, name);
+      if(names->second.empty()) {
+        properties.erase(names);
+      }
+    }
+  };
+  while(!owner.is_nil() && !is_main(owner)) {
+    edit_role(document, transaction, owner, [&] (auto& role) {
+      edit(role.m_overrides);
+    });
+    owner = find_instance(document, document.get(owner).m_parent);
+  }
+  if(auto root = find_root(document, id); !document.is_on_canvas(root)) {
+    edit_tree(document, transaction, find_tree(document, id),
+      [&] (auto& state) {
+        edit(state.m_overrides);
+      });
+  }
+  return true;
 }
 
 void Rellu::materialize_references(const Document& document,
