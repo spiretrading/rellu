@@ -1308,8 +1308,12 @@ namespace {
     }
   }
 
-  void expand_reference(
-      const Document& document, Transaction& transaction, const NodeId& id) {
+  void expand_references(const Document& document, Transaction& transaction,
+    const NodeId& parent, const std::vector<NodeId>& ids);
+
+  void expand_reference(const Document& document, Transaction& transaction,
+      const NodeId& id, bool is_defined,
+      std::unordered_map<NodeId, NodeId>& sources) {
     auto node = document.find(id);
     if(!node || !node->get_reference()) {
       return;
@@ -1319,29 +1323,42 @@ namespace {
       return;
     }
     auto group = document.get(resolution->m_source).get_group();
-    if(is_definition(document, find_root(document, id)) ||
-        group && (group->m_component_instance || group->m_mask)) {
+    if(is_defined || group &&
+        (group->m_component_instance || group->m_mask)) {
+      record_sources(document, transaction, id, sources);
+      sources.clear();
       materialize_reference(document, transaction, id);
+      expand_references(
+        document, transaction, id, document.get(id).m_children);
+      return;
     } else if(!node->get_reference()->m_has_children) {
-      auto sources = document.get(resolution->m_child_source).m_children;
-      if(sources.empty()) {
+      auto mirrored = document.get(resolution->m_child_source).m_children;
+      if(mirrored.empty()) {
         return;
       }
       auto reference = *node->get_reference();
       reference.m_has_children = true;
       transaction.replace_payload(id, std::move(reference));
-      auto mapping = std::unordered_map<NodeId, NodeId>();
-      for(auto& source : sources) {
+      for(auto& source : mirrored) {
         auto header = NodeHeader();
         header.m_id = generate_node_id();
-        mapping.emplace(header.m_id, source);
+        sources.emplace(header.m_id, source);
         transaction.append(id, std::move(header), Reference(source));
       }
-      record_sources(document, transaction, id, mapping);
     }
     for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
-      expand_reference(document, transaction, child);
+      expand_reference(document, transaction, child, is_defined, sources);
     }
+  }
+
+  void expand_references(const Document& document, Transaction& transaction,
+      const NodeId& parent, const std::vector<NodeId>& ids) {
+    auto is_defined = is_definition(document, find_root(document, parent));
+    auto sources = std::unordered_map<NodeId, NodeId>();
+    for(auto& id : std::vector<NodeId>(ids)) {
+      expand_reference(document, transaction, id, is_defined, sources);
+    }
+    record_sources(document, transaction, parent, sources);
   }
 }
 
@@ -1445,9 +1462,7 @@ std::vector<NodeId> Rellu::materialize_reference(
     mapping.emplace(children[i], sources[i]);
   }
   record_sources(document, transaction, id, mapping);
-  for(auto& child : children) {
-    expand_reference(document, transaction, child);
-  }
+  expand_references(document, transaction, id, children);
   return children;
 }
 
@@ -2223,7 +2238,7 @@ namespace {
         if(!node || !node->get_reference()) {
           return;
         }
-        expand_reference(*m_document, *m_transaction, id);
+        expand_references(*m_document, *m_transaction, id, {id});
         auto nodes = std::vector<NodeId>();
         collect_subtree(*m_document, id, nodes);
         ids.insert(ids.end(), nodes.begin(), nodes.end());
