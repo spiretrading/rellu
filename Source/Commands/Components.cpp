@@ -1124,6 +1124,9 @@ bool Rellu::set_property_overridden(const Document& document,
   if(owner.is_nil() || get_instance_role(document.get(owner))->m_is_main) {
     return false;
   }
+  if(is_overridden) {
+    materialize_reference(document, transaction, id);
+  }
   edit_role(document, transaction, owner, [&] (auto& role) {
     auto& properties = role.m_overrides.m_properties;
     if(is_overridden) {
@@ -1464,6 +1467,19 @@ std::vector<NodeId> Rellu::materialize_reference(
       role->m_overrides.m_reordered.clear();
       role->m_states.clear();
       role->m_is_main = false;
+    }
+  }
+  if(auto group = std::get_if<Group>(&payload);
+      group && group->m_stack && reference.m_has_children) {
+    auto& spacing = group->m_stack->m_spacing;
+    spacing.clear();
+    for(auto& child : own) {
+      auto child_header = document.get(child).m_header;
+      if(auto space = std::exchange(
+          child_header.m_stack_margin, std::nullopt)) {
+        spacing.emplace(child, *space);
+        transaction.replace_header(std::move(child_header));
+      }
     }
   }
   auto container = document.get(parent).get_group();
@@ -3575,6 +3591,10 @@ namespace {
             add_name(overrides.m_properties[child], MARGIN_PROPERTY);
           }
         });
+        for(auto& child : changed) {
+          materialize_reference(*m_document, *m_transaction, child);
+        }
+        clear_inverses();
       }
 
       void record_structure(

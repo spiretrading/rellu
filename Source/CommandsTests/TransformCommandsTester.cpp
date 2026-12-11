@@ -215,7 +215,7 @@ TEST_SUITE("TransformCommands") {
     auto history = History(document);
     require_undoable(history, std::make_unique<TranslateCommand>(
       std::vector{scene.m_reference}, Point(1, 2)));
-    REQUIRE(document.get(scene.m_reference).get_reference()->m_transform ==
+    REQUIRE(document.get(scene.m_reference).m_header.m_transform ==
       make_translation(1, 2));
     REQUIRE(document.get(scene.m_background).m_header.m_transform ==
       Matrix());

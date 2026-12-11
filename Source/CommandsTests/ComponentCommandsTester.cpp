@@ -949,6 +949,37 @@ TEST_SUITE("ComponentCommands") {
       sync_map.at(children.back()) == document.get(tree).m_children.back());
   }
 
+  TEST_CASE("moved_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy = document.get(instance).m_children.front();
+    auto transform = get_transform(document, copy);
+    auto require_moved = [&] (const std::vector<std::string>& names) {
+      REQUIRE(!document.get(copy).get_reference());
+      REQUIRE(get_overridden(document, instance, copy) == names);
+      REQUIRE(get_role(document, instance).m_sync_map.contains(copy));
+    };
+    edit(history, copy,
+      std::make_unique<TranslateCommand>(std::vector{copy}, Point(3, 4)));
+    require_moved({"transform"});
+    auto main = document.get(parts.m_group).m_children.front();
+    history.execute(
+      std::make_unique<TranslateCommand>(std::vector{main}, Point(7, 0)));
+    REQUIRE(get_transform(document, copy) ==
+      make_translation(3, 4) * transform);
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(document.get(copy).get_reference());
+    REQUIRE(get_transform(document, copy) == transform);
+    edit(history, copy, std::make_unique<TransformCommand>(
+      std::vector{copy}, Matrix(0, 1, -1, 0, 5, 6), "Rotate"));
+    require_moved({"transform", "rotation"});
+    REQUIRE(document.get(copy).m_header.m_rotation == 90);
+  }
+
   TEST_CASE("state_copies_shown_state") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -1981,6 +2012,8 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_overridden(document, instance, copy_b) ==
       std::vector<std::string>{"contentStackMarginAfter"});
     REQUIRE(get_overridden(document, instance, copy_a).empty());
+    REQUIRE(!document.get(copy_b).get_reference());
+    REQUIRE(document.get(copy_a).get_reference());
     history.execute(std::make_unique<SetStackSpacingCommand>(
       std::vector{group}, 30, estimate_text_bounds));
     REQUIRE(get_item_margin(document, copy_a) == 30);

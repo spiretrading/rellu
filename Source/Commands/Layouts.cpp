@@ -34,6 +34,10 @@ namespace {
   constexpr auto CONTENT_CHANGES = ChangeMask::GEOMETRY | ChangeMask::TEXT |
     ChangeMask::CHILDREN | ChangeMask::ROLES | ChangeMask::REFERENCE;
 
+  constexpr auto RENDERING_CHANGES = ChangeMask::NAME | ChangeMask::LOCK |
+    ChangeMask::OPACITY | ChangeMask::BLEND_MODE | ChangeMask::ISOLATION |
+    ChangeMask::CONSTRAINTS | ChangeMask::EXPORT | ChangeMask::STYLE;
+
   struct Context {
     const Document* m_document;
     Transaction* m_transaction;
@@ -1915,10 +1919,85 @@ namespace {
     return shape && std::holds_alternative<CompoundShape>(shape->m_geometry);
   }
 
+  bool is_same_layout(const Group& left, Group right) {
+    right.m_component_instance = left.m_component_instance;
+    if(left.m_stack && right.m_stack) {
+      right.m_stack->m_spacing = left.m_stack->m_spacing;
+    }
+    return left == right;
+  }
+
+  ChangeMask find_content_changes(const Node& before, const Node& after) {
+    if(before.get_kind() != after.get_kind()) {
+      return ChangeMask::REFERENCE;
+    }
+    auto mask = ChangeMask::NONE;
+    if(auto shape = before.get_shape();
+        shape && shape->m_geometry != after.get_shape()->m_geometry) {
+      mask |= ChangeMask::GEOMETRY;
+    }
+    if(auto text = before.get_text(); text && *text != *after.get_text()) {
+      mask |= ChangeMask::TEXT;
+    }
+    if(auto group = before.get_group();
+        group && !is_same_layout(*group, *after.get_group())) {
+      mask |= ChangeMask::ROLES;
+    }
+    return mask;
+  }
+
+  ChangeMask find_rendered_changes(const Node& before, const Node& source,
+      const Node& after) {
+    auto mask = find_content_changes(source, after);
+    auto& reference = *before.get_reference();
+    auto& header = source.m_header;
+    auto& transform =
+      reference.m_transform ? *reference.m_transform : header.m_transform;
+    if(transform != after.m_header.m_transform ||
+        header.m_transform_3d != after.m_header.m_transform_3d) {
+      mask |= ChangeMask::TRANSFORM;
+    }
+    if(header.m_is_visible != after.m_header.m_is_visible) {
+      mask |= ChangeMask::VISIBILITY;
+    }
+    if(!reference.m_has_children && !after.m_children.empty() ||
+        reference.m_has_children && before.m_children != after.m_children) {
+      mask |= ChangeMask::CHILDREN;
+    }
+    return mask;
+  }
+
+  ChangeMask find_layout_changes(
+      const Document& document, const Node& before, ChangeMask mask) {
+    auto after = document.find(before.get_id());
+    if(!after || !before.get_reference() || after->get_reference()) {
+      return mask;
+    }
+    auto source = document.find(before.get_reference()->m_source);
+    if(source && source->get_reference()) {
+      auto resolution =
+        resolve_reference(document.get_nodes(), source->get_id());
+      source = resolution ? document.find(resolution->m_source) : nullptr;
+    }
+    if(!source) {
+      return mask;
+    }
+    return find_rendered_changes(before, *source, *after) |
+      mask & RENDERING_CHANGES;
+  }
+
   Analysis analyze(const Document& document, const ChangeSet& changes) {
     auto analysis = Analysis();
     for(auto& change : changes.m_modified) {
       analysis.m_masks[change.m_id] |= change.m_mask;
+    }
+    for(auto& entry : document.get_original_records()) {
+      auto mask = analysis.m_masks.find(entry.first);
+      if(entry.second && mask != analysis.m_masks.end() &&
+          is_set(mask->second, ChangeMask::REFERENCE)) {
+        mask->second =
+          find_layout_changes(document, *entry.second, mask->second);
+      }
     }
     auto inserted = std::unordered_set<NodeId>(
       changes.m_inserted.begin(), changes.m_inserted.end());

@@ -8,6 +8,7 @@
 #include <variant>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -671,16 +672,37 @@ namespace {
     }
     return candidates.back();
   }
+
+  void own_transform(const Document& document, Transaction& transaction,
+      const NodeId& id) {
+    if(document.get(id).get_reference() &&
+        !find_instance(document, document.get(id).m_parent).is_nil()) {
+      materialize_reference(document, transaction, id);
+    }
+  }
+
+  bool is_turned(
+      const Document& document, const NodeId& id, const Matrix& transform) {
+    auto header = find_rendered_header(document, id);
+    return header && !header->m_transform_3d &&
+      !find_instance(document, document.get(id).m_parent).is_nil() &&
+      fit_rotation(header->m_rotation, transform) != header->m_rotation;
+  }
 }
 
 void Rellu::set_transform(const Document& document, Transaction& transaction,
     const NodeId& id, const Matrix& transform) {
+  if(auto reference = document.get(id).get_reference()) {
+    if(!is_turned(document, id, transform)) {
+      auto payload = *reference;
+      payload.m_transform = transform;
+      transaction.replace_payload(id, std::move(payload));
+      return;
+    }
+    materialize_reference(document, transaction, id);
+  }
   auto& node = document.get(id);
-  if(auto reference = node.get_reference()) {
-    auto payload = *reference;
-    payload.m_transform = transform;
-    transaction.replace_payload(id, std::move(payload));
-  } else if(!node.get_artboard()) {
+  if(!node.get_artboard()) {
     auto header = node.m_header;
     header.m_transform = transform;
     transaction.replace_header(std::move(header));
@@ -707,6 +729,7 @@ void Rellu::translate_node(const Document& document,
   auto transform = get_transform(document, id);
   transform.m_tx += inverse->m_a * delta.m_x + inverse->m_c * delta.m_y;
   transform.m_ty += inverse->m_b * delta.m_x + inverse->m_d * delta.m_y;
+  own_transform(document, transaction, id);
   set_transform(document, transaction, id, transform);
 }
 
@@ -1009,6 +1032,11 @@ void TransformCommand::apply(
       }
     }
     return;
+  }
+  if(m_mapping != Matrix()) {
+    for(auto& id : nodes) {
+      own_transform(document, transaction, id);
+    }
   }
   if(m_mode == TransformMode::ROTATE) {
     for(auto& id : nodes) {
