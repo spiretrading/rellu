@@ -3297,6 +3297,20 @@ namespace {
     return instances;
   }
 
+  bool is_in_own_component(const Document& document, const NodeId& id) {
+    auto& node = document.get(id);
+    auto nested = find_nested_components(
+      document, get_instance_role(node)->m_component);
+    for(auto owner = find_instance(document, node.m_parent); !owner.is_nil();
+        owner = find_instance(document, document.get(owner).m_parent)) {
+      if(nested.contains(
+          get_instance_role(document.get(owner))->m_component)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void detach_instance(
       const Document& document, Transaction& transaction, const NodeId& id) {
     materialize_references(document, transaction, std::vector{id});
@@ -3305,7 +3319,8 @@ namespace {
       auto current = pending.back();
       pending.pop_back();
       auto node = document.get(current);
-      if(auto role = get_instance_role(node)) {
+      if(auto role = get_instance_role(node);
+          role && is_in_own_component(document, current)) {
         for(auto& state : role->m_states) {
           if(document.find(state.m_tree)) {
             transaction.remove(state.m_tree);

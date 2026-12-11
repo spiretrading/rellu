@@ -1624,6 +1624,41 @@ TEST_SUITE("ComponentCommands") {
       add_instance(history, outer, parts.m_artboard, 0, 150))));
   }
 
+  TEST_CASE("nested_in_own_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto make = [&] (NodeId& group) {
+      {
+        auto transaction = Transaction(document);
+        group = transaction.append(
+          parts.m_artboard, make_header("Icon"), Group());
+        transaction.append(
+          group, make_header("Dot"), make_rectangle_shape(4, 4));
+        transaction.commit();
+      }
+      return make_component(history, group);
+    };
+    auto inner_main = NodeId();
+    auto inner = make(inner_main);
+    auto other_main = NodeId();
+    auto other = make(other_main);
+    auto outer = make_component(history, parts.m_group);
+    add_instance(history, inner, parts.m_group, 0, 0);
+    add_instance(history, other, parts.m_group, 0, 0);
+    auto placed = add_instance(history, outer, inner_main, 0, 0);
+    REQUIRE(!get_instance_role(document.get(placed)));
+    auto children = document.get(placed).m_children;
+    REQUIRE(children.size() == 4);
+    REQUIRE(!get_instance_role(document.get(children[2])));
+    REQUIRE(get_instance_role(document.get(children[3])));
+    REQUIRE(get_role(document, children[3]).m_component == other);
+    auto dot = document.get(other_main).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    REQUIRE(get_fill(document, document.get(children[3]).
+      m_children.front()) == make_color(0, 255, 0));
+  }
+
   TEST_CASE("layout_roles") {
     auto document = Document();
     auto parts = build_parts(document);
