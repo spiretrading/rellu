@@ -590,12 +590,19 @@ namespace {
             after->second != before->second + 1) {
           return margin;
         }
-        auto old_margin = baseline->m_spacing.find(previous);
-        auto new_margin = stack.m_spacing.find(previous);
-        if((old_margin == baseline->m_spacing.end()) !=
-            (new_margin == stack.m_spacing.end()) ||
-            (new_margin != stack.m_spacing.end() &&
-              !is_near(old_margin->second, new_margin->second))) {
+        auto find = [&] (const std::map<NodeId, double>& spacing) {
+          auto entry = spacing.find(previous);
+          if(entry != spacing.end()) {
+            return std::optional(entry->second);
+          } else if(auto reference = document.get(previous).get_reference()) {
+            return get_item_margin(document, reference->m_source);
+          }
+          return std::optional<double>();
+        };
+        auto old_margin = find(baseline->m_spacing);
+        auto new_margin = find(stack.m_spacing);
+        if(old_margin.has_value() != new_margin.has_value() ||
+            new_margin && !is_near(*old_margin, *new_margin)) {
           return margin;
         }
         auto& old_previous = baseline->m_bounds.at(previous);
@@ -909,6 +916,30 @@ namespace {
     return get_original_bounds(context, originals, id, Matrix(), 0);
   }
 
+  std::optional<double> get_original_margin(const Context& context,
+      const Originals& originals, const NodeId& id) {
+    auto node = find_original(context, originals, id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      auto parent = find_original(context, originals, node->m_parent);
+      auto group = parent ? parent->get_group() : nullptr;
+      if(group && group->m_stack) {
+        auto& spacing = group->m_stack->m_spacing;
+        if(auto entry = spacing.find(node->get_id());
+            entry != spacing.end()) {
+          return entry->second;
+        }
+      } else if(node->m_header.m_stack_margin) {
+        return node->m_header.m_stack_margin;
+      }
+      auto reference = node->get_reference();
+      if(!reference) {
+        return std::nullopt;
+      }
+      node = find_original(context, originals, reference->m_source);
+    }
+    return std::nullopt;
+  }
+
   std::optional<Baseline> make_baseline(const Context& context,
       const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
@@ -934,6 +965,18 @@ namespace {
     } else if(group->m_padding->m_has_background && !children.empty()) {
       background = children.front();
       children.erase(children.begin());
+    }
+    for(auto& child : children) {
+      if(baseline.m_spacing.contains(child)) {
+        continue;
+      }
+      auto original = find_original(context, originals, child);
+      if(original && original->get_reference()) {
+        if(auto margin = get_original_margin(context, originals,
+            original->get_reference()->m_source)) {
+          baseline.m_spacing.emplace(child, *margin);
+        }
+      }
     }
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
       if(auto bounds =

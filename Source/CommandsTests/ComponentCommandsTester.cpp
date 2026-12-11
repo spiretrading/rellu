@@ -2920,6 +2920,7 @@ TEST_SUITE("ComponentCommands") {
     auto row = NodeId();
     auto left = NodeId();
     auto right = NodeId();
+    auto label = NodeId();
     auto item = NodeId();
     {
       auto transaction = Transaction(document);
@@ -2938,6 +2939,8 @@ TEST_SUITE("ComponentCommands") {
       auto cell = transaction.append(row, make_header("Cell"), Group());
       left = transaction.append(
         cell, make_header("Left"), make_rectangle_shape(20, 20));
+      label = transaction.append(cell,
+        make_header("Label", make_translation(2, 14)), make_text(u"A"));
       stack.m_stack->m_spacing.emplace(cell, 15);
       transaction.replace_payload(row, stack);
       item = transaction.append(list, make_header("Item",
@@ -2993,6 +2996,25 @@ TEST_SUITE("ComponentCommands") {
     auto right_copy = find(right);
     auto right_transform = make_translation(40, 0);
     REQUIRE(get_transform(document, right_copy) == right_transform);
+    {
+      auto transaction = Transaction(document);
+      auto master = get_master_node(document, card, list);
+      auto group = *document.get(master).get_group();
+      group.m_stack->m_spacing[get_master_node(document, card, row)] = 4;
+      transaction.replace_payload(master, std::move(group));
+      group = *document.get(list_copy).get_group();
+      group.m_stack->m_spacing.erase(row_copy);
+      transaction.replace_payload(list_copy, std::move(group));
+      transaction.commit();
+    }
+    auto item_bounds = *get_world_bounds(document, item_copy);
+    auto label_copy = find(label);
+    auto color = TextStyleEdit();
+    color.m_color = Color(1, 0, 0, 1);
+    edit(history, label_copy, std::make_unique<SetTextStyleCommand>(
+      std::vector{label_copy}, color));
+    REQUIRE(*get_world_bounds(document, item_copy) == item_bounds);
+    REQUIRE(history.undo());
     edit(history, row_copy,
       std::make_unique<SetOpacityCommand>(std::vector{row_copy}, 0.5));
     REQUIRE(!document.get(row_copy).get_reference());
