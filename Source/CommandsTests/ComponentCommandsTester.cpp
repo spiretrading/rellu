@@ -1063,6 +1063,118 @@ TEST_SUITE("ComponentCommands") {
       ResizeRule::RESPONSIVE, estimate_text_bounds));
   }
 
+  TEST_CASE("resized_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.append(parts.m_group,
+        make_header("Icon", make_translation(60, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto frame = NodeId();
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto main = parts.m_group;
+    auto master = document.get_resources().m_components.at(component).m_master;
+    {
+      auto transaction = Transaction(document);
+      frame =
+        transaction.append(parts.m_artboard, make_header("Frame"), Group());
+      transaction.append(
+        frame, make_header("Edge"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    add_instance(history, component, frame, 0, 100);
+    auto outer = make_component(history, frame);
+    auto holder = add_instance(history, outer, parts.m_artboard, 0, 200);
+    auto same = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto wide = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto deep = document.get(holder).m_children.back();
+    auto stretch = [&] (const NodeId& instance) {
+      history.execute(std::make_unique<MakeEditableCommand>(
+        std::vector(document.get(instance).m_children), "Edit"));
+      auto& children = document.get(instance).m_children;
+      auto transaction = Transaction(document);
+      auto shape = *document.get(children[0]).get_shape();
+      shape.m_geometry = RectangleShape(Rect(0, 0, 120, 30));
+      transaction.replace_payload(children[0], shape);
+      auto header = document.get(children[2]).m_header;
+      header.m_transform = make_translation(100, 5);
+      transaction.replace_header(header);
+      auto group = *document.get(instance).get_group();
+      group.m_component_instance->m_size = Size(120, 30);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+    };
+    stretch(wide);
+    stretch(deep);
+    auto collect = [&] (const NodeId& root) {
+      auto bounds = std::vector<Rect>();
+      for(auto& id : document.get(root).m_children) {
+        bounds.push_back(
+          *get_bounds(document, id, get_transform(document, id)));
+      }
+      return bounds;
+    };
+    auto layers = document.get(main).m_children;
+    auto resize = [&] (const NodeId& id, const Size& size) {
+      auto bounds = *get_world_bounds(document, id);
+      auto target =
+        Rect(bounds.m_x, bounds.m_y, size.m_width, size.m_height);
+      edit(history, id, std::make_unique<TransformCommand>(std::vector{id},
+        make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
+        ResizeRule::RESPONSIVE, estimate_text_bounds));
+    };
+    auto require_layout = [&] {
+      auto expected = collect(main);
+      REQUIRE(collect(master) == expected);
+      REQUIRE(collect(same) == expected);
+      for(auto& instance : {wide, deep}) {
+        auto bounds = collect(instance);
+        REQUIRE(bounds[0] == Rect(0, 0, 120, expected[0].m_height));
+        REQUIRE(bounds[1] == expected[1]);
+        REQUIRE(bounds[2] == Rect(100, 5, 10, 10));
+      }
+    };
+    require_layout();
+    resize(layers[0], Size(90, 30));
+    require_layout();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[2]}, Point(10, 0)));
+    require_layout();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(4, 2)));
+    require_layout();
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(history.undo());
+      require_layout();
+    }
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(history.redo());
+      require_layout();
+    }
+    resize(layers[0], Size(95, 40));
+    require_layout();
+    edit(history, layers[0], make_fill(layers[0], make_color(9, 8, 7)));
+    edit(history, layers[1],
+      std::make_unique<EditTextCommand>(layers[1], make_text(u"Yes")));
+    edit(history, layers[2], std::make_unique<SetVisibilityCommand>(
+      std::vector{layers[2]}, false));
+    for(auto& instance : {same, wide, deep}) {
+      auto& children = document.get(instance).m_children;
+      REQUIRE(get_fill(document, children[0]) == make_color(9, 8, 7));
+      REQUIRE(*resolve_node(document, children[1]).get_text()->m_content ==
+        u"Yes");
+      REQUIRE(
+        !resolve_node(document, children[2]).m_header.m_is_visible);
+    }
+    edit(history, layers[2], std::make_unique<SetVisibilityCommand>(
+      std::vector{layers[2]}, true));
+    require_layout();
+  }
+
   TEST_CASE("moved_copy") {
     auto document = Document();
     auto parts = build_parts(document);

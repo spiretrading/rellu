@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <execution>
@@ -28,7 +29,9 @@
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Equality.hpp"
+#include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
+#include "Rellu/Model/ShapeGeometry.hpp"
 
 using namespace Rellu;
 
@@ -45,10 +48,18 @@ namespace {
     ChangeMask::LOCK | ChangeMask::TRANSFORM | ChangeMask::OPACITY |
     ChangeMask::BLEND_MODE | ChangeMask::ISOLATION | ChangeMask::CONSTRAINTS |
     ChangeMask::EXPORT;
+  constexpr auto LAYOUT_CHANGES =
+    ChangeMask::TRANSFORM | ChangeMask::GEOMETRY | ChangeMask::ROLES;
   constexpr auto OWN_HEADER_CHANGES = ChangeMask::NAME |
     ChangeMask::VISIBILITY | ChangeMask::LOCK | ChangeMask::OPACITY |
     ChangeMask::BLEND_MODE | ChangeMask::ISOLATION | ChangeMask::CONSTRAINTS |
     ChangeMask::EXPORT;
+
+  constexpr auto LAYOUT_TOLERANCE = 0.05;
+  constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
+    "transform", "rotation", "width", "height", "radiusX", "radiusY",
+    "startX", "startY", "endX", "endY", "pathData", "textFrame",
+    "repeatGridStructure"});
 
   using Names = std::vector<std::string>;
 
@@ -72,6 +83,36 @@ namespace {
     } else {
       return left == right;
     }
+  }
+
+  bool is_near(double left, double right) {
+    return std::abs(left - right) <= LAYOUT_TOLERANCE;
+  }
+
+  bool is_near(const Size& left, const Size& right) {
+    return is_near(left.m_width, right.m_width) &&
+      is_near(left.m_height, right.m_height);
+  }
+
+  bool is_near(const Matrix& left, const Matrix& right) {
+    constexpr auto SCALE = 100;
+    return is_near(left.m_tx, right.m_tx) && is_near(left.m_ty, right.m_ty) &&
+      is_near(SCALE * left.m_a, SCALE * right.m_a) &&
+      is_near(SCALE * left.m_b, SCALE * right.m_b) &&
+      is_near(SCALE * left.m_c, SCALE * right.m_c) &&
+      is_near(SCALE * left.m_d, SCALE * right.m_d);
+  }
+
+  bool is_near(const ShapeGeometry& left, const ShapeGeometry& right) {
+    auto left_path = to_path(left);
+    auto right_path = to_path(right);
+    if(left_path.is_empty() || right_path.is_empty()) {
+      return left == right;
+    }
+    auto a = get_bounds(left_path);
+    auto b = get_bounds(right_path);
+    return is_near(a.m_x, b.m_x) && is_near(a.m_y, b.m_y) &&
+      is_near(a.get_size(), b.get_size());
   }
 
   const Style* get_style(const Node& node) {
@@ -2116,6 +2157,7 @@ namespace {
       std::unordered_set<NodeId> m_noted_trees;
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
       std::unordered_set<NodeId> m_removed;
+      std::unordered_map<NodeId, Node> m_previous;
 
       NodeId find_removed_source(const NodeId& id) const {
         auto node = m_document->find(id);
@@ -3805,6 +3847,7 @@ namespace {
               is_root, Names(), false)) {
             auto changes = find_changes(m_document->get(source), target) &
               mask & PROPERTY_CHANGES;
+            note_previous(source, changes);
             write(*m_document, *m_transaction, source, target);
             m_sources.push_back(Event(source, changes));
             record_nested(source, changes);
@@ -4230,8 +4273,14 @@ namespace {
         if(is_set(mask, PROPERTY_CHANGES) && !node->get_reference()) {
           auto values = resolve(*m_document, source);
           auto target = *node;
+          auto kept = get_overridden(context, id);
+          if(is_set(mask, LAYOUT_CHANGES) && is_resized(context, id)) {
+            for(auto& name : find_own_layout(id, source, mask)) {
+              add_name(kept, name);
+            }
+          }
           if(values && assign(target, *values, mask & PROPERTY_CHANGES,
-              id == context.m_root, get_overridden(context, id), false)) {
+              id == context.m_root, kept, false)) {
             keep_margins(context, *node, target);
             if(std::any_of(node->m_children.begin(), node->m_children.end(),
                 [&] (const auto& child) {
@@ -4242,6 +4291,7 @@ namespace {
             }
             if(target.m_header != node->m_header ||
                 target.m_payload != node->m_payload) {
+              note_previous(id, mask);
               write(*m_document, *m_transaction, id, target);
               is_changed = true;
             }
@@ -4253,6 +4303,92 @@ namespace {
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
         }
+      }
+
+      std::optional<Size> get_tree_size(
+          const ComponentId& id, const NodeId& tree) const {
+        auto component = find_component(id);
+        if(!component) {
+          return std::nullopt;
+        } else if(tree == component->m_master) {
+          return component->m_size;
+        }
+        auto state = std::ranges::find(
+          component->m_states, tree, &ComponentState::m_tree);
+        if(state == component->m_states.end()) {
+          return std::nullopt;
+        }
+        return state->m_size;
+      }
+
+      bool is_resized(const Context& context, const NodeId& id) const {
+        auto size = std::optional<Size>();
+        if(auto state = context.m_kind == ContextKind::STATE ?
+            find_state(context) : context.m_kind == ContextKind::COPY ?
+              find_copy(context.m_root) : nullptr) {
+          size = state->m_size;
+        } else if(auto role = get_instance_role(
+            m_document->get(context.m_root))) {
+          size = role->m_size;
+        }
+        auto source_size =
+          get_tree_size(context.m_component, get_tree(context));
+        if(size && source_size && !is_near(*size, *source_size)) {
+          return true;
+        }
+        for(auto current = id; !current.is_nil() &&
+            current != context.m_root;
+            current = m_document->get(current).m_parent) {
+          auto role = get_instance_role(m_document->get(current));
+          auto source = role ? m_document->find(
+            get_source(context, current)) : nullptr;
+          auto source_role = source ? get_instance_role(*source) : nullptr;
+          if(source_role && !is_near(role->m_size, source_role->m_size)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      void note_previous(const NodeId& id, ChangeMask mask) {
+        if(is_set(mask, LAYOUT_CHANGES)) {
+          m_previous.try_emplace(id, m_document->get(id));
+        }
+      }
+
+      const Node* find_previous(const NodeId& id) {
+        if(auto original = find_original(id)) {
+          return original;
+        } else if(auto previous = m_previous.find(id);
+            previous != m_previous.end()) {
+          return &previous->second;
+        }
+        return m_document->find(id);
+      }
+
+      Names find_own_layout(
+          const NodeId& id, const NodeId& source, ChangeMask mask) {
+        auto copy = find_previous(id);
+        auto original = find_previous(source);
+        if(!copy || !original || copy->get_kind() != original->get_kind()) {
+          return Names();
+        }
+        auto& node = *copy;
+        auto names = compare(node, *original, mask & LAYOUT_CHANGES, false);
+        std::erase_if(names, [&] (const auto& name) {
+          return std::ranges::find(LAYOUT_PROPERTIES, name) ==
+            LAYOUT_PROPERTIES.end();
+        });
+        auto is_placed = is_near(
+          node.m_header.m_transform, original->m_header.m_transform);
+        auto is_sized = !node.get_shape() || is_near(
+          node.get_shape()->m_geometry, original->get_shape()->m_geometry);
+        std::erase_if(names, [&] (const auto& name) {
+          auto is_place = name == "transform" || name == "rotation";
+          return is_place && is_placed ||
+            !is_place && node.get_shape() && is_sized;
+        });
+        return names;
       }
 
       void keep_margins(
