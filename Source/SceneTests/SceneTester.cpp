@@ -1260,6 +1260,35 @@ TEST_SUITE("Scene") {
     }
   }
 
+  TEST_CASE("clipped_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    for(auto i = 0; i != 40; ++i) {
+      auto scroll = Group();
+      scroll.m_scroll_group = ScrollGroup(
+        ScrollDirection::HORIZONTAL, Size(0.05 * i, 20), Point(0, 0));
+      auto group = transaction.append(
+        NodeId(), make_header(make_translation(100 * i, 30)), scroll);
+      transaction.append(
+        group, make_header(make_translation(0.3, 10)), make_text(u"HHH"));
+    }
+    transaction.commit();
+    auto get_shown = [&] (const std::optional<Rect>& region) {
+      auto scene = Scene(document, TOLERANCE);
+      scene.set_text_transform(Matrix(1.6, 0, 0, 1.6, 0.3, 0.1));
+      scene.set_text_region(region);
+      scene.update();
+      REQUIRE(scene.is_current());
+      auto shown = std::vector<Rect>();
+      for(auto i = std::size_t(0); i != 40; ++i) {
+        shown.push_back(scene.get_drawing()->get_region(i).m_bounds);
+      }
+      return shown;
+    };
+    REQUIRE(
+      get_shown(Rect(-10000, -10000, 20000, 20000)) == get_shown(std::nullopt));
+  }
+
   TEST_CASE("canvas") {
     auto document = Document();
     auto transaction = std::optional<Transaction>(std::in_place, document);

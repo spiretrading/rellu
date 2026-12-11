@@ -631,7 +631,8 @@ const std::optional<Matrix>& Scene::get_text_transform(
   if(!m_text_region) {
     return m_text_transform;
   } else if(!fragment.m_bounds) {
-    return NONE;
+    return fragment.m_dependencies.m_is_device_dependent ?
+      m_text_transform : NONE;
   }
   auto region = *m_text_region;
   if(fragment.m_dependencies.m_device_transform) {
@@ -649,8 +650,6 @@ bool Scene::is_text_stale(const Fragment& fragment) const {
     return false;
   } else if(dependencies.m_is_device_mixed) {
     return true;
-  } else if(!fragment.m_bounds && dependencies.m_device_transform) {
-    return dependencies.m_device_transform != m_text_transform;
   }
   return dependencies.m_device_transform != get_text_transform(fragment);
 }
@@ -808,17 +807,20 @@ std::vector<DrawRegion> Scene::update(
   }
   for(auto& range : ranges) {
     auto& fragment = m_fragments.at(range.first);
-    fragment.m_bounds = std::nullopt;
+    auto drawn = std::optional<Rect>();
     for(auto i = range.second; i != range.second + fragment.m_lists.size();
         ++i) {
       auto bounds = m_drawing->get_region(i).m_bounds;
       if(bounds.m_width == 0 && bounds.m_height == 0) {
         continue;
-      } else if(fragment.m_bounds) {
-        fragment.m_bounds = unite(*fragment.m_bounds, bounds);
+      } else if(drawn) {
+        drawn = unite(*drawn, bounds);
       } else {
-        fragment.m_bounds = bounds;
+        drawn = bounds;
       }
+    }
+    if(drawn) {
+      fragment.m_bounds = drawn;
     }
     if(is_text_stale(fragment)) {
       fragment.m_is_dirty = true;
