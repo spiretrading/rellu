@@ -27,6 +27,8 @@ namespace {
   constexpr auto LAYOUT_CHANGES = ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::VISIBILITY | ChangeMask::ROLES | ChangeMask::REFERENCE;
+  constexpr auto COPIED_COMPOUND_CHANGES = ChangeMask::TRANSFORM |
+    ChangeMask::VISIBILITY | ChangeMask::REFERENCE;
   constexpr auto CONTENT_CHANGES = ChangeMask::GEOMETRY | ChangeMask::TEXT |
     ChangeMask::CHILDREN | ChangeMask::ROLES | ChangeMask::REFERENCE;
 
@@ -58,11 +60,13 @@ namespace {
     std::unordered_set<NodeId> m_floating;
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
+    bool m_is_copied = false;
   };
 
   struct Entry {
     int m_depth = 0;
     bool m_is_changed = false;
+    bool m_is_copied = false;
     std::vector<NodeId> m_cells;
     std::unordered_set<NodeId> m_translated;
     std::unordered_set<NodeId> m_reshaped;
@@ -451,7 +455,7 @@ namespace {
     auto is_spacing_changed = spacing != stack.m_spacing;
     stack.m_spacing = std::move(spacing);
     auto baseline = plan.m_baseline ? &*plan.m_baseline : nullptr;
-    if(!items.empty()) {
+    if(!items.empty() && !plan.m_is_copied) {
       auto start = std::optional<double>();
       if(!plan.m_released.empty()) {
         auto offset = 0.0;
@@ -543,7 +547,7 @@ namespace {
       context.m_transaction->replace_payload(id, std::move(payload));
       context.m_is_changed = true;
     }
-    if(!background.is_nil()) {
+    if(!background.is_nil() && !plan.m_is_copied) {
       auto content = std::optional<Rect>();
       for(auto& item : items) {
         content = unite(content, bounds.at(item));
@@ -1265,13 +1269,19 @@ namespace {
     }
   }
 
+  bool is_compound(const Node& node) {
+    auto shape = node.get_shape();
+    return shape && std::holds_alternative<CompoundShape>(shape->m_geometry);
+  }
+
   Analysis analyze(const Document& document, const ChangeSet& changes) {
     auto analysis = Analysis();
     for(auto& change : changes.m_modified) {
       analysis.m_masks[change.m_id] |= change.m_mask;
     }
-    analysis.m_arrived.insert(
+    auto inserted = std::unordered_set<NodeId>(
       changes.m_inserted.begin(), changes.m_inserted.end());
+    analysis.m_arrived = inserted;
     analysis.m_arrived.insert(changes.m_moved.begin(), changes.m_moved.end());
     auto touched = std::vector<NodeId>();
     touched.insert(
@@ -1292,7 +1302,11 @@ namespace {
         mask = entry->second;
       }
       auto is_arrived = analysis.m_arrived.contains(id);
-      auto is_layout = is_arrived || is_set(mask, LAYOUT_CHANGES);
+      auto is_copied =
+        inserted.contains(id) && inserted.contains(node->m_parent);
+      auto is_layout = is_arrived && !is_copied || is_set(mask,
+        is_copied && is_compound(*node) ? COPIED_COMPOUND_CHANGES :
+          LAYOUT_CHANGES);
       if(has_layout(*node) &&
           is_set(mask, ChangeMask::ROLES | ChangeMask::CHILDREN)) {
         analysis.m_entries[id].m_is_changed = true;
@@ -1314,6 +1328,8 @@ namespace {
           auto& entry = analysis.m_entries[parent_id];
           if(is_layout) {
             entry.m_is_changed = true;
+          } else if(is_copied && child == id) {
+            entry.m_is_copied = true;
           }
           auto is_cell_changed = child == id ? !is_arrived &&
             is_set(mask, CONTENT_CHANGES) : !is_inside_arrival;
@@ -1623,8 +1639,10 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
         if(entry.m_is_changed || is_propagated) {
           arrange_grid(context, id, true, original);
         }
-      } else if(payload.m_stack && entry.m_is_changed) {
+      } else if(payload.m_stack &&
+          (entry.m_is_changed || entry.m_is_copied)) {
         auto plan = StackPlan();
+        plan.m_is_copied = !entry.m_is_changed;
         if(!is_new_layout(originals, id, payload)) {
           if(baseline != baselines.end()) {
             plan.m_baseline = baseline->second;

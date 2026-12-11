@@ -530,6 +530,63 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_b, Rect(25, 50, 100, 30));
   }
 
+  TEST_CASE("copied_stack") {
+    for(auto has_background : {false, true}) {
+      CAPTURE(has_background);
+      auto document = Document();
+      auto scene =
+        build_stack(document, Orientation::VERTICAL, has_background);
+      auto outer = NodeId();
+      auto last = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        group.m_stack = Stack(Orientation::VERTICAL);
+        outer = transaction.append(
+          NodeId(), make_header("Outer", make_translation(0, 0)), group);
+        last = transaction.append(outer,
+          make_header("Last", make_translation(0, 300)),
+          make_rectangle_shape(100, 20));
+        transaction.move(scene.m_stack, outer, 1);
+        auto header = document.get(scene.m_a).m_header;
+        header.m_transform = make_translation(0, 84);
+        transaction.replace_header(header);
+        auto payload = *document.get(scene.m_stack).get_group();
+        payload.m_stack->m_spacing.emplace(scene.m_a, 7);
+        transaction.replace_payload(scene.m_stack, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto before = get_local_bounds(document, scene.m_stack);
+      auto history = History(document);
+      REQUIRE(history.execute(std::make_unique<DuplicateCommand>(
+        std::vector{scene.m_stack})));
+      auto& children = document.get_children(outer);
+      REQUIRE(children.size() == 3);
+      REQUIRE(children[0] == last);
+      auto copy = children[1] == scene.m_stack ? children[2] : children[1];
+      auto& items = document.get_children(scene.m_stack);
+      auto& copies = document.get_children(copy);
+      REQUIRE(copies.size() == items.size());
+      for(auto i = std::size_t(0); i != items.size(); ++i) {
+        REQUIRE(document.get(copies[i]).m_header.m_transform ==
+          document.get(items[i]).m_header.m_transform);
+      }
+      REQUIRE(get_local_bounds(document, copy) == before);
+      auto& spacing = document.get(copy).get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.size() == 2);
+      REQUIRE(!spacing.contains(copies[has_background ? 1 : 0]));
+      auto tops = std::vector<double>();
+      for(auto& id : {scene.m_stack, copy}) {
+        tops.push_back(get_bounds(document, id,
+          document.get(id).m_header.m_transform)->get_top());
+      }
+      REQUIRE(std::abs(tops[0] - tops[1]) >= before->m_height);
+      REQUIRE(document.get(scene.m_a).m_header.m_transform ==
+        make_translation(0, 84));
+    }
+  }
+
   TEST_CASE("reverted_stack_move") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
