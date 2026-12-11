@@ -94,6 +94,7 @@ void History::hold_settling() {
   synchronize();
   m_settle_hold = get_depth();
   m_pending.clear();
+  m_pending_layouts.clear();
 }
 
 void History::release_settling() {
@@ -102,6 +103,7 @@ void History::release_settling() {
   }
   auto hold = *std::exchange(m_settle_hold, std::nullopt);
   auto nodes = std::exchange(m_pending, std::vector<NodeId>());
+  auto layouts = std::exchange(m_pending_layouts, {});
   synchronize();
   if(get_depth() <= hold || m_document->get_undo_count() != get_depth()) {
     return;
@@ -113,8 +115,13 @@ void History::release_settling() {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
+    finish(std::vector<NodeId>(layouts.begin(), layouts.end()));
     settle(std::move(nodes));
     m_changes = ChangeSet();
+  }
+  if(m_document->get_undo_count() < get_depth()) {
+    m_undo.pop_back();
+    m_is_open = false;
   }
   m_signal();
 }
@@ -482,8 +489,10 @@ bool History::refresh() {
   if(is_reverted()) {
     return false;
   }
+  auto layouts = get_changed_layouts(*m_document, changes);
   auto nodes = get_settled_nodes(*m_document, changes);
   if(m_settle_hold) {
+    m_pending_layouts.insert(layouts.begin(), layouts.end());
     for(auto& id : nodes) {
       if(std::find(m_pending.begin(), m_pending.end(), id) ==
           m_pending.end()) {
@@ -492,9 +501,27 @@ bool History::refresh() {
     }
     return false;
   }
+  finish(layouts);
+  if(is_reverted()) {
+    return false;
+  }
   auto is_settled = settle(std::move(nodes));
   m_changes = ChangeSet();
   return is_settled;
+}
+
+void History::finish(const std::vector<NodeId>& layouts) {
+  m_changes = ChangeSet();
+  if(layouts.empty() || !refresh_backgrounds(
+      *m_document, layouts, m_layout.m_measurer)) {
+    return;
+  }
+  auto changes = std::exchange(m_changes, ChangeSet());
+  if(refresh_layouts(*m_document, changes, m_layout)) {
+    append(changes, std::exchange(m_changes, ChangeSet()));
+  }
+  refresh_component_layouts(*m_document, changes);
+  m_changes = ChangeSet();
 }
 
 bool History::settle(std::vector<NodeId> nodes) {

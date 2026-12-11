@@ -204,6 +204,27 @@ namespace Rellu {
    */
   bool refresh_layouts(Document& document, const ChangeSet& changes,
     const LayoutOptions& options);
+
+  /**
+   * Returns the stacks and padded groups whose content changed.
+   * @param document The document changed.
+   * @param changes The changes made.
+   */
+  std::vector<NodeId> get_changed_layouts(
+    const Document& document, const ChangeSet& changes);
+
+  /**
+   * Gives padded groups a background and takes it from stacks and padded
+   * groups as Adobe XD does at the end of an edit, as part of the most
+   * recent revision.
+   * @param document The document changed.
+   * @param layouts The stacks and padded groups the edit changed, others
+   *        being ignored.
+   * @param measurer The function measuring text.
+   * @return <code>true</code> iff anything changed.
+   */
+  bool refresh_backgrounds(Document& document,
+    const std::vector<NodeId>& layouts, const TextMeasurer& measurer);
 }
 
 #endif

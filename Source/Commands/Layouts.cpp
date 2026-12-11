@@ -889,7 +889,7 @@ namespace {
   }
 
   std::optional<Margins> measure_padding(
-      const Context& context, const NodeId& id) {
+      const Context& context, const NodeId& id, bool is_overlapped) {
     auto& document = *context.m_document;
     auto& children = document.get(id).m_children;
     if(children.size() < 2 ||
@@ -908,7 +908,7 @@ namespace {
       }
       if(auto bounds =
           measure_child(document, children[i], *context.m_measurer)) {
-        if(!is_overlapping(*background, *bounds)) {
+        if(is_overlapped && !is_overlapping(*background, *bounds)) {
           return std::nullopt;
         }
         content = unite(content, *bounds);
@@ -932,7 +932,7 @@ namespace {
     auto& is_background = payload.m_stack ?
       payload.m_stack->m_has_background : payload.m_padding->m_has_background;
     if(auto measured = payload.m_stack ? std::nullopt :
-        measure_padding(context, id)) {
+        measure_padding(context, id, true)) {
       padding = *measured;
     } else {
       auto is_inside = false;
@@ -953,6 +953,19 @@ namespace {
     }
     context.m_transaction->replace_payload(id, std::move(payload));
     context.m_is_changed = true;
+  }
+
+  bool is_mirrored(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      auto group = node->get_group();
+      if(group && group->m_component_instance &&
+          !group->m_component_instance->m_is_main) {
+        return true;
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
   }
 
   bool refresh_background(Context& context, const Analysis& analysis,
@@ -2119,6 +2132,56 @@ void Rellu::layout_repeat_grid(
   auto measurer = TextMeasurer(estimate_text_bounds);
   auto context = Context(&document, &transaction, &measurer, false);
   arrange_grid(context, id, false, std::nullopt);
+}
+
+std::vector<NodeId> Rellu::get_changed_layouts(
+    const Document& document, const ChangeSet& changes) {
+  auto layouts = std::vector<NodeId>();
+  if(changes.m_inserted.empty() && changes.m_moved.empty() &&
+      changes.m_modified.empty()) {
+    return layouts;
+  }
+  for(auto& [id, entry] : analyze(document, changes).m_entries) {
+    auto group = document.get(id).get_group();
+    if(entry.m_is_changed && (group->m_stack || group->m_padding)) {
+      layouts.push_back(id);
+    }
+  }
+  return layouts;
+}
+
+bool Rellu::refresh_backgrounds(Document& document,
+    const std::vector<NodeId>& layouts, const TextMeasurer& measurer) {
+  auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  auto context = Context(&document, &transaction, &measurer, false);
+  for(auto& id : layouts) {
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    if(!group || is_mirrored(document, id)) {
+      continue;
+    }
+    if(has_background(*group)) {
+      if(!node->m_children.empty() &&
+          !measure_padding(context, id, !group->m_stack)) {
+        auto background = node->m_children.front();
+        drop_background(context, id, background);
+      }
+    } else if(!group->m_stack && group->m_padding &&
+        group->m_padding->m_is_content_aware) {
+      if(auto padding = measure_padding(context, id, true)) {
+        auto payload = *group;
+        payload.m_padding->m_padding = *padding;
+        payload.m_padding->m_has_background = true;
+        transaction.replace_payload(id, std::move(payload));
+        context.m_is_changed = true;
+      }
+    }
+  }
+  if(!context.m_is_changed) {
+    return false;
+  }
+  transaction.amend();
+  return true;
 }
 
 bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,

@@ -854,6 +854,84 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_background_gain") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding(Margins(), true, false);
+    auto box = transaction.append(NodeId(), make_header("Box"), group);
+    auto bottom = transaction.append(
+      box, make_header("Bottom"), make_rectangle_shape(50, 60));
+    auto top = transaction.append(box,
+      make_header("Top", make_translation(100, 0)),
+      make_rectangle_shape(20, 20));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto move = [&] (Point delta) {
+      history.merge(std::make_unique<TranslateCommand>(
+        std::vector{top}, delta, "Move"));
+    };
+    auto get_padding = [&] {
+      return *document.get(box).get_group()->m_padding;
+    };
+    move(Point(-90, 5));
+    REQUIRE(get_padding() == Padding(Margins(5, 20, 35, 10), true, true));
+    require_frame(document, bottom, Rect(0, 0, 50, 60));
+    REQUIRE(history.get_undo_count() == 1);
+    history.undo();
+    REQUIRE(get_padding() == *group.m_padding);
+    history.hold_settling();
+    move(Point(-90, 5));
+    REQUIRE(get_padding() == *group.m_padding);
+    move(Point(10, 0));
+    REQUIRE(get_padding() == *group.m_padding);
+    history.release_settling();
+    REQUIRE(get_padding() == Padding(Margins(5, 10, 35, 20), true, true));
+    REQUIRE(history.get_undo_count() == 1);
+    history.undo();
+    history.hold_settling();
+    move(Point(-90, 5));
+    move(Point(90, -5));
+    history.release_settling();
+    REQUIRE(get_padding() == *group.m_padding);
+    REQUIRE(history.get_undo_count() == 0);
+  }
+
+  TEST_CASE("hidden_content_background") {
+    for(auto is_stacked : {false, true}) {
+      CAPTURE(is_stacked);
+      auto document = Document();
+      auto scene = build_stack(document, Orientation::VERTICAL, true);
+      if(!is_stacked) {
+        auto transaction = Transaction(document);
+        auto payload = *document.get(scene.m_stack).get_group();
+        payload.m_stack = std::nullopt;
+        payload.m_padding = Padding(Margins(10, 10, 10, 10), true, true);
+        transaction.replace_payload(scene.m_stack, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto has_background = [&] {
+        auto group = document.get(scene.m_stack).get_group();
+        return is_stacked ? group->m_stack->m_has_background :
+          group->m_padding->m_has_background;
+      };
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{scene.m_a, scene.m_b}, false));
+      REQUIRE(has_background());
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{scene.m_c}, false));
+      REQUIRE(!has_background());
+      auto group = document.get(scene.m_stack).get_group();
+      REQUIRE((is_stacked ? group->m_stack->m_padding :
+        group->m_padding->m_padding) == Margins());
+      history.undo();
+      REQUIRE(has_background());
+    }
+  }
+
   TEST_CASE("nested_stacks") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
