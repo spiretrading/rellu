@@ -822,13 +822,8 @@ namespace {
       });
   }
 
-  std::string_view get_shape_name_key(
-      const Shape& shape, std::string_view name) {
-    auto& geometry = shape.m_geometry;
+  std::string_view get_geometry_name_key(const ShapeGeometry& geometry) {
     if(std::holds_alternative<RectangleShape>(geometry)) {
-      if(has_default_name(name, "Image ")) {
-        return "SHAPE_IMAGE";
-      }
       return "SHAPE_RECTANGLE";
     } else if(std::holds_alternative<EllipseShape>(geometry)) {
       return "SHAPE_ELLIPSE";
@@ -850,6 +845,31 @@ namespace {
       }
     }
     return {};
+  }
+
+  std::string_view get_shape_name_key(
+      const Shape& shape, std::string_view name) {
+    using NameKey = std::pair<std::string_view, std::string_view>;
+    static constexpr auto KEYS = std::to_array<NameKey>({
+      {"Rectangle ", "SHAPE_RECTANGLE"}, {"Ellipse ", "SHAPE_ELLIPSE"},
+      {"Line ", "SHAPE_LINE"}, {"Path ", "SHAPE_PATH"},
+      {"Polygon ", "SHAPE_POLYGON"}, {"Image ", "SHAPE_IMAGE"},
+      {"Union ", "SHAPE_UNION"}, {"Subtraction ", "SHAPE_SUBTRACT"},
+      {"Intersection ", "SHAPE_INTERSECT"}, {"Exclusion ", "SHAPE_EXCLUDE"}});
+    auto geometry_key = get_geometry_name_key(shape.m_geometry);
+    auto is_named = [&] (const auto& key) {
+      return has_default_name(name, key.first);
+    };
+    auto expected = std::find_if(KEYS.begin(), KEYS.end(),
+      [&] (const auto& key) { return key.second == geometry_key; });
+    if(expected != KEYS.end() && is_named(*expected)) {
+      return geometry_key;
+    }
+    auto key = std::find_if(KEYS.begin(), KEYS.end(), is_named);
+    if(key != KEYS.end()) {
+      return key->second;
+    }
+    return geometry_key;
   }
 
   std::string_view get_name_key(const Node& node, bool is_component) {

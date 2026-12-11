@@ -1604,8 +1604,13 @@ TEST_SUITE("XdWriter") {
     auto ellipse_id =
       transaction.append(NodeId(), make_default("Ellipse 12"), ellipse);
     auto group = transaction.append(NodeId(), make_default("Group 2"), Group());
-    transaction.append(
+    auto converted = transaction.append(
       group, make_default("Path 1"), make_rectangle_shape(5, 5));
+    auto path = Shape();
+    path.m_geometry =
+      PathShape(Shared(*parse_svg_path("M 0 0 L 5 0 L 5 5 Z")));
+    auto restored =
+      transaction.append(group, make_default("Rectangle 8"), path);
     auto ungrouped_grid =
       transaction.append(NodeId(), make_default("Repeat Grid 4"), Group());
     auto ungrouped_scroll =
@@ -1670,7 +1675,14 @@ TEST_SUITE("XdWriter") {
     auto numbered_symbol = add_instance("Symbol 3 \xE2\x80\x93 1", false);
     auto card = add_instance("Card \xE2\x80\x93 2", true);
     transaction.commit();
-    auto package = XdPackage(write_xd(document));
+    auto bytes = write_xd(document);
+    auto imported = Document();
+    import_package(bytes, imported);
+    for(auto& id : {converted, restored, ellipse_id, rectangle}) {
+      REQUIRE(
+        imported.get(id).m_header.m_name == document.get(id).m_header.m_name);
+    }
+    auto package = XdPackage(bytes);
     auto get_key = [&] (const NodeId& id) {
       return get_ux(find_written(package, id)).value("nameL10N"_L1).
         toString().toStdString();
@@ -1687,6 +1699,8 @@ TEST_SUITE("XdWriter") {
     REQUIRE(get_key(localized) == "SHAPE_RECTANGLE");
     REQUIRE(get_key(localized_group) == "SHAPE_GROUP");
     REQUIRE(get_key(ellipse_id) == "SHAPE_ELLIPSE");
+    REQUIRE(get_key(converted) == "SHAPE_PATH");
+    REQUIRE(get_key(restored) == "SHAPE_RECTANGLE");
     REQUIRE(get_key(group) == "SHAPE_GROUP");
     REQUIRE(get_key(ungrouped_grid) == "SHAPE_REPEAT_GRID");
     REQUIRE(get_key(ungrouped_scroll) == "SHAPE_SCROLLABLE_GROUP");
