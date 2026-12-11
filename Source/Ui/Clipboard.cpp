@@ -1556,6 +1556,9 @@ class Clipboard::PasteCommand : public Command {
     }
 
     std::optional<std::vector<NodeId>> get_selection() const override {
+      if(m_target.m_drop_point && !m_copies.empty()) {
+        return std::vector{m_copies.front()};
+      }
       return m_copies;
     }
 

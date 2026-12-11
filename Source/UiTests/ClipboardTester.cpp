@@ -1889,6 +1889,8 @@ TEST_SUITE("Clipboard") {
     auto& children = document.get(board).m_children;
     REQUIRE(children.size() == count + 2);
     REQUIRE(document.get(children[count]).get_text());
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{children[count]});
     auto image = *get_world_bounds(document, children[count + 1]);
     REQUIRE(image.m_y == 250);
     REQUIRE(image.m_x > 30);
