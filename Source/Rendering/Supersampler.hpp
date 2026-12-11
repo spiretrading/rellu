@@ -2,6 +2,7 @@
 #define RELLU_RENDERING_SUPERSAMPLER_HPP
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <QRect>
 #include "Rellu/Geometry/Matrix.hpp"
@@ -85,6 +86,16 @@ namespace Rellu {
        * @param matrix The transform from the path's coordinates to units.
        */
       static double get_supersampled_scale(
+        const Path& path, const Matrix& matrix);
+
+      /**
+       * Returns the numbers of pixels per unit within which XD's renderer may
+       * switch between accumulating a supersampled path's coverage in a mask
+       * and in runs, the mask being used below them and runs above them.
+       * @param path The path.
+       * @param matrix The transform from the path's coordinates to units.
+       */
+      static std::pair<double, double> get_mask_scales(
         const Path& path, const Matrix& matrix);
 
       /**

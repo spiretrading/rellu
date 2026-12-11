@@ -321,6 +321,35 @@ TEST_SUITE("TileCache") {
     }
   }
 
+  TEST_CASE("mask_damage") {
+    auto make_list = [] (double width) {
+      auto path = Path();
+      path.move_to(Point(22.728068899576481, 23.827666733730357));
+      path.line_to(Point(31.73867475457045, 25.467018894078578));
+      path.line_to(Point(23.696153206689253, 23.166450089416919));
+      path.close();
+      path.move_to(Point(20, 40));
+      for(auto i = 1; i <= 40; ++i) {
+        path.line_to(Point(20 + width * i / 40, 40 + 0.5 * (i % 2)));
+      }
+      path.line_to(Point(20, 45));
+      path.close();
+      auto list = std::make_shared<DrawList>();
+      list->push_back(FillCommand(
+        share(std::move(path)), Matrix(), SolidPaint(make_color(20, 20, 20))));
+      return list;
+    };
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({make_background(), make_list(8)});
+    auto tiled = Harness(drawing, 16, Matrix());
+    tiled.render();
+    for(auto width : {150.0, 8.0}) {
+      tiled.m_renderer.invalidate(drawing->set_lists(
+        {drawing->get_lists()[0], make_list(width)}));
+      REQUIRE(tiled.render() == Harness(drawing, 4096, Matrix()).render());
+    }
+  }
+
   TEST_CASE("contour_damage") {
     auto make_list = [] (double top, FillRule rule, bool has_hole) {
       auto path = Path(rule);

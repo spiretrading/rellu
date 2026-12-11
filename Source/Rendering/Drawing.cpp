@@ -30,8 +30,7 @@ namespace {
   struct FillDamage {
     Rect m_changed;
     Rect m_bounds;
-    double m_minimum_scale;
-    double m_maximum_scale;
+    std::vector<std::pair<double, double>> m_scales;
   };
 
   struct Item {
@@ -351,7 +350,7 @@ namespace {
     add_points(after, prefix, after.size() - suffix, fill->m_transform, left,
       top, right, bottom);
     if(!(left <= right) || !(top <= bottom)) {
-      return FillDamage(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), 0, 0);
+      return FillDamage(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), {});
     }
     auto full_top = top;
     auto full_bottom = bottom;
@@ -360,8 +359,7 @@ namespace {
     add_points(after, 0, after.size(), fill->m_transform, left, full_top,
       right, full_bottom);
     auto damage = FillDamage(Rect(left, top, right - left, bottom - top),
-      Rect(left, full_top, right - left, full_bottom - full_top), 0,
-      std::numeric_limits<double>::infinity());
+      Rect(left, full_top, right - left, full_bottom - full_top), {});
     if(fill->m_clip) {
       for(auto bounds : {&damage.m_changed, &damage.m_bounds}) {
         *bounds =
@@ -372,14 +370,24 @@ namespace {
       return Supersampler::get_antialiasing(path, fill->m_transform,
         PathDrawing::RECTANGLE) == Antialiasing::EXACT;
     };
-    if(!is_exact(*previous->m_path) && !is_exact(*fill->m_path)) {
-      auto [minimum, maximum] = std::minmax({
-        Supersampler::get_supersampled_scale(
-          *previous->m_path, fill->m_transform),
-        Supersampler::get_supersampled_scale(
-          *fill->m_path, fill->m_transform)});
-      damage.m_minimum_scale = minimum * (1 - SCALE_MARGIN);
-      damage.m_maximum_scale = maximum * (1 + SCALE_MARGIN);
+    if(is_exact(*previous->m_path) || is_exact(*fill->m_path)) {
+      damage.m_scales.emplace_back(0, std::numeric_limits<double>::infinity());
+      return damage;
+    }
+    auto [minimum, maximum] = std::minmax({
+      Supersampler::get_supersampled_scale(
+        *previous->m_path, fill->m_transform),
+      Supersampler::get_supersampled_scale(
+        *fill->m_path, fill->m_transform)});
+    damage.m_scales.emplace_back(
+      minimum * (1 - SCALE_MARGIN), maximum * (1 + SCALE_MARGIN));
+    auto masks = Supersampler::get_mask_scales(
+      *previous->m_path, fill->m_transform);
+    auto other = Supersampler::get_mask_scales(
+      *fill->m_path, fill->m_transform);
+    if(masks != other) {
+      damage.m_scales.emplace_back(std::min(masks.first, other.first),
+        std::max(masks.second, other.second));
     }
     return damage;
   }
@@ -454,8 +462,9 @@ namespace {
             extent.m_bounds, extent.m_margin, minimum, maximum));
         };
         add(damage->m_changed, 0, std::numeric_limits<double>::infinity());
-        add(damage->m_bounds, damage->m_minimum_scale,
-          damage->m_maximum_scale);
+        for(auto& scales : damage->m_scales) {
+          add(damage->m_bounds, scales.first, scales.second);
+        }
       }
       if(auto layer = std::get_if<BeginLayerCommand>(&command)) {
         layers.push_back(layer);

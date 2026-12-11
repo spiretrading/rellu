@@ -22,6 +22,7 @@ namespace {
   constexpr auto MAXIMUM_COORDINATE = 1 << 20;
   constexpr auto COMPLEXITY_SAMPLES = 8;
   constexpr auto COMPLEXITY_THRESHOLD = 0.25f;
+  constexpr auto MASK_MARGIN = 0.01;
 
   enum class CurveType : unsigned char {
     LINE,
@@ -763,6 +764,51 @@ Antialiasing Supersampler::get_antialiasing(
     return Antialiasing::ANALYTIC;
   }
   return measure.get_antialiasing();
+}
+
+std::pair<double, double> Supersampler::get_mask_scales(
+    const Path& path, const Matrix& matrix) {
+  constexpr auto LIMIT = 1e9;
+  auto measure = measure_points(path, matrix);
+  if(!measure.is_bounded()) {
+    return std::pair(0.0, std::numeric_limits<double>::infinity());
+  }
+  auto width = static_cast<double>(measure.m_right - measure.m_left);
+  auto height = static_cast<double>(measure.m_bottom - measure.m_top);
+  auto fits = [] (double columns, double rows) {
+    auto w = std::ceil(columns);
+    return w <= MASK_WIDTH &&
+      ((static_cast<int>(w) + 3) & ~3) * std::ceil(rows) <= MASK_STORAGE;
+  };
+  auto is_mask = [&] (double scale) {
+    return fits(width * scale * (1 + MASK_MARGIN) + 2,
+      height * scale * (1 + MASK_MARGIN) + 2);
+  };
+  auto is_runs = [&] (double scale) {
+    return !fits(width * scale * (1 - MASK_MARGIN),
+      height * scale * (1 - MASK_MARGIN));
+  };
+  auto find = [&] (auto is_lower) {
+    auto low = 1 / LIMIT;
+    auto high = LIMIT;
+    if(!is_lower(low)) {
+      return 0.0;
+    } else if(is_lower(high)) {
+      return std::numeric_limits<double>::infinity();
+    }
+    for(auto i = 0; i != 100; ++i) {
+      auto middle = std::sqrt(low * high);
+      if(is_lower(middle)) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  };
+  return std::pair(find(is_mask), find([&] (auto scale) {
+    return !is_runs(scale);
+  }));
 }
 
 double Supersampler::get_supersampled_scale(
