@@ -1620,6 +1620,9 @@ std::vector<NodeId> Rellu::materialize_reference(
   }
   auto container = document.get(parent).get_group();
   auto is_stacked = container && container->m_stack;
+  if(!margin && is_stacked) {
+    margin = header.m_stack_margin;
+  }
   if(margin && is_stacked && !container->m_stack->m_spacing.contains(id)) {
     auto stack = *container;
     stack.m_stack->m_spacing.emplace(id, *margin);
