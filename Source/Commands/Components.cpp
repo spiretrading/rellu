@@ -1252,6 +1252,7 @@ bool Rellu::edit_rendered_header(const Document& document,
     return false;
   }
   materialize_reference(document, transaction, id);
+  header.m_stack_margin = document.get(id).m_header.m_stack_margin;
   transaction.replace_header(std::move(header));
   return true;
 }
@@ -1381,6 +1382,7 @@ std::vector<NodeId> Rellu::materialize_reference(
     std::vector<NodeId>();
   auto parent = node->m_parent;
   auto index = get_index(document, id);
+  auto margin = get_item_margin(document, id);
   auto source = document.get(resolution->m_source);
   auto is_compound = source.get_shape() &&
     std::holds_alternative<CompoundShape>(source.get_shape()->m_geometry);
@@ -1427,6 +1429,15 @@ std::vector<NodeId> Rellu::materialize_reference(
       role->m_states.clear();
       role->m_is_main = false;
     }
+  }
+  auto container = document.get(parent).get_group();
+  auto is_stacked = container && container->m_stack;
+  if(margin && is_stacked && !container->m_stack->m_spacing.contains(id)) {
+    auto stack = *container;
+    stack.m_stack->m_spacing.emplace(id, *margin);
+    transaction.replace_payload(parent, std::move(stack));
+  } else if(margin && !container) {
+    header.m_stack_margin = margin;
   }
   auto holder = NodeId();
   if(!own.empty()) {
@@ -2868,6 +2879,7 @@ namespace {
           return;
         }
         materialize_reference(*m_document, *m_transaction, id);
+        header.m_stack_margin = m_document->get(id).m_header.m_stack_margin;
         m_transaction->replace_header(std::move(header));
         clear_inverses();
       }

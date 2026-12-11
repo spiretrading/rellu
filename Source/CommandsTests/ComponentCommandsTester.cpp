@@ -1943,6 +1943,54 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_overridden(document, instance, copy_b).empty());
   }
 
+  TEST_CASE("editable_stack") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(
+        artboard, make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      for(auto y : {0, 30, 60}) {
+        items.push_back(transaction.append(list,
+          make_header("Item", make_translation(0, y)),
+          make_rectangle_shape(80, 20)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      list, items[0], 25, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto copies = std::vector<NodeId>();
+    auto expected = std::vector<Rect>();
+    for(auto& item : items) {
+      copies.push_back(find_copy(
+        document, instance, get_master_node(document, card, item)));
+      expected.push_back(*get_world_bounds(document, copies.back()));
+    }
+    auto list_copy = document.get(instance).m_children[0];
+    edit(history, copies[0],
+      std::make_unique<SetOpacityCommand>(std::vector{copies[0]}, 0.5));
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{list_copy}, "Edit"));
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      REQUIRE(*get_world_bounds(document, copies[i]) == expected[i]);
+    }
+    REQUIRE(get_item_margin(document, copies[0]) == 25);
+    REQUIRE(get_item_margin(document, copies[1]) == 10);
+  }
+
   TEST_CASE("sizes") {
     auto document = Document();
     auto parts = build_parts(document);
