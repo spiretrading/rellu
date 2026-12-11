@@ -317,9 +317,9 @@ Scene::Ghost Scene::make_ghost(const NodeId& id) {
   }
   auto& frame = artboard->get_artboard()->m_frame;
   auto world = get_world(*m_document, *node);
-  if(auto record = m_ghost_records.find(id);
-      world && record != m_ghost_records.end() &&
-        record->second.m_frame == frame) {
+  if(auto record = m_ghost_records.find(id); world &&
+      record != m_ghost_records.end() && m_builder.is_text_deferred() &&
+      record->second.m_frame == frame) {
     auto& previous = record->second.m_world;
     if(world->m_a == previous.m_a && world->m_b == previous.m_b &&
         world->m_c == previous.m_c && world->m_d == previous.m_d &&

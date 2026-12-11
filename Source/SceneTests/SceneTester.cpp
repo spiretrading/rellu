@@ -683,6 +683,29 @@ TEST_SUITE("Scene") {
     REQUIRE(is_rasterized(3));
   }
 
+  TEST_CASE("blank_ghost_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto text = transaction.append(
+      board, make_header(make_translation(10, 50)), make_text(u" "));
+    transaction.commit();
+    auto region = Rect(1000, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(make_scale(2, 2));
+    scene.set_text_region(region);
+    scene.set_ghosts({text});
+    for(auto i = 0; i != 10; ++i) {
+      scene.update(region, std::chrono::hours(1));
+      if(scene.is_current()) {
+        scene.rasterize(region, std::chrono::hours(1));
+      }
+    }
+    REQUIRE(scene.is_current());
+    REQUIRE(scene.is_rasterized());
+  }
+
   TEST_CASE("translated_ghosts") {
     auto document = Document();
     auto transaction = Transaction(document);
