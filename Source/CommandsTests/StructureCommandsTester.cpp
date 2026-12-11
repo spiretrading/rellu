@@ -413,6 +413,67 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(!document.find(grid));
   }
 
+  TEST_CASE("move_emptying_parents") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto board = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(600, 50, 100, 100);
+      board = transaction.append(NodeId(), make_header("Board"), artboard);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    require_undoable(history, std::make_unique<ReparentCommand>(
+      std::vector{scene.m_ellipse, scene.m_text}, scene.m_artboard, 0,
+      EmptiedParents::ALL));
+    REQUIRE(!document.find(scene.m_group));
+    history.undo();
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{scene.m_ellipse, scene.m_text}, scene.m_artboard, 0));
+    REQUIRE(document.get(scene.m_group).m_children.empty());
+    history.undo();
+    auto children = document.get(scene.m_artboard).m_children;
+    require_undoable(history, std::make_unique<ReparentCommand>(
+      children, board, 0, EmptiedParents::ALL));
+    REQUIRE(!document.find(scene.m_artboard));
+  }
+
+  TEST_CASE("group_emptying_parents") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    require_undoable(history, std::make_unique<GroupCommand>(
+      std::vector{scene.m_ellipse, scene.m_text, scene.m_mask}));
+    REQUIRE(!document.find(scene.m_group));
+    history.undo();
+    require_undoable(history, std::make_unique<RepeatGridCommand>(
+      std::vector{scene.m_ellipse, scene.m_text, scene.m_mask}));
+    REQUIRE(!document.find(scene.m_group));
+    history.undo();
+    auto group = history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_ellipse, scene.m_text}))->get_selection()->front();
+    REQUIRE(document.get(group).m_parent == scene.m_group);
+    history.undo();
+    auto board = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(600, 50, 100, 100);
+      board = transaction.append(NodeId(), make_header("Board"), artboard);
+      dot = transaction.append(board, make_header("Dot"),
+        make_rectangle_shape(5, 5));
+      transaction.commit();
+    }
+    auto nodes = document.get(scene.m_artboard).m_children;
+    nodes.push_back(dot);
+    require_undoable(history, std::make_unique<GroupCommand>(nodes));
+    REQUIRE(document.get(scene.m_artboard).m_children.empty());
+  }
+
   TEST_CASE("duplicate") {
     auto document = Document();
     auto scene = build_scene(document);

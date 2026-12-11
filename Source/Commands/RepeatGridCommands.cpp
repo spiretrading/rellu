@@ -268,14 +268,16 @@ void RepeatGridCommand::apply(
     DEFAULT_REPEAT_SPACING, DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
   if(is_cell) {
-    ReparentCommand(nodes, m_grid, 0).apply(document, transaction);
+    ReparentCommand(nodes, m_grid, 0, EmptiedParents::GROUPS).apply(
+      document, transaction);
     return;
   }
   auto cell = NodeHeader();
   cell.m_is_naming_disabled = true;
   cell.m_transform = make_translation(-bounds->m_x, -bounds->m_y);
   auto cell_id = transaction.append(m_grid, std::move(cell), Group());
-  ReparentCommand(std::move(nodes), cell_id, 0).apply(document, transaction);
+  ReparentCommand(std::move(nodes), cell_id, 0,
+    EmptiedParents::GROUPS).apply(document, transaction);
 }
 
 std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {

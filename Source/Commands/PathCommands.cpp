@@ -561,7 +561,8 @@ void BooleanCommand::apply(
     }
   }
   m_compound = transaction.insert(parent, index, std::move(header), shape);
-  ReparentCommand(nodes, m_compound, 0).apply(document, transaction);
+  ReparentCommand(nodes, m_compound, 0, EmptiedParents::GROUPS).apply(
+    document, transaction);
   clear_pins(document, transaction, m_compound);
   std::get<CompoundShape>(shape.m_geometry).m_path =
     Shared(combine_children(document, m_compound, m_operation, m_outliner));

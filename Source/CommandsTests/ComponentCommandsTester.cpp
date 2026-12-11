@@ -976,12 +976,34 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!get_role(document, instance).m_overrides.m_removed.empty());
     history.undo();
     REQUIRE(document.find(copy));
+  }
+
+  TEST_CASE("delete_emptied_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
     auto layers = document.get(parts.m_group).m_children;
     require_undoable(history,
       std::make_unique<DeleteCommand>(layers, true));
-    REQUIRE(document.get(parts.m_group).m_children.empty());
+    REQUIRE(!document.find(parts.m_group));
+    REQUIRE(!document.find(instance));
+    REQUIRE(!document.get_resources().m_components.contains(component));
+    REQUIRE(document.find(parts.m_artboard));
+    history.undo();
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, state));
+    layers = document.get(parts.m_group).m_children;
+    require_undoable(history,
+      std::make_unique<DeleteCommand>(layers, true));
+    REQUIRE(!document.find(parts.m_group));
     REQUIRE(document.find(instance));
-    REQUIRE(document.get_resources().m_components.contains(component));
+    REQUIRE(document.get_resources().m_components.at(component).
+      m_states.empty());
   }
 
   TEST_CASE("missing_override_layers") {

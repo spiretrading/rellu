@@ -94,10 +94,11 @@ TEST_SUITE("EditActions") {
       };
       auto require_cut = [&] {
         REQUIRE(!is_shown(ids.m_reference));
-        REQUIRE(is_shown(ids.m_instance) == is_main);
+        REQUIRE(!is_shown(ids.m_instance));
         for(auto& copy : copies) {
           REQUIRE(is_shown(copy) == !is_main);
         }
+        REQUIRE(document.get_resources().m_components.empty() == is_main);
       };
       auto require_whole = [&] {
         REQUIRE(document.get(ids.m_reference).get_reference());

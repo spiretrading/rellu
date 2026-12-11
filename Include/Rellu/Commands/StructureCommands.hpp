@@ -68,6 +68,22 @@ namespace Rellu {
       std::optional<Orientation> m_stack;
   };
 
+  /** Lists which of the parents that moved layers leave empty are removed. */
+  enum class EmptiedParents {
+
+    /** They are kept. */
+    KEPT,
+
+    /** Those other than artboards are removed, as grouping in Adobe XD does. */
+    GROUPS,
+
+    /**
+     * All of them are removed, as moving layers in Adobe XD's Layers panel
+     * does.
+     */
+    ALL
+  };
+
   /**
    * Moves nodes into a container, keeping where they appear on the canvas,
    * labelled Move. On the canvas, as in Adobe XD, artboards stay beneath
@@ -82,9 +98,12 @@ namespace Rellu {
        * @param parent The container, or nil for the canvas.
        * @param index The position among the container's other children at
        *        which the nodes are placed.
+       * @param emptied Which of the parents the nodes leave empty are
+       *        removed, as remove_layers removes them.
        */
       ReparentCommand(std::vector<NodeId> nodes, const NodeId& parent,
-        std::size_t index) noexcept;
+        std::size_t index,
+        EmptiedParents emptied = EmptiedParents::KEPT) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -93,11 +112,17 @@ namespace Rellu {
       std::vector<NodeId> m_nodes;
       NodeId m_parent;
       std::size_t m_index;
+      EmptiedParents m_emptied;
+
+      void place(const Document& document, Transaction& transaction,
+        const std::vector<NodeId>& nodes) const;
   };
 
   /**
    * Groups nodes, labelled Group. The group takes the place of the topmost
-   * node, and every node keeps where it appears on the canvas.
+   * node, and every node keeps where it appears on the canvas. A parent
+   * other than an artboard that the nodes leave empty is removed as
+   * remove_layers removes it.
    */
   class GroupCommand : public Command {
     public:
@@ -183,9 +208,10 @@ namespace Rellu {
   /**
    * Removes layers as Adobe XD's Delete does: a parent that a removal leaves
    * empty goes too, and so do the parents that its removal leaves empty in
-   * turn, except an artboard, a mask, whose shapes remain, a main component
-   * and the root of a component's tree; a repeat grid's cell left empty
-   * takes the whole repeat grid with it.
+   * turn, except an artboard, a mask, whose shapes remain, and the root of
+   * a component's tree; a repeat grid's cell left empty takes the whole
+   * repeat grid with it, and a main component left empty takes the state it
+   * shows, or in its default state, its instances and the component.
    * @param document The document holding the layers.
    * @param transaction The open transaction on the <i>document</i>.
    * @param nodes The layers to remove, none of them a descendant of

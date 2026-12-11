@@ -576,14 +576,17 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(panel.move(nodes, folder, 1));
     REQUIRE(document.get(folder).m_children ==
       std::vector({inner, ids.m_background, ids.m_label}));
+    REQUIRE(!document.find(ids.m_card));
     require_selected();
     editor.undo();
+    REQUIRE(document.get(ids.m_card).m_children ==
+      std::vector({ids.m_background, ids.m_label}));
     require_selected();
     editor.redo();
     require_selected();
     {
       auto transaction = Transaction(document);
-      transaction.move(ids.m_background, ids.m_card, 0);
+      transaction.move(ids.m_background, ids.m_artboard, 0);
       transaction.remove(ids.m_label);
       transaction.commit();
     }

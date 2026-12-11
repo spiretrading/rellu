@@ -10,6 +10,7 @@
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -298,6 +299,85 @@ namespace {
         std::move(copy.first), std::move(copy.second));
     }
   }
+
+  bool is_emptied(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node || !node->m_children.empty()) {
+      return false;
+    }
+    auto rendered = find_rendered_node(document, id);
+    auto group = rendered ? rendered->get_group() : nullptr;
+    return !group || !group->m_mask;
+  }
+
+  std::vector<NodeId> get_parents(
+      const Document& document, const std::vector<NodeId>& nodes) {
+    auto parents = std::vector<NodeId>();
+    for(auto& id : nodes) {
+      auto& parent = document.get(id).m_parent;
+      if(!parent.is_nil() &&
+          std::find(parents.begin(), parents.end(), parent) == parents.end()) {
+        parents.push_back(parent);
+      }
+    }
+    return parents;
+  }
+
+  void remove_emptied(const Document& document, Transaction& transaction,
+      const std::vector<NodeId>& parents, EmptiedParents emptied) {
+    if(emptied == EmptiedParents::KEPT) {
+      return;
+    }
+    auto nodes = std::vector<NodeId>();
+    for(auto& parent : parents) {
+      if(is_emptied(document, parent) && (emptied == EmptiedParents::ALL ||
+          !document.get(parent).get_artboard())) {
+        nodes.push_back(parent);
+      }
+    }
+    remove_layers(document, transaction, std::move(nodes));
+  }
+
+  bool is_placed(const Document& document, const NodeId& id) {
+    auto root = id;
+    for(auto node = document.find(id); node;
+        node = document.find(node->m_parent)) {
+      root = node->get_id();
+    }
+    return document.is_on_canvas(root);
+  }
+
+  void drop_component(const Document& document, Transaction& transaction,
+      const ComponentId& id) {
+    auto& components = document.get_resources().m_components;
+    auto component = components.find(id);
+    if(component == components.end() ||
+        !find_instances(document, id).empty()) {
+      return;
+    }
+    auto states = std::unordered_set<StateId>();
+    states.insert(component->second.m_default_state);
+    for(auto& state : component->second.m_states) {
+      states.insert(state.m_id);
+    }
+    for(auto& interaction :
+        std::vector<Interaction>(document.get_prototype().m_interactions)) {
+      if(auto transition =
+          std::get_if<StateTransition>(&interaction.m_action);
+          transition && states.contains(transition->m_state)) {
+        transaction.remove_interaction(interaction.m_id);
+      }
+    }
+    auto groups = document.get_resources().m_asset_groups;
+    auto element = to_string(component->second.m_master);
+    for(auto& group : groups) {
+      std::erase(group.m_elements, element);
+    }
+    if(groups != document.get_resources().m_asset_groups) {
+      transaction.set_asset_groups(std::move(groups));
+    }
+    transaction.remove_component(id);
+  }
 }
 
 ArrangeCommand::ArrangeCommand(
@@ -378,10 +458,11 @@ void ArrangeCommand::apply(const Document& document, Transaction& transaction) {
 }
 
 ReparentCommand::ReparentCommand(std::vector<NodeId> nodes,
-  const NodeId& parent, std::size_t index) noexcept
+  const NodeId& parent, std::size_t index, EmptiedParents emptied) noexcept
   : m_nodes(std::move(nodes)),
     m_parent(parent),
-    m_index(index) {}
+    m_index(index),
+    m_emptied(emptied) {}
 
 std::string ReparentCommand::get_label() const {
   return "Move";
@@ -394,6 +475,13 @@ void ReparentCommand::apply(
   }
   auto nodes = get_top_level(document, m_nodes);
   sort_by_z_order(document, nodes);
+  auto parents = get_parents(document, nodes);
+  place(document, transaction, nodes);
+  remove_emptied(document, transaction, parents, m_emptied);
+}
+
+void ReparentCommand::place(const Document& document,
+    Transaction& transaction, const std::vector<NodeId>& nodes) const {
   auto index = m_index;
   if(m_parent.is_nil()) {
     auto is_artboard = [&] (const NodeId& id) {
@@ -490,7 +578,9 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
   }
   header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   m_group = transaction.insert(parent, index, std::move(header), Group());
+  auto parents = get_parents(document, nodes);
   reparent(document, transaction, nodes, m_group, 0, false);
+  remove_emptied(document, transaction, parents, EmptiedParents::GROUPS);
 }
 
 std::optional<std::vector<NodeId>> GroupCommand::get_selection() const {
@@ -589,19 +679,39 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
 
 void Rellu::remove_layers(const Document& document, Transaction& transaction,
     std::vector<NodeId> nodes) {
+  auto components = std::vector<ComponentId>();
+  auto states = std::vector<std::pair<ComponentId, StateId>>();
   for(auto i = std::size_t(0); i < nodes.size(); ++i) {
     auto id = nodes[i];
     auto node = document.find(id);
     if(!node || is_tree_root(document, id)) {
       continue;
     }
+    if(auto role = get_instance_role(*node);
+        role && role->m_is_main && node->m_children.empty()) {
+      auto& definitions = document.get_resources().m_components;
+      if(auto definition = definitions.find(role->m_component);
+          definition != definitions.end()) {
+        if(role->m_state.is_nil() ||
+            role->m_state == definition->second.m_default_state) {
+          for(auto& instance : find_instances(document, role->m_component)) {
+            if(instance != id && is_placed(document, instance) &&
+                find_mirrored_node(document, instance).is_nil()) {
+              nodes.push_back(instance);
+            }
+          }
+          components.push_back(role->m_component);
+        } else {
+          states.emplace_back(role->m_component, role->m_state);
+        }
+      }
+    }
     auto parent = document.find(node->m_parent);
     auto rendered = parent ? find_rendered_node(document, parent->get_id()) :
       nullptr;
     auto group = rendered ? rendered->get_group() : nullptr;
-    auto role = parent ? get_instance_role(*parent) : nullptr;
     if(parent && parent->m_children.size() == 1 && !parent->get_artboard() &&
-        !(group && group->m_mask) && !(role && role->m_is_main) &&
+        !(group && group->m_mask) &&
         (!parent->m_parent.is_nil() || document.is_on_canvas(node->m_parent))) {
       auto container = find_rendered_node(document, parent->m_parent);
       auto container_group = container ? container->get_group() : nullptr;
@@ -612,6 +722,15 @@ void Rellu::remove_layers(const Document& document, Transaction& transaction,
       }
     }
     transaction.remove(id);
+  }
+  for(auto& component : components) {
+    drop_component(document, transaction, component);
+  }
+  for(auto& state : states) {
+    if(document.get_resources().m_components.contains(state.first)) {
+      RemoveStateCommand(state.first, state.second).apply(
+        document, transaction);
+    }
   }
 }
 

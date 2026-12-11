@@ -796,7 +796,8 @@ bool LayersPanel::move(const std::vector<NodeId>& nodes, const NodeId& parent,
   sort_by_z_order(m_editor->get_document(), ordered);
   try {
     return static_cast<bool>(m_editor->execute(
-      std::make_unique<ReparentCommand>(std::move(ordered), parent, index)));
+      std::make_unique<ReparentCommand>(
+        std::move(ordered), parent, index, EmptiedParents::ALL)));
   } catch(const std::exception&) {
     return false;
   }
