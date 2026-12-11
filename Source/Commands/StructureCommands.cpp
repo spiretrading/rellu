@@ -14,6 +14,7 @@
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 
 using namespace Rellu;
 
@@ -336,7 +337,12 @@ void ArrangeCommand::apply(const Document& document, Transaction& transaction) {
     auto& parent = selection.first;
     auto children = document.get_children(parent);
     auto background = NodeId();
-    if(auto container = document.find(parent)) {
+    auto container = document.find(parent);
+    if(container && container->get_reference()) {
+      auto resolution = resolve_reference(document.get_nodes(), parent);
+      container = resolution ? document.find(resolution->m_source) : nullptr;
+    }
+    if(container) {
       if(auto group = container->get_group(); group &&
           ((group->m_stack && group->m_stack->m_has_background) ||
             (group->m_padding && group->m_padding->m_has_background)) &&

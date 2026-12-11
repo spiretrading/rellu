@@ -13,6 +13,7 @@
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -2277,6 +2278,288 @@ TEST_SUITE("ComponentCommands") {
     require_children(2, 1);
     remove(document.get(nested).m_children.front());
     require_children(1, 1);
+  }
+
+  TEST_CASE("edit_layers_within_reference") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    {
+      auto transaction = Transaction(document);
+      auto group =
+        transaction.append(parts.m_group, make_header("Dots"), Group());
+      transaction.append(
+        group, make_header("Dot 1"), make_rectangle_shape(4, 4));
+      transaction.append(
+        group, make_header("Dot 2"), make_rectangle_shape(4, 4));
+      transaction.append(
+        group, make_header("Dot 3"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(0, 200)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto group = document.get(main).m_children.back();
+    REQUIRE(document.get(group).get_reference());
+    auto dot = document.get(group).m_children.front();
+    auto dots = document.get(document.get(document.get_resources().
+      m_components.at(component).m_master).m_children.back()).m_children;
+    auto copies = document.get(document.get(instance).m_children.back()).
+      m_children;
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{dot}, Arrangement::BRING_TO_FRONT));
+    REQUIRE(document.get(group).m_children.back() == dot);
+    REQUIRE(document.get(document.get(document.get_resources().
+      m_components.at(component).m_master).m_children.back()).m_children ==
+        std::vector{dots[1], dots[2], dots[0]});
+    REQUIRE(document.get(document.get(instance).m_children.back()).
+      m_children == std::vector{copies[1], copies[2], copies[0]});
+    require_xd_form(document);
+    auto pad = [&] (const NodeId& id, bool has_background) {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(id).get_group();
+      payload.m_padding = Padding();
+      payload.m_padding->m_has_background = has_background;
+      transaction.replace_payload(id, payload);
+      transaction.commit();
+    };
+    auto master = document.get(document.get_resources().m_components.at(
+      component).m_master).m_children.back();
+    pad(master, true);
+    auto order = document.get(master).m_children;
+    auto shown = document.get(group).m_children;
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{shown.front()}, Arrangement::BRING_TO_FRONT));
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{shown.back()}, Arrangement::SEND_TO_BACK));
+    REQUIRE(document.get(group).m_children ==
+      std::vector{shown[0], shown[2], shown[1]});
+    REQUIRE(document.get(master).m_children ==
+      std::vector{order[0], order[2], order[1]});
+  }
+
+  TEST_CASE("duplicate_in_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      auto group =
+        transaction.append(parts.m_group, make_header("Dots"), Group());
+      transaction.append(group, make_header("Dot"),
+        make_rectangle_shape(4, 4));
+      transaction.append(group, make_header("Dot"),
+        make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto inner = make_component(history, icon);
+    auto outer = make_component(history, parts.m_group);
+    auto group = document.get(parts.m_group).m_children.back();
+    add_instance(history, inner, group, 2, 2);
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    group = document.get(instance).m_children.back();
+    auto children = document.get(group).m_children;
+    REQUIRE(children.size() == 3);
+    auto require_added = [&] (const NodeId& parent, const NodeId& added) {
+      auto& role = get_role(document, instance);
+      REQUIRE(document.get(added).m_parent == parent);
+      REQUIRE(std::find(role.m_overrides.m_added.begin(),
+        role.m_overrides.m_added.end(), added) !=
+          role.m_overrides.m_added.end());
+      REQUIRE(!document.get(added).get_reference());
+      auto sources = std::vector<NodeId>();
+      for(auto& entry : role.m_sync_map) {
+        sources.push_back(entry.second);
+      }
+      std::sort(sources.begin(), sources.end());
+      REQUIRE(std::unique(sources.begin(), sources.end()) == sources.end());
+      require_xd_form(document);
+    };
+    for(auto& child : {children[0], children[2], group}) {
+      edit(history, child,
+        std::make_unique<DuplicateCommand>(std::vector{child}));
+      auto& siblings = document.get(document.get(child).m_parent).m_children;
+      require_added(document.get(child).m_parent,
+        *(std::find(siblings.begin(), siblings.end(), child) + 1));
+      REQUIRE(history.undo());
+    }
+    edit(history, group,
+      std::make_unique<DuplicateCommand>(std::vector{group}));
+    auto copy = document.get(instance).m_children.back();
+    auto dot = document.get(parts.m_group).m_children.back();
+    dot = document.get(dot).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    REQUIRE(get_fill(document, document.get(copy).m_children.front()) !=
+      make_color(0, 255, 0));
+    auto icon_dot = document.get(icon).m_children.front();
+    edit(history, icon_dot, make_fill(icon_dot, make_color(0, 0, 255)));
+    auto nested = document.get(copy).m_children.back();
+    REQUIRE(get_instance_role(document.get(nested)));
+    auto resolution = resolve_reference(
+      document.get_nodes(), document.get(nested).m_children.front());
+    REQUIRE(resolution);
+    REQUIRE(get_fill(document, resolution->m_source) ==
+      make_color(0, 0, 255));
+  }
+
+  TEST_CASE("structure_overrides") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto i = 0; i != 3; ++i) {
+        transaction.append(
+          icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      }
+      auto group =
+        transaction.append(parts.m_group, make_header("Dots"), Group());
+      for(auto i = 0; i != 4; ++i) {
+        transaction.append(
+          group, make_header("Dot"), make_rectangle_shape(4, 4));
+      }
+      transaction.commit();
+    }
+    auto inner = make_component(history, icon);
+    auto outer = make_component(history, parts.m_group);
+    auto main = document.get(parts.m_group).m_children.back();
+    auto nested_main = add_instance(history, inner, parts.m_group, 2, 2);
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto nested = document.get(instance).m_children.back();
+    auto group = *(document.get(instance).m_children.end() - 2);
+    auto dots = document.get(group).m_children;
+    auto nested_dots = document.get(nested).m_children;
+    auto get_master = [&] (std::size_t index) {
+      return *(document.get(document.get_resources().m_components.at(outer).
+        m_master).m_children.end() - index);
+    };
+    auto master_dots = document.get(get_master(2)).m_children;
+    auto nested_master_dots = document.get(get_master(1)).m_children;
+    edit(history, dots[0], std::make_unique<ArrangeCommand>(
+      std::vector{dots[0]}, Arrangement::BRING_TO_FRONT));
+    edit(history, dots[1],
+      std::make_unique<DeleteCommand>(std::vector{dots[1]}));
+    edit(history, nested_dots[0], std::make_unique<ArrangeCommand>(
+      std::vector{nested_dots[0]}, Arrangement::BRING_TO_FRONT));
+    edit(history, nested_dots[1],
+      std::make_unique<DeleteCommand>(std::vector{nested_dots[1]}));
+    auto& overrides = get_role(document, instance).m_overrides;
+    REQUIRE(overrides.m_reordered ==
+      std::map<NodeId, NodeId>{{master_dots[0], dots[0]}});
+    REQUIRE(overrides.m_removed == std::vector{master_dots[1]});
+    REQUIRE(overrides.m_owners == std::map<NodeId, NodeId>{
+      {master_dots[0], group}, {master_dots[1], group}});
+    auto& nested_overrides = get_role(document, nested).m_overrides;
+    REQUIRE(nested_overrides.m_reordered ==
+      std::map<NodeId, NodeId>{{nested_master_dots[0], nested_dots[0]}});
+    REQUIRE(nested_overrides.m_removed == std::vector{nested_master_dots[1]});
+    REQUIRE(nested_overrides.m_owners.empty());
+    require_xd_form(document);
+    auto require_kept = [&] (std::size_t added) {
+      auto require_order = [&] (const auto& id, const auto& order) {
+        auto children = document.get(id).m_children;
+        REQUIRE(children.size() == order.size() + added);
+        std::erase_if(children, [&] (const auto& child) {
+          return std::find(order.begin(), order.end(), child) == order.end();
+        });
+        REQUIRE(children == order);
+      };
+      require_order(group, std::vector{dots[2], dots[3], dots[0]});
+      require_order(nested, std::vector{nested_dots[2], nested_dots[0]});
+      require_xd_form(document);
+    };
+    auto insert = [&] (const NodeId& parent) {
+      history.execute(std::make_unique<InsertNodeCommand>("Rectangle", parent,
+        make_header("Added"), make_rectangle_shape(4, 4)));
+    };
+    require_kept(0);
+    insert(main);
+    insert(icon);
+    require_kept(1);
+    insert(main);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{nested_main}, "Edit"));
+    edit(history, nested_main, std::make_unique<InsertNodeCommand>(
+      "Rectangle", nested_main, make_header("Added"),
+      make_rectangle_shape(4, 4)));
+    require_kept(2);
+  }
+
+  TEST_CASE("repeat_grid_cells") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      cell = transaction.append(parts.m_group, make_header("Cell"), Group());
+      transaction.append(cell, make_header("Dot 1"),
+        make_rectangle_shape(4, 4));
+      transaction.append(cell, make_header("Dot 2"),
+        make_rectangle_shape(4, 4));
+      transaction.append(cell, make_header("Dot 3"),
+        make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{cell})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(100, 4)));
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto trees = std::vector<NodeId>({parts.m_group, document.get_resources().
+      m_components.at(component).m_master, instance});
+    auto get_dots = [&] (const NodeId& tree) {
+      auto dots = std::vector<std::vector<NodeId>>();
+      auto& grid = document.get(document.get(tree).m_children.back());
+      for(auto& cell : grid.m_children) {
+        auto node = cell;
+        while(document.get(node).m_children.size() == 1) {
+          node = document.get(node).m_children.front();
+        }
+        dots.push_back(document.get(node).m_children);
+      }
+      return dots;
+    };
+    auto require_dots = [&] (std::size_t count, double opacity) {
+      for(auto& tree : trees) {
+        auto dots = get_dots(tree);
+        REQUIRE(dots.size() == 5);
+        for(auto& cell : dots) {
+          REQUIRE(cell.size() == count);
+          auto resolution =
+            resolve_reference(document.get_nodes(), cell.front());
+          REQUIRE(document.get(resolution ? resolution->m_source :
+            cell.front()).m_header.m_opacity == opacity);
+        }
+      }
+      require_xd_form(document);
+    };
+    require_dots(3, 1);
+    edit(history, get_dots(instance)[2].front(),
+      make_fill(get_dots(instance)[2].front(), make_color(0, 255, 0)));
+    auto edited = get_dots(instance)[2].front();
+    history.execute(std::make_unique<DeleteCommand>(
+      std::vector{get_dots(parts.m_group)[1].back()}));
+    require_dots(2, 1);
+    auto dot = get_dots(parts.m_group)[1].front();
+    edit(history, dot,
+      std::make_unique<SetOpacityCommand>(std::vector{dot}, 0.5));
+    require_dots(2, 0.5);
+    REQUIRE(get_dots(instance)[2].front() == edited);
+    REQUIRE(get_fill(document, edited) == make_color(0, 255, 0));
+    require_xd_form(document);
   }
 
   TEST_CASE("nested_sync_map") {
