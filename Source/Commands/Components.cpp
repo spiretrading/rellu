@@ -52,6 +52,10 @@ namespace {
 
   using Names = std::vector<std::string>;
 
+  bool contains(const std::vector<NodeId>& ids, const NodeId& id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  }
+
   bool contains(const Names& names, std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
   }
@@ -1855,6 +1859,7 @@ namespace {
               original ? m_document->find(original->get_id()) : nullptr;
             if(instance && get_instance_role(*instance)) {
               collect_displaced(*instance, displaced);
+              drop_overrides(instance->get_id(), id);
             }
           }
         }
@@ -2039,10 +2044,16 @@ namespace {
       }
 
       void detach_duplicates(const ChangeSet& changes) {
-        auto inserted = std::unordered_set<NodeId>(
-          changes.m_inserted.begin(), changes.m_inserted.end());
+        auto ids = changes.m_inserted;
+        for(auto& id : changes.m_moved) {
+          if(m_document->find(id)) {
+            collect_subtree(*m_document, id, ids);
+          }
+        }
+        auto inserted =
+          std::unordered_set<NodeId>(ids.begin(), ids.end());
         auto copied = std::map<NodeId, std::unordered_set<NodeId>>();
-        for(auto& id : changes.m_inserted) {
+        for(auto& id : ids) {
           auto node = m_document->find(id);
           auto reference = node ? node->get_reference() : nullptr;
           auto scope = reference ? find_scope(id) : std::nullopt;
@@ -2230,6 +2241,26 @@ namespace {
         collect_displaced(instance.get_id(), role.m_sync_map, displaced);
         for(auto& state : role.m_states) {
           collect_displaced(state.m_tree, state.m_sync_map, displaced);
+        }
+      }
+
+      void drop_overrides(const NodeId& instance, const NodeId& id) {
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        for(auto context = find_context(instance);
+            context && !is_ancestor(*m_document, context->m_root, id);
+            context = find_outer_context(*context)) {
+          auto overrides = get_overrides(*context);
+          if(overrides && std::any_of(nodes.begin(), nodes.end(),
+              [&] (const auto& node) {
+                return overrides->m_properties.contains(node);
+              })) {
+            edit_overrides(*context, [&] (auto& overrides) {
+              for(auto& node : nodes) {
+                overrides.m_properties.erase(node);
+              }
+            });
+          }
         }
       }
 
@@ -2547,6 +2578,12 @@ namespace {
         }
         auto sync_map = get_sync_map(*scope);
         if(!sync_map || sync_map->contains(id)) {
+          return;
+        }
+        if(scope->m_kind == ContextKind::INSTANCE && std::any_of(
+            sync_map->begin(), sync_map->end(), [&] (const auto& entry) {
+              return entry.second == source && m_document->find(entry.first);
+            })) {
           return;
         }
         auto kept = source;
@@ -3161,7 +3198,7 @@ namespace {
         } else if(context->m_kind == ContextKind::MASTER) {
           m_sources.push_back(Event(id, mask));
         } else if(context->m_kind == ContextKind::STATE) {
-          record_override(*context, id, mask);
+          record_override(*context, id, recorded);
           m_sources.push_back(Event(id, mask));
         }
       }
@@ -3276,9 +3313,11 @@ namespace {
         auto mirrored = std::vector<NodeId>();
         for(auto& child : children) {
           auto child_source = get_source(owner, child);
-          if(child_source.is_nil()) {
+          if(child_source.is_nil() ||
+              is_moved(id, child, child_source, mirrored_source)) {
             added.push_back(child);
-          } else {
+          }
+          if(!child_source.is_nil()) {
             mapped.insert(child_source);
           }
           mirrored.push_back(child_source);
@@ -3323,32 +3362,50 @@ namespace {
             }
           }
           std::erase_if(overrides.m_added, [&] (const auto& child) {
-            return !m_document->find(child);
+            auto node = m_document->find(child);
+            return !node || node->m_parent != id &&
+              find_recorder(context, overrides, child) == id;
+          });
+          std::erase_if(overrides.m_removed, [&] (const auto& child) {
+            return mapped.contains(child) && contains(source_children, child);
           });
           for(auto& index : reordered) {
             overrides.m_reordered.insert_or_assign(
               mirrored[index], children[index]);
             record_owner(mirrored[index]);
           }
+          drop_owners(overrides);
         });
       }
 
+      bool is_moved(const NodeId& parent, const NodeId& id,
+          const NodeId& source, const NodeId& parent_source) {
+        auto node = m_document->find(source);
+        auto original = find_original(parent);
+        return node && node->m_parent != parent_source && original &&
+          !contains(original->m_children, id);
+      }
+
+      NodeId find_recorder(const Context& context,
+          const Overrides& overrides, const NodeId& id) const {
+        auto owner = overrides.m_owners.find(id);
+        return owner == overrides.m_owners.end() ?
+          context.m_root : owner->second;
+      }
+
       Context find_mirrored_owner(const Context& context) const {
-        auto sources = std::unordered_map<NodeId, NodeId>();
-        auto owner = find_conformed_source(context.m_root, sources);
-        if(owner.is_nil() || !mirrors_instance(context.m_root, owner)) {
-          return context;
-        }
-        auto tree = find_tree(owner);
+        auto owner = context;
         for(auto outer = find_outer_context(context); outer &&
             outer->m_kind != ContextKind::MASTER &&
             outer->m_kind != ContextKind::MAIN;
             outer = find_outer_context(*outer)) {
-          if(get_tree(*outer) == tree) {
-            return *outer;
+          auto source = get_source(*outer, context.m_root);
+          if(m_document->find(source) &&
+              mirrors_instance(context.m_root, source)) {
+            owner = *outer;
           }
         }
-        return context;
+        return owner;
       }
 
       std::vector<std::size_t> find_reordered(
@@ -3584,6 +3641,25 @@ namespace {
         });
       }
 
+      void leave(const Context& scope, const NodeId& id) {
+        auto current = find_scope(id);
+        if(current && current->m_root == scope.m_root) {
+          return;
+        }
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        edit_sync_map(scope, [&] (auto& sync_map) {
+          for(auto& node : nodes) {
+            sync_map.erase(node);
+          }
+        });
+        edit_overrides(scope, [&] (auto& overrides) {
+          for(auto& node : nodes) {
+            overrides.m_properties.erase(node);
+          }
+        });
+      }
+
       void push_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         if(auto reference = m_document->get(id).get_reference();
@@ -3620,8 +3696,14 @@ namespace {
           } else if(source_node->m_parent != source &&
               find_tree(child_source) == find_tree(source) &&
               !is_ancestor(*m_document, child_source, source)) {
+            auto scope = find_scope(child_source);
+            auto parent = source_node->m_parent;
             m_transaction->move(child_source, source,
               m_document->get(source).m_children.size());
+            if(scope) {
+              leave(*scope, child_source);
+            }
+            record_nested(parent, ChangeMask::CHILDREN);
             is_changed = true;
           }
         }
@@ -3981,6 +4063,56 @@ namespace {
         }
       }
 
+      bool shows_another_state(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto scope = find_context(id);
+        auto source_scope = find_context(source);
+        return scope && source_scope && scope->m_root != context.m_root &&
+          scope->m_kind == ContextKind::INSTANCE &&
+          (source_scope->m_kind == ContextKind::INSTANCE ||
+            source_scope->m_kind == ContextKind::MAIN) &&
+          get_tree(*scope) != get_tree(*source_scope);
+      }
+
+      void drop_owners(Overrides& overrides) const {
+        std::erase_if(overrides.m_owners, [&] (const auto& entry) {
+          return !contains(overrides.m_added, entry.first) &&
+            !contains(overrides.m_removed, entry.first) &&
+            !overrides.m_reordered.contains(entry.first);
+        });
+      }
+
+      void clear_removed(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto children = get_source_children(*m_document, source);
+        if(!children || children->empty()) {
+          return;
+        }
+        auto list = *children;
+        auto cleared = [&] (const auto& child) {
+          auto removed = std::unordered_set<NodeId>({child});
+          mark_mirrored(removed, list);
+          return std::any_of(list.begin(), list.end(),
+            [&] (const auto& child) { return removed.contains(child); });
+        };
+        for(auto scope = find_context(id); scope;
+            scope = find_outer_context(*scope)) {
+          if(auto overrides = get_overrides(*scope); overrides &&
+              std::any_of(overrides->m_removed.begin(),
+                overrides->m_removed.end(), cleared)) {
+            edit_overrides(*scope, [&] (auto& overrides) {
+              std::erase_if(overrides.m_removed, [&] (const auto& child) {
+                return cleared(child);
+              });
+              drop_owners(overrides);
+            });
+          }
+          if(scope->m_root == context.m_root) {
+            break;
+          }
+        }
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -3996,6 +4128,7 @@ namespace {
           return false;
         }
         auto source_children = *list;
+        auto is_switched = shows_another_state(context, id, source);
         auto removed = std::unordered_set<NodeId>();
         auto added = std::unordered_set<NodeId>();
         auto reordered = std::unordered_set<NodeId>();
@@ -4033,7 +4166,7 @@ namespace {
             previous = copy->second;
             continue;
           }
-          if(removed.contains(child) || previous_children !=
+          if(is_switched || removed.contains(child) || previous_children !=
               m_previous_children.end() && std::find(
                 previous_children->second.begin(),
                 previous_children->second.end(), child) !=
@@ -4047,6 +4180,7 @@ namespace {
               children.begin(), children.end(), previous) -
               children.begin()) + 1;
           }
+          clear_removed(context, id, child);
           auto copy = relocate(context, id, child, index);
           if(copy.is_nil()) {
             if(can_contain(
@@ -4074,7 +4208,7 @@ namespace {
             continue;
           }
           auto moved = m_document->find(child_source);
-          if(moved && find_tree(child_source) != tree) {
+          if(moved && (is_switched || find_tree(child_source) != tree)) {
             continue;
           }
           auto host = moved ? find_host(context, moved->m_parent,
@@ -4101,7 +4235,8 @@ namespace {
         auto& children = m_document->get(id).m_children;
         auto is_ordered = previous_children != m_previous_children.end() &&
           previous_children->second == source_children;
-        if(!is_ordered && std::none_of(children.begin(), children.end(),
+        if(!is_ordered && !is_switched && std::none_of(
+            children.begin(), children.end(),
             [&] (const auto& child) { return reordered.contains(child); })) {
           is_changed = reorder(context, id, source_children) || is_changed;
         }
