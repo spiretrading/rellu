@@ -2649,9 +2649,15 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(*get_world_bounds(document, background) == expected);
     background = document.get(outer.front()).m_children[0];
     expected = *get_world_bounds(document, background);
+    auto transform = get_transform(document, background);
     edit(history, background, std::make_unique<TranslateCommand>(
       std::vector{background}, Point(7, 3)));
-    REQUIRE(*get_world_bounds(document, background) == expected);
+    REQUIRE(get_transform(document, background) == transform);
+    REQUIRE(history.undo());
+    edit(history, background, std::make_unique<TransformCommand>(
+      std::vector{background}, make_rotation(0.4, expected.get_center()),
+      "Rotate", TransformMode::ROTATE));
+    REQUIRE(get_transform(document, background) == transform);
   }
 
   TEST_CASE("edits_keeping_stack") {
@@ -2661,6 +2667,8 @@ TEST_SUITE("ComponentCommands") {
     auto list = NodeId();
     auto background = NodeId();
     auto row = NodeId();
+    auto left = NodeId();
+    auto right = NodeId();
     auto item = NodeId();
     {
       auto transaction = Transaction(document);
@@ -2670,10 +2678,17 @@ TEST_SUITE("ComponentCommands") {
       card = transaction.append(
         artboard, make_header("Card", make_translation(20, 20)), Group());
       list = transaction.append(card, make_header("List"), Group());
-      row = transaction.append(list, make_header("Row"), Group());
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::HORIZONTAL);
+      row = transaction.append(list, make_header("Row"), stack);
+      right = transaction.append(row,
+        make_header("Right", make_translation(40, 0)),
+        make_rectangle_shape(20, 20));
       auto cell = transaction.append(row, make_header("Cell"), Group());
-      transaction.append(
+      left = transaction.append(
         cell, make_header("Left"), make_rectangle_shape(20, 20));
+      stack.m_stack->m_spacing.emplace(cell, 15);
+      transaction.replace_payload(row, stack);
       item = transaction.append(list, make_header("Item",
         make_translation(0, 30)), make_rectangle_shape(80, 20));
       transaction.append(list, make_header("Last",
@@ -2719,10 +2734,25 @@ TEST_SUITE("ComponentCommands") {
     }
     auto expected = *get_world_bounds(document, background_copy);
     REQUIRE(expected.m_height == 140);
+    auto left_copy = find(left);
+    edit(history, left_copy, std::make_unique<SetOpacityCommand>(
+      std::vector{left_copy}, 0.5));
+    REQUIRE(document.get(row_copy).get_reference());
+    REQUIRE(*get_world_bounds(document, background_copy) == expected);
+    auto right_copy = find(right);
+    auto right_transform = make_translation(40, 0);
+    REQUIRE(get_transform(document, right_copy) == right_transform);
+    edit(history, row_copy,
+      std::make_unique<SetOpacityCommand>(std::vector{row_copy}, 0.5));
+    REQUIRE(!document.get(row_copy).get_reference());
+    REQUIRE(*get_world_bounds(document, background_copy) == expected);
+    REQUIRE(get_transform(document, right_copy) == right_transform);
+    REQUIRE(history.undo());
     history.execute(std::make_unique<MakeEditableCommand>(
       std::vector{row_copy}, "Edit"));
     REQUIRE(!document.get(row_copy).get_reference());
     REQUIRE(*get_world_bounds(document, background_copy) == expected);
+    REQUIRE(get_transform(document, right_copy) == right_transform);
     edit(history, item_copy,
       std::make_unique<SetOpacityCommand>(std::vector{item_copy}, 0.5));
     REQUIRE(*get_world_bounds(document, background_copy) == expected);

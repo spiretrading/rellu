@@ -57,6 +57,7 @@ namespace {
     std::optional<Rect> m_background;
     std::optional<Rect> m_content;
     const Node* m_background_record = nullptr;
+    Matrix m_background_transform;
   };
 
   struct MarginPlan {
@@ -275,7 +276,7 @@ namespace {
             !is_reshaped(*original.get_shape(), *node.get_shape()) ||
             original.get_text())) {
         auto header = node.m_header;
-        header.m_transform = original.m_header.m_transform;
+        header.m_transform = baseline->m_background_transform;
         context.m_transaction->replace_header(std::move(header));
         auto payload = node.m_payload;
         if(auto shape = original.get_shape()) {
@@ -939,7 +940,12 @@ namespace {
         get_original_child_bounds(context, originals, id, background);
       if(auto entry = originals.m_records.find(background);
           entry != originals.m_records.end()) {
-        baseline.m_background_record = entry->second;
+        baseline.m_background_record =
+          find_original_source(context, originals, entry->second);
+        if(baseline.m_background_record) {
+          baseline.m_background_transform =
+            get_original_transform(context, originals, *entry->second);
+        }
       }
     }
     return baseline;
@@ -1950,20 +1956,17 @@ namespace {
     if(source.m_children.size() != copy.m_children.size()) {
       return true;
     }
-    auto find = [] (const Node& node, const NodeId& item) {
+    auto find = [&] (const Node& node, const NodeId& item) {
       auto& spacing = node.get_group()->m_stack->m_spacing;
-      auto entry = spacing.find(item);
-      return entry == spacing.end() ? std::nullopt :
-        std::optional(entry->second);
+      if(auto entry = spacing.find(item); entry != spacing.end()) {
+        return std::optional(entry->second);
+      }
+      return document.find(item) ? get_item_margin(document, item) :
+        std::nullopt;
     };
     for(auto i = std::size_t(0); i != copy.m_children.size(); ++i) {
-      auto& item = source.m_children[i];
-      auto margin = find(source, item);
-      auto copied = find(copy, copy.m_children[i]);
-      if(copied && !margin && document.find(item)) {
-        margin = get_item_margin(document, item);
-      }
-      if(copied != margin) {
+      auto margin = find(copy, copy.m_children[i]);
+      if(margin && margin != find(source, source.m_children[i])) {
         return false;
       }
     }
