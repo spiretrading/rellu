@@ -748,6 +748,10 @@ void Rellu::transform_node(const Document& document,
   auto relative = *inverse_parent * mapping * parent;
   auto transform = get_transform(document, id);
   auto composed = relative * transform;
+  if(relative.m_a != 1 || relative.m_b != 0 || relative.m_c != 0 ||
+      relative.m_d != 1) {
+    own_transform(document, transaction, id);
+  }
   if(auto inverse = invert(transform)) {
     reshape(document, transaction, id, transform,
       *inverse * relative * transform, composed, measurer);

@@ -1300,6 +1300,96 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(move() == expected);
   }
 
+  TEST_CASE("layouts_shown_by_references") {
+    for(auto is_stack : {false, true}) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        if(is_stack) {
+          group.m_stack = Stack(Orientation::HORIZONTAL);
+        } else {
+          group.m_padding = Padding(Margins(5, 10, 5, 10));
+          group.m_padding->m_has_background = true;
+        }
+        auto button = transaction.append(parts.m_group,
+          make_header("Button", make_translation(0, 50)), group);
+        auto right = transaction.append(button,
+          make_header("Right", make_translation(is_stack ? 30 : 0, 0)),
+          make_rectangle_shape(40, 20));
+        auto left = transaction.append(button,
+          make_header("Left", make_translation(is_stack ? 0 : 10, 5)),
+          make_rectangle_shape(20, 10));
+        if(is_stack) {
+          group.m_stack->m_spacing.emplace(left, 10);
+          transaction.replace_payload(button, group);
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto instance =
+        add_instance(history, component, parts.m_artboard, 200, 0);
+      auto other = add_instance(history, component, parts.m_artboard, 0, 200);
+      auto master =
+        document.get_resources().m_components.at(component).m_master;
+      auto get_button = [&] (const NodeId& root) {
+        return document.get(root).m_children.back();
+      };
+      auto collect = [&] (const NodeId& root) {
+        auto bounds = std::vector<Rect>();
+        for(auto& id : document.get(get_button(root)).m_children) {
+          bounds.push_back(
+            *get_bounds(document, id, get_transform(document, id)));
+        }
+        return bounds;
+      };
+      auto original = collect(instance);
+      auto expected = std::vector{Rect(0, 0, 80, 20), Rect(10, 5, 60, 10)};
+      if(is_stack) {
+        expected = std::vector{Rect(70, 0, 40, 20), Rect(0, 5, 60, 10)};
+      }
+      auto widen = [&] (const NodeId& root) {
+        auto left = document.get(get_button(root)).m_children.back();
+        auto bounds = *get_world_bounds(document, left);
+        auto target = Rect(bounds.m_x, bounds.m_y, 60, 10);
+        edit(history, left, std::make_unique<TransformCommand>(
+          std::vector{left}, make_rect_mapping(bounds, target), "Resize",
+          TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+          estimate_text_bounds));
+      };
+      widen(instance);
+      REQUIRE(collect(instance) == expected);
+      for(auto& id : document.get(get_button(instance)).m_children) {
+        auto transform = get_transform(document, id);
+        REQUIRE(transform == make_translation(transform.m_tx, transform.m_ty));
+      }
+      REQUIRE(collect(other) == original);
+      REQUIRE(history.undo());
+      REQUIRE(collect(instance) == original);
+      REQUIRE(document.get(get_button(instance)).get_reference());
+      auto left = document.get(get_button(instance)).m_children.back();
+      history.execute(
+        std::make_unique<MakeEditableCommand>(std::vector{left}, "Edit"));
+      REQUIRE(document.get(get_button(instance)).get_reference());
+      REQUIRE(history.undo());
+      auto main = parts.m_group;
+      for(auto& id : std::vector<NodeId>(
+          document.get(get_button(main)).m_children)) {
+        refer(document, id);
+      }
+      widen(main);
+      for(auto& root : {main, master, instance, other}) {
+        REQUIRE(collect(root) == expected);
+      }
+      history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+        get_button(main), make_header("Added"), make_rectangle_shape(4, 4)));
+      REQUIRE(document.get(get_button(instance)).get_reference());
+    }
+  }
+
   TEST_CASE("moved_copy") {
     auto document = Document();
     auto parts = build_parts(document);
