@@ -550,6 +550,29 @@ TEST_SUITE("Layouts") {
     REQUIRE(!stack.m_spacing.contains(inserted.m_kept));
   }
 
+  TEST_CASE("last_stack_margin") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    {
+      auto transaction = Transaction(document);
+      auto payload = *document.get(scene.m_stack).get_group();
+      payload.m_stack->m_spacing[scene.m_a] = 7;
+      transaction.replace_payload(scene.m_stack, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(make_bounds_command(
+      document, scene.m_b, Rect(0, 0, 100, 35), estimate_text_bounds));
+    auto spacing = [&] {
+      return document.get(scene.m_stack).get_group()->m_stack->m_spacing;
+    };
+    REQUIRE(spacing().at(scene.m_a) == 7);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{scene.m_b}, Arrangement::SEND_TO_BACK));
+    REQUIRE(!spacing().contains(document.get(scene.m_stack).m_children[0]));
+  }
+
   TEST_CASE("stack_margin_clearing") {
     auto document = Document();
     auto group = NodeId();

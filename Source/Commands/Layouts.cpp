@@ -63,6 +63,7 @@ namespace {
   struct MarginPlan {
     std::vector<NodeId> m_initial;
     std::unordered_map<NodeId, bool> m_arrivals;
+    bool m_had_background = false;
   };
 
   struct StackPlan {
@@ -520,8 +521,15 @@ namespace {
       apply_margin_rules(context, entries, *plan.m_margins, spacing);
     }
     auto common = get_common_margin(spacing);
+    auto is_restructured = !plan.m_margins ||
+      !plan.m_margins->m_arrivals.empty() ||
+      plan.m_margins->m_initial != entries || desired != children ||
+      plan.m_margins->m_had_background != stack.m_has_background;
     for(auto i = std::size_t(0); i != items.size(); ++i) {
       if(i + 1 == items.size()) {
+        if(!is_restructured) {
+          continue;
+        }
         spacing.erase(items[i]);
         if(set_property_overridden(document, *context.m_transaction, items[i],
             MARGIN_PROPERTY, false)) {
@@ -1084,6 +1092,7 @@ namespace {
     }
     auto plan = MarginPlan();
     plan.m_initial.assign(children.rbegin(), children.rend());
+    plan.m_had_background = group->m_stack->m_has_background;
     auto members = std::unordered_set<NodeId>(
       record->m_children.begin(), record->m_children.end());
     for(auto& child : context.m_document->get(id).m_children) {
