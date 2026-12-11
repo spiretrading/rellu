@@ -2,6 +2,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <numbers>
 #include <optional>
 #include <utility>
@@ -15,6 +16,8 @@ using namespace Rellu;
 using namespace Rellu::Details;
 
 namespace {
+  constexpr auto MAXIMUM_BATCH = std::size_t(1000);
+
   struct Vertex {
     Point m_point;
     double m_continuity;
@@ -459,9 +462,10 @@ namespace {
   }
 
   Clipper2Lib::Paths64 trace(const std::vector<Contour>& contours,
-      const std::vector<double>& pattern, double offset, const Pen& pen) {
+      const std::vector<double>& pattern, double offset, const Pen& pen,
+      auto clip) {
     if(pattern.empty()) {
-      return trace(contours, pen);
+      return clip(trace(contours, pen));
     }
     auto dashes = std::vector<Contour>();
     for(auto& contour : contours) {
@@ -469,7 +473,20 @@ namespace {
         dashes.push_back(std::move(piece));
       }
     }
-    return trace(dashes, pen);
+    auto region = Clipper2Lib::Paths64();
+    for(auto i = std::size_t(0); i < dashes.size(); i += MAXIMUM_BATCH) {
+      auto batch = std::vector<Contour>(dashes.begin() + i,
+        dashes.begin() + std::min(i + MAXIMUM_BATCH, dashes.size()));
+      auto part = clip(trace(batch, pen));
+      region.insert(region.end(), std::make_move_iterator(part.begin()),
+        std::make_move_iterator(part.end()));
+    }
+    return region;
+  }
+
+  Clipper2Lib::Paths64 trace(const std::vector<Contour>& contours,
+      const std::vector<double>& pattern, double offset, const Pen& pen) {
+    return trace(contours, pattern, offset, pen, std::identity());
   }
 
   Path to_path(const Clipper2Lib::Paths64& polygons, double scale) {
@@ -537,8 +554,10 @@ Path Rellu::outline_stroke(
   if(path.get_fill_rule() == FillRule::EVEN_ODD) {
     rule = Clipper2Lib::FillRule::EvenOdd;
   }
-  auto region = Clipper2Lib::BooleanOp(
-    operation, rule, trace(closed, pattern, offset, band), shape);
+  auto region = trace(closed, pattern, offset, band,
+    [&] (const auto& outline) {
+      return Clipper2Lib::BooleanOp(operation, rule, outline, shape);
+    });
   if(!open.empty()) {
     region = Clipper2Lib::Union(region, trace(open, pattern, offset, pen),
       Clipper2Lib::FillRule::NonZero);

@@ -287,6 +287,22 @@ TEST_SUITE("StrokeGeometry") {
       2, StrokeCap::BUTT, {10, INFINITE}, 0), 0.01) == solid);
   }
 
+  TEST_CASE("many_dashes") {
+    auto line = outline_stroke(make_line(Point(0, 0), Point(36000, 0)),
+      make_dashed_stroke(2, StrokeCap::BUTT, {10, 5}, 0), 0.01);
+    REQUIRE(count_subpaths(line) == 2400);
+    REQUIRE(get_area(line) == doctest::Approx(48000));
+    auto rectangle = make_rectangle(Rect(0, 0, 18000, 60));
+    auto stroke = make_dashed_stroke(2, StrokeCap::BUTT, {6, 6}, 0);
+    stroke.m_alignment = StrokeAlignment::OUTSIDE;
+    auto outside = outline_stroke(rectangle, stroke, 0.01);
+    for(auto x : {3, 12003, 17991}) {
+      REQUIRE(contains(outside, Point(x, -1)));
+      REQUIRE(!contains(outside, Point(x, 1)));
+      REQUIRE(!contains(outside, Point(x + 6, -1)));
+    }
+  }
+
   TEST_CASE("zero_length_dashes") {
     auto line = make_line(Point(0, 0), Point(100, 0));
     auto dots = outline_stroke(line,
