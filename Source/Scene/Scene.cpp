@@ -181,9 +181,13 @@ void Scene::set_text_region(const std::optional<Rect>& region) {
   m_text_region = region;
   m_ghost_contents.clear();
   m_floating_contents.clear();
-  for(auto& id : m_builder.set_text_region(region)) {
+  auto reached = m_builder.set_text_region(region);
+  for(auto& id : reached) {
     mark(id, false);
     m_is_changed = true;
+  }
+  if(!reached.empty()) {
+    mark_ghosts();
   }
   mark_text();
 }
@@ -505,6 +509,9 @@ void Scene::mark_rasterized(std::chrono::nanoseconds budget) {
     m_is_changed = true;
     is_started = true;
   }
+  if(is_started) {
+    mark_ghosts();
+  }
 }
 
 void Scene::on_change(const ChangeSet& changes) {
@@ -648,6 +655,13 @@ bool Scene::is_text_stale(const Fragment& fragment) const {
   return dependencies.m_device_transform != get_text_transform(fragment);
 }
 
+void Scene::mark_ghosts() {
+  m_ghost_drawings.clear();
+  if(!m_ghosts.empty() || !m_revealed.is_nil() || !m_floating.empty()) {
+    m_is_ghost_dirty = true;
+  }
+}
+
 void Scene::mark_text() {
   for(auto& entry : m_fragments) {
     if(!entry.second.m_is_dirty && is_text_stale(entry.second)) {
@@ -752,10 +766,7 @@ std::vector<DrawRegion> Scene::update(
   }
   m_is_changed = count != dirty.size();
   if(count != 0) {
-    m_ghost_drawings.clear();
-    if(!m_ghosts.empty() || !m_revealed.is_nil() || !m_floating.empty()) {
-      m_is_ghost_dirty = true;
-    }
+    mark_ghosts();
   }
   auto is_ghosted = m_is_ghost_dirty;
   if(is_ghosted) {

@@ -261,6 +261,7 @@ namespace Rellu {
       const std::optional<Matrix>& get_text_transform(
         const Fragment& fragment) const;
       bool is_text_stale(const Fragment& fragment) const;
+      void mark_ghosts();
       void mark_text();
       void mark_rasterized(std::chrono::nanoseconds budget);
       void settle_ghosts();

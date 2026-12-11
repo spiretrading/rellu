@@ -683,6 +683,51 @@ TEST_SUITE("Scene") {
     REQUIRE(is_rasterized(3));
   }
 
+  TEST_CASE("referenced_ghost_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto master = transaction.insert_root(make_header(), Group());
+    transaction.append(master, make_header(), make_text(u"Text"));
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto compound = make_cell(4);
+    compound.m_geometry = CompoundShape();
+    auto shape = transaction.append(board, make_header(), compound);
+    auto group = transaction.append(
+      shape, make_header(make_translation(400, 10)), Group());
+    transaction.append(group, make_header(), Reference(master));
+    transaction.commit();
+    auto region = Rect(300, 0, 200, 200);
+    auto distant = Rect(1000, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(make_scale(2, 2));
+    scene.set_text_region(distant);
+    scene.set_ghosts({group});
+    auto is_fresh = [&] (const Rect& region) {
+      for(auto i = 0; i != 10; ++i) {
+        if(!scene.is_current()) {
+          scene.update(region, std::chrono::hours(1));
+        } else if(!scene.is_rasterized()) {
+          scene.rasterize(region, std::chrono::hours(1));
+        }
+      }
+      REQUIRE(scene.is_current());
+      REQUIRE(scene.is_rasterized());
+      auto fresh = Scene(document, TOLERANCE);
+      fresh.set_text_transform(scene.get_text_transform());
+      fresh.set_text_region(scene.get_text_region());
+      fresh.set_ghosts({group});
+      fresh.update();
+      REQUIRE(scene.get_drawing()->get_lists().size() == 2);
+      return is_equal(flatten(scene), flatten(fresh));
+    };
+    REQUIRE(is_fresh(distant));
+    scene.set_text_region(region);
+    REQUIRE(is_fresh(region));
+    displace(document, group, Point(10.25, 0));
+    REQUIRE(is_fresh(region));
+  }
+
   TEST_CASE("blank_ghost_text") {
     auto document = Document();
     auto transaction = Transaction(document);
