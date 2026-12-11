@@ -2732,6 +2732,18 @@ TEST_SUITE("ComponentCommands") {
       make_rectangle_shape(4, 4)));
     require_dots(4, 0.5);
     REQUIRE(history.undo());
+    auto grid = document.get(instance).m_children.back();
+    edit(history, grid,
+      std::make_unique<SetOpacityCommand>(std::vector{grid}, 0.75));
+    history.execute(std::make_unique<GroupCommand>(std::vector{dot}));
+    REQUIRE(document.find(edited));
+    REQUIRE(get_fill(document, edited) == make_color(0, 255, 0));
+    REQUIRE(document.get(document.get(edited).m_parent).m_children ==
+      std::vector{edited});
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    require_dots(3, 0.5);
     auto frame = NodeId();
     {
       auto transaction = Transaction(document);

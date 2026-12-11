@@ -1829,7 +1829,30 @@ namespace {
         std::erase_if(repeated.m_modified, [&] (const auto& change) {
           return is_following(change.m_id);
         });
+        auto inserted = std::unordered_set<NodeId>(
+          changes.m_inserted.begin(), changes.m_inserted.end());
         for(auto& id : dropped) {
+          if(!m_document->find(id)) {
+            continue;
+          }
+          auto kept = std::vector<NodeId>();
+          auto pending = std::vector<NodeId>({id});
+          while(!pending.empty()) {
+            auto current = pending.back();
+            pending.pop_back();
+            for(auto& child : m_document->get(current).m_children) {
+              if(inserted.contains(child)) {
+                pending.push_back(child);
+              } else {
+                kept.push_back(child);
+              }
+            }
+          }
+          auto parent = m_document->get(id).m_parent;
+          for(auto& child : kept) {
+            m_transaction->move(
+              child, parent, m_document->get(parent).m_children.size());
+          }
           m_transaction->remove(id);
         }
       }
