@@ -135,6 +135,19 @@ namespace {
     return scope;
   }
 
+  void refer(Document& document, const NodeId& id) {
+    auto parent = document.get(id).m_parent;
+    auto index = get_index(document, id);
+    auto header = NodeHeader();
+    header.m_id = id;
+    auto reference = Reference(
+      get_role(document, find_scope(document, id)).m_sync_map.at(id));
+    auto transaction = Transaction(document);
+    transaction.remove(id);
+    transaction.insert(parent, index, std::move(header), reference);
+    transaction.commit();
+  }
+
   void require_xd_form(const Document& document) {
     auto trees = std::vector<NodeId>();
     auto maps = std::map<NodeId, std::map<NodeId, NodeId>>();
@@ -982,20 +995,8 @@ TEST_SUITE("ComponentCommands") {
     auto layers = std::vector{children[0], children[1],
       document.get(frame).m_children[0],
       document.get(children[3]).m_children[0]};
-    {
-      auto transaction = Transaction(document);
-      for(auto& id : layers) {
-        auto parent = document.get(id).m_parent;
-        auto index = get_index(document, id);
-        auto source = get_role(document, find_scope(document, id)).
-          m_sync_map.at(id);
-        auto header = NodeHeader();
-        header.m_id = id;
-        transaction.remove(id);
-        transaction.insert(
-          parent, index, std::move(header), Reference(source));
-      }
-      transaction.commit();
+    for(auto& id : layers) {
+      refer(document, id);
     }
     auto round = [] (double value) {
       return std::round(1000 * value);
@@ -1184,6 +1185,69 @@ TEST_SUITE("ComponentCommands") {
     for(auto i = std::size_t(0); i != icons.size(); ++i) {
       REQUIRE(*get_world_bounds(document, icons[i]) == places[i]);
     }
+  }
+
+  TEST_CASE("references_edited_to_defaults") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("Hidden", make_translation(30, 40));
+      header.m_is_visible = false;
+      header.m_is_marked_for_export = true;
+      header.m_opacity = 0.5;
+      header.m_blend_mode = BlendMode::MULTIPLY;
+      layer = transaction.append(
+        parts.m_group, header, make_rectangle_shape(9, 5));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    layer = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto source = document.get(master).m_children.back();
+    refer(document, layer);
+    auto require_followed = [&] (std::unique_ptr<Command> command) {
+      REQUIRE(command);
+      history.execute(
+        make_instance_edit(document, {layer}, std::move(command)));
+      auto copy = document.get(instance).m_children.back();
+      for(auto& id : {source, copy}) {
+        auto& header = resolve_node(document, id).m_header;
+        auto& expected = document.get(layer).m_header;
+        REQUIRE(get_transform(document, id) == expected.m_transform);
+        REQUIRE(header.m_is_visible == expected.m_is_visible);
+        REQUIRE(header.m_is_marked_for_export ==
+          expected.m_is_marked_for_export);
+        REQUIRE(header.m_opacity == expected.m_opacity);
+        REQUIRE(header.m_blend_mode == expected.m_blend_mode);
+      }
+      REQUIRE(history.undo());
+      REQUIRE(document.get(layer).get_reference());
+    };
+    auto nodes = std::vector{layer};
+    require_followed(
+      std::make_unique<TranslateCommand>(nodes, Point(-30, -40)));
+    require_followed(std::make_unique<SetVisibilityCommand>(nodes, true));
+    require_followed(std::make_unique<SetExportMarkCommand>(nodes, false));
+    require_followed(std::make_unique<SetOpacityCommand>(nodes, 1));
+    require_followed(
+      std::make_unique<SetBlendModeCommand>(nodes, BlendMode::NORMAL));
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(layer).get_reference();
+      reference.m_transform = make_translation(1, 2);
+      transaction.replace_payload(layer, reference);
+      transaction.commit();
+    }
+    edit(history, layer, std::make_unique<SetOpacityCommand>(nodes, 0.75));
+    REQUIRE(document.get(layer).m_header.m_transform ==
+      make_translation(1, 2));
+    REQUIRE(document.get(source).m_header.m_transform ==
+      make_translation(30, 40));
+    REQUIRE(document.get(source).m_header.m_opacity == 0.75);
   }
 
   TEST_CASE("moved_copy") {

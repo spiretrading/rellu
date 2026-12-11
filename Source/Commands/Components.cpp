@@ -50,6 +50,9 @@ namespace {
     ChangeMask::EXPORT;
   constexpr auto LAYOUT_CHANGES =
     ChangeMask::TRANSFORM | ChangeMask::GEOMETRY | ChangeMask::ROLES;
+  constexpr auto CONTENT_CHANGES = ChangeMask::GEOMETRY |
+    ChangeMask::STYLE | ChangeMask::TEXT | ChangeMask::CHILDREN |
+    ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto OWN_HEADER_CHANGES = ChangeMask::NAME |
     ChangeMask::VISIBILITY | ChangeMask::LOCK | ChangeMask::OPACITY |
     ChangeMask::BLEND_MODE | ChangeMask::ISOLATION | ChangeMask::CONSTRAINTS |
@@ -3532,6 +3535,36 @@ namespace {
         return entry->second;
       }
 
+      std::optional<ChangeMask> find_shown_changes(const NodeId& id) {
+        auto node = m_document->find(id);
+        auto shown = find_original(id);
+        if(!node || !shown || node->get_reference() ||
+            !shown->get_reference()) {
+          return std::nullopt;
+        }
+        auto transform = std::optional<Matrix>();
+        for(auto depth = 0; shown && shown->get_reference() &&
+            depth != MAXIMUM_DEPTH; ++depth) {
+          auto& reference = *shown->get_reference();
+          if(!transform) {
+            transform = reference.m_transform;
+          }
+          shown = find_original(reference.m_source);
+          if(!shown) {
+            shown = m_document->find(reference.m_source);
+          }
+        }
+        if(!shown) {
+          return std::nullopt;
+        }
+        auto previous = *node;
+        previous.m_header = shown->m_header;
+        if(transform) {
+          previous.m_header.m_transform = *transform;
+        }
+        return find_changes(previous, *node);
+      }
+
       void handle_edit(const NodeId& id, ChangeMask mask) {
         auto context = find_context(id);
         if(!context) {
@@ -3540,6 +3573,9 @@ namespace {
         if(is_set(mask, ChangeMask::TRANSFORM) &&
             m_document->get(id).get_reference() && is_followed(id)) {
           editable(id);
+        }
+        if(auto changes = find_shown_changes(id)) {
+          mask = mask & CONTENT_CHANGES | *changes;
         }
         auto recorded = mask;
         while(context && (context->m_kind == ContextKind::INSTANCE ||
