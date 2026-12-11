@@ -1,15 +1,19 @@
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/AlignCommands.hpp"
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
@@ -947,6 +951,116 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(children.back()).get_shape());
     REQUIRE(
       sync_map.at(children.back()) == document.get(tree).m_children.back());
+  }
+
+  TEST_CASE("references_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto inner_main = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group =
+        transaction.append(parts.m_group, make_header("Frame"), Group());
+      transaction.append(group, make_header("Edge", make_translation(30, 40)),
+        make_rectangle_shape(9, 5));
+      inner_main = transaction.append(
+        parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(inner_main,
+        make_header("Dot", make_translation(50, 60)),
+        make_rectangle_shape(6, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, inner_main);
+    auto nested = add_instance(history, inner, parts.m_group, 70, 10);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{nested}, "Edit"));
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto& children = document.get(parts.m_group).m_children;
+    auto frame = children[2];
+    auto layers = std::vector{children[0], children[1],
+      document.get(frame).m_children[0],
+      document.get(children[3]).m_children[0]};
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : layers) {
+        auto parent = document.get(id).m_parent;
+        auto index = get_index(document, id);
+        auto source = get_role(document, find_scope(document, id)).
+          m_sync_map.at(id);
+        auto header = NodeHeader();
+        header.m_id = id;
+        transaction.remove(id);
+        transaction.insert(
+          parent, index, std::move(header), Reference(source));
+      }
+      transaction.commit();
+    }
+    auto round = [] (double value) {
+      return std::round(1000 * value);
+    };
+    auto collect = [&] (const NodeId& id) {
+      auto bounds = std::vector<Rect>();
+      auto origin = get_world_bounds(document, id)->get_top_left();
+      auto& children = document.get(id).m_children;
+      for(auto& layer : {children[0], children[1],
+          document.get(children[2]).m_children[0],
+          document.get(children[3]).m_children[0]}) {
+        auto frame = *get_world_bounds(document, layer);
+        bounds.push_back(Rect(round(frame.m_x - origin.m_x),
+          round(frame.m_y - origin.m_y), round(frame.m_width),
+          round(frame.m_height)));
+      }
+      return bounds;
+    };
+    auto original = collect(instance);
+    REQUIRE(collect(parts.m_group) == original);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto require_followed = [&] (std::unique_ptr<Command> command) {
+      REQUIRE(command);
+      REQUIRE(history.execute(make_instance_edit(
+        document, layers, std::move(command))));
+      auto expected = collect(parts.m_group);
+      REQUIRE(expected != original);
+      REQUIRE(collect(master) == expected);
+      REQUIRE(collect(instance) == expected);
+      REQUIRE(history.undo());
+      REQUIRE(collect(parts.m_group) == original);
+      REQUIRE(collect(instance) == original);
+    };
+    for(auto i = std::size_t(0); i != layers.size(); ++i) {
+      auto nodes = std::vector{layers[i]};
+      require_followed(
+        std::make_unique<TranslateCommand>(nodes, Point(3, 4)));
+      require_followed(make_nudge_command(nodes, Point(1, 0)));
+      auto center = get_world_bounds(document, layers[i])->get_center();
+      auto rotate = std::make_unique<TransformCommand>(nodes,
+        make_rotation(std::numbers::pi / 2, center), "Rotate", TransformMode::ROTATE);
+      require_followed(std::move(rotate));
+      auto bounds = *get_world_bounds(document, layers[i]);
+      auto target = Rect(
+        bounds.m_x, bounds.m_y, 2 * bounds.m_width, 3 * bounds.m_height);
+      for(auto mode : {TransformMode::RESIZE, TransformMode::DRAG}) {
+        require_followed(std::make_unique<TransformCommand>(nodes,
+          make_rect_mapping(bounds, target), "Resize", mode,
+          ResizeRule::RESPONSIVE, estimate_text_bounds));
+      }
+    }
+    require_followed(std::make_unique<AlignCommand>(
+      std::vector{layers[0], layers[1]}, ObjectAlignment::RIGHT,
+      estimate_text_bounds));
+    require_followed(std::make_unique<DistributeCommand>(
+      std::vector{layers[0], layers[2], layers[1]},
+      DistributionAxis::HORIZONTAL, estimate_text_bounds));
+    require_followed(
+      make_flip_command(document, {layers[0], layers[1], frame}, true));
+    auto bounds = *get_world_bounds(document, frame);
+    auto target = Rect(
+      bounds.m_x, bounds.m_y, 2 * bounds.m_width, 3 * bounds.m_height);
+    require_followed(std::make_unique<TransformCommand>(std::vector{frame},
+      make_rect_mapping(bounds, target), "Resize", TransformMode::DRAG,
+      ResizeRule::RESPONSIVE, estimate_text_bounds));
   }
 
   TEST_CASE("moved_copy") {

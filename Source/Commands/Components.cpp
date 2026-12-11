@@ -2340,6 +2340,16 @@ namespace {
         return scope;
       }
 
+      bool is_followed(const NodeId& id) const {
+        for(auto context = find_scope(id); context;
+            context = find_outer_context(*context)) {
+          if(context->m_kind == ContextKind::MAIN) {
+            return true;
+          }
+        }
+        return false;
+      }
+
       bool is_conforming(const Node& reference,
           const ResolvedReference& resolution) const {
         auto& source = m_document->get(resolution.m_source);
@@ -3484,6 +3494,10 @@ namespace {
         auto context = find_context(id);
         if(!context) {
           return;
+        }
+        if(is_set(mask, ChangeMask::TRANSFORM) &&
+            m_document->get(id).get_reference() && is_followed(id)) {
+          editable(id);
         }
         auto recorded = mask;
         while(context && (context->m_kind == ContextKind::INSTANCE ||
