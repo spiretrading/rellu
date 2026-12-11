@@ -421,6 +421,42 @@ namespace {
     }
   }
 
+  bool bake_skew(const Document& document, Transaction& transaction,
+      const NodeId& id, const Matrix& current, const Matrix& composed) {
+    constexpr auto SKEW_TOLERANCE = 1e-6;
+    auto shape = document.get(id).get_shape();
+    if(!shape || std::holds_alternative<CompoundShape>(shape->m_geometry) ||
+        !document.get(id).m_children.empty()) {
+      return false;
+    }
+    auto rotation = make_rotation(
+      get_rotation(current) * std::numbers::pi / 180);
+    auto inverse = invert(rotation);
+    if(!inverse) {
+      return false;
+    }
+    auto linear = Matrix(
+      composed.m_a, composed.m_b, composed.m_c, composed.m_d, 0, 0);
+    auto shear = *inverse * linear;
+    if(std::abs(std::hypot(shear.m_a, shear.m_b) - 1) < SKEW_TOLERANCE &&
+        std::abs(std::hypot(shear.m_c, shear.m_d) - 1) < SKEW_TOLERANCE &&
+        std::abs(shear.m_a * shear.m_c + shear.m_b * shear.m_d) <
+          SKEW_TOLERANCE) {
+      return false;
+    }
+    auto path = PathShape();
+    if(auto source = std::get_if<PathShape>(&shape->m_geometry)) {
+      path.m_fill_rule = source->m_fill_rule;
+    }
+    path.m_path = Shared(transform(to_path(shape->m_geometry), shear));
+    auto payload = *shape;
+    payload.m_geometry = std::move(path);
+    transaction.replace_payload(id, std::move(payload));
+    set_transform(document, transaction, id,
+      make_translation(composed.m_tx, composed.m_ty) * rotation);
+    return true;
+  }
+
   void reshape(const Document& document, Transaction& transaction,
       const NodeId& id, const Matrix& transform, Matrix local,
       Matrix composed, const TextMeasurer& measurer) {
@@ -480,6 +516,8 @@ namespace {
     } else if(scale && scale->m_x > 0 && scale->m_y > 0 &&
         is_point_text(document.get(id))) {
       fit_point_text(document, transaction, id, base, local, measurer);
+    } else if(!scale &&
+        bake_skew(document, transaction, id, transform, composed)) {
     } else if(composed != transform) {
       set_transform(document, transaction, id, composed);
     }

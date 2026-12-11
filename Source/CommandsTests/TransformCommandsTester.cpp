@@ -630,6 +630,66 @@ TEST_SUITE("TransformCommands") {
       Rect(bounds.m_x - 20, bounds.m_y, 20, bounds.m_height));
   }
 
+  TEST_CASE("skewed_shape") {
+    auto document = Document();
+    auto group = NodeId();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 500, 500);
+      auto parent =
+        transaction.append(NodeId(), make_header("Artboard"), artboard);
+      group = transaction.append(parent, make_header("Group"), Group());
+      rectangle = transaction.append(group, make_header("Rectangle",
+        make_translation(50, 50) * make_rotation(std::numbers::pi / 6)),
+        make_rectangle_shape(40, 20));
+      transaction.append(group, make_header("Square",
+        make_translation(100, 100)), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto before = take_snapshot(document);
+    auto corners = [&] {
+      auto& node = document.get(rectangle);
+      auto path = transform(to_path(node.get_shape()->m_geometry),
+        get_world_transform(document, rectangle));
+      return get_bounds(path);
+    };
+    auto resize = [&] {
+      auto bounds = *get_world_bounds(document, group);
+      auto target = Rect(
+        bounds.m_x, bounds.m_y, 2 * bounds.m_width, bounds.m_height);
+      auto expected = transform(to_path(
+        document.get(rectangle).get_shape()->m_geometry),
+        make_rect_mapping(bounds, target) *
+          get_world_transform(document, rectangle));
+      require_undoable(history, std::make_unique<TransformCommand>(
+        std::vector{group}, make_rect_mapping(bounds, target), "Resize",
+        TransformMode::RESIZE, ResizeRule::PROPORTIONAL,
+        estimate_text_bounds));
+      auto& node = document.get(rectangle);
+      REQUIRE(std::holds_alternative<PathShape>(
+        node.get_shape()->m_geometry));
+      auto& matrix = node.m_header.m_transform;
+      REQUIRE(std::abs(matrix.m_a * matrix.m_c + matrix.m_b * matrix.m_d) <
+        1e-9);
+      REQUIRE(std::abs(std::hypot(matrix.m_a, matrix.m_b) - 1) < 1e-9);
+      REQUIRE(std::abs(get_rotation(matrix) - 30) < 1e-9);
+      auto bounds_after = corners();
+      auto expected_bounds = get_bounds(expected);
+      REQUIRE(std::abs(bounds_after.m_x - expected_bounds.m_x) < 1e-6);
+      REQUIRE(std::abs(bounds_after.m_width - expected_bounds.m_width) <
+        1e-6);
+      REQUIRE(std::abs(bounds_after.m_height - expected_bounds.m_height) <
+        1e-6);
+    };
+    resize();
+    resize();
+    while(history.undo()) {}
+    REQUIRE(take_snapshot(document) == before);
+  }
+
   TEST_CASE("mirror_instance") {
     auto document = Document();
     auto transaction = Transaction(document);

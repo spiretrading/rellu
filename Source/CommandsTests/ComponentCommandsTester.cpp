@@ -3845,6 +3845,44 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("skewed_shape_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto group = NodeId();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_group, make_header("Shapes"), Group());
+      rectangle = transaction.append(group, make_header("Tilted",
+        make_translation(20, 20) * make_rotation(std::numbers::pi / 6)),
+        make_rectangle_shape(20, 10));
+      transaction.append(group, make_header("Square",
+        make_translation(60, 40)), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 200);
+    group = document.get(parts.m_group).m_children.back();
+    rectangle = document.get(group).m_children.front();
+    auto bounds = *get_world_bounds(document, group);
+    auto target =
+      Rect(bounds.m_x, bounds.m_y, 2 * bounds.m_width, bounds.m_height);
+    history.execute(std::make_unique<TransformCommand>(std::vector{group},
+      make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
+      ResizeRule::PROPORTIONAL, estimate_text_bounds));
+    REQUIRE(std::holds_alternative<PathShape>(
+      document.get(rectangle).get_shape()->m_geometry));
+    auto copy = document.get(document.get(instance).m_children.back()).
+      m_children.front();
+    auto& shown = resolve_node(document, copy);
+    REQUIRE(std::holds_alternative<PathShape>(
+      shown.get_shape()->m_geometry));
+    REQUIRE(get_rotation(get_transform(document, copy)) ==
+      doctest::Approx(30));
+    require_xd_form(document);
+  }
+
   TEST_CASE("restyled_main_sizes") {
     auto document = Document();
     auto parts = build_parts(document);
