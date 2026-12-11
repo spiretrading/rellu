@@ -26,10 +26,19 @@ namespace {
     ChangeMask::REFERENCE;
   constexpr auto END = std::numeric_limits<std::size_t>::max();
 
-  void fit_header_rotation(NodeHeader& header) {
+  void fit_header(NodeHeader& header) {
     if(!header.m_transform_3d) {
       header.m_rotation = fit_rotation(header.m_rotation, header.m_transform);
+      return;
     }
+    auto& matrix = header.m_transform_3d->m_matrix;
+    auto& planar = header.m_transform;
+    matrix[0] = planar.m_a;
+    matrix[1] = planar.m_c;
+    matrix[3] = planar.m_tx;
+    matrix[4] = planar.m_b;
+    matrix[5] = planar.m_d;
+    matrix[7] = planar.m_ty;
   }
 
   std::invalid_argument make_error(std::string message, const NodeId& id) {
@@ -586,7 +595,7 @@ NodeId Transaction::insert_root(NodeHeader header, Payload payload) {
   if(nodes.contains(id)) {
     throw make_error("Duplicate node", id);
   }
-  fit_header_rotation(header);
+  fit_header(header);
   auto slot = nodes.add(std::make_shared<Node>(std::move(header),
     std::move(payload), NodeId(), std::vector<NodeId>()), true);
   touch_insertion(id, slot);
@@ -670,7 +679,7 @@ void Transaction::replace_header(NodeHeader header) {
     throw make_error("Unknown node", header.m_id);
   }
   touch(slot);
-  fit_header_rotation(header);
+  fit_header(header);
   m_document->modify(header.m_id);
   nodes.edit_slot(slot).m_header = std::move(header);
 }
@@ -1042,7 +1051,7 @@ NodeId Transaction::add(const NodeId& parent, std::size_t index,
   if(nodes.contains(id)) {
     throw make_error("Duplicate node", id);
   }
-  fit_header_rotation(header);
+  fit_header(header);
   auto slot = nodes.add(std::make_shared<Node>(
     std::move(header), std::move(payload), parent, std::vector<NodeId>()),
     true);

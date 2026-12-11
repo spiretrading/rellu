@@ -148,6 +148,27 @@ TEST_SUITE("Transaction") {
     transaction.commit();
   }
 
+  TEST_CASE("transform_3d") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto header = NodeHeader();
+    header.m_transform = make_translation(5, 6);
+    auto& transform = header.m_transform_3d.emplace();
+    transform.m_matrix = std::array<double, 16>(
+      {1, 0, 0, 8, 0, 0.5, 0.25, 7, 0, -0.25, 0.5, 3, 0, 0, 0, 1});
+    auto id = transaction.append(NodeId(), header, Group());
+    REQUIRE(document.get(id).m_header.m_transform_3d->m_matrix ==
+      std::array<double, 16>(
+        {1, 0, 0, 5, 0, 1, 0.25, 6, 0, -0.25, 0.5, 3, 0, 0, 0, 1}));
+    header = document.get(id).m_header;
+    header.m_transform = Matrix(2, 3, 4, 5, 6, 7);
+    transaction.replace_header(header);
+    REQUIRE(document.get(id).m_header.m_transform_3d->m_matrix ==
+      std::array<double, 16>(
+        {2, 4, 0, 6, 3, 5, 0.25, 7, 0, -0.25, 0.5, 3, 0, 0, 0, 1}));
+    transaction.commit();
+  }
+
   TEST_CASE("replace_payload") {
     auto document = Document();
     auto sample = build_sample(document);
