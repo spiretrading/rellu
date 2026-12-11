@@ -853,8 +853,33 @@ namespace {
       (group.m_padding && group.m_padding->m_has_background);
   }
 
-  void restore_background(
-      Context& context, const Originals& originals, const NodeId& id) {
+  void clear_background(
+      Context& context, const NodeId& id, const NodeId& background) {
+    auto& document = *context.m_document;
+    auto is_inside = false;
+    auto ancestor = document.find(background);
+    for(auto depth = 0; ancestor && !is_inside && depth != MAXIMUM_DEPTH;
+        ++depth) {
+      is_inside = ancestor->m_parent == id;
+      ancestor = document.find(ancestor->m_parent);
+    }
+    auto payload = *document.get(id).get_group();
+    auto& stack = *payload.m_stack;
+    stack.m_has_background = false;
+    if(is_inside) {
+      stack.m_padding = Margins();
+    } else {
+      stack.m_padding = Margins(std::max(0.0, stack.m_padding.m_top),
+        std::max(0.0, stack.m_padding.m_right),
+        std::max(0.0, stack.m_padding.m_bottom),
+        std::max(0.0, stack.m_padding.m_left));
+    }
+    context.m_transaction->replace_payload(id, std::move(payload));
+    context.m_is_changed = true;
+  }
+
+  void restore_background(Context& context, const Analysis& analysis,
+      const Originals& originals, const NodeId& id) {
     auto& document = *context.m_document;
     auto node = document.find(id);
     auto group = node ? node->get_group() : nullptr;
@@ -870,9 +895,14 @@ namespace {
     }
     auto& background = record->second->m_children.front();
     auto& children = node->m_children;
-    if(children.empty() || children.front() == background ||
-        std::find(children.begin(), children.end(), background) ==
-          children.end()) {
+    if(children.empty() || children.front() == background) {
+      return;
+    }
+    if(std::find(children.begin(), children.end(), background) ==
+        children.end()) {
+      if(group->m_stack && !analysis.m_arrived.contains(children.front())) {
+        clear_background(context, id, background);
+      }
       return;
     }
     context.m_transaction->move(background, id, 0);
@@ -1698,7 +1728,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     for(auto& group : groups) {
       auto& id = group.second;
       auto& entry = analysis.m_entries.at(id);
-      restore_background(context, originals, id);
+      restore_background(context, analysis, originals, id);
       auto node = document.find(id);
       if(!node || !node->get_group()) {
         continue;

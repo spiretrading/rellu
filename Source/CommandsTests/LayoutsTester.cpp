@@ -349,6 +349,34 @@ TEST_SUITE("Layouts") {
       m_has_background);
   }
 
+  TEST_CASE("stack_background_removal") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto transaction = Transaction(document);
+    auto payload = *document.get(scene.m_stack).get_group();
+    payload.m_stack->m_padding.m_right = -5;
+    transaction.replace_payload(scene.m_stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<DeleteCommand>(
+      std::vector{scene.m_background}));
+    auto deleted = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(!deleted.m_has_background);
+    REQUIRE(deleted.m_padding == Margins(10, 0, 10, 10));
+    REQUIRE(get_transform(document, scene.m_a) == make_translation(0, 90));
+    REQUIRE(get_transform(document, scene.m_b) == make_translation(0, 50));
+    history.undo();
+    REQUIRE(document.get(scene.m_stack).get_group()->m_stack->
+      m_has_background);
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{scene.m_background, scene.m_c}));
+    auto grouped = *document.get(scene.m_stack).get_group()->m_stack;
+    REQUIRE(!grouped.m_has_background);
+    REQUIRE(grouped.m_padding == Margins());
+    require_frame(document, scene.m_a, Rect(0, 180, 100, 20));
+  }
+
   TEST_CASE("stack_margin_reorder") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
