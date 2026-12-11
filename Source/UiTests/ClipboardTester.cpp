@@ -171,6 +171,35 @@ TEST_SUITE("Clipboard") {
     REQUIRE(other.get_resources().m_components.empty());
   }
 
+  TEST_CASE("foreign_instance_content") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(ids.m_instance, make_header("Group"), Group());
+    transaction.append(
+      group, make_header("Shape"), Reference(ids.m_master_shape));
+    transaction.commit();
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {group}));
+    auto data = clipboard.make_mime_data();
+    auto xd = std::make_unique<QMimeData>();
+    for(auto& format : data->formats()) {
+      if(format.contains("com.adobe.xd")) {
+        xd->setData(format, make_foreign(data->data(format)));
+      }
+    }
+    auto foreign = Clipboard();
+    REQUIRE(foreign.load(*xd));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto editor = Editor(other);
+    REQUIRE(editor.execute(foreign.make_paste_command()));
+    auto& copy = other.get(editor.get_selection().get_nodes().front());
+    REQUIRE(copy.m_children.size() == 1);
+    REQUIRE(other.get(copy.m_children.front()).get_shape());
+  }
+
   TEST_CASE("instance_images") {
     auto document = Document();
     auto ids = build_test_document(document);

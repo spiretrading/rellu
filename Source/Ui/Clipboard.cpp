@@ -1235,9 +1235,8 @@ struct Clipboard::Content {
     }
   }
 
-  static std::shared_ptr<Content> make_detached(const Document& document,
-      const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
-    auto scratch = Document();
+  static void detach(const Document& document,
+      const std::vector<NodeId>& roots, Document& scratch) {
     duplicate(document, roots, scratch);
     auto transaction = Transaction(scratch);
     for(auto i = 0; i != MAXIMUM_LINKS; ++i) {
@@ -1266,18 +1265,26 @@ struct Clipboard::Content {
       }
     }
     transaction.commit();
-    return collect_content(scratch, roots, measurer);
   }
 
   static std::shared_ptr<Content> make(const Document& document,
       const std::vector<NodeId>& roots, const TextMeasurer& measurer) {
+    auto scratch = std::unique_ptr<Document>();
+    return make(document, roots, measurer, scratch);
+  }
+
+  static std::shared_ptr<Content> make(const Document& document,
+      const std::vector<NodeId>& roots, const TextMeasurer& measurer,
+      std::unique_ptr<Document>& scratch) {
     auto content = collect_content(document, roots, measurer);
     for(auto& stray : find_strays(document, roots)) {
       content->m_sources.insert(
         document.get(stray.m_reference).get_reference()->m_source);
     }
     if(!content->m_sources.empty()) {
-      content->m_detached = make_detached(document, roots, measurer);
+      scratch = std::make_unique<Document>();
+      detach(document, roots, *scratch);
+      content->m_detached = collect_content(*scratch, roots, measurer);
     }
     return content;
   }
@@ -2421,7 +2428,8 @@ bool Clipboard::copy(const Document& document,
   if(roots.empty()) {
     return false;
   }
-  auto content = Content::make(document, roots, measurer);
+  auto scratch = std::unique_ptr<Document>();
+  auto content = Content::make(document, roots, measurer, scratch);
   content->m_measurer = measurer;
   content->m_layout = layout;
   auto items = std::vector<XdClipboardItem>();
@@ -2445,7 +2453,7 @@ bool Clipboard::copy(const Document& document,
     detached->m_source = content->m_source;
     detached->m_path = content->m_path;
   }
-  content->m_xd = write_xd_clipboard(document, items,
+  content->m_xd = write_xd_clipboard(scratch ? *scratch : document, items,
     content->get_bounds().value_or(Rect(0, 0, 0, 0)), layout, folder,
     source);
   auto& folders = get_image_folders();
