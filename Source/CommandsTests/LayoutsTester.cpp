@@ -616,6 +616,32 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("copied_padding") {
+    auto document = Document();
+    auto changes = ChangeSet();
+    auto background = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(1, 2, 2, 2), true, true);
+      auto box = transaction.append(NodeId(), make_header("Box"), group);
+      background = transaction.append(
+        box, make_header("Background"), make_rectangle_shape(43, 14));
+      auto content = transaction.append(box,
+        make_header("Content", make_translation(2, 0)),
+        make_rectangle_shape(39, 13));
+      transaction.commit();
+      document.clear_history();
+      changes.m_inserted = std::vector{box, background, content};
+      changes.m_modified.push_back(NodeChange(box, ChangeMask::ROLES));
+    }
+    REQUIRE(!refresh_layouts(document, changes, LayoutOptions()));
+    require_frame(document, background, Rect(0, 0, 43, 14));
+    changes.m_inserted.clear();
+    REQUIRE(refresh_layouts(document, changes, LayoutOptions()));
+    require_frame(document, background, Rect(0, -1, 43, 16));
+  }
+
   TEST_CASE("reverted_stack_move") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

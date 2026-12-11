@@ -1488,7 +1488,16 @@ namespace {
           LAYOUT_CHANGES);
       if(has_layout(*node) &&
           is_set(mask, ChangeMask::ROLES | ChangeMask::CHILDREN)) {
-        analysis.m_entries[id].m_is_changed = true;
+        auto& entry = analysis.m_entries[id];
+        if(inserted.contains(id) && !node->m_children.empty() &&
+            std::all_of(node->m_children.begin(), node->m_children.end(),
+              [&] (const auto& child) {
+                return inserted.contains(child);
+              })) {
+          entry.m_is_copied = true;
+        } else {
+          entry.m_is_changed = true;
+        }
       }
       analysis.m_containing.insert(id);
       auto child = id;
