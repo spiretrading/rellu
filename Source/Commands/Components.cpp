@@ -6349,6 +6349,13 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     return std::nullopt;
   };
+  auto drop_missing = [&] (Overrides& overrides) {
+    auto properties = std::erase_if(overrides.m_properties,
+      [&] (const auto& entry) { return !document.find(entry.first); });
+    auto owners = std::erase_if(overrides.m_owners,
+      [&] (const auto& entry) { return !document.find(entry.second); });
+    return properties + owners != 0;
+  };
   auto growths = std::unordered_map<NodeId, Growth>();
   auto get_growth = [&] (const NodeId& tree) {
     if(auto growth = growths.find(tree); growth != growths.end()) {
@@ -6395,10 +6402,7 @@ bool Rellu::refresh_component_sizes(Document& document,
           subtract(get_total(state.m_overflow), overflow)));
         is_edited = true;
       }
-      if(std::erase_if(state.m_overrides.m_properties,
-          [&] (const auto& entry) {
-            return !document.find(entry.first);
-          }) != 0) {
+      if(drop_missing(state.m_overrides)) {
         is_edited = true;
       }
     }
@@ -6442,10 +6446,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     auto& id = instances[i];
     auto group = *document.get(id).get_group();
     auto& role = *group.m_component_instance;
-    auto is_edited = std::erase_if(role.m_overrides.m_properties,
-      [&] (const auto& entry) {
-        return !document.find(entry.first);
-      }) != 0;
+    auto is_edited = drop_missing(role.m_overrides);
     if(role.m_is_main || !is_known(role.m_size)) {
       auto size = measure(id);
       if(size && *size != role.m_size || role.m_overflow != Margins()) {

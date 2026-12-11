@@ -749,6 +749,34 @@ TEST_SUITE("ComponentCommands") {
       document.get_resources().m_components.at(component).m_master));
   }
 
+  TEST_CASE("missing_override_layers") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{parts.m_rectangle, parts.m_label}));
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto group = document.get(instance).m_children.front();
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{group}, "Edit"));
+    auto children = document.get(group).m_children;
+    edit(history, children[0], make_fill(children[0], make_color(0, 0, 255)));
+    REQUIRE(!get_overridden(document, instance, children[0]).empty());
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{children[1]}));
+    REQUIRE(get_role(document, instance).m_overrides.m_owners.size() == 1);
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{children[0]}, parts.m_artboard, 0));
+    REQUIRE(get_overridden(document, instance, children[0]).empty());
+    history.undo();
+    REQUIRE(!get_overridden(document, instance, children[0]).empty());
+    history.execute(std::make_unique<UngroupCommand>(std::vector{
+      document.get(parts.m_group).m_children.front()}));
+    REQUIRE(!document.find(group));
+    REQUIRE(get_role(document, instance).m_overrides.m_owners.empty());
+  }
+
   TEST_CASE("duplicate_main_reference") {
     auto document = Document();
     auto parts = build_parts(document);
