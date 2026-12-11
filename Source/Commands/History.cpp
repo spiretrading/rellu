@@ -489,6 +489,11 @@ bool History::refresh() {
     if(is_reverted()) {
       return false;
     }
+    for(auto& change : placed.m_modified) {
+      if(is_set(change.m_mask, ChangeMask::TRANSFORM)) {
+        change.m_mask |= ChangeMask::GEOMETRY;
+      }
+    }
     refresh_compounds(*m_document, placed, m_filter, m_outliner);
     if(refresh_layouts(*m_document, placed, m_layout)) {
       auto laid_out = std::exchange(m_changes, ChangeSet());
