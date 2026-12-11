@@ -898,6 +898,57 @@ TEST_SUITE("ComponentCommands") {
     require_copied();
   }
 
+  TEST_CASE("states_of_nested_instances") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto outer_main = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outer_main =
+        transaction.append(parts.m_artboard, make_header("Card"), Group());
+      transaction.append(
+        outer_main, make_header("Back"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    add_instance(history, component, outer_main, 20, 20);
+    auto outer = make_component(history, outer_main);
+    auto& components = document.get_resources().m_components;
+    auto nested =
+      document.get(components.at(outer).m_master).m_children.back();
+    auto tree = components.at(component).m_states.front().m_tree;
+    auto own = NodeId();
+    {
+      auto transaction = Transaction(document);
+      own = transaction.insert_root(make_header("Hover State"), Group());
+      auto group = *document.get(nested).get_group();
+      auto copy = ComponentState();
+      copy.m_id = state;
+      copy.m_name = "Hover State";
+      copy.m_tree = own;
+      for(auto& child : document.get(tree).m_children) {
+        auto id = transaction.append(
+          own, make_header("Copy"), make_rectangle_shape(9, 9));
+        copy.m_sync_map.emplace(id, child);
+      }
+      group.m_component_instance->m_states.push_back(copy);
+      transaction.replace_payload(nested, group);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+      parts.m_group, make_header("Dot"), make_rectangle_shape(4, 4)));
+    auto& children = document.get(own).m_children;
+    auto& sync_map = get_role(document, nested).m_states.front().m_sync_map;
+    REQUIRE(children.size() == document.get(tree).m_children.size());
+    REQUIRE(document.get(children.back()).get_shape());
+    REQUIRE(
+      sync_map.at(children.back()) == document.get(tree).m_children.back());
+  }
+
   TEST_CASE("state_copies_shown_state") {
     auto document = Document();
     auto parts = build_parts(document);
