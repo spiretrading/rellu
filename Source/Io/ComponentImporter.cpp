@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,15 +42,29 @@ namespace {
     bool m_is_main = false;
   };
 
-  void record_in_outer_scopes(XdNode* parent, const NodeId& id,
+  bool is_added(const XdNode& node) {
+    auto ux = get_ux(*node.m_parent->m_json);
+    if(!ux) {
+      return false;
+    }
+    auto added = ux->get_json().value("symbolOverrides"_L1).toObject().value(
+      "addedGuids"_L1).toArray();
+    return std::any_of(added.begin(), added.end(), [&] (const auto& id) {
+      return to_node_id(id.toString()) == node.m_header.m_id;
+    });
+  }
+
+  void record_in_outer_scopes(XdNode& node, const OverrideScope* nearest,
       const Overrides& overrides) {
+    auto& id = node.m_header.m_id;
     auto names = overrides.m_properties.find(id);
     if(names == overrides.m_properties.end()) {
       return;
     }
-    for(; parent; parent = parent->m_parent) {
-      if(auto scope = parent->m_states.find<OverrideScope>();
-          scope && !scope->m_is_main) {
+    for(auto current = &node; current->m_parent && !is_added(*current);
+        current = current->m_parent) {
+      if(auto scope = current->m_parent->m_states.find<OverrideScope>();
+          scope && scope != nearest && !scope->m_is_main) {
         scope->m_overrides.m_properties.insert_or_assign(id, names->second);
       }
     }
@@ -243,8 +258,7 @@ namespace {
     ignore_link_keys(ux);
     instance.m_states = import_states(ux, import);
     if(!instance.m_is_main) {
-      record_in_outer_scopes(
-        node.m_parent, node.m_header.m_id, instance.m_overrides);
+      record_in_outer_scopes(node, nullptr, instance.m_overrides);
     }
     node.m_states.get<OverrideScope>().m_is_main = instance.m_is_main;
     group.m_component_instance = std::move(instance);
@@ -293,7 +307,7 @@ namespace {
     auto overrides = read_overrides(ux, node.m_header.m_id);
     record_owner(overrides, node.m_header.m_id);
     if(!scope->m_is_main) {
-      record_in_outer_scopes(parent, node.m_header.m_id, overrides);
+      record_in_outer_scopes(node, scope, overrides);
     }
     merge(std::move(overrides), scope->m_overrides);
   }
