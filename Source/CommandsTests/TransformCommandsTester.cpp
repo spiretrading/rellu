@@ -895,6 +895,50 @@ TEST_SUITE("TransformCommands") {
     REQUIRE(find_artboard_parent(document, hidden).is_nil());
   }
 
+  TEST_CASE("find_artboard_parent_of_instance") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto master = transaction.insert_root(make_header("Master"), Group());
+    auto shape = transaction.append(master,
+      make_header("Shape", make_translation(5, 5)),
+      make_rectangle_shape(10, 10));
+    auto inner = transaction.append(
+      master, make_header("Inner", make_translation(20, 20)), Group());
+    auto text =
+      transaction.append(inner, make_header("Text"), make_text(u"Text"));
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(100, 0, 50, 50);
+    auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+    auto add = [&] (Point offset) {
+      auto instance = transaction.append(board,
+        make_header("Instance", make_translation(offset.m_x, offset.m_y)),
+        Group());
+      transaction.append(instance, make_header(""), Reference(shape));
+      auto reference = Reference(inner);
+      reference.m_has_children = true;
+      auto group = transaction.append(instance, make_header(""), reference);
+      transaction.append(group, make_header(""), Reference(text));
+      return instance;
+    };
+    auto inside = add(Point(0, 0));
+    auto partial = add(Point(-30, 0));
+    auto outside = add(Point(200, 0));
+    transaction.commit();
+    auto count = 0;
+    auto measurer = TextMeasurer([&] (const auto&) {
+      ++count;
+      return Rect(0, 0, 20, 10);
+    });
+    REQUIRE(find_artboard_parent(
+      document, inside, std::nullopt, measurer) == board);
+    REQUIRE(count == 0);
+    REQUIRE(find_artboard_parent(
+      document, partial, std::nullopt, measurer) == board);
+    REQUIRE(count == 1);
+    REQUIRE(find_artboard_parent(
+      document, outside, std::nullopt, measurer).is_nil());
+  }
+
   TEST_CASE("settle_nested") {
     auto document = Document();
     auto transaction = Transaction(document);

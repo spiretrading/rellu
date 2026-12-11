@@ -13,6 +13,7 @@
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Geometry/Shapes.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 
 using namespace Rellu;
 
@@ -585,23 +586,39 @@ namespace {
       !(group->m_mask && !group->m_mask->m_shapes.empty());
   }
 
-  bool has_overlapping_leaf(const Document& document, const Node& group,
+  bool has_overlapping_leaf(const Document& document,
+      const std::vector<NodeId>& children, const Matrix& matrix,
       const Rect& frame, const TextMeasurer& measurer, int depth) {
     if(depth == WITNESS_DEPTH) {
       return false;
     }
-    for(auto& child : group.m_children) {
+    for(auto& child : children) {
       auto node = document.find(child);
-      if(!node || !node->m_header.m_is_visible || node->get_reference()) {
+      if(!node) {
+        continue;
+      }
+      auto transform = matrix * node->m_header.m_transform;
+      auto content = node;
+      if(node->get_reference()) {
+        auto resolution = resolve_reference(document.get_nodes(), child);
+        if(!resolution) {
+          continue;
+        }
+        transform = matrix * resolution->m_transform;
+        content = document.find(resolution->m_child_source);
+        node = document.find(resolution->m_source);
+      }
+      if(!node->m_header.m_is_visible) {
         continue;
       }
       if(is_plain_group(*node)) {
-        if(has_overlapping_leaf(document, *node, frame, measurer, depth + 1)) {
+        if(has_overlapping_leaf(document, content->m_children, transform,
+            frame, measurer, depth + 1)) {
           return true;
         }
       } else if(node->get_shape() || node->get_text()) {
-        if(auto bounds = get_world_bounds(
-            document, child, BoundsType::VISUAL, measurer);
+        if(auto bounds = get_bounds(
+            document, child, transform, BoundsType::VISUAL, measurer);
             bounds && overlaps(*bounds, frame)) {
           return true;
         }
@@ -622,10 +639,11 @@ namespace {
         !(frame.m_height > 2 * WITNESS_MARGIN)) {
       return false;
     }
-    return has_overlapping_leaf(document, node, Rect(
-      frame.m_x + WITNESS_MARGIN, frame.m_y + WITNESS_MARGIN,
-      frame.m_width - 2 * WITNESS_MARGIN, frame.m_height - 2 * WITNESS_MARGIN),
-      measurer, 0);
+    return has_overlapping_leaf(document, node.m_children,
+      get_world_transform(document, node.get_id()), Rect(
+        frame.m_x + WITNESS_MARGIN, frame.m_y + WITNESS_MARGIN,
+        frame.m_width - 2 * WITNESS_MARGIN,
+        frame.m_height - 2 * WITNESS_MARGIN), measurer, 0);
   }
 
   NodeId choose_artboard(const Document& document, const NodeId& parent,
