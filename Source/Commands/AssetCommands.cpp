@@ -340,6 +340,15 @@ namespace {
         if(unlink(payload.m_background, id)) {
           changes.emplace_back(node.get_id(), std::move(payload));
         }
+      } else if(auto group = node.get_group(); group && group->m_mask) {
+        auto payload = *group;
+        auto is_changed = false;
+        for(auto& shape : payload.m_mask->m_shapes) {
+          is_changed |= shape.m_style && unlink(shape.m_style->m_fill, id);
+        }
+        if(is_changed) {
+          changes.emplace_back(node.get_id(), std::move(payload));
+        }
       }
     });
     for(auto& change : changes) {
@@ -460,6 +469,17 @@ namespace {
         auto payload = *artboard;
         if(recolor(payload.m_background, previous, swatch, false) &&
             payload != *artboard) {
+          changes.emplace_back(node.get_id(), std::move(payload));
+        }
+      } else if(auto group = node.get_group(); group && group->m_mask) {
+        auto payload = *group;
+        for(auto& shape : payload.m_mask->m_shapes) {
+          if(shape.m_style) {
+            recolor(shape.m_style->m_stroke, previous, swatch);
+            recolor(shape.m_style->m_fill, previous, swatch, false);
+          }
+        }
+        if(payload != *group) {
           changes.emplace_back(node.get_id(), std::move(payload));
         }
       }

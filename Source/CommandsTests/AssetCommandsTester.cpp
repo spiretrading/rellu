@@ -273,6 +273,39 @@ TEST_SUITE("AssetCommands") {
       Fill(SolidFill(make_color(0, 255, 0))));
   }
 
+  TEST_CASE("mask_swatch") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto id = add_swatch(history, make_color(255, 0, 0));
+    auto masked = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto shape = MaskShape();
+      shape.m_geometry = RectangleShape(Rect(0, 0, 10, 10), CornerRadii());
+      shape.m_style = Style();
+      shape.m_style->m_fill = SolidFill(make_color(255, 0, 0), id);
+      auto group = Group();
+      group.m_mask = Mask(std::vector{shape});
+      masked = transaction.append(
+        document.get(scene.m_rectangle).m_parent, make_header("Masked"), group);
+      transaction.append(masked, make_header("Content"),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto get_fill = [&] {
+      return document.get(masked).get_group()->m_mask->m_shapes.front().
+        m_style->m_fill;
+    };
+    auto swatch = document.get_resources().m_swatches.front();
+    swatch.m_color = make_color(0, 0, 255);
+    require_undoable(
+      history, std::make_unique<ReplaceSwatchCommand>(swatch));
+    REQUIRE(get_fill() == Fill(SolidFill(make_color(0, 0, 255), id)));
+    require_undoable(history, std::make_unique<RemoveSwatchCommand>(id));
+    REQUIRE(get_fill() == Fill(SolidFill(make_color(0, 0, 255))));
+  }
+
   TEST_CASE("replace_gradient_swatch") {
     auto document = Document();
     auto scene = build_scene(document);
