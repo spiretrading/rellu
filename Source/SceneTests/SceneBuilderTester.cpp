@@ -557,6 +557,44 @@ TEST_SUITE("SceneBuilder") {
     REQUIRE(contains(outline, Point(-0.5, -0.5)));
   }
 
+  TEST_CASE("equal_strokes") {
+    auto document = Document();
+    auto make_stroked = [] (double extent, Color color, double width) {
+      auto shape = Shape();
+      shape.m_geometry = RectangleShape(Rect(0, 0, extent, extent));
+      shape.m_style.m_stroke = Stroke(color, width);
+      shape.m_style.m_stroke->m_dashes = {4, 2};
+      return shape;
+    };
+    auto transaction = Transaction(document);
+    auto first = transaction.append(NodeId(), make_header(),
+      make_stroked(10, make_color(0, 0, 0), 1));
+    transaction.append(NodeId(), make_header(make_translation(20, 0)),
+      make_stroked(10, make_color(255, 0, 0), 1));
+    transaction.append(NodeId(), make_header(make_translation(40, 0)),
+      make_stroked(10, make_color(0, 0, 0), 2));
+    transaction.commit();
+    auto builder = SceneBuilder(document, TOLERANCE);
+    auto list = builder.build();
+    REQUIRE(list.size() == 3);
+    auto path = get_fill(list, 0).m_path;
+    REQUIRE(get_fill(list, 1).m_path == path);
+    REQUIRE(get_bounds(*get_fill(list, 2).m_path) == Rect(-1, -1, 12, 12));
+    auto edit = [&] (const Shape& shape) {
+      auto transaction = Transaction(document);
+      transaction.replace_payload(first, shape);
+      transaction.commit();
+      builder.invalidate(first);
+      list = builder.build();
+    };
+    edit(make_stroked(10, make_color(0, 0, 255), 1));
+    REQUIRE(get_fill(list, 0).m_path == path);
+    edit(make_stroked(12, make_color(0, 0, 255), 1));
+    REQUIRE(get_bounds(*get_fill(list, 0).m_path) ==
+      Rect(-0.5, -0.5, 13, 13));
+    REQUIRE(get_fill(list, 1).m_path == path);
+  }
+
   TEST_CASE("dash_start") {
     auto get_outline = [] (ShapeGeometry geometry, StrokeAlignment alignment) {
       auto document = Document();

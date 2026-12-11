@@ -450,6 +450,7 @@ namespace Rellu {
       NodeId m_floated;
       std::uint64_t m_generation;
       std::unordered_map<NodeId, Outline> m_outlines;
+      std::unordered_map<std::size_t, NodeId> m_outline_owners;
       std::unordered_map<NodeId, Background> m_backgrounds;
       std::unordered_map<NodeId, MaskOutline> m_masks;
       PaintConverter m_paints;

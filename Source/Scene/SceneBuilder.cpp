@@ -309,6 +309,20 @@ namespace {
       stroke.m_dash_offset);
   }
 
+  bool is_outlined_alike(const Node& left, const Node& right) {
+    auto shape = left.get_shape();
+    auto other = right.get_shape();
+    if(!shape || !other || shape->m_geometry != other->m_geometry) {
+      return false;
+    }
+    auto& stroke = shape->m_style.m_stroke;
+    auto& other_stroke = other->m_style.m_stroke;
+    if(!is_drawn(stroke) || !is_drawn(other_stroke)) {
+      return is_drawn(stroke) == is_drawn(other_stroke);
+    }
+    return to_geometry(*stroke) == to_geometry(*other_stroke);
+  }
+
   std::optional<Path> offset(const ShapeGeometry& geometry, double distance) {
     if(auto ellipse = std::get_if<EllipseShape>(&geometry)) {
       auto x_radius = ellipse->m_x_radius - distance;
@@ -1656,13 +1670,18 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
   auto& outline = m_outlines[node.get_id()];
   auto& shape = *node.get_shape();
   if(outline.m_record.get() != &node) {
+    auto is_outlined =
+      outline.m_record && is_outlined_alike(*outline.m_record, node);
     outline.m_record = m_document->get_nodes().get_record(node.get_id());
-    outline.m_path = std::make_shared<const Path>(to_path(shape.m_geometry));
-    outline.m_line = nullptr;
-    outline.m_stroke = nullptr;
-    outline.m_layered = nullptr;
-    outline.m_dashes = nullptr;
-    outline.m_tolerance = 0;
+    if(!is_outlined) {
+      outline.m_path =
+        std::make_shared<const Path>(to_path(shape.m_geometry));
+      outline.m_line = nullptr;
+      outline.m_stroke = nullptr;
+      outline.m_layered = nullptr;
+      outline.m_dashes = nullptr;
+      outline.m_tolerance = 0;
+    }
   }
   outline.m_generation = m_generation;
   auto& stroke = shape.m_style.m_stroke;
@@ -1671,7 +1690,31 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
   }
   auto divisor = std::max(scale, 1e-9);
   auto tolerance = quantize_tolerance(m_tolerance / divisor);
-  if(!(outline.m_tolerance > 0 && outline.m_tolerance == tolerance)) {
+  auto is_outlined =
+    outline.m_tolerance > 0 && outline.m_tolerance == tolerance;
+  auto key = std::size_t(0);
+  if(!is_outlined) {
+    auto bounds = get_bounds(*outline.m_path);
+    for(auto value : {bounds.m_x, bounds.m_y, bounds.m_width,
+        bounds.m_height, stroke->m_width}) {
+      key = 31 * key + std::hash<double>()(value);
+    }
+    auto twin = m_outline_owners.find(key);
+    auto entry = twin != m_outline_owners.end() ?
+      m_outlines.find(twin->second) : m_outlines.end();
+    if(entry != m_outlines.end() && entry->second.m_record &&
+        entry->second.m_tolerance == tolerance &&
+        is_outlined_alike(*entry->second.m_record, node)) {
+      auto& source = entry->second;
+      outline.m_line = source.m_line;
+      outline.m_stroke = source.m_stroke;
+      outline.m_layered = source.m_layered;
+      outline.m_dashes = source.m_dashes;
+      outline.m_tolerance = tolerance;
+      is_outlined = true;
+    }
+  }
+  if(!is_outlined) {
     outline.m_line = nullptr;
     outline.m_layered = nullptr;
     outline.m_dashes = nullptr;
@@ -1719,6 +1762,10 @@ SceneBuilder::Outline& SceneBuilder::get_outline(
         *outline.m_path, *outline.m_stroke, operation, tolerance));
     }
     outline.m_tolerance = tolerance;
+    if(m_outline_owners.size() > 2 * m_outlines.size()) {
+      m_outline_owners.clear();
+    }
+    m_outline_owners.insert_or_assign(key, node.get_id());
   }
   add_tolerance(outline.m_tolerance * divisor * (1 + TOLERANCE_MARGIN),
     2 * outline.m_tolerance * divisor * (1 - TOLERANCE_MARGIN));
