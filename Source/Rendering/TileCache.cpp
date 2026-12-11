@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <stdexcept>
 #include <QImage>
 #include <QMatrix4x4>
@@ -178,8 +179,13 @@ void TileCache::invalidate(
   auto view = make_translation(-epoch.m_anchor.x(), -epoch.m_anchor.y()) *
     make_scale(epoch.m_scale, epoch.m_scale);
   auto frame = QRect(QPoint(0, 0), epoch.m_size);
-  auto damage = regions;
-  auto readers = drawing.get_readers(regions, epoch.m_scale);
+  auto damage = std::vector<DrawRegion>();
+  std::copy_if(regions.begin(), regions.end(), std::back_inserter(damage),
+    [&] (const auto& region) {
+      return epoch.m_scale >= region.m_minimum_scale &&
+        epoch.m_scale <= region.m_maximum_scale;
+    });
+  auto readers = drawing.get_readers(damage, epoch.m_scale);
   damage.insert(damage.end(), readers.begin(), readers.end());
   for(auto& region : damage) {
     auto pixels = to_pixels(region, view) & frame;

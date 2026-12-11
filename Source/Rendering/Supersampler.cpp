@@ -270,20 +270,24 @@ namespace {
         ((width + 3) & ~3) * (bottom - top) <= MASK_STORAGE;
     }
 
-    Antialiasing get_antialiasing() const {
+    float get_intersections() const {
       auto width = m_right - m_left;
+      auto height = m_bottom - m_top;
+      if(m_count < COMPLEXITY_SAMPLES || !(width > 0 && height > 0)) {
+        return 0;
+      }
+      auto average = m_length / (COMPLEXITY_SAMPLES - 1);
+      auto count = static_cast<float>(m_count);
+      return count * count * average * average /
+        (width * width + height * height);
+    }
+
+    Antialiasing get_antialiasing() const {
       auto height = m_bottom - m_top;
       if(!(static_cast<float>(m_count) < height)) {
         return Antialiasing::SUPERSAMPLED;
       }
-      if(m_count < COMPLEXITY_SAMPLES || !(width > 0 && height > 0)) {
-        return Antialiasing::ANALYTIC;
-      }
-      auto average = m_length / (COMPLEXITY_SAMPLES - 1);
-      auto count = static_cast<float>(m_count);
-      auto intersections = count * count * average * average /
-        (width * width + height * height);
-      auto complexity = intersections / height;
+      auto complexity = get_intersections() / height;
       if(std::isnan(complexity) || complexity < COMPLEXITY_THRESHOLD) {
         return Antialiasing::ANALYTIC;
       }
@@ -759,6 +763,17 @@ Antialiasing Supersampler::get_antialiasing(
     return Antialiasing::ANALYTIC;
   }
   return measure.get_antialiasing();
+}
+
+double Supersampler::get_supersampled_scale(
+    const Path& path, const Matrix& matrix) {
+  auto measure = measure_points(path, matrix);
+  auto height = measure.m_bottom - measure.m_top;
+  if(!(height > 0)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return std::max(static_cast<float>(measure.m_count),
+    measure.get_intersections() / COMPLEXITY_THRESHOLD) / height;
 }
 
 bool Supersampler::is_frame(const Path& line, StrokeJoin join,

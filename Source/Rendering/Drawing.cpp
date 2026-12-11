@@ -8,6 +8,7 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Rendering/Drawing.hpp"
+#include "Supersampler.hpp"
 
 using namespace Rellu;
 
@@ -18,11 +19,19 @@ namespace {
   constexpr auto MAXIMUM_DAMAGE = std::size_t(64);
   constexpr auto MAXIMUM_COORDINATE = double(1 << 29);
   constexpr auto MINIMUM_EXTENT = 1.0 / 1024;
+  constexpr auto SCALE_MARGIN = 0.01;
 
   struct Extent {
     Rect m_bounds;
     double m_margin;
     bool m_has_stroke;
+  };
+
+  struct FillDamage {
+    Rect m_changed;
+    Rect m_bounds;
+    double m_minimum_scale;
+    double m_maximum_scale;
   };
 
   struct Item {
@@ -299,7 +308,7 @@ namespace {
       left->m_is_hairline_only == right->m_is_hairline_only;
   }
 
-  std::optional<Rect> get_fill_damage(
+  std::optional<FillDamage> get_fill_damage(
       const FillCommand* previous, const FillCommand* fill) {
     if(!previous || !fill || !previous->m_path || !fill->m_path ||
         !is_same(previous->m_stroke, fill->m_stroke) ||
@@ -342,7 +351,7 @@ namespace {
     add_points(after, prefix, after.size() - suffix, fill->m_transform, left,
       top, right, bottom);
     if(!(left <= right) || !(top <= bottom)) {
-      return Rect(0, 0, 0, 0);
+      return FillDamage(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), 0, 0);
     }
     auto full_top = top;
     auto full_bottom = bottom;
@@ -350,12 +359,29 @@ namespace {
       right, full_bottom);
     add_points(after, 0, after.size(), fill->m_transform, left, full_top,
       right, full_bottom);
-    auto bounds = Rect(left, top, right - left, bottom - top);
+    auto damage = FillDamage(Rect(left, top, right - left, bottom - top),
+      Rect(left, full_top, right - left, full_bottom - full_top), 0,
+      std::numeric_limits<double>::infinity());
     if(fill->m_clip) {
-      bounds =
-        clip_bounds(bounds, *fill->m_clip, fill->m_stroke.has_value());
+      for(auto bounds : {&damage.m_changed, &damage.m_bounds}) {
+        *bounds =
+          clip_bounds(*bounds, *fill->m_clip, fill->m_stroke.has_value());
+      }
     }
-    return bounds;
+    auto is_exact = [&] (const auto& path) {
+      return Supersampler::get_antialiasing(path, fill->m_transform,
+        PathDrawing::RECTANGLE) == Antialiasing::EXACT;
+    };
+    if(!is_exact(*previous->m_path) && !is_exact(*fill->m_path)) {
+      auto [minimum, maximum] = std::minmax({
+        Supersampler::get_supersampled_scale(
+          *previous->m_path, fill->m_transform),
+        Supersampler::get_supersampled_scale(
+          *fill->m_path, fill->m_transform)});
+      damage.m_minimum_scale = minimum * (1 - SCALE_MARGIN);
+      damage.m_maximum_scale = maximum * (1 + SCALE_MARGIN);
+    }
+    return damage;
   }
 
   bool is_same(const DrawCommand& left, const DrawCommand& right) {
@@ -405,13 +431,16 @@ namespace {
       auto& previous = previous_list[previous_item.m_first + i];
       auto& command = list[item.m_first + i];
       if(!is_same(previous, command)) {
-        auto bounds = get_fill_damage(std::get_if<FillCommand>(&previous),
+        auto damage = get_fill_damage(std::get_if<FillCommand>(&previous),
           std::get_if<FillCommand>(&command));
-        if(!bounds) {
+        if(!damage) {
           return std::nullopt;
         }
-        if(!bounds->is_empty()) {
-          auto extent = Extent(*bounds, MARGIN, std::get<FillCommand>(
+        auto add = [&] (const Rect& bounds, double minimum, double maximum) {
+          if(bounds.is_empty()) {
+            return;
+          }
+          auto extent = Extent(bounds, MARGIN, std::get<FillCommand>(
             command).m_stroke.has_value());
           for(auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
             for(auto& shadow : (*layer)->m_inner_shadows) {
@@ -421,8 +450,12 @@ namespace {
             }
             extent = apply(**layer, extent);
           }
-          regions.push_back(DrawRegion(extent.m_bounds, extent.m_margin));
-        }
+          regions.push_back(DrawRegion(
+            extent.m_bounds, extent.m_margin, minimum, maximum));
+        };
+        add(damage->m_changed, 0, std::numeric_limits<double>::infinity());
+        add(damage->m_bounds, damage->m_minimum_scale,
+          damage->m_maximum_scale);
       }
       if(auto layer = std::get_if<BeginLayerCommand>(&command)) {
         layers.push_back(layer);

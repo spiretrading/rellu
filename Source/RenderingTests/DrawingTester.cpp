@@ -33,7 +33,8 @@ namespace {
   bool is_touching(const std::vector<DrawRegion>& regions, const Rect& rect) {
     return std::any_of(regions.begin(), regions.end(),
       [&] (const auto& region) {
-        return region.m_bounds.intersects(rect);
+        return region.m_minimum_scale <= 1 && region.m_maximum_scale >= 1 &&
+          region.m_bounds.intersects(rect);
       });
   }
 }

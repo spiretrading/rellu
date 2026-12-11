@@ -79,6 +79,15 @@ namespace Rellu {
       static Antialiasing get_antialiasing(const CurveOutline& outline);
 
       /**
+       * Returns the greatest number of pixels per unit at which XD's renderer
+       * supersamples a path other than an axis aligned rectangle.
+       * @param path The path.
+       * @param matrix The transform from the path's coordinates to units.
+       */
+      static double get_supersampled_scale(
+        const Path& path, const Matrix& matrix);
+
+      /**
        * Returns whether XD's renderer draws a stroke along a line as a frame
        * whose exact area it covers, which is when the line is a closed axis
        * aligned rectangle with mitered corners.

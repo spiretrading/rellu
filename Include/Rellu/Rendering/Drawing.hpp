@@ -1,6 +1,7 @@
 #ifndef RELLU_RENDERING_DRAWING_HPP
 #define RELLU_RENDERING_DRAWING_HPP
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -22,6 +23,12 @@ namespace Rellu {
 
     /** The distance in pixels the region extends beyond its bounds. */
     double m_margin;
+
+    /** The least number of pixels per unit the region is drawn at. */
+    double m_minimum_scale = 0;
+
+    /** The greatest number of pixels per unit the region is drawn at. */
+    double m_maximum_scale = std::numeric_limits<double>::infinity();
   };
 
   /**
