@@ -751,6 +751,38 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_background, Rect(-10, -10, 120, 110));
   }
 
+  TEST_CASE("stack_unfit_background") {
+    for(auto is_stacked : {false, true}) {
+      CAPTURE(is_stacked);
+      auto document = Document();
+      auto scene = build_stack(document, Orientation::VERTICAL, true);
+      auto transaction = Transaction(document);
+      if(is_stacked) {
+        auto header = document.get(scene.m_background).m_header;
+        auto shape = *document.get(scene.m_background).get_shape();
+        transaction.remove(scene.m_background);
+        auto group = Group();
+        group.m_stack = Stack();
+        scene.m_background =
+          transaction.insert(scene.m_stack, 0, std::move(header), group);
+        transaction.append(
+          scene.m_background, make_header("Rectangle"), std::move(shape));
+      } else {
+        auto header = document.get(scene.m_background).m_header;
+        header.m_transform_3d = Transform3d();
+        transaction.replace_header(std::move(header));
+      }
+      transaction.commit();
+      document.clear_history();
+      auto history = History(document);
+      history.execute(
+        make_bounds_command(document, scene.m_b, Rect(0, 0, 100, 60)));
+      require_frame(document, scene.m_a, Rect(0, 120, 100, 20));
+      REQUIRE(get_transform(document, scene.m_background) ==
+        make_translation(-10, -10));
+    }
+  }
+
   TEST_CASE("nested_stacks") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

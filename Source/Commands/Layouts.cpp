@@ -168,10 +168,19 @@ namespace {
     }
   }
 
+  bool can_be_background(const Node& node) {
+    auto group = node.get_group();
+    return !node.m_header.m_transform_3d &&
+      !(group && (group->m_stack || group->m_padding));
+  }
+
   void fit_background(Context& context, const NodeId& group,
       const NodeId& background, const Rect& content, const Margins& padding,
       const Baseline* baseline) {
     auto& document = *context.m_document;
+    if(!can_be_background(document.get(background))) {
+      return;
+    }
     auto target = Rect(content.m_x - padding.m_left,
       content.m_y - padding.m_top,
       content.m_width + padding.m_left + padding.m_right,
