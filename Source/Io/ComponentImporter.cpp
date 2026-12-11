@@ -94,6 +94,13 @@ namespace {
       "symbolPaddingLeft"_L1, "isMaster"_L1, "hash"_L1});
   }
 
+  Margins read_overflow(XdObject& ux) {
+    return Margins(ux.get_number("symbolPaddingTop"_L1, 0),
+      ux.get_number("symbolPaddingRight"_L1, 0),
+      ux.get_number("symbolPaddingBottom"_L1, 0),
+      ux.get_number("symbolPaddingLeft"_L1, 0));
+  }
+
   void ignore_link_keys(XdObject& ux) {
     ux.ignore({"linkedElementRef"_L1, "resolvedRefName"_L1,
       "linkedElementLastModified"_L1, "linkedElementBookmarkRef"_L1});
@@ -239,6 +246,7 @@ namespace {
     state.m_overrides = read_overrides(ux, node.m_header.m_id);
     state.m_size = Size(
       ux.get_number("width"_L1, 0), ux.get_number("height"_L1, 0));
+    state.m_overflow = read_overflow(ux);
     ux.ignore({"symbolId"_L1});
     ignore_component_keys(ux);
     ignore_link_keys(ux);
@@ -265,6 +273,7 @@ namespace {
     }
     instance.m_size = Size(
       ux.get_number("width"_L1, 0), ux.get_number("height"_L1, 0));
+    instance.m_overflow = read_overflow(ux);
     instance.m_sync_map = read_sync_map(ux);
     instance.m_overrides = read_overrides(ux, node.m_header.m_id);
     instance.m_is_main = ux.get_bool("isMaster"_L1, false);

@@ -144,6 +144,8 @@ namespace {
       left_instance.m_state == right_instance.m_state, instance, "state");
     collector.check(
       left_instance.m_size == right_instance.m_size, instance, "size");
+    collector.check(left_instance.m_overflow == right_instance.m_overflow,
+      instance, "overflow");
     collector.check(left_instance.m_sync_map == right_instance.m_sync_map,
       instance, "sync map");
     collector.check(left_instance.m_overrides == right_instance.m_overrides,

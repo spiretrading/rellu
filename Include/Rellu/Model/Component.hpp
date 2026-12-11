@@ -6,6 +6,7 @@
 #include <vector>
 #include "Rellu/Geometry/Equality.hpp"
 #include "Rellu/Geometry/Size.hpp"
+#include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/NodeId.hpp"
 
 namespace Rellu {
@@ -70,6 +71,12 @@ namespace Rellu {
 
     /** The size of the state's content. */
     Size m_size = Size(0, 0);
+
+    /**
+     * How far the content reaches past the edges of the size the state is
+     * laid out at.
+     */
+    Margins m_overflow;
 
     bool operator ==(const ComponentState&) const = default;
   };

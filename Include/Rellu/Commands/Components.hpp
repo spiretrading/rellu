@@ -338,6 +338,20 @@ namespace Rellu {
   bool refresh_component_layouts(Document& document, ChangeSet& changes);
 
   /**
+   * Lays out the component instances and states of a size other than the one
+   * of the tree they mirror whose layout the most recent revision changed,
+   * as part of that revision, as Adobe XD does: their layers take the places
+   * those of the tree would take were it resized to theirs.
+   * @param document The document changed.
+   * @param changes The changes the most recent revision made, to which the
+   *        changes made here are appended.
+   * @param measurer The function measuring text.
+   * @return <code>true</code> iff anything changed.
+   */
+  bool refresh_resized_instances(Document& document, ChangeSet& changes,
+    const TextMeasurer& measurer);
+
+  /**
    * Updates the sizes Adobe XD records for the masters and component
    * instances containing the nodes the most recent revision changed, and
    * drops the property overrides those instances and the components'

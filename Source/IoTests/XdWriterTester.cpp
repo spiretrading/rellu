@@ -289,11 +289,13 @@ namespace {
     component.m_size = Size(80, 30);
     auto hover = ComponentState(state, "Hover", built.m_state_tree);
     hover.m_size = Size(80, 30);
+    hover.m_overflow = Margins(1, 0, 0, -2);
     component.m_states.push_back(hover);
     built.m_component = transaction.add_component(component);
     auto instance = Group();
     instance.m_component_instance =
       ComponentInstance(built.m_component, StateId(), Size(80, 30));
+    instance.m_component_instance->m_overflow = Margins(0, 5.5, 3, 0);
     built.m_instance = transaction.append(
       built.m_artboard, make_header("Button"), instance);
     auto reference = Reference(master_shape);

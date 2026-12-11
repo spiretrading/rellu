@@ -1069,9 +1069,15 @@ TEST_SUITE("ComponentCommands") {
     auto parts = build_parts(document);
     {
       auto transaction = Transaction(document);
-      transaction.append(parts.m_group,
-        make_header("Icon", make_translation(60, 5)),
-        make_rectangle_shape(10, 10));
+      transaction.remove(parts.m_label);
+      auto header = make_header("Icon", make_translation(60, 10));
+      header.m_constraints.m_is_custom = true;
+      header.m_constraints.m_right = true;
+      header.m_constraints.m_width = true;
+      header.m_constraints.m_top = true;
+      header.m_constraints.m_height = true;
+      transaction.append(
+        parts.m_group, header, make_rectangle_shape(10, 10));
       transaction.commit();
     }
     auto frame = NodeId();
@@ -1087,39 +1093,12 @@ TEST_SUITE("ComponentCommands") {
         frame, make_header("Edge"), make_rectangle_shape(9, 9));
       transaction.commit();
     }
-    add_instance(history, component, frame, 0, 100);
+    auto inner = add_instance(history, component, frame, 0, 100);
     auto outer = make_component(history, frame);
     auto holder = add_instance(history, outer, parts.m_artboard, 0, 200);
     auto same = add_instance(history, component, parts.m_artboard, 200, 0);
     auto wide = add_instance(history, component, parts.m_artboard, 200, 100);
     auto deep = document.get(holder).m_children.back();
-    auto stretch = [&] (const NodeId& instance) {
-      history.execute(std::make_unique<MakeEditableCommand>(
-        std::vector(document.get(instance).m_children), "Edit"));
-      auto& children = document.get(instance).m_children;
-      auto transaction = Transaction(document);
-      auto shape = *document.get(children[0]).get_shape();
-      shape.m_geometry = RectangleShape(Rect(0, 0, 120, 30));
-      transaction.replace_payload(children[0], shape);
-      auto header = document.get(children[2]).m_header;
-      header.m_transform = make_translation(100, 5);
-      transaction.replace_header(header);
-      auto group = *document.get(instance).get_group();
-      group.m_component_instance->m_size = Size(120, 30);
-      transaction.replace_payload(instance, group);
-      transaction.commit();
-    };
-    stretch(wide);
-    stretch(deep);
-    auto collect = [&] (const NodeId& root) {
-      auto bounds = std::vector<Rect>();
-      for(auto& id : document.get(root).m_children) {
-        bounds.push_back(
-          *get_bounds(document, id, get_transform(document, id)));
-      }
-      return bounds;
-    };
-    auto layers = document.get(main).m_children;
     auto resize = [&] (const NodeId& id, const Size& size) {
       auto bounds = *get_world_bounds(document, id);
       auto target =
@@ -1128,63 +1107,135 @@ TEST_SUITE("ComponentCommands") {
         make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
         ResizeRule::RESPONSIVE, estimate_text_bounds));
     };
-    auto require_layout = [&] {
-      auto expected = collect(main);
-      REQUIRE(collect(master) == expected);
-      REQUIRE(collect(same) == expected);
-      for(auto& instance : {wide, deep}) {
-        auto bounds = collect(instance);
-        REQUIRE(bounds[0] == Rect(0, 0, 120, expected[0].m_height));
-        REQUIRE(bounds[1] == expected[1]);
-        REQUIRE(bounds[2] == Rect(100, 5, 10, 10));
+    auto collect = [&] (const NodeId& root) {
+      auto bounds = std::vector<Rect>();
+      for(auto& id : document.get(root).m_children) {
+        bounds.push_back(
+          *get_bounds(document, id, get_transform(document, id)));
+      }
+      return bounds;
+    };
+    auto require_layout = [&] (const std::vector<NodeId>& roots,
+        const Rect& background, const Rect& icon) {
+      for(auto& root : roots) {
+        auto bounds = collect(root);
+        REQUIRE(bounds[0] == background);
+        REQUIRE(bounds[1] == icon);
       }
     };
-    require_layout();
-    resize(layers[0], Size(90, 30));
-    require_layout();
-    history.execute(std::make_unique<TranslateCommand>(
-      std::vector{layers[2]}, Point(10, 0)));
-    require_layout();
-    history.execute(std::make_unique<TranslateCommand>(
-      std::vector{layers[1]}, Point(4, 2)));
-    require_layout();
-    for(auto i = 0; i != 3; ++i) {
-      REQUIRE(history.undo());
-      require_layout();
+    resize(wide, Size(120, 40));
+    require_layout({wide}, Rect(0, 0, 120, 40), Rect(100, 10, 10, 10));
+    REQUIRE(get_role(document, wide).m_size == Size(120, 40));
+    REQUIRE(get_role(document, wide).m_overflow == Margins());
+    for(auto& child : document.get(wide).m_children) {
+      REQUIRE(get_overridden(document, wide, child).empty());
     }
-    for(auto i = 0; i != 3; ++i) {
-      REQUIRE(history.redo());
-      require_layout();
-    }
-    resize(layers[0], Size(95, 40));
-    require_layout();
+    auto layers = document.get(main).m_children;
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(-5, 3)));
+    require_layout(
+      {main, master, same, deep}, Rect(0, 0, 80, 30), Rect(55, 13, 10, 10));
+    require_layout({wide}, Rect(0, 0, 120, 40), Rect(95, 13, 10, 10));
+    resize(layers[0], Size(90, 35));
+    require_layout(
+      {main, master, same, deep}, Rect(0, 0, 90, 35), Rect(55, 13, 10, 10));
+    require_layout({wide}, Rect(0, 0, 130, 45), Rect(95, 13, 10, 10));
+    REQUIRE(get_role(document, same).m_size == Size(90, 35));
+    REQUIRE(get_role(document, wide).m_size == Size(130, 45));
+    REQUIRE(history.undo());
+    require_layout({same, deep}, Rect(0, 0, 80, 30), Rect(55, 13, 10, 10));
+    require_layout({wide}, Rect(0, 0, 120, 40), Rect(95, 13, 10, 10));
+    REQUIRE(history.redo());
+    require_layout({wide}, Rect(0, 0, 130, 45), Rect(95, 13, 10, 10));
+    resize(inner, Size(120, 35));
+    require_layout({inner, deep}, Rect(0, 0, 120, 35), Rect(85, 13, 10, 10));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(15, 0)));
+    require_layout({same}, Rect(0, 0, 90, 35), Rect(70, 13, 10, 10));
+    require_layout({inner, deep}, Rect(0, 0, 120, 35), Rect(100, 13, 10, 10));
+    require_layout({wide}, Rect(0, 0, 130, 45), Rect(110, 13, 10, 10));
     edit(history, layers[0], make_fill(layers[0], make_color(9, 8, 7)));
-    edit(history, layers[1],
-      std::make_unique<EditTextCommand>(layers[1], make_text(u"Yes")));
-    edit(history, layers[2], std::make_unique<SetVisibilityCommand>(
-      std::vector{layers[2]}, false));
     for(auto& instance : {same, wide, deep}) {
       auto& children = document.get(instance).m_children;
       REQUIRE(get_fill(document, children[0]) == make_color(9, 8, 7));
-      REQUIRE(*resolve_node(document, children[1]).get_text()->m_content ==
-        u"Yes");
-      REQUIRE(
-        !resolve_node(document, children[2]).m_header.m_is_visible);
     }
-    edit(history, layers[2], std::make_unique<SetVisibilityCommand>(
-      std::vector{layers[2]}, true));
-    require_layout();
+    require_layout({wide}, Rect(0, 0, 130, 45), Rect(110, 13, 10, 10));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{inner}, Point(0, 5)));
+    auto stretched = add_instance(history, outer, parts.m_artboard, 0, 400);
+    resize(stretched, Size(180, 140));
+    auto stretched_deep = document.get(stretched).m_children.back();
+    require_layout(
+      {stretched_deep}, Rect(0, 0, 180, 35), Rect(160, 13, 10, 10));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(-4, 1)));
+    require_layout(
+      {stretched_deep}, Rect(0, 0, 180, 35), Rect(156, 14, 10, 10));
+    resize(inner, Size(130, 35));
+    require_layout({inner, deep}, Rect(0, 0, 130, 35), Rect(106, 14, 10, 10));
+    require_layout(
+      {stretched_deep}, Rect(0, 0, 190, 35), Rect(166, 14, 10, 10));
+    REQUIRE(get_role(document, stretched_deep).m_size == Size(190, 35));
+    resize(inner, Size(120, 35));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(4, -1)));
+    auto icon = document.get(wide).m_children[1];
+    edit(history, icon, std::make_unique<TranslateCommand>(
+      std::vector{icon}, Point(-20, 0)));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{layers[1]}, Point(5, 0)));
+    require_layout({same}, Rect(0, 0, 90, 35), Rect(75, 13, 10, 10));
+    require_layout({wide}, Rect(0, 0, 130, 45), Rect(90, 13, 10, 10));
+    resize(layers[0], Size(100, 35));
+    require_layout({wide}, Rect(0, 0, 140, 45), Rect(90, 13, 10, 10));
     auto places = std::vector<Rect>();
     auto icons = std::vector<NodeId>();
     for(auto& instance : {wide, deep}) {
-      icons.push_back(document.get(instance).m_children[2]);
+      icons.push_back(document.get(instance).m_children[1]);
       places.push_back(*get_world_bounds(document, icons.back()));
     }
-    history.execute(std::make_unique<GroupCommand>(
-      std::vector{layers[1], layers[2]}));
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{layers[0], layers[1]}));
     for(auto i = std::size_t(0); i != icons.size(); ++i) {
       REQUIRE(*get_world_bounds(document, icons[i]) == places[i]);
     }
+  }
+
+  TEST_CASE("overflowing_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto main = parts.m_group;
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto layers = document.get(main).m_children;
+    auto size = get_role(document, main).m_size;
+    auto move = [&] (const NodeId& id, double x, double y) {
+      edit(history, id, std::make_unique<TranslateCommand>(
+        std::vector{id}, Point(x, y)));
+    };
+    auto label = document.get(instance).m_children[1];
+    move(label, 30, 4);
+    REQUIRE(get_role(document, instance).m_size ==
+      Size(size.m_width + 30, size.m_height + 4));
+    REQUIRE(get_role(document, instance).m_overflow == Margins(0, 30, 4, 0));
+    move(layers[1], 20, 0);
+    REQUIRE(get_transform(document, document.get(instance).m_children[1]) ==
+      make_translation(40, 9));
+    REQUIRE(get_role(document, main).m_size ==
+      Size(size.m_width + 20, size.m_height));
+    REQUIRE(get_role(document, instance).m_size ==
+      Size(size.m_width + 30, size.m_height + 4));
+    REQUIRE(get_role(document, instance).m_overflow == Margins(0, 10, 4, 0));
+    move(label, -10, -4);
+    REQUIRE(get_role(document, instance).m_size ==
+      get_role(document, main).m_size);
+    REQUIRE(get_role(document, instance).m_overflow == Margins());
+    auto other = add_instance(history, component, parts.m_artboard, 0, 100);
+    move(layers[1], 10, 0);
+    REQUIRE(get_role(document, other).m_size ==
+      get_role(document, main).m_size);
+    REQUIRE(get_role(document, other).m_overflow == Margins());
   }
 
   TEST_CASE("references_edited_to_defaults") {

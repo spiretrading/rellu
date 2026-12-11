@@ -36,6 +36,7 @@ namespace {
       "id": "39ddf6a0-4f57-463a-b655-c8b5eba46177", "meta": {"ux": {
       "symbolId": "d631c702-7e61-4081-a819-f8a7b1f06234", "width": 143,
       "height": 26, "componentType": "componentNoBounds",
+      "symbolPaddingRight": 8, "symbolPaddingLeft": -3,
       "stateId": "39ddf6a0-4f57-463a-b655-c8b5eba46177", "syncMap": {
       "f18b6781-d8cc-429d-888f-bb4f3f9e0da7":
       "1269c890-0c9e-4247-8f88-f6a6ab6a2d21"}, "symbolOverrides": {
@@ -51,6 +52,7 @@ namespace {
       "id": "345b49ae-25ab-4510-8001-2278ccf9c1bc", "meta": {"ux": {
       "symbolId": "d631c702-7e61-4081-a819-f8a7b1f06234", "width": 26,
       "height": 20, "componentType": "componentNoBounds",
+      "symbolPaddingTop": 1, "symbolPaddingBottom": 2.5,
       "stateId": "39ddf6a0-4f57-463a-b655-c8b5eba46177",
       "linkedElementRef": "library", "isCustomNameInherited": true,
       "syncMap": {"f18b6781-d8cc-429d-888f-bb4f3f9e0da7":
@@ -348,6 +350,7 @@ TEST_SUITE("ComponentImporter") {
     REQUIRE(state.m_name == "Hover State");
     REQUIRE(state.m_tree == STATE_ID);
     REQUIRE(state.m_size == Size(143, 26));
+    REQUIRE(state.m_overflow == Margins(0, 8, 0, -3));
     REQUIRE(state.m_sync_map ==
       std::map<NodeId, NodeId>({{STATE_SHAPE_ID, MASTER_SHAPE_ID}}));
     REQUIRE(state.m_overrides.m_removed == std::vector<NodeId>({REMOVED_ID}));
@@ -366,6 +369,7 @@ TEST_SUITE("ComponentImporter") {
     REQUIRE(instance.m_component == COMPONENT_ID);
     REQUIRE(instance.m_state == STATE_ID);
     REQUIRE(instance.m_size == Size(26, 20));
+    REQUIRE(instance.m_overflow == Margins(1, 0, 2.5, 0));
     REQUIRE(instance.m_sync_map ==
       std::map<NodeId, NodeId>({{INSTANCE_SHAPE_ID, MASTER_SHAPE_ID}}));
     REQUIRE(instance.m_overrides.m_reordered ==

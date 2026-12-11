@@ -147,8 +147,14 @@ namespace Rellu {
     /** The active state, or nil for the default state. */
     StateId m_state;
 
-    /** The size the instance is laid out at. */
+    /** The size of the instance's content. */
     Size m_size = Size(0, 0);
+
+    /**
+     * How far the content reaches past the edges of the size the instance is
+     * laid out at.
+     */
+    Margins m_overflow;
 
     /** Maps each node of the instance to the master node it mirrors. */
     std::map<NodeId, NodeId> m_sync_map;

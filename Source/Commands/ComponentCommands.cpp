@@ -428,6 +428,10 @@ namespace {
           });
         }
         m_state = new_component_state;
+        m_role.m_size =
+          m_state ? m_state->m_size : m_component->m_size;
+        m_role.m_overflow =
+          m_state ? m_state->m_overflow : Margins();
         auto index = std::size_t(0);
         for(auto& child : m_document->get(tree).m_children) {
           if(build(child, m_instance, index)) {
@@ -563,6 +567,12 @@ namespace {
         if(auto old = m_values.find(previous); old != m_values.end()) {
           names = &old->second.second;
           copy_properties(node, old->second.first, *names);
+          if(auto role = get_instance_role(*values)) {
+            auto& instance =
+              *std::get<Group>(node.m_payload).m_component_instance;
+            instance.m_size = role->m_size;
+            instance.m_overflow = role->m_overflow;
+          }
           m_role.m_overrides.m_properties.emplace(id, *names);
         }
         auto nested = std::optional<ComponentInstance>();
@@ -1348,6 +1358,9 @@ void AddStateCommand::apply(
   state.m_name = m_name;
   state.m_tree = tree;
   state.m_size = shown ? shown->m_size : component.m_size;
+  if(shown) {
+    state.m_overflow = shown->m_overflow;
+  }
   for(auto& entry : mapping) {
     if(entry.first == source) {
       continue;

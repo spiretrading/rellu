@@ -484,6 +484,26 @@ bool History::refresh() {
   if(is_reverted()) {
     return false;
   }
+  if(refresh_resized_instances(*m_document, changes, m_layout.m_measurer)) {
+    auto placed = std::exchange(m_changes, ChangeSet());
+    if(is_reverted()) {
+      return false;
+    }
+    refresh_compounds(*m_document, placed, m_filter, m_outliner);
+    if(refresh_layouts(*m_document, placed, m_layout)) {
+      auto laid_out = std::exchange(m_changes, ChangeSet());
+      if(is_reverted()) {
+        return false;
+      }
+      refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
+      refresh_component_layouts(*m_document, laid_out);
+      append(changes, laid_out);
+    }
+    m_changes = ChangeSet();
+    if(is_reverted()) {
+      return false;
+    }
+  }
   refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
   m_changes = ChangeSet();
   if(is_reverted()) {

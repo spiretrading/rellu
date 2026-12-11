@@ -774,6 +774,18 @@ namespace {
     return json;
   }
 
+  void set_overflow(XdValue& ux, const Margins& overflow) {
+    auto set = [&] (std::string_view name, double value) {
+      if(value != 0) {
+        ux.set(name, value);
+      }
+    };
+    set("symbolPaddingTop", overflow.m_top);
+    set("symbolPaddingRight", overflow.m_right);
+    set("symbolPaddingBottom", overflow.m_bottom);
+    set("symbolPaddingLeft", overflow.m_left);
+  }
+
   XdValue make_sync_map(const std::map<NodeId, NodeId>& sync_map) {
     auto json = XdValue::make_object();
     auto& members = json.get_members();
@@ -1602,6 +1614,7 @@ XdValue XdGenerator::make_ux(const Node& node) const {
     ux.set("symbolId", to_id(info.m_component));
     ux.set("width", info.m_state->m_size.m_width);
     ux.set("height", info.m_state->m_size.m_height);
+    set_overflow(ux, info.m_state->m_overflow);
     ux.set("componentType", "componentNoBounds");
     ux.set("syncMap", make_sync_map(info.m_state->m_sync_map));
     ux.set("stateId", to_id(info.m_state->m_id));
@@ -1627,6 +1640,7 @@ XdValue XdGenerator::make_ux(const Node& node) const {
     }
     ux.set("width", instance.m_size.m_width);
     ux.set("height", instance.m_size.m_height);
+    set_overflow(ux, instance.m_overflow);
     ux.set("componentType", "componentNoBounds");
     if(instance.m_is_main) {
       ux.set("isMaster", true);

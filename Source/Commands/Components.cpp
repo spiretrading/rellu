@@ -6,6 +6,7 @@
 #include <deque>
 #include <execution>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -25,6 +26,7 @@
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -58,11 +60,25 @@ namespace {
     ChangeMask::BLEND_MODE | ChangeMask::ISOLATION | ChangeMask::CONSTRAINTS |
     ChangeMask::EXPORT;
 
+  constexpr auto PLACEMENT_CHANGES = LAYOUT_CHANGES | ChangeMask::TEXT |
+    ChangeMask::CHILDREN | ChangeMask::CONSTRAINTS | ChangeMask::REFERENCE;
+  constexpr auto MAXIMUM_LAYOUT_PASSES = 8;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
+  constexpr auto SIZE_TOLERANCE = 0.5;
+  constexpr auto OVERFLOW_PRECISION = 1e-6;
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
     "startX", "startY", "endX", "endY", "pathData", "textFrame",
     "repeatGridStructure"});
+
+  constexpr auto PLACED_PROPERTIES = std::array<std::string_view, 12>({
+    "transform", "rotation", "width", "height", "radiusX", "radiusY",
+    "startX", "startY", "endX", "endY", "pathData", "textFrame"});
+  constexpr auto ARRANGED_PROPERTIES = std::array<std::string_view, 12>({
+    "constraintsDisabled", "constraintLeft", "constraintRight",
+    "constraintTop", "constraintBottom", "constraintWidth",
+    "constraintHeight", "contentPadding", "isContentAware",
+    "hasContentBackground", "contentStackType", "repeatGridStructure"});
 
   using Names = std::vector<std::string>;
 
@@ -92,6 +108,24 @@ namespace {
     } else {
       return left == right;
     }
+  }
+
+  struct Growth {
+    Size m_size;
+    Size m_overflow;
+  };
+
+  Size subtract(Size left, Size right) {
+    return Size(left.m_width - right.m_width, left.m_height - right.m_height);
+  }
+
+  bool is_known(Size size) {
+    return size.m_width != 0 || size.m_height != 0;
+  }
+
+  Size get_total(const Margins& margins) {
+    return Size(margins.m_left + margins.m_right,
+      margins.m_top + margins.m_bottom);
   }
 
   bool is_near(double left, double right) {
@@ -797,6 +831,33 @@ namespace {
             group->m_repeat_grid != source_group->m_repeat_grid) {
           group->m_repeat_grid = source_group->m_repeat_grid;
         }
+      }));
+    fields.push_back(Field(ChangeMask::ROLES, {"width", "height"},
+      [] (const Node& node, const Node& source, Names& names) {
+        auto instance = get_instance_role(node);
+        auto source_instance = get_instance_role(source);
+        if(!instance || !source_instance) {
+          return;
+        }
+        auto size = subtract(instance->m_size, get_total(instance->m_overflow));
+        auto source_size = subtract(source_instance->m_size,
+          get_total(source_instance->m_overflow));
+        if(std::abs(size.m_width - source_size.m_width) > SIZE_TOLERANCE) {
+          add_name(names, "width");
+        }
+        if(std::abs(size.m_height - source_size.m_height) > SIZE_TOLERANCE) {
+          add_name(names, "height");
+        }
+      },
+      [] (Node& node, const Node& source, const Names&) {
+        auto source_instance = get_instance_role(source);
+        if(!source_instance || !get_instance_role(node)) {
+          return;
+        }
+        auto& instance =
+          *std::get<Group>(node.m_payload).m_component_instance;
+        instance.m_size = source_instance->m_size;
+        instance.m_overflow = source_instance->m_overflow;
       }));
     fields.push_back(Field(ChangeMask::ROLES, {"stateId"},
       [] (const Node& node, const Node& source, Names& names) {
@@ -1866,6 +1927,16 @@ namespace {
     ChangeMask m_mask;
   };
 
+  struct Placement {
+    bool m_is_whole = false;
+    std::vector<NodeId> m_children;
+  };
+
+  struct Extent {
+    Size m_size;
+    Margins m_overflow;
+  };
+
   constexpr auto HIGH_SEED = 0xCBF29CE484222325ULL;
   constexpr auto LOW_SEED = 0x84222325CBF29CE4ULL;
 
@@ -1928,8 +1999,13 @@ namespace {
             adopt_header(change.m_id, change.m_mask);
           }
         }
-        for(auto& change : changes.m_modified) {
-          handle_edit(change.m_id, change.m_mask);
+        auto edits = changes.m_modified;
+        std::ranges::stable_partition(edits, [&] (const auto& change) {
+          return is_set(change.m_mask, ChangeMask::ROLES) &&
+            was_resized(change.m_id);
+        });
+        for(auto& edit : edits) {
+          handle_edit(edit.m_id, edit.m_mask);
         }
         while(!m_sources.empty()) {
           auto event = m_sources.front();
@@ -1938,6 +2014,33 @@ namespace {
         }
         write_sync_maps();
         sync_interactions(changes);
+      }
+
+      void lay_out(const ChangeSet& changes, const TextMeasurer& measurer) {
+        for(auto& id : changes.m_inserted) {
+          note_placement(id);
+        }
+        for(auto& id : changes.m_moved) {
+          note_placement(id);
+        }
+        for(auto& change : changes.m_modified) {
+          if(is_set(change.m_mask, PLACEMENT_CHANGES)) {
+            note_placement(change.m_id);
+          }
+        }
+        for(auto pass = 0; pass != MAXIMUM_LAYOUT_PASSES &&
+            !m_placements.empty(); ++pass) {
+          auto placements = std::exchange(m_placements, {});
+          for(auto& placement : placements) {
+            lay_out(placement.first, placement.second, measurer);
+          }
+          while(!m_sources.empty()) {
+            auto event = m_sources.front();
+            m_sources.pop_front();
+            propagate(event);
+          }
+        }
+        write_sync_maps();
       }
 
       void drop_repeated(const ChangeSet& changes, ChangeSet& repeated) {
@@ -2180,6 +2283,7 @@ namespace {
       Transaction* m_transaction;
       std::unordered_map<NodeId, ComponentId> m_masters;
       std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
+      std::map<NodeId, Placement> m_placements;
       std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
         m_instances;
       std::unordered_map<NodeId, Inverse> m_inverses;
@@ -3846,6 +3950,7 @@ namespace {
           if(resolved && resolved_source) {
             auto names = compare(*resolved, *resolved_source,
               mask & PROPERTY_CHANGES, id == context.m_root);
+            drop_resized(context, id, names);
             if(!names.empty()) {
               drop_inherited(context, id, *resolved, mask, names);
             }
@@ -3875,6 +3980,43 @@ namespace {
         }
         if(is_set(mask, ChangeMask::CHILDREN)) {
           record_structure(context, id, source);
+        }
+      }
+
+      bool was_resized(const NodeId& id) {
+        auto node = m_document->find(id);
+        auto role = node ? get_instance_role(*node) : nullptr;
+        auto original = role ? find_previous(id) : nullptr;
+        for(auto depth = 0; original && original->get_reference() &&
+            depth != MAXIMUM_DEPTH; ++depth) {
+          original = m_document->find(original->get_reference()->m_source);
+        }
+        auto original_role =
+          original ? get_instance_role(*original) : nullptr;
+        return original_role &&
+          role->m_component == original_role->m_component &&
+          role->m_state == original_role->m_state &&
+          !is_near(role->m_size, original_role->m_size);
+      }
+
+      void drop_resized(
+          const Context& context, const NodeId& id, Names& names) {
+        if(names.empty()) {
+          return;
+        }
+        if(get_instance_role(m_document->get(id)) && !was_resized(id)) {
+          std::erase(names, "width");
+          std::erase(names, "height");
+        }
+        for(auto node = m_document->find(id); node &&
+            node->get_id() != context.m_root;
+            node = m_document->find(node->m_parent)) {
+          if(was_resized(node->m_parent)) {
+            std::erase_if(names, [] (const auto& name) {
+              return std::ranges::contains(PLACED_PROPERTIES, name);
+            });
+            return;
+          }
         }
       }
 
@@ -4536,7 +4678,13 @@ namespace {
           auto target = *node;
           auto kept = get_overridden(context, id);
           auto is_moved = false;
-          if(is_set(mask, LAYOUT_CHANGES) && is_resized(context, id)) {
+          if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
+              values && has_own_layout(context, id, *values)) {
+            for(auto& name : LAYOUT_PROPERTIES) {
+              add_name(kept, name);
+            }
+          } else if(is_set(mask, LAYOUT_CHANGES) &&
+              is_resized(context, id)) {
             auto own = find_own_layout(id, source, mask);
             is_moved = !contains(kept, "transform") &&
               contains(own, "transform") && follow_parent(target, source);
@@ -4571,35 +4719,472 @@ namespace {
         }
       }
 
-      std::optional<Size> get_tree_size(
-          const ComponentId& id, const NodeId& tree) const {
-        auto component = find_component(id);
-        if(!component) {
-          return std::nullopt;
-        } else if(tree == component->m_master) {
-          return component->m_size;
+      void note_placement(const NodeId& id) {
+        auto child = NodeId();
+        auto current = id;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto node = m_document->find(current);
+          if(!node) {
+            return;
+          }
+          if(node->m_parent.is_nil()) {
+            break;
+          }
+          child = current;
+          current = node->m_parent;
         }
-        auto state = std::ranges::find(
-          component->m_states, tree, &ComponentState::m_tree);
-        if(state == component->m_states.end()) {
-          return std::nullopt;
+        if(!is_definition(current)) {
+          return;
         }
-        return state->m_size;
+        auto& placement = m_placements[current];
+        if(child.is_nil()) {
+          placement.m_is_whole = true;
+        } else if(!contains(placement.m_children, child)) {
+          placement.m_children.push_back(child);
+        }
+      }
+
+      std::optional<Extent> get_tree_extent(const NodeId& tree) const {
+        if(auto master = m_masters.find(tree); master != m_masters.end()) {
+          if(auto component = find_component(master->second)) {
+            return Extent(component->m_size, Margins());
+          }
+        } else if(auto entry = m_states.find(tree);
+            entry != m_states.end()) {
+          if(auto state = find_state(Context(ContextKind::STATE, tree,
+              entry->second.first, entry->second.second))) {
+            return Extent(state->m_size, state->m_overflow);
+          }
+        }
+        return std::nullopt;
+      }
+
+      std::optional<Extent> get_extent(const Context& context) const {
+        if(context.m_kind == ContextKind::STATE) {
+          return get_tree_extent(context.m_root);
+        } else if(context.m_kind == ContextKind::COPY) {
+          if(auto copy = find_copy(context.m_root)) {
+            return Extent(copy->m_size, copy->m_overflow);
+          }
+        } else if(auto role = get_instance_role(
+            m_document->get(context.m_root))) {
+          return Extent(role->m_size, role->m_overflow);
+        }
+        return std::nullopt;
+      }
+
+      void lay_out(const NodeId& tree, const Placement& placement,
+          const TextMeasurer& measurer) {
+        auto original = get_tree_extent(tree);
+        if(!original || !m_document->find(tree)) {
+          return;
+        }
+        auto bounds = std::optional<Rect>();
+        auto layouts = std::map<std::pair<double, double>, Document>();
+        for(auto& dependent : get_dependents(tree)) {
+          auto extent = get_extent(dependent);
+          if(dependent.m_kind == ContextKind::MAIN || !extent ||
+              has_same_layout(*extent, *original)) {
+            continue;
+          }
+          auto growth = subtract(subtract(extent->m_size, original->m_size),
+            subtract(get_total(extent->m_overflow),
+              get_total(original->m_overflow)));
+          if(std::abs(growth.m_width) <= SIZE_TOLERANCE) {
+            growth.m_width = 0;
+          }
+          if(std::abs(growth.m_height) <= SIZE_TOLERANCE) {
+            growth.m_height = 0;
+          }
+          auto offset = Point(
+            extent->m_overflow.m_left - original->m_overflow.m_left,
+            extent->m_overflow.m_top - original->m_overflow.m_top);
+          if(!bounds) {
+            bounds = get_local_bounds(
+              *m_document, tree, BoundsType::GEOMETRY, measurer);
+            if(!bounds) {
+              return;
+            }
+          }
+          auto target = Rect(bounds->m_x, bounds->m_y,
+            bounds->m_width + growth.m_width,
+            bounds->m_height + growth.m_height);
+          if(target.m_width <= 0 || target.m_height <= 0) {
+            continue;
+          }
+          auto [layout, is_new] = layouts.try_emplace(
+            std::pair(growth.m_width, growth.m_height));
+          if(is_new) {
+            make_layout(layout->second, tree, *bounds, target, measurer);
+          }
+          auto change = subtract(bounds->get_size(), original->m_size);
+          auto is_whole = placement.m_is_whole ||
+            std::abs(change.m_width) > SIZE_TOLERANCE ||
+            std::abs(change.m_height) > SIZE_TOLERANCE;
+          auto children = is_whole ? m_document->get(tree).m_children :
+            placement.m_children;
+          for(auto& child : children) {
+            place_copies(
+              dependent, layout->second, child, offset, measurer, 0);
+          }
+        }
+      }
+
+      void make_layout(Document& layout, const NodeId& tree,
+          const Rect& bounds, const Rect& target,
+          const TextMeasurer& measurer) const {
+        auto& node = m_document->get(tree);
+        auto header = NodeHeader();
+        header.m_id = tree;
+        auto payload = node.get_group() ? *node.get_group() : Group();
+        payload.m_component_instance = ComponentInstance();
+        auto transaction = Transaction(layout);
+        transaction.append(NodeId(), std::move(header), std::move(payload));
+        copy_children(transaction, tree, tree, true, 0);
+        resize_nodes(layout, transaction, {tree},
+          make_rect_mapping(bounds, target), ResizeRule::RESPONSIVE, false,
+          measurer);
+        transaction.commit();
+      }
+
+      void copy_children(Transaction& transaction, const NodeId& id,
+          const NodeId& copy, bool is_own, int depth) const {
+        auto children = get_source_children(*m_document, id);
+        if(!children || depth == MAXIMUM_DEPTH) {
+          return;
+        }
+        for(auto& child : *children) {
+          auto resolved = resolve(*m_document, child);
+          if(!resolved) {
+            continue;
+          }
+          auto is_kept = is_own && m_document->get(child).m_parent == id;
+          auto header = resolved->m_header;
+          header.m_id = is_kept ? child : generate_node_id();
+          auto inserted = header.m_id;
+          transaction.append(
+            copy, std::move(header), std::move(resolved->m_payload));
+          copy_children(transaction, child, inserted, is_kept, depth + 1);
+        }
+      }
+
+      Point find_shift(const NodeId& id, Point corner,
+          const TextMeasurer& measurer) const {
+        if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0)) {
+          return Point(0, 0);
+        }
+        auto bounds =
+          get_local_bounds(*m_document, id, BoundsType::GEOMETRY, measurer);
+        if(!bounds) {
+          return Point(0, 0);
+        }
+        auto find = [] (double corner, double start) {
+          return std::abs(start) < std::abs(start - corner) ? -corner : 0;
+        };
+        return Point(
+          find(corner.m_x, bounds->m_x), find(corner.m_y, bounds->m_y));
+      }
+
+      void place_copies(const Context& context, const Document& layout,
+          const NodeId& source, Point offset, const TextMeasurer& measurer,
+          int depth) {
+        auto placed = layout.find(source);
+        if(!placed || !m_document->find(source) || depth == MAXIMUM_DEPTH) {
+          return;
+        }
+        auto copies = get_copies(context, source);
+        auto shift = Point(0, 0);
+        auto is_shown = true;
+        if(!copies.empty() && is_plain(*placed)) {
+          if(auto bounds = get_local_bounds(
+              layout, source, BoundsType::GEOMETRY, measurer)) {
+            if(placed->get_shape()) {
+              is_shown = place_compound(context, copies, source, layout,
+                offset, *bounds, measurer);
+            } else {
+              shift =
+                find_shift(copies.front(), bounds->get_top_left(), measurer);
+            }
+          }
+        }
+        if(!is_shown) {
+          return;
+        }
+        for(auto& copy : copies) {
+          is_shown = place(context, copy, source, layout, offset, shift,
+            measurer) && is_shown;
+        }
+        if(placed->get_shape() && !is_shown || get_instance_role(*placed)) {
+          return;
+        }
+        auto children = m_document->get(source).m_children;
+        for(auto& child : children) {
+          place_copies(
+            context, layout, child, shift, measurer, depth + 1);
+        }
+      }
+
+      static bool is_plain(const Node& node) {
+        if(auto group = node.get_group()) {
+          return !group->m_component_instance && !group->m_repeat_grid &&
+            !group->m_scroll_group;
+        }
+        auto shape = node.get_shape();
+        return shape &&
+          std::holds_alternative<CompoundShape>(shape->m_geometry);
+      }
+
+      bool place_compound(const Context& context,
+          const std::vector<NodeId>& copies, const NodeId& source,
+          const Document& layout, Point offset, const Rect& bounds,
+          const TextMeasurer& measurer) {
+        auto original = resolve(*m_document, source);
+        auto& placed = layout.get(source);
+        for(auto& copy : copies) {
+          auto current = get_local_bounds(
+            *m_document, copy, BoundsType::GEOMETRY, measurer);
+          if(!original || !current ||
+              !is_near(current->get_size(), bounds.get_size())) {
+            return true;
+          }
+        }
+        for(auto& copy : copies) {
+          if(has_own_layout(context, copy, *original)) {
+            continue;
+          }
+          auto corner = get_local_bounds(*m_document, copy,
+            BoundsType::GEOMETRY, measurer)->get_top_left();
+          move(copy, make_translation(offset.m_x, offset.m_y) *
+            placed.m_header.m_transform * make_translation(
+              bounds.m_x - corner.m_x, bounds.m_y - corner.m_y));
+        }
+        return false;
+      }
+
+      void move(const NodeId& id, Matrix transform) {
+        transform = keep_stacked(id, transform);
+        if(!is_near(transform, get_transform(*m_document, id))) {
+          set_transform(*m_document, *m_transaction, id, transform);
+          note_placed(id);
+        }
+      }
+
+      bool has_own_layout(const Context& context, const NodeId& id,
+          const Node& original) const {
+        if(std::ranges::any_of(get_overridden(context, id),
+            [] (const auto& name) {
+              return std::ranges::contains(PLACED_PROPERTIES, name) ||
+                std::ranges::contains(ARRANGED_PROPERTIES, name);
+            })) {
+          return true;
+        }
+        auto role = get_instance_role(m_document->get(id));
+        auto original_role = get_instance_role(original);
+        return role && original_role &&
+          role->m_overflow != original_role->m_overflow;
+      }
+
+      static Payload place_content(
+          const Node& node, const Node& placed, Point shift) {
+        static const auto names =
+          Names(PLACED_PROPERTIES.begin(), PLACED_PROPERTIES.end());
+        if(get_instance_role(node)) {
+          return node.m_payload;
+        }
+        auto target = node;
+        copy_properties(target, placed, names);
+        auto shape = node.get_shape();
+        if(shape && is_near(
+            shape->m_geometry, target.get_shape()->m_geometry)) {
+          return node.m_payload;
+        }
+        auto text = node.get_text();
+        if(text && text->m_frame != target.get_text()->m_frame) {
+          edit_text(target)->m_layout = std::nullopt;
+        }
+        auto group = std::get_if<Group>(&target.m_payload);
+        auto placed_group = placed.get_group();
+        if(!group || !placed_group) {
+          return target.m_payload;
+        }
+        if(group->m_mask && placed_group->m_mask) {
+          auto& shapes = group->m_mask->m_shapes;
+          auto& placed_shapes = placed_group->m_mask->m_shapes;
+          for(auto i = std::size_t(0); i != shapes.size() &&
+              shapes.size() == placed_shapes.size(); ++i) {
+            shapes[i].m_transform = make_translation(
+              shift.m_x, shift.m_y) * placed_shapes[i].m_transform;
+            shapes[i].m_geometry = placed_shapes[i].m_geometry;
+          }
+        }
+        if(group->m_scroll_group && placed_group->m_scroll_group) {
+          group->m_scroll_group->m_viewport =
+            placed_group->m_scroll_group->m_viewport;
+        }
+        return target.m_payload;
+      }
+
+      bool is_shown_as_placed(const Node& original, const Node& placed) const {
+        auto role = get_instance_role(original);
+        auto placed_role = get_instance_role(placed);
+        return place_content(original, placed, Point(0, 0)) ==
+            original.m_payload &&
+          (!role || !placed_role ||
+            is_near(role->m_size, placed_role->m_size));
+      }
+
+      bool are_shown_as_placed(const std::vector<NodeId>& sources,
+          const Document& layout, int depth) const {
+        return depth == MAXIMUM_DEPTH ||
+          std::ranges::all_of(sources, [&] (const auto& id) {
+            auto placed = layout.find(id);
+            auto original = resolve(*m_document, id);
+            return !placed || !original || is_near(
+              original->m_header.m_transform, placed->m_header.m_transform) &&
+              is_shown_as_placed(*original, *placed) &&
+              (get_instance_role(*placed) || are_shown_as_placed(
+                m_document->get(id).m_children, layout, depth + 1));
+          });
+      }
+
+      Matrix keep_stacked(const NodeId& id, Matrix transform) const {
+        auto parent = m_document->find(m_document->get(id).m_parent);
+        auto resolved =
+          parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
+        auto group = resolved ? resolved->get_group() : nullptr;
+        if(!group || !group->m_stack || group->m_stack->m_has_background &&
+            parent->m_children.front() == id) {
+          return transform;
+        }
+        auto current = get_transform(*m_document, id);
+        if(group->m_stack->m_orientation == Orientation::HORIZONTAL) {
+          transform.m_tx = current.m_tx;
+        } else {
+          transform.m_ty = current.m_ty;
+        }
+        return transform;
+      }
+
+      bool place(const Context& context, const NodeId& id,
+          const NodeId& source, const Document& layout, Point offset,
+          Point shift, const TextMeasurer& measurer) {
+        auto original = resolve(*m_document, source);
+        if(!original || has_own_layout(context, id, *original)) {
+          return false;
+        }
+        auto& placed = layout.get(source);
+        auto shape = m_document->get(id).get_shape();
+        if(shape && (!placed.get_shape() || shape->m_geometry.index() !=
+            placed.get_shape()->m_geometry.index())) {
+          return false;
+        }
+        if(auto reference = m_document->get(id).get_reference()) {
+          if(!is_shown_as_placed(*original, placed) ||
+              !reference->m_has_children && !get_instance_role(placed) &&
+                !are_shown_as_placed(
+                  m_document->get(source).m_children, layout, 0)) {
+            materialize_reference(*m_document, *m_transaction, id);
+            invalidate(context);
+          }
+        }
+        auto transform = keep_stacked(id,
+          make_translation(offset.m_x, offset.m_y) *
+            placed.m_header.m_transform *
+            make_translation(-shift.m_x, -shift.m_y));
+        auto current = get_transform(*m_document, id);
+        if(is_near(transform, current)) {
+          transform = current;
+        }
+        auto target = m_document->get(id);
+        if(auto reference = std::get_if<Reference>(&target.m_payload)) {
+          if(transform != current) {
+            reference->m_transform = transform;
+          }
+        } else {
+          target.m_payload = place_content(target, placed, shift);
+          target.m_header.m_transform = transform;
+          target.m_header.m_rotation = placed.m_header.m_rotation;
+        }
+        auto is_changed = target.m_header != m_document->get(id).m_header ||
+          target.m_payload != m_document->get(id).m_payload;
+        if(is_changed) {
+          write(*m_document, *m_transaction, id, target);
+          note_placed(id);
+        }
+        fit_nested(id, placed, measurer);
+        return true;
+      }
+
+      void note_placed(const NodeId& id) {
+        if(is_definition(find_tree(id))) {
+          note_placement(id);
+          m_sources.push_back(
+            Event(id, ChangeMask::TRANSFORM | ChangeMask::GEOMETRY));
+        }
+      }
+
+      void fit_nested(const NodeId& id, const Node& placed,
+          const TextMeasurer& measurer) {
+        auto role = get_instance_role(m_document->get(id));
+        auto placed_role = get_instance_role(placed);
+        if(!role || !placed_role) {
+          return;
+        }
+        auto growth = subtract(placed_role->m_size, role->m_size);
+        if(std::abs(growth.m_width) <= SIZE_TOLERANCE &&
+            std::abs(growth.m_height) <= SIZE_TOLERANCE) {
+          return;
+        }
+        auto bounds = get_local_bounds(
+          *m_document, id, BoundsType::GEOMETRY, measurer);
+        auto world = get_world_transform(*m_document, id);
+        auto inverse = Rellu::invert(world);
+        if(!bounds || !inverse) {
+          return;
+        }
+        auto target = Rect(bounds->m_x, bounds->m_y,
+          bounds->m_width + growth.m_width,
+          bounds->m_height + growth.m_height);
+        if(target.m_width <= 0 || target.m_height <= 0) {
+          return;
+        }
+        resize_nodes(*m_document, *m_transaction, {id},
+          world * make_rect_mapping(*bounds, target) * *inverse,
+          ResizeRule::RESPONSIVE, false, measurer);
+        clear_inverses();
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        for(auto& node : nodes) {
+          note_placed(node);
+        }
+      }
+
+      static bool has_same_layout(const Extent& left, const Extent& right) {
+        if(!is_known(left.m_size) || !is_known(right.m_size)) {
+          return true;
+        }
+        auto difference = subtract(
+          subtract(left.m_size, get_total(left.m_overflow)),
+          subtract(right.m_size, get_total(right.m_overflow)));
+        return std::abs(difference.m_width) <= SIZE_TOLERANCE &&
+          std::abs(difference.m_height) <= SIZE_TOLERANCE &&
+          is_near(left.m_overflow.m_left, right.m_overflow.m_left) &&
+          is_near(left.m_overflow.m_top, right.m_overflow.m_top);
+      }
+
+      bool has_own_bounds(const Context& context) const {
+        auto extent = get_extent(context);
+        auto source = get_tree_extent(get_tree(context));
+        return extent && source && (!has_same_layout(*extent, *source) ||
+          !is_near(get_total(extent->m_overflow),
+            get_total(source->m_overflow)));
       }
 
       bool is_resized(const Context& context, const NodeId& id) const {
-        auto size = std::optional<Size>();
-        if(auto state = context.m_kind == ContextKind::STATE ?
-            find_state(context) : context.m_kind == ContextKind::COPY ?
-              find_copy(context.m_root) : nullptr) {
-          size = state->m_size;
-        } else if(auto role = get_instance_role(
-            m_document->get(context.m_root))) {
-          size = role->m_size;
-        }
-        auto source_size =
-          get_tree_size(context.m_component, get_tree(context));
-        if(size && source_size && !is_near(*size, *source_size)) {
+        auto extent = get_extent(context);
+        auto source_extent = get_tree_extent(get_tree(context));
+        if(extent && source_extent &&
+            !has_same_layout(*extent, *source_extent)) {
           return true;
         }
         for(auto current = id; !current.is_nil() &&
@@ -4609,7 +5194,9 @@ namespace {
           auto source = role ? m_document->find(
             get_source(context, current)) : nullptr;
           auto source_role = source ? get_instance_role(*source) : nullptr;
-          if(source_role && !is_near(role->m_size, source_role->m_size)) {
+          if(source_role && !has_same_layout(
+              Extent(role->m_size, role->m_overflow),
+              Extent(source_role->m_size, source_role->m_overflow))) {
             return true;
           }
         }
@@ -5439,6 +6026,49 @@ namespace {
     return node && is_repeated && is_definition(document, node->get_id());
   }
 
+  NodeId get_state_tree(const Document& document,
+      const ComponentInstance& role, const StateId& state) {
+    auto shown = ComponentInstance();
+    shown.m_component = role.m_component;
+    shown.m_state = state;
+    return get_source_tree(document, shown);
+  }
+
+  bool fit(double& length, double& overflow, std::optional<double> measured,
+      double growth, double overflow_growth) {
+    auto expected = length + growth;
+    auto fitted = expected;
+    auto excess = overflow_growth;
+    if(measured && std::abs(*measured - expected) > SIZE_TOLERANCE) {
+      fitted = *measured;
+      excess += fitted - expected;
+    }
+    if(fitted == length && excess == 0) {
+      return false;
+    }
+    length = fitted;
+    overflow += excess;
+    if(std::abs(overflow) < OVERFLOW_PRECISION) {
+      overflow = 0;
+    }
+    return true;
+  }
+
+  bool fit(Size& size, Margins& overflow,
+      const std::optional<Size>& measured, const Growth& growth) {
+    auto width = std::optional<double>();
+    auto height = std::optional<double>();
+    if(measured) {
+      width = measured->m_width;
+      height = measured->m_height;
+    }
+    auto is_width_changed = fit(size.m_width, overflow.m_right, width,
+      growth.m_size.m_width, growth.m_overflow.m_width);
+    return fit(size.m_height, overflow.m_bottom, height,
+      growth.m_size.m_height, growth.m_overflow.m_height) ||
+      is_width_changed;
+  }
+
   std::optional<ChangeSet> amend(
       Document& document, const auto& change) {
     auto captured = std::optional<ChangeSet>();
@@ -5561,6 +6191,17 @@ bool Rellu::refresh_component_layouts(
   return true;
 }
 
+bool Rellu::refresh_resized_instances(Document& document,
+    ChangeSet& changes, const TextMeasurer& measurer) {
+  auto& components = document.get_resources().m_components;
+  if(components.empty()) {
+    return false;
+  }
+  return append(changes, amend(document, [&] (auto& transaction) {
+    Refresh(document, &transaction).lay_out(changes, measurer);
+  }));
+}
+
 bool Rellu::refresh_component_sizes(Document& document,
     const ChangeSet& changes, const TextMeasurer& measurer) {
   auto& components = document.get_resources().m_components;
@@ -5627,93 +6268,149 @@ bool Rellu::refresh_component_sizes(Document& document,
     return false;
   }
   auto is_changed = false;
-  {
-    auto transaction = Transaction(document, TransactionPurpose::AMEND);
-    auto measure = [&] (const NodeId& id) -> std::optional<Size> {
-      if(auto bounds =
-          get_local_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
-        return Size(bounds->m_width, bounds->m_height);
-      }
-      return std::nullopt;
-    };
-    for(auto& id : instances) {
-      auto size = measure(id);
-      auto group = *document.get(id).get_group();
-      auto& role = *group.m_component_instance;
-      auto is_edited = std::erase_if(role.m_overrides.m_properties,
-        [&] (const auto& entry) {
-          return !document.find(entry.first);
-        }) != 0;
-      if(size && *size != role.m_size) {
-        role.m_size = *size;
-        is_edited = true;
-      }
-      if(is_edited) {
-        transaction.replace_payload(id, std::move(group));
-        is_changed = true;
+  auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  auto measure = [&] (const NodeId& id) -> std::optional<Size> {
+    if(auto bounds =
+        get_local_bounds(document, id, BoundsType::GEOMETRY, measurer)) {
+      return Size(bounds->m_width, bounds->m_height);
+    }
+    return std::nullopt;
+  };
+  auto growths = std::unordered_map<NodeId, Growth>();
+  auto get_growth = [&] (const NodeId& tree) {
+    if(auto growth = growths.find(tree); growth != growths.end()) {
+      return growth->second;
+    }
+    return Growth(Size(0, 0), Size(0, 0));
+  };
+  for(auto& id : roots) {
+    auto size = measure(id);
+    auto component = components.at(masters.at(id));
+    if(!size || *size == component.m_size) {
+      continue;
+    }
+    if(is_known(component.m_size)) {
+      growths.emplace(
+        id, Growth(subtract(*size, component.m_size), Size(0, 0)));
+    }
+    component.m_size = *size;
+    for(auto& state : component.m_states) {
+      if(visited.insert(state.m_tree).second &&
+          document.find(state.m_tree)) {
+        trees.push_back(state.m_tree);
       }
     }
-    for(auto& id : roots) {
-      auto size = measure(id);
-      auto component = components.at(masters.at(id));
-      if(!size || *size == component.m_size) {
+    transaction.replace_component(std::move(component));
+    is_changed = true;
+  }
+  auto fit_state = [&] (
+      auto& candidates, const NodeId& id, const Growth& growth) {
+    auto is_edited = false;
+    for(auto& state : candidates) {
+      if(state.m_tree != id) {
         continue;
       }
-      component.m_size = *size;
+      auto size = state.m_size;
+      auto overflow = get_total(state.m_overflow);
+      if(!is_known(size)) {
+        if(auto measured = measure(id); measured && *measured != size) {
+          state.m_size = *measured;
+          is_edited = true;
+        }
+      } else if(fit(state.m_size, state.m_overflow, measure(id), growth)) {
+        growths.emplace(id, Growth(subtract(state.m_size, size),
+          subtract(get_total(state.m_overflow), overflow)));
+        is_edited = true;
+      }
+      if(std::erase_if(state.m_overrides.m_properties,
+          [&] (const auto& entry) {
+            return !document.find(entry.first);
+          }) != 0) {
+        is_edited = true;
+      }
+    }
+    return is_edited;
+  };
+  std::erase_if(trees, [&] (const auto& id) {
+    auto entry = states.find(id);
+    if(entry == states.end()) {
+      return false;
+    }
+    auto component = components.at(entry->second);
+    auto growth = get_growth(component.m_master);
+    if(fit_state(component.m_states, id, growth)) {
       transaction.replace_component(std::move(component));
       is_changed = true;
     }
-    auto owners = std::optional<std::unordered_map<NodeId, NodeId>>();
-    for(auto& id : trees) {
+    return true;
+  });
+  auto touched_count = instances.size();
+  auto owners = std::unordered_map<NodeId, NodeId>();
+  if(!growths.empty() || !trees.empty()) {
+    auto added = std::unordered_set<NodeId>(
+      instances.begin(), instances.end());
+    for(auto& id : collect_instances(document)) {
+      auto role = get_instance_role(document.get(id));
+      for(auto& state : role->m_states) {
+        owners.emplace(state.m_tree, id);
+        if(growths.contains(get_state_tree(document, *role, state.m_id)) &&
+            visited.insert(state.m_tree).second &&
+            document.find(state.m_tree)) {
+          trees.push_back(state.m_tree);
+        }
+      }
+      if(growths.contains(get_source_tree(document, *role)) &&
+          added.insert(id).second) {
+        instances.push_back(id);
+      }
+    }
+  }
+  for(auto i = std::size_t(0); i != instances.size(); ++i) {
+    auto& id = instances[i];
+    auto group = *document.get(id).get_group();
+    auto& role = *group.m_component_instance;
+    auto is_edited = std::erase_if(role.m_overrides.m_properties,
+      [&] (const auto& entry) {
+        return !document.find(entry.first);
+      }) != 0;
+    if(role.m_is_main || !is_known(role.m_size)) {
       auto size = measure(id);
-      auto resize = [&] (auto& candidates) {
-        auto is_resized = false;
-        for(auto& state : candidates) {
-          if(state.m_tree != id) {
-            continue;
-          }
-          if(size && state.m_size != *size) {
-            state.m_size = *size;
-            is_resized = true;
-          }
-          if(std::erase_if(state.m_overrides.m_properties,
-              [&] (const auto& entry) {
-                return !document.find(entry.first);
-              }) != 0) {
-            is_resized = true;
-          }
-        }
-        return is_resized;
-      };
-      if(auto entry = states.find(id); entry != states.end()) {
-        auto component = components.at(entry->second);
-        if(resize(component.m_states)) {
-          transaction.replace_component(std::move(component));
-          is_changed = true;
-        }
-        continue;
+      if(size && *size != role.m_size || role.m_overflow != Margins()) {
+        role.m_size = size.value_or(role.m_size);
+        role.m_overflow = Margins();
+        is_edited = true;
       }
-      if(!owners) {
-        owners.emplace();
-        document.get_nodes().for_each([&] (const Node& node) {
-          if(auto role = get_instance_role(node)) {
-            for(auto& state : role->m_states) {
-              owners->emplace(state.m_tree, node.get_id());
-            }
-          }
-        });
-      }
-      if(auto owner = owners->find(id); owner != owners->end()) {
-        auto group = *document.get(owner->second).get_group();
-        if(resize(group.m_component_instance->m_states)) {
-          transaction.replace_payload(owner->second, std::move(group));
-          is_changed = true;
-        }
+    } else {
+      auto growth = get_growth(get_source_tree(document, role));
+      auto size = i < touched_count || role.m_overrides != Overrides() ?
+        measure(id) : std::nullopt;
+      is_edited |= fit(role.m_size, role.m_overflow, size, growth);
+    }
+    if(is_edited) {
+      transaction.replace_payload(id, std::move(group));
+      is_changed = true;
+    }
+  }
+  for(auto& id : trees) {
+    auto owner = owners.find(id);
+    if(owner == owners.end()) {
+      continue;
+    }
+    auto group = *document.get(owner->second).get_group();
+    auto& role = *group.m_component_instance;
+    auto growth = Growth(Size(0, 0), Size(0, 0));
+    for(auto& state : role.m_states) {
+      if(state.m_tree == id) {
+        growth = get_growth(get_state_tree(document, role, state.m_id));
       }
     }
-    if(is_changed) {
-      transaction.amend();
+    if(fit_state(role.m_states, id, growth)) {
+      transaction.replace_payload(owner->second, std::move(group));
+      is_changed = true;
     }
+  }
+  if(is_changed) {
+    transaction.amend();
   }
   return is_changed;
 }

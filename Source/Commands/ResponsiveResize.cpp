@@ -100,6 +100,11 @@ namespace {
     return std::abs(left - right) <= TOLERANCE;
   }
 
+  bool is_near(const Size& left, const Size& right) {
+    return is_near(left.m_width, right.m_width) &&
+      is_near(left.m_height, right.m_height);
+  }
+
   bool is_near(const Rect& left, const Rect& right) {
     return is_near(left.m_x, right.m_x) && is_near(left.m_y, right.m_y) &&
       is_near(left.m_width, right.m_width) &&
@@ -1240,6 +1245,14 @@ namespace {
         for(auto& shape : group.m_mask->m_shapes) {
           shape.m_transform = matrix * shape.m_transform;
         }
+        touch(context, id, false);
+        context.m_transaction->replace_payload(id, group);
+      }
+      if(group.m_component_instance &&
+          !is_near(final.get_size(), bounds->get_size())) {
+        auto& size = group.m_component_instance->m_size;
+        size.m_width += final.m_width - bounds->m_width;
+        size.m_height += final.m_height - bounds->m_height;
         touch(context, id, false);
         context.m_transaction->replace_payload(id, group);
       }
