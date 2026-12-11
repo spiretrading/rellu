@@ -3693,6 +3693,11 @@ namespace {
         if(is_root && is_set(mask, ChangeMask::NAME)) {
           rename(context);
         }
+        auto is_emptied = is_set(mask, ChangeMask::CHILDREN) &&
+          m_document->get(id).m_children.empty();
+        if(is_emptied) {
+          push_structure(context, id, source);
+        }
         if(is_set(mask, PROPERTY_CHANGES) &&
             !m_document->get(id).get_reference()) {
           auto values = resolve(*m_document, id);
@@ -3707,7 +3712,7 @@ namespace {
             record_nested(source, changes);
           }
         }
-        if(is_set(mask, ChangeMask::CHILDREN)) {
+        if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           push_structure(context, id, source);
         }
       }
@@ -4118,12 +4123,25 @@ namespace {
           return;
         }
         auto is_changed = false;
+        auto is_emptied = is_set(mask, ChangeMask::CHILDREN) &&
+          m_document->get(source).m_children.empty();
+        if(is_emptied) {
+          is_changed = sync_structure(context, id, source);
+          node = m_document->find(id);
+        }
         if(is_set(mask, PROPERTY_CHANGES) && !node->get_reference()) {
           auto values = resolve(*m_document, source);
           auto target = *node;
           if(values && assign(target, *values, mask & PROPERTY_CHANGES,
               id == context.m_root, get_overridden(context, id), false)) {
             keep_margins(context, *node, target);
+            if(std::any_of(node->m_children.begin(), node->m_children.end(),
+                [&] (const auto& child) {
+                  return !can_contain(target.m_payload,
+                    m_document->get(child).get_kind());
+                })) {
+              target.m_payload = node->m_payload;
+            }
             if(target.m_header != node->m_header ||
                 target.m_payload != node->m_payload) {
               write(*m_document, *m_transaction, id, target);
@@ -4131,7 +4149,7 @@ namespace {
             }
           }
         }
-        if(is_set(mask, ChangeMask::CHILDREN)) {
+        if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {

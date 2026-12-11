@@ -12,6 +12,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
@@ -3217,6 +3218,41 @@ TEST_SUITE("ComponentCommands") {
     history.execute(std::make_unique<GroupCommand>(
       document.get(parts.m_group).m_children));
     require_returned(2);
+  }
+
+  TEST_CASE("converted_boolean") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      dot = transaction.append(
+        parts.m_group, make_header("Dot"), make_rectangle_shape(90, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto made = history.execute(std::make_unique<BooleanCommand>(
+      std::vector{parts.m_rectangle, dot}, CompoundOperation::UNION));
+    auto compound =
+      dynamic_cast<const BooleanCommand&>(*made).get_compound();
+    auto copy = document.get(instance).m_children.back();
+    edit(history, copy,
+      std::make_unique<SetOpacityCommand>(std::vector{copy}, 0.5));
+    REQUIRE(document.get(copy).get_shape());
+    REQUIRE(history.execute(
+      std::make_unique<ConvertToPathCommand>(std::vector{compound})));
+    auto master = document.get_resources().m_components.at(component).m_master;
+    for(auto& id :
+        {compound, document.get(master).m_children.back(), copy}) {
+      REQUIRE(document.get(id).m_children.empty());
+      REQUIRE(std::holds_alternative<PathShape>(
+        document.get(id).get_shape()->m_geometry));
+    }
+    REQUIRE(history.undo());
+    REQUIRE(std::holds_alternative<CompoundShape>(
+      document.get(copy).get_shape()->m_geometry));
   }
 
   TEST_CASE("measurer") {
