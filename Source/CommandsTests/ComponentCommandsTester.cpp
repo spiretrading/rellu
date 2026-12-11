@@ -3926,6 +3926,90 @@ TEST_SUITE("ComponentCommands") {
     require_local();
   }
 
+  TEST_CASE("nested_instance_moved_while_edited") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    auto card = NodeId();
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      card = transaction.append(parts.m_artboard, make_header("Card"), Group());
+      auto frame =
+        transaction.append(card, make_header("Frame"), Group());
+      transaction.append(
+        frame, make_header("Edge"), make_rectangle_shape(9, 9));
+      panel =
+        transaction.append(parts.m_artboard, make_header("Panel"), Group());
+      transaction.append(
+        panel, make_header("Back"), make_rectangle_shape(50, 50));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    add_instance(history, inner, card, 2, 2);
+    auto middle = make_component(history, card);
+    auto nested = add_instance(history, middle, panel, 5, 5);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{nested}, "Edit"));
+    auto outer = make_component(history, panel);
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    nested = document.get(panel).m_children.back();
+    auto frame = document.get(nested).m_children.front();
+    auto moved = document.get(nested).m_children.back();
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    commands.push_back(std::make_unique<InsertNodeCommand>("Rectangle", icon,
+      make_header("Added"), make_rectangle_shape(4, 4)));
+    commands.push_back(std::make_unique<ReparentCommand>(
+      std::vector{moved}, frame, 0));
+    history.execute(
+      std::make_unique<CompositeCommand>("Edit", std::move(commands)));
+    auto& components = document.get_resources().m_components;
+    auto dots = document.get(components.at(inner).m_master).m_children;
+    REQUIRE(dots.size() == 2);
+    auto count = 0;
+    auto master = NodeId();
+    for(auto& root : {components.at(outer).m_master, panel, instance}) {
+      auto copy = document.get(root).m_children.back();
+      for(auto& id : document.get(document.get(copy).m_children.front()).
+          m_children) {
+        auto group = document.get(id).get_group();
+        if(!group || !group->m_component_instance) {
+          continue;
+        }
+        ++count;
+        auto& children = document.get(id).m_children;
+        auto& role = *group->m_component_instance;
+        REQUIRE(role.m_component == inner);
+        REQUIRE(children.size() == 2);
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          REQUIRE(resolve_node(document, children[i]).m_header.m_name ==
+            document.get(dots[i]).m_header.m_name);
+        }
+        auto& holder = get_role(document, copy).m_sync_map;
+        if(root == components.at(outer).m_master) {
+          master = id;
+          REQUIRE(!holder.contains(id));
+        } else {
+          REQUIRE(holder.at(id) == master);
+        }
+      }
+    }
+    REQUIRE(count == 3);
+    require_xd_form(document);
+    auto dot = document.get(icon).m_children.back();
+    history.execute(make_fill(dot, make_color(9, 9, 9)));
+    for(auto& root : {components.at(outer).m_master, panel}) {
+      auto copy = document.get(root).m_children.back();
+      auto id = document.get(document.get(copy).m_children.front()).
+        m_children.front();
+      REQUIRE(get_fill(document, document.get(id).m_children.back()) ==
+        make_color(9, 9, 9));
+    }
+  }
+
   TEST_CASE("layer_moved_within_state") {
     auto document = Document();
     auto parts = build_parts(document);
