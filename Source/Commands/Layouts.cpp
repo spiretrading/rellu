@@ -1093,7 +1093,8 @@ namespace {
       auto is_stacked = false;
       if(auto original = find_original(context, originals, child)) {
         if(auto parent = find_original(context, originals, original->m_parent);
-            parent && parent->get_group()) {
+            parent && parent->get_group() &&
+            context.m_document->find(original->m_parent)) {
           is_stacked = static_cast<bool>(parent->get_group()->m_stack);
         }
       }

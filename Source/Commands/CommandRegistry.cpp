@@ -101,8 +101,8 @@ namespace {
     };
   }
 
-  std::unique_ptr<Command> make_ungroup(
-      const Document& document, const std::vector<NodeId>& targets) {
+  std::unique_ptr<Command> make_ungroup(const Document& document,
+      const std::vector<NodeId>& targets, const TextMeasurer& measurer) {
     if(auto command = make_ungroup_grid_command(document, targets)) {
       return command;
     }
@@ -113,7 +113,7 @@ namespace {
     auto ungroupable = std::count_if(nodes.begin(), nodes.end(),
       [&] (const auto& id) { return is_ungroupable(document, id); });
     if(ungroupable == 0) {
-      return make_ungroup_component(document, nodes);
+      return make_ungroup_component(document, nodes, measurer);
     }
     auto masks = std::count_if(nodes.begin(), nodes.end(),
       [&] (const auto& id) {
@@ -122,10 +122,11 @@ namespace {
         return group && group->m_mask && is_ungroupable(document, id);
       });
     if(masks == ungroupable) {
-      return std::make_unique<UngroupCommand>(
-        std::move(nodes), masks > 1 ? "Ungroup Masks" : "Ungroup Mask");
+      return std::make_unique<UngroupCommand>(std::move(nodes),
+        masks > 1 ? "Ungroup Masks" : "Ungroup Mask", measurer);
     }
-    return std::make_unique<UngroupCommand>(std::move(nodes));
+    return std::make_unique<UngroupCommand>(
+      std::move(nodes), "Ungroup", measurer);
   }
 
   std::unique_ptr<Command> make_lock_toggle(
@@ -229,8 +230,11 @@ void Rellu::add_standard_commands(
     [=] (const auto& document, const auto& targets) {
       return make_stack_background_command(document, targets, true, measurer);
     }, CommandScope::UNLOCKED_CONTAINERS);
-  registry.add("object.group", make_group_factory(std::move(measurer)));
-  registry.add("object.ungroup", make_ungroup);
+  registry.add("object.group", make_group_factory(measurer));
+  registry.add("object.ungroup",
+    [=] (const auto& document, const auto& targets) {
+      return make_ungroup(document, targets, measurer);
+    });
   registry.add("object.toggle_lock", make_lock_toggle,
     CommandScope::UNLOCKED_CONTAINERS);
   registry.add("object.toggle_visibility", make_visibility_toggle,

@@ -350,6 +350,58 @@ TEST_SUITE("Layouts") {
       m_has_background);
   }
 
+  TEST_CASE("stack_item_ungroup") {
+    for(auto is_overlapping : {false, true}) {
+      CAPTURE(is_overlapping);
+      auto document = Document();
+      auto stack = NodeId();
+      auto group = NodeId();
+      auto upper = NodeId();
+      auto lower = NodeId();
+      auto next = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto payload = Group();
+        payload.m_stack = Stack();
+        stack = transaction.append(NodeId(), make_header("Stack"), payload);
+        next = transaction.append(stack,
+          make_header("Next", make_translation(0, 60)),
+          make_rectangle_shape(40, 20));
+        group = transaction.append(stack, make_header("Group"), Group());
+        upper = transaction.append(
+          group, make_header("Upper"), make_rectangle_shape(40, 20));
+        auto y = 25.0;
+        if(is_overlapping) {
+          y = 15;
+        }
+        lower = transaction.append(group,
+          make_header("Lower", make_translation(0, y)),
+          make_rectangle_shape(40, 50 - y));
+        payload.m_stack->m_spacing.emplace(group, 10);
+        transaction.replace_payload(stack, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      history.execute(std::make_unique<UngroupCommand>(std::vector{group}));
+      REQUIRE(document.get(stack).m_children ==
+        std::vector({next, lower, upper}));
+      auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.size() == 2);
+      REQUIRE(spacing.at(lower) == 10);
+      REQUIRE(get_transform(document, upper) == Matrix());
+      if(is_overlapping) {
+        REQUIRE(spacing.at(upper) == 10);
+        REQUIRE(get_transform(document, lower) == make_translation(0, 30));
+        REQUIRE(get_transform(document, next) == make_translation(0, 75));
+      } else {
+        REQUIRE(spacing.at(upper) == 5);
+        REQUIRE(get_transform(document, lower) == make_translation(0, 25));
+        REQUIRE(get_transform(document, next) == make_translation(0, 60));
+      }
+    }
+  }
+
   TEST_CASE("stack_background_removal") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL, true);

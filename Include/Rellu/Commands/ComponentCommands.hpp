@@ -61,8 +61,10 @@ namespace Rellu {
       /**
        * Constructs an UngroupComponentCommand.
        * @param nodes The instances.
+       * @param measurer The function measuring text.
        */
-      explicit UngroupComponentCommand(std::vector<NodeId> nodes) noexcept;
+      explicit UngroupComponentCommand(std::vector<NodeId> nodes,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -70,6 +72,7 @@ namespace Rellu {
 
     private:
       std::vector<NodeId> m_nodes;
+      TextMeasurer m_measurer;
       std::vector<NodeId> m_selection;
   };
 
@@ -484,11 +487,13 @@ namespace Rellu {
    * ordinary groups.
    * @param document The document holding the targets.
    * @param targets The targets.
+   * @param measurer The function measuring text.
    * @return The command, or <code>nullptr</code> if no target is an
    *         instance.
    */
-  std::unique_ptr<Command> make_ungroup_component(
-    const Document& document, const std::vector<NodeId>& targets);
+  std::unique_ptr<Command> make_ungroup_component(const Document& document,
+    const std::vector<NodeId>& targets,
+    const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
    * Tests whether a component instance other than a main component has

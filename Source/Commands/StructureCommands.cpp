@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
@@ -20,6 +23,8 @@
 using namespace Rellu;
 
 namespace {
+  constexpr auto DEFAULT_STACK_MARGIN = 10.0;
+
   using Mapping = std::unordered_map<NodeId, NodeId>;
 
   bool is_tree_root(const Document& document, const NodeId& id) {
@@ -596,13 +601,88 @@ bool Rellu::is_ungroupable(const Document& document, const NodeId& id) {
     !is_tree_root(document, id);
 }
 
+namespace {
+  std::optional<Stack> find_stack(const Document& document, const NodeId& id) {
+    auto node = find_rendered_node(document, id);
+    auto group = node ? node->get_group() : nullptr;
+    if(!group || !group->m_stack) {
+      return std::nullopt;
+    }
+    return *group->m_stack;
+  }
+
+  std::optional<std::pair<double, double>> get_stack_span(
+      const Document& document, const Stack& stack, const NodeId& id,
+      const Matrix& transform, const TextMeasurer& measurer) {
+    auto bounds =
+      get_bounds(document, id, transform, BoundsType::GEOMETRY, measurer);
+    if(!bounds) {
+      return std::nullopt;
+    } else if(stack.m_orientation == Orientation::VERTICAL) {
+      return std::pair(bounds->get_top(), bounds->get_bottom());
+    }
+    return std::pair(bounds->get_left(), bounds->get_right());
+  }
+
+  void sort_stack_items(const Document& document, const Stack& stack,
+      std::vector<NodeId>& items, const TextMeasurer& measurer) {
+    auto starts = std::unordered_map<NodeId, double>();
+    for(auto& item : items) {
+      auto span = get_stack_span(
+        document, stack, item, get_transform(document, item), measurer);
+      if(!span) {
+        return;
+      }
+      starts.emplace(item, span->first);
+    }
+    std::stable_sort(items.begin(), items.end(),
+      [&] (const auto& left, const auto& right) {
+        return starts.at(left) > starts.at(right);
+      });
+  }
+
+  std::vector<std::optional<double>> make_stack_margins(
+      const Document& document, const NodeId& id, const Stack& stack,
+      const std::vector<NodeId>& items, const TextMeasurer& measurer) {
+    auto& group = document.get(id);
+    auto& siblings = document.get(group.m_parent).m_children;
+    auto index = get_index(document, id);
+    auto is_last = index == (stack.m_has_background ? 1 : 0);
+    auto margin = get_item_margin(document, id);
+    if(is_last) {
+      margin = DEFAULT_STACK_MARGIN;
+      if(index + 1 != siblings.size()) {
+        margin = get_item_margin(document, siblings[index + 1]);
+      }
+    }
+    auto margins = std::vector(items.size(), margin);
+    if(is_last && !margins.empty()) {
+      margins.front() = std::nullopt;
+    }
+    auto spans = std::vector<std::pair<double, double>>();
+    for(auto& item : items) {
+      auto span = get_stack_span(document, stack, item,
+        group.m_header.m_transform * get_transform(document, item), measurer);
+      if(!span || !spans.empty() && span->second > spans.back().first) {
+        return margins;
+      }
+      spans.push_back(*span);
+    }
+    for(auto i = std::size_t(1); i < spans.size(); ++i) {
+      margins[i] = spans[i - 1].first - spans[i].second;
+    }
+    return margins;
+  }
+}
+
 UngroupCommand::UngroupCommand(std::vector<NodeId> nodes) noexcept
   : UngroupCommand(std::move(nodes), "Ungroup") {}
 
-UngroupCommand::UngroupCommand(
-  std::vector<NodeId> nodes, std::string label) noexcept
+UngroupCommand::UngroupCommand(std::vector<NodeId> nodes, std::string label,
+  TextMeasurer measurer) noexcept
   : m_nodes(std::move(nodes)),
-    m_label(std::move(label)) {}
+    m_label(std::move(label)),
+    m_measurer(std::move(measurer)) {}
 
 std::string UngroupCommand::get_label() const {
   return m_label;
@@ -628,6 +708,15 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       masks = payload->m_mask->m_shapes;
     }
     auto index = get_index(document, id);
+    auto stack = find_stack(document, parent);
+    if(stack && stack->m_has_background && index == 0) {
+      stack = std::nullopt;
+    }
+    auto margins = std::vector<std::optional<double>>();
+    if(stack) {
+      sort_stack_items(document, *stack, children, m_measurer);
+      margins = make_stack_margins(document, id, *stack, children, m_measurer);
+    }
     if(auto container = document.find(parent); container && index == 0) {
       if(auto layout = container->get_group(); layout &&
           ((layout->m_stack && layout->m_stack->m_has_background) ||
@@ -650,6 +739,11 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       set_transform(
         document, transaction, child, header.m_transform * transform);
       set_rotation(document, transaction, child, rotation);
+      if(stack && document.get(child).m_header.m_stack_margin != margins[i]) {
+        auto child_header = document.get(child).m_header;
+        child_header.m_stack_margin = margins[i];
+        transaction.replace_header(std::move(child_header));
+      }
       if(is_compound && !document.get(child).m_header.m_is_visible) {
         auto child_header = document.get(child).m_header;
         child_header.m_is_visible = true;

@@ -606,7 +606,7 @@ void ScrollGroupCommand::apply(
     auto& id = nodes.front();
     if(document.get(id).get_group()->m_scroll_group->m_direction ==
         m_direction) {
-      auto ungroup = UngroupCommand(nodes);
+      auto ungroup = UngroupCommand(nodes, "Ungroup", m_measurer);
       ungroup.apply(document, transaction);
       m_selection = ungroup.get_selection();
       return;

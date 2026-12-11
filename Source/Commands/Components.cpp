@@ -4530,6 +4530,11 @@ namespace {
             note_previous(child_source, ChangeMask::TRANSFORM);
             m_transaction->move(child_source, source,
               m_document->get(source).m_children.size());
+            if(auto margin = m_document->get(child).m_header.m_stack_margin) {
+              auto header = m_document->get(child_source).m_header;
+              header.m_stack_margin = margin;
+              m_transaction->replace_header(std::move(header));
+            }
             if(scope) {
               unlink(*scope, instances, ids);
             }

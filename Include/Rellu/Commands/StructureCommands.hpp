@@ -208,8 +208,10 @@ namespace Rellu {
        * Constructs an UngroupCommand.
        * @param nodes The groups to dissolve.
        * @param label The label, such as Ungroup Mask.
+       * @param measurer The function measuring text.
        */
-      UngroupCommand(std::vector<NodeId> nodes, std::string label) noexcept;
+      UngroupCommand(std::vector<NodeId> nodes, std::string label,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -223,6 +225,7 @@ namespace Rellu {
     private:
       std::vector<NodeId> m_nodes;
       std::string m_label;
+      TextMeasurer m_measurer;
       std::vector<NodeId> m_selection;
   };
 

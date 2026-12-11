@@ -1063,8 +1063,9 @@ std::optional<std::vector<NodeId>> MakeComponentCommand::get_selection() const {
 }
 
 UngroupComponentCommand::UngroupComponentCommand(
-  std::vector<NodeId> nodes) noexcept
-  : m_nodes(std::move(nodes)) {}
+  std::vector<NodeId> nodes, TextMeasurer measurer) noexcept
+  : m_nodes(std::move(nodes)),
+    m_measurer(std::move(measurer)) {}
 
 std::string UngroupComponentCommand::get_label() const {
   if(m_nodes.size() > 1) {
@@ -1095,7 +1096,7 @@ void UngroupComponentCommand::apply(
     group.m_component_instance = std::nullopt;
     transaction.replace_payload(id, std::move(group));
   }
-  auto ungroup = UngroupCommand(instances);
+  auto ungroup = UngroupCommand(instances, "Ungroup", m_measurer);
   ungroup.apply(document, transaction);
   if(auto selection = ungroup.get_selection()) {
     m_selection = std::move(*selection);
@@ -2227,12 +2228,14 @@ std::unique_ptr<Command> Rellu::make_unlink_component(
 }
 
 std::unique_ptr<Command> Rellu::make_ungroup_component(
-    const Document& document, const std::vector<NodeId>& targets) {
+    const Document& document, const std::vector<NodeId>& targets,
+    const TextMeasurer& measurer) {
   auto instances = get_ungroupable_instances(document, targets);
   if(instances.empty()) {
     return nullptr;
   }
-  return std::make_unique<UngroupComponentCommand>(std::move(instances));
+  return std::make_unique<UngroupComponentCommand>(
+    std::move(instances), measurer);
 }
 
 bool Rellu::has_instance_overrides(
@@ -2261,7 +2264,10 @@ void Rellu::add_component_commands(
     }
     return std::make_unique<MakeComponentCommand>(std::move(nodes), measurer);
   });
-  registry.add("object.ungroup_component", make_ungroup_component);
+  registry.add("object.ungroup_component",
+    [=] (const auto& document, const auto& targets) {
+      return make_ungroup_component(document, targets, measurer);
+    });
   registry.add("object.reset_main_state", [] (const auto& document,
       const auto& targets) -> std::unique_ptr<Command> {
     if(targets.size() != 1) {
