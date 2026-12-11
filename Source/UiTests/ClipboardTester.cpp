@@ -1597,13 +1597,13 @@ TEST_SUITE("Clipboard") {
     REQUIRE(*get_world_bounds(document, framed.get_id()) ==
       Rect(263, 305, 50, 40));
     auto text = QMimeData();
-    text.setText("Pasted words");
+    text.setText("Pasted\r\nwords");
     REQUIRE(clipboard.load(text));
     REQUIRE(editor.execute(
       clipboard.make_paste_command(make_target({}, view))));
     auto& label = document.get(editor.get_selection().get_primary());
-    REQUIRE(label.m_header.m_name == "Pasted words");
-    REQUIRE(*label.get_text()->m_content == u"Pasted words");
+    REQUIRE(label.m_header.m_name == "Pasted\nwords");
+    REQUIRE(*label.get_text()->m_content == u"Pasted\nwords");
     REQUIRE(get_world_transform(document, label.get_id()) ==
       make_translation(150, 150));
   }

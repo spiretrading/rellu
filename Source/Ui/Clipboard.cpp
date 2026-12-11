@@ -2791,7 +2791,9 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
     }
   }
   if(data.hasText()) {
-    auto content = data.text().toStdU16String();
+    auto text = data.text();
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    auto content = text.toStdU16String();
     if(!content.empty()) {
       m_content = Content::make_text(content);
       return true;
