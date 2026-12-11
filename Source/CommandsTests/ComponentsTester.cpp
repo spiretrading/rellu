@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Fixture.hpp"
@@ -425,6 +427,85 @@ TEST_SUITE("Components") {
       at(glyph) == std::vector<std::string>{"opacity"});
     REQUIRE(get_instance_role(document.get(nested.m_instance))->m_overrides.
       m_properties.at(glyph) == std::vector<std::string>{"opacity"});
+    REQUIRE(document.get(nested.m_icon_shape).m_header.m_opacity == 1);
+  }
+
+  TEST_CASE("nested_sync_sources") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto icon = document.get(nested.m_instance).m_children.back();
+    auto glyph = NodeId();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(
+        document, transaction, nested.m_nested_reference);
+      glyph = materialize_reference(document, transaction, icon).front();
+      materialize_reference(document, transaction, glyph);
+      auto inner = *document.get(icon).get_group();
+      inner.m_component_instance->m_sync_map =
+        std::map<NodeId, NodeId>({{glyph, nested.m_nested_reference}});
+      transaction.replace_payload(icon, inner);
+      auto outer = *document.get(nested.m_instance).get_group();
+      outer.m_component_instance->m_sync_map.erase(glyph);
+      transaction.replace_payload(nested.m_instance, outer);
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto set_opacity = [&] (const NodeId& id, double opacity) {
+      history.execute(
+        std::make_unique<SetOpacityCommand>(std::vector{id}, opacity));
+    };
+    auto get_opacity = [&] (const NodeId& id) {
+      return document.get(id).m_header.m_opacity;
+    };
+    set_opacity(nested.m_icon_shape, 0.5);
+    REQUIRE(get_opacity(nested.m_nested_reference) == 0.5);
+    REQUIRE(get_opacity(glyph) == 0.5);
+    set_opacity(nested.m_nested_reference, 0.25);
+    REQUIRE(get_opacity(glyph) == 0.25);
+    set_opacity(nested.m_icon_shape, 0.75);
+    REQUIRE(get_opacity(nested.m_nested_reference) == 0.25);
+    REQUIRE(get_opacity(glyph) == 0.25);
+    history.execute(std::make_unique<DuplicateCommand>(
+      std::vector{nested.m_icon_shape}));
+    REQUIRE(document.get(nested.m_icon_master).m_children.size() == 2);
+    REQUIRE(document.get(nested.m_nested).m_children.size() == 2);
+    REQUIRE(document.get(icon).m_children.size() == 2);
+    REQUIRE(document.get(icon).m_children.front() == glyph);
+  }
+
+  TEST_CASE("nested_main_sync_sources") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto history = History(document);
+    auto restored = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        nested.m_button, make_translation(0, 300)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*restored).get_main();
+    auto icon = document.get(main).m_children.back();
+    auto glyph = NodeId();
+    {
+      auto transaction = Transaction(document);
+      if(document.get(icon).get_reference()) {
+        materialize_reference(document, transaction, icon);
+      }
+      glyph = document.get(icon).m_children.front();
+      if(document.get(glyph).get_reference()) {
+        materialize_reference(document, transaction, glyph);
+      }
+      auto inner = *document.get(icon).get_group();
+      inner.m_component_instance->m_sync_map =
+        std::map<NodeId, NodeId>({{glyph, nested.m_nested_reference}});
+      transaction.replace_payload(icon, inner);
+      auto outer = *document.get(main).get_group();
+      outer.m_component_instance->m_sync_map.erase(glyph);
+      transaction.replace_payload(main, outer);
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{glyph}, 0.5));
+    REQUIRE(document.get(nested.m_nested_reference).m_header.m_opacity == 0.5);
     REQUIRE(document.get(nested.m_icon_shape).m_header.m_opacity == 1);
   }
 

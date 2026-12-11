@@ -114,6 +114,24 @@ namespace {
     }
     return std::vector<std::string>();
   }
+
+  class MaterializeCommand : public Command {
+    public:
+      explicit MaterializeCommand(NodeId id)
+        : m_id(id) {}
+
+      std::string get_label() const override {
+        return "Materialize";
+      }
+
+      void apply(
+          const Document& document, Transaction& transaction) override {
+        materialize_reference(document, transaction, m_id);
+      }
+
+    private:
+      NodeId m_id;
+  };
 }
 
 TEST_SUITE("ComponentCommands") {
@@ -1813,6 +1831,77 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(spacing.at(made.get_main()) == 62);
     REQUIRE(spacing.at(items[0]) == 62);
     REQUIRE(!spacing.contains(items[2]));
+  }
+
+  TEST_CASE("add_state_nested_overrides") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto nested_component = make_component(history, icon);
+    auto component = make_component(history, parts.m_group);
+    auto nested = add_instance(history, nested_component, parts.m_group, 2, 2);
+    auto dot = document.get(nested).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "State 2", StateKind::NEW));
+    auto& state = document.get_resources().m_components.at(component).
+      m_states.back();
+    REQUIRE(state.m_overrides.m_properties.empty());
+    auto copy = document.get(state.m_tree).m_children.back();
+    REQUIRE(get_role(document, copy).m_overrides.m_properties.empty());
+    auto copied_dot = document.get(copy).m_children.front();
+    REQUIRE(get_fill(document, copied_dot) == make_color(0, 255, 0));
+    auto master =
+      document.get_resources().m_components.at(component).m_master;
+    nested = document.get(master).m_children.back();
+    dot = document.get(nested).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 0, 255)));
+    REQUIRE(get_fill(document, copied_dot) == make_color(0, 0, 255));
+    dot = document.get(icon).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(9, 9, 9)));
+    REQUIRE(get_fill(document, copied_dot) == make_color(0, 0, 255));
+  }
+
+  TEST_CASE("nested_layer_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      auto glyphs = transaction.append(icon, make_header("Glyphs"), Group());
+      transaction.append(
+        glyphs, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto nested_component = make_component(history, icon);
+    auto component = make_component(history, parts.m_group);
+    auto instance =
+      add_instance(history, component, parts.m_artboard, 200, 100);
+    auto nested = add_instance(history, nested_component, parts.m_group, 2, 2);
+    auto glyphs = document.get(nested).m_children.front();
+    history.execute(std::make_unique<MaterializeCommand>(glyphs));
+    auto dot = document.get(glyphs).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    auto copy = document.get(instance).m_children.back();
+    auto get_layer = [&] (const NodeId& id) {
+      auto resolution = resolve_reference(document.get_nodes(), id);
+      return document.get(resolution ? resolution->m_child_source : id).
+        m_children.front();
+    };
+    REQUIRE(get_fill(document, get_layer(get_layer(copy))) ==
+      make_color(0, 255, 0));
+    auto source = document.get(document.get(icon).m_children.front()).
+      m_children.front();
+    REQUIRE(get_fill(document, source) == make_color(255, 0, 0));
   }
 
   TEST_CASE("nested_sync_map") {

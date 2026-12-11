@@ -835,6 +835,28 @@ namespace {
     }
   }
 
+  void drop_inherited_overrides(const Document& document,
+      Transaction& transaction, const NodeId& id,
+      const Overrides& overrides) {
+    if(!get_instance_role(document.get(id))) {
+      return;
+    }
+    auto group = *document.get(id).get_group();
+    std::erase_if(group.m_component_instance->m_overrides.m_properties,
+      [&] (auto& entry) {
+        auto names = overrides.m_properties.find(entry.first);
+        std::erase_if(entry.second, [&] (const auto& name) {
+          return names == overrides.m_properties.end() ||
+            std::find(names->second.begin(), names->second.end(), name) ==
+              names->second.end();
+        });
+        return entry.second.empty();
+      });
+    if(group != *document.get(id).get_group()) {
+      transaction.replace_payload(id, std::move(group));
+    }
+  }
+
   Overrides remap_overrides(Overrides overrides,
       const std::unordered_map<NodeId, NodeId>& mapping) {
     auto remap = [&] (const NodeId& id) {
@@ -1352,6 +1374,10 @@ void AddStateCommand::apply(
   }
   if(shown) {
     state.m_overrides = remap_overrides(shown->m_overrides, mapping);
+  }
+  for(auto& entry : mapping) {
+    drop_inherited_overrides(
+      document, transaction, entry.second, state.m_overrides);
   }
   if(component.m_default_state.is_nil()) {
     component.m_default_state = component.m_id;

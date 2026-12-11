@@ -32,6 +32,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
+  constexpr auto MAXIMUM_NESTING = 16;
   constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto PROPERTY_CHANGES = ChangeMask::NAME |
     ChangeMask::VISIBILITY | ChangeMask::LOCK | ChangeMask::TRANSFORM |
@@ -965,6 +966,27 @@ namespace {
     return number;
   }
 
+  bool is_in_copy(const Document& document, const NodeId& id) {
+    auto root = id;
+    for(auto current = id; !current.is_nil();
+        current = document.get(current).m_parent) {
+      auto role = get_instance_role(document.get(current));
+      if(role && !role->m_is_main) {
+        return true;
+      }
+      root = current;
+    }
+    auto& components = document.get_resources().m_components;
+    return std::any_of(components.begin(), components.end(),
+      [&] (const auto& component) {
+        auto& states = component.second.m_states;
+        return std::any_of(states.begin(), states.end(),
+          [&] (const auto& state) {
+            return state.m_tree == root;
+          });
+      });
+  }
+
   NodeId clone(const Document& document, Transaction& transaction,
       const NodeId& id, const std::optional<std::pair<NodeId, std::size_t>>&
         position, std::unordered_map<NodeId, NodeId>& mapping) {
@@ -1276,7 +1298,11 @@ std::vector<NodeId> Rellu::materialize_reference(
         sync_map.emplace(children[i], mirrored);
       }
       role->m_sync_map = std::move(sync_map);
-      remap_keys(role->m_overrides.m_properties, mapping);
+      if(is_in_copy(document, parent)) {
+        role->m_overrides.m_properties.clear();
+      } else {
+        remap_keys(role->m_overrides.m_properties, mapping);
+      }
       role->m_overrides.m_added.clear();
       role->m_overrides.m_reordered.clear();
       role->m_states.clear();
@@ -1321,13 +1347,14 @@ std::vector<NodeId> Rellu::materialize_reference(
     mapping.emplace(children[i], sources[i]);
   }
   if(!mapping.empty()) {
-    for(auto ancestor = find_instance(document, parent); !ancestor.is_nil();
+    auto owner = find_instance(document, parent);
+    for(auto ancestor = owner; !ancestor.is_nil();
         ancestor = find_instance(
           document, document.get(ancestor).m_parent)) {
       edit_role(document, transaction, ancestor, [&] (auto& role) {
         auto tree = get_source_tree(document, role);
         for(auto& entry : mapping) {
-          if(is_ancestor(document, tree, entry.second)) {
+          if(ancestor == owner || is_ancestor(document, tree, entry.second)) {
             role.m_sync_map.insert_or_assign(entry.first, entry.second);
           }
         }
@@ -1796,6 +1823,9 @@ namespace {
             overridden = names->second;
           }
         }
+        if(is_nested(context)) {
+          inherit_overridden(id, get_tree(context), 0, overridden);
+        }
         if(id == context.m_root) {
           return overridden;
         }
@@ -1880,6 +1910,78 @@ namespace {
         if(id == context.m_root) {
           return get_tree(context);
         }
+        auto source = find_mapped_source(context, id);
+        auto tree = get_tree(context);
+        if(!source.is_nil() && (!m_document->find(source) ||
+            find_tree(source) == tree)) {
+          return source;
+        }
+        if(auto traced = trace_source(id, tree, 0); !traced.is_nil()) {
+          return traced;
+        }
+        if(find_inner_context(context, id)) {
+          return find_counterpart(context, id);
+        }
+        return source;
+      }
+
+      std::optional<Context> find_inner_context(
+          const Context& context, const NodeId& id) const {
+        auto node = m_document->find(id);
+        if(!node || node->m_parent.is_nil()) {
+          return std::nullopt;
+        }
+        auto inner = find_context(node->m_parent);
+        if(inner && (inner->m_root == context.m_root ||
+            inner->m_kind != ContextKind::INSTANCE)) {
+          return std::nullopt;
+        }
+        return inner;
+      }
+
+      NodeId find_counterpart(
+          const Context& context, const NodeId& id) const {
+        auto inner = find_inner_context(context, id);
+        if(!inner) {
+          return NodeId();
+        }
+        auto source = get_source(*inner, id);
+        if(source.is_nil()) {
+          return NodeId();
+        }
+        auto parent = m_document->find(
+          get_source(context, m_document->get(id).m_parent));
+        if(!parent) {
+          return NodeId();
+        }
+        auto host = find_context(parent->get_id());
+        if(!host) {
+          return NodeId();
+        }
+        for(auto& child : parent->m_children) {
+          if(get_source(*host, child) == source) {
+            return child;
+          }
+        }
+        return NodeId();
+      }
+
+      NodeId reveal_source(const Context& context, const NodeId& id) {
+        auto source = get_source(context, id);
+        if(!source.is_nil() || !find_inner_context(context, id)) {
+          return source;
+        }
+        auto parent = reveal_source(context, m_document->get(id).m_parent);
+        auto node = m_document->find(parent);
+        if(!node || !node->get_reference()) {
+          return NodeId();
+        }
+        editable(parent);
+        return get_source(context, id);
+      }
+
+      NodeId find_mapped_source(
+          const Context& context, const NodeId& id) const {
         if(auto sync_map = get_sync_map(context)) {
           if(auto entry = sync_map->find(id); entry != sync_map->end()) {
             return entry->second;
@@ -1891,6 +1993,90 @@ namespace {
           }
         }
         return NodeId();
+      }
+
+      bool is_nested(const Context& context) const {
+        return (context.m_kind == ContextKind::INSTANCE ||
+          context.m_kind == ContextKind::MAIN) &&
+          find_outer_context(context).has_value();
+      }
+
+      std::vector<NodeId> get_direct_sources(const NodeId& id) const {
+        auto sources = std::vector<NodeId>();
+        auto node = m_document->find(id);
+        if(!node) {
+          return sources;
+        }
+        auto add = [&] (const Context& context) {
+          auto source = find_mapped_source(context, id);
+          if(m_document->find(source) && std::find(sources.begin(),
+              sources.end(), source) == sources.end()) {
+            sources.push_back(source);
+          }
+        };
+        auto context = std::optional<Context>();
+        if(!node->m_parent.is_nil()) {
+          context = find_context(node->m_parent);
+        }
+        while(context) {
+          add(*context);
+          context = find_outer_context(*context);
+        }
+        return sources;
+      }
+
+      NodeId trace_source(
+          const NodeId& id, const NodeId& tree, int depth) const {
+        if(tree.is_nil() || depth == MAXIMUM_NESTING) {
+          return NodeId();
+        }
+        auto sources = get_direct_sources(id);
+        for(auto& source : sources) {
+          if(find_tree(source) == tree) {
+            return source;
+          }
+        }
+        for(auto& source : sources) {
+          auto traced = trace_source(source, tree, depth + 1);
+          if(!traced.is_nil()) {
+            return traced;
+          }
+        }
+        return NodeId();
+      }
+
+      void inherit_overridden(const NodeId& id, const NodeId& tree,
+          int depth, Names& overridden) const {
+        if(depth == MAXIMUM_NESTING) {
+          return;
+        }
+        for(auto& source : get_direct_sources(id)) {
+          if(find_tree(source) == tree ||
+              trace_source(source, tree, 0).is_nil()) {
+            continue;
+          }
+          auto parent = m_document->get(source).m_parent;
+          auto add = [&] (const Overrides* overrides) {
+            if(!overrides) {
+              return;
+            }
+            if(auto names = overrides->m_properties.find(source);
+                names != overrides->m_properties.end()) {
+              for(auto& name : names->second) {
+                add_name(overridden, name);
+              }
+            }
+          };
+          if(!parent.is_nil()) {
+            if(auto context = find_context(parent)) {
+              add(get_overrides(*context));
+            }
+          }
+          if(auto role = get_nested_role(source)) {
+            add(&role->m_overrides);
+          }
+          inherit_overridden(source, tree, depth + 1, overridden);
+        }
       }
 
       void edit_overrides(const Context& context, auto edit) {
@@ -1907,6 +2093,13 @@ namespace {
         }
       }
 
+      void invalidate(const Context& context) {
+        for(auto current = std::optional(context); current;
+            current = find_outer_context(*current)) {
+          m_inverses.erase(current->m_root);
+        }
+      }
+
       void edit_sync_map(const Context& context, auto edit) {
         if(context.m_kind == ContextKind::STATE) {
           edit_state(*m_document, *m_transaction, context.m_component,
@@ -1919,7 +2112,7 @@ namespace {
               edit(role.m_sync_map);
             });
         }
-        m_inverses.erase(context.m_root);
+        invalidate(context);
       }
 
       void deduplicate_mains(const ChangeSet& changes) {
@@ -2165,7 +2358,7 @@ namespace {
 
       void push_main(const Context& context, const NodeId& id,
           ChangeMask mask) {
-        auto source = get_source(context, id);
+        auto source = reveal_source(context, id);
         if(source.is_nil() || !m_document->find(source) ||
             is_linked(*m_document, context.m_component)) {
           return;
@@ -2510,7 +2703,7 @@ namespace {
           const NodeId& child, const NodeId& source) {
         if(m_document->get(host).get_reference()) {
           materialize_reference(*m_document, *m_transaction, host);
-          m_inverses.erase(context.m_root);
+          invalidate(context);
         }
         auto children = m_document->get(host).m_children;
         auto index = children.size();
@@ -2547,7 +2740,7 @@ namespace {
             return NodeId();
           }
           m_transaction->move(copy, id, index);
-          m_inverses.erase(context.m_root);
+          invalidate(context);
           return copy;
         } else if(!copies.empty()) {
           return NodeId();
@@ -2646,7 +2839,7 @@ namespace {
                 *m_document, *m_transaction, child, id, index, mapping);
             }
             inserted.emplace(copy, child);
-            m_inverses.erase(context.m_root);
+            invalidate(context);
           }
           previous = copy;
           is_changed = true;
@@ -2670,7 +2863,7 @@ namespace {
           } else {
             m_transaction->remove(child);
           }
-          m_inverses.erase(context.m_root);
+          invalidate(context);
           is_changed = true;
         }
         if(!inserted.empty() || is_changed) {
@@ -2687,7 +2880,7 @@ namespace {
           is_changed = reorder(context, id, source_children) || is_changed;
         }
         if(is_changed) {
-          m_inverses.erase(context.m_root);
+          invalidate(context);
         }
         return is_changed;
       }
