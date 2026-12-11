@@ -477,6 +477,46 @@ TEST_SUITE("ComponentCommands") {
     }));
   }
 
+  TEST_CASE("styled_text") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto master_label =
+      get_master_node(document, parts.m_group, parts.m_label);
+    auto copy = find_copy(document, instance, master_label);
+    auto styled = *resolve_node(document, copy).get_text();
+    styled.m_runs.front().m_style.m_color = make_color(0, 255, 0);
+    styled.m_layout = std::nullopt;
+    edit(history, copy, std::make_unique<EditTextCommand>(copy, styled));
+    auto overridden = get_overridden(document, instance, copy);
+    REQUIRE(std::ranges::contains(overridden, "rangedStyles"));
+    REQUIRE(!std::ranges::contains(overridden, "text"));
+    auto require_text = [&] (std::u16string_view content) {
+      auto& label = *document.get(copy).get_text();
+      REQUIRE(*label.m_content == content);
+      auto length = std::size_t(0);
+      for(auto& run : label.m_runs) {
+        REQUIRE(run.m_style.m_color == make_color(0, 255, 0));
+        length += run.m_length;
+      }
+      REQUIRE(length == content.size());
+    };
+    auto text = *document.get(parts.m_label).get_text();
+    text.m_content = Shared(std::u16string(u"Okay"));
+    text.m_runs.front().m_length = 4;
+    text.m_layout = std::nullopt;
+    history.execute(
+      std::make_unique<EditTextCommand>(parts.m_label, text));
+    require_text(u"Okay");
+    text.m_content = Shared(std::u16string(u"No"));
+    text.m_runs.front().m_length = 2;
+    history.execute(
+      std::make_unique<EditTextCommand>(parts.m_label, text));
+    require_text(u"No");
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);

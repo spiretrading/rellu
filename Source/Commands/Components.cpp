@@ -104,6 +104,21 @@ namespace {
     });
   }
 
+  void fit_runs(std::vector<TextRun>& runs, std::size_t length) {
+    auto total = std::size_t(0);
+    for(auto i = std::size_t(0); i != runs.size(); ++i) {
+      if(total >= length && i != 0) {
+        runs.erase(runs.begin() + i, runs.end());
+        break;
+      }
+      runs[i].m_length = std::min(runs[i].m_length, length - total);
+      total += runs[i].m_length;
+    }
+    if(!runs.empty() && total < length) {
+      runs.back().m_length += length - total;
+    }
+  }
+
   bool is_same(const auto& left, const auto& right) {
     if constexpr(std::is_floating_point_v<std::decay_t<decltype(left)>>) {
       return equals(left, right);
@@ -677,17 +692,34 @@ namespace {
           edit_text(node)->m_frame = source_text->m_frame;
         }
       }));
-    fields.push_back(Field(ChangeMask::TEXT, {"text", "rangedStyles"},
+    fields.push_back(Field(ChangeMask::TEXT, {"text"},
       [] (const Node& node, const Node& source, Names& names) {
         auto text = node.get_text();
         auto source_text = source.get_text();
-        if(!text || !source_text) {
-          return;
-        }
-        if(*text->m_content != *source_text->m_content) {
+        if(text && source_text &&
+            *text->m_content != *source_text->m_content) {
           add_name(names, "text");
         }
-        if(text->m_runs != source_text->m_runs) {
+      },
+      [] (Node& node, const Node& source, const Names& overridden) {
+        auto source_text = source.get_text();
+        if(!source_text || !node.get_text()) {
+          return;
+        }
+        auto text = edit_text(node);
+        text->m_content = source_text->m_content;
+        text->m_layout = std::nullopt;
+        fit_runs(text->m_runs, text->m_content->size());
+        if(!contains(overridden, "rangedStyles") &&
+            text->m_runs == source_text->m_runs) {
+          text->m_layout = source_text->m_layout;
+        }
+      }));
+    fields.push_back(Field(ChangeMask::TEXT, {"rangedStyles"},
+      [] (const Node& node, const Node& source, Names& names) {
+        auto text = node.get_text();
+        auto source_text = source.get_text();
+        if(text && source_text && text->m_runs != source_text->m_runs) {
           add_name(names, "rangedStyles");
         }
       },
@@ -697,9 +729,13 @@ namespace {
           return;
         }
         auto text = edit_text(node);
-        text->m_content = source_text->m_content;
         text->m_runs = source_text->m_runs;
-        text->m_layout = source_text->m_layout;
+        fit_runs(text->m_runs, text->m_content->size());
+        if(*text->m_content == *source_text->m_content) {
+          text->m_layout = source_text->m_layout;
+        } else {
+          text->m_layout = std::nullopt;
+        }
       }));
     fields.push_back(make_text_style_field("fontFamily",
       [] (auto& style) -> auto& { return style.m_font.m_family; }));
