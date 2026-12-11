@@ -127,4 +127,23 @@ TEST_SUITE("NodeStore") {
     });
     REQUIRE(visited == ids);
   }
+
+  TEST_CASE("find_if") {
+    auto store = NodeStore();
+    auto ids = std::set<NodeId>();
+    for(auto i = 0; i != 20000; ++i) {
+      auto node = make_node(i % 3 == 0 ? "Found" : "Node");
+      if(i % 3 == 0) {
+        ids.insert(node.get_id());
+      }
+      store.insert(node);
+    }
+    store.erase(*ids.begin());
+    ids.erase(ids.begin());
+    auto found = store.find_if([] (const auto& node) {
+      return node.m_header.m_name == "Found";
+    });
+    REQUIRE(found.size() == ids.size());
+    REQUIRE(std::set(found.begin(), found.end()) == ids);
+  }
 }

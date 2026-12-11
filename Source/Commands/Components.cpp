@@ -80,6 +80,12 @@ namespace {
     }
   }
 
+  std::vector<NodeId> collect_instances(const Document& document) {
+    return document.get_nodes().find_if([] (const Node& node) {
+      return get_instance_role(node) != nullptr;
+    });
+  }
+
   bool is_same(const auto& left, const auto& right) {
     if constexpr(std::is_floating_point_v<std::decay_t<decltype(left)>>) {
       return equals(left, right);
@@ -2354,13 +2360,12 @@ namespace {
 
       NodeId find_owner(const NodeId& tree) const {
         std::call_once(m_owners_flag, [&] {
-          m_document->get_nodes().for_each([&] (const Node& node) {
-            if(auto role = get_instance_role(node)) {
-              for(auto& state : role->m_states) {
-                m_owners.emplace(state.m_tree, node.get_id());
-              }
+          for(auto& id : collect_instances(*m_document)) {
+            auto role = get_instance_role(m_document->get(id));
+            for(auto& state : role->m_states) {
+              m_owners.emplace(state.m_tree, id);
             }
-          });
+          }
         });
         if(auto owner = m_owners.find(tree); owner != m_owners.end()) {
           return owner->second;
@@ -3753,11 +3758,10 @@ namespace {
       const std::vector<NodeId>& get_instances(const ComponentId& component) {
         if(!m_instances) {
           m_instances.emplace();
-          m_document->get_nodes().for_each([&] (const Node& node) {
-            if(auto role = get_instance_role(node)) {
-              (*m_instances)[role->m_component].push_back(node.get_id());
-            }
-          });
+          for(auto& id : collect_instances(*m_document)) {
+            auto role = get_instance_role(m_document->get(id));
+            (*m_instances)[role->m_component].push_back(id);
+          }
         }
         static const auto none = std::vector<NodeId>();
         auto entry = m_instances->find(component);

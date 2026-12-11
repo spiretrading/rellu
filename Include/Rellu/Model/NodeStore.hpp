@@ -1,7 +1,10 @@
 #ifndef RELLU_MODEL_NODE_STORE_HPP
 #define RELLU_MODEL_NODE_STORE_HPP
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <execution>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -54,6 +57,13 @@ namespace Rellu {
        * @param f The function to call with each <code>const Node&</code>.
        */
       void for_each(auto f) const;
+
+      /**
+       * Returns the ids of the nodes satisfying a predicate, in no particular
+       * order.
+       * @param predicate The predicate, called from several threads at once.
+       */
+      std::vector<NodeId> find_if(auto predicate) const;
 
       /**
        * Adds a node, throwing std::invalid_argument if its id is in use.
@@ -118,6 +128,28 @@ namespace Rellu {
         f(static_cast<const Node&>(*slot.m_record));
       }
     }
+  }
+
+  std::vector<NodeId> NodeStore::find_if(auto predicate) const {
+    constexpr auto SIZE = std::size_t(8192);
+    auto chunks =
+      std::vector<std::vector<NodeId>>((m_slots.size() + SIZE - 1) / SIZE);
+    std::for_each(std::execution::par, chunks.begin(), chunks.end(),
+      [&] (auto& chunk) {
+        auto start = static_cast<std::size_t>(&chunk - chunks.data()) * SIZE;
+        auto end = std::min(start + SIZE, m_slots.size());
+        for(auto i = start; i != end; ++i) {
+          auto& record = m_slots[i].m_record;
+          if(record && predicate(static_cast<const Node&>(*record))) {
+            chunk.push_back(record->get_id());
+          }
+        }
+      });
+    auto found = std::vector<NodeId>();
+    for(auto& chunk : chunks) {
+      found.insert(found.end(), chunk.begin(), chunk.end());
+    }
+    return found;
   }
 }
 
