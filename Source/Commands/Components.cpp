@@ -4052,6 +4052,7 @@ namespace {
               !is_ancestor(*m_document, child_source, source)) {
             auto scope = find_scope(child_source);
             auto parent = source_node->m_parent;
+            note_previous(child_source, ChangeMask::TRANSFORM);
             m_transaction->move(child_source, source,
               m_document->get(source).m_children.size());
             if(scope) {
@@ -4274,13 +4275,18 @@ namespace {
           auto values = resolve(*m_document, source);
           auto target = *node;
           auto kept = get_overridden(context, id);
+          auto is_moved = false;
           if(is_set(mask, LAYOUT_CHANGES) && is_resized(context, id)) {
-            for(auto& name : find_own_layout(id, source, mask)) {
+            auto own = find_own_layout(id, source, mask);
+            is_moved = !contains(kept, "transform") &&
+              contains(own, "transform") && follow_parent(target, source);
+            for(auto& name : own) {
               add_name(kept, name);
             }
           }
-          if(values && assign(target, *values, mask & PROPERTY_CHANGES,
-              id == context.m_root, kept, false)) {
+          auto is_assigned = values && assign(target, *values,
+            mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+          if(is_assigned || is_moved) {
             keep_margins(context, *node, target);
             if(std::any_of(node->m_children.begin(), node->m_children.end(),
                 [&] (const auto& child) {
@@ -4364,6 +4370,21 @@ namespace {
           return &previous->second;
         }
         return m_document->find(id);
+      }
+
+      bool follow_parent(Node& copy, const NodeId& source) {
+        auto previous = find_previous(source);
+        auto& current = m_document->get(source);
+        if(previous->m_parent == current.m_parent) {
+          return false;
+        }
+        auto inverse = Rellu::invert(previous->m_header.m_transform);
+        if(!inverse) {
+          return false;
+        }
+        copy.m_header.m_transform = current.m_header.m_transform * *inverse *
+          copy.m_header.m_transform;
+        return true;
       }
 
       Names find_own_layout(

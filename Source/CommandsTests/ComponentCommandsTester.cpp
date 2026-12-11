@@ -1173,6 +1173,17 @@ TEST_SUITE("ComponentCommands") {
     edit(history, layers[2], std::make_unique<SetVisibilityCommand>(
       std::vector{layers[2]}, true));
     require_layout();
+    auto places = std::vector<Rect>();
+    auto icons = std::vector<NodeId>();
+    for(auto& instance : {wide, deep}) {
+      icons.push_back(document.get(instance).m_children[2]);
+      places.push_back(*get_world_bounds(document, icons.back()));
+    }
+    history.execute(std::make_unique<GroupCommand>(
+      std::vector{layers[1], layers[2]}));
+    for(auto i = std::size_t(0); i != icons.size(); ++i) {
+      REQUIRE(*get_world_bounds(document, icons[i]) == places[i]);
+    }
   }
 
   TEST_CASE("moved_copy") {
