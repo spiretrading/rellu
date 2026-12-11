@@ -546,6 +546,54 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(document.get(ids.m_card).m_children.front() == ids.m_ellipse);
   }
 
+  TEST_CASE("selected_move") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto folder = NodeId();
+    auto inner = NodeId();
+    {
+      auto transaction = Transaction(document);
+      folder = transaction.append(
+        ids.m_artboard, make_header("Folder"), Group());
+      inner = transaction.append(
+        folder, make_header("Inner"), make_rectangle_shape(5, 5));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    auto& view = panel.get_view();
+    auto nodes = std::vector({ids.m_background, ids.m_label});
+    editor.get_selection().select(nodes);
+    auto require_selected = [&] {
+      REQUIRE(editor.get_selection().get_nodes() == nodes);
+      auto& model = panel.get_model();
+      REQUIRE(view.selectionModel()->selectedRows().size() == 2);
+      for(auto& id : nodes) {
+        REQUIRE(view.selectionModel()->isSelected(model.find(id)));
+      }
+    };
+    REQUIRE(panel.move(nodes, folder, 1));
+    REQUIRE(document.get(folder).m_children ==
+      std::vector({inner, ids.m_background, ids.m_label}));
+    require_selected();
+    editor.undo();
+    require_selected();
+    editor.redo();
+    require_selected();
+    {
+      auto transaction = Transaction(document);
+      transaction.move(ids.m_background, ids.m_card, 0);
+      transaction.remove(ids.m_label);
+      transaction.commit();
+    }
+    nodes.pop_back();
+    REQUIRE(editor.get_selection().get_nodes() == nodes);
+    REQUIRE(view.selectionModel()->selectedRows().size() == 1);
+    REQUIRE(view.selectionModel()->isSelected(
+      panel.get_model().find(ids.m_background)));
+  }
+
   TEST_CASE("context_menu") {
     auto document = Document();
     auto ids = build_test_document(document);

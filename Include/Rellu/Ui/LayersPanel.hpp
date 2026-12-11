@@ -260,6 +260,7 @@ namespace Rellu {
       ReleaseHandler m_release_handler;
 
       void synchronize();
+      void on_change(const ChangeSet& changes);
       void on_selection();
       void on_current(const QModelIndex& index);
       void update_scope();

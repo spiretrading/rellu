@@ -70,6 +70,10 @@ void LayersModel::set_document(Document* document) {
   endResetModel();
 }
 
+bool LayersModel::is_updating() const {
+  return m_is_updating;
+}
+
 void LayersModel::set_rename_handler(RenameHandler handler) {
   m_rename_handler = std::move(handler);
 }
@@ -118,6 +122,9 @@ QModelIndex LayersModel::find(const NodeId& id, int column) {
     auto row = std::find(
       item->m_child_ids.begin(), item->m_child_ids.end(), *i);
     if(row == item->m_child_ids.end()) {
+      return QModelIndex();
+    }
+    if(auto child = find_item(*i); child && child->m_parent != item) {
       return QModelIndex();
     }
     item = &get_child(
@@ -738,9 +745,11 @@ void LayersModel::on_change(const ChangeSet& changes) {
       }
     }
   };
+  m_is_updating = true;
   apply(&LayersModel::remove_children);
   apply(&LayersModel::reorder_children);
   apply(&LayersModel::insert_children);
+  m_is_updating = false;
   for(auto& change : changes.m_modified) {
     if(change.m_mask == ChangeMask::TRANSFORM) {
       continue;

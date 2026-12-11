@@ -122,6 +122,9 @@ namespace Rellu {
        */
       void set_document(Document* document);
 
+      /** Returns whether a change of the document is being taken on. */
+      bool is_updating() const;
+
       /**
        * Sets the function called when the user renames a node, the names
        * being editable only while there is one.
@@ -202,6 +205,7 @@ namespace Rellu {
       Subscription m_subscription;
       std::unique_ptr<Item> m_root;
       mutable std::unordered_map<NodeId, std::unique_ptr<Item>> m_items;
+      bool m_is_updating = false;
 
       LayersModel(const LayersModel&) = delete;
       LayersModel& operator =(const LayersModel&) = delete;

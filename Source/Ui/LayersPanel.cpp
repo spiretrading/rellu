@@ -650,13 +650,13 @@ LayersPanel::LayersPanel(QWidget* parent)
   });
   connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged,
     this, [this] {
-      if(!m_is_synchronizing) {
+      if(!m_is_synchronizing && !m_model->is_updating()) {
         on_selection();
       }
     });
   connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged,
     this, [this] (const QModelIndex& current) {
-      if(m_is_synchronizing) {
+      if(m_is_synchronizing || m_model->is_updating()) {
         return;
       }
       on_selection();
@@ -668,13 +668,13 @@ LayersPanel::LayersPanel(QWidget* parent)
     });
   connect(m_results->selectionModel(),
     &QItemSelectionModel::selectionChanged, this, [this] {
-      if(!m_is_synchronizing) {
+      if(!m_is_synchronizing && !m_model->is_updating()) {
         on_result_selection();
       }
     });
   connect(m_results->selectionModel(), &QItemSelectionModel::currentChanged,
     this, [this] (const QModelIndex& current) {
-      if(m_is_synchronizing) {
+      if(m_is_synchronizing || m_model->is_updating()) {
         return;
       }
       on_result_selection();
@@ -1104,10 +1104,10 @@ void LayersPanel::set_document(Document* document) {
   m_model->set_document(document);
   m_is_results_stale = true;
   if(document) {
-    m_document_subscription = document->subscribe([this] (const auto&) {
-      m_is_results_stale = true;
-      update_scope();
-    });
+    m_document_subscription =
+      document->subscribe([this] (const auto& changes) {
+        on_change(changes);
+      });
   }
   on_current(QModelIndex());
 }
@@ -1152,9 +1152,8 @@ void LayersPanel::set_editor(Editor* editor) {
       QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
   }
   m_document_subscription =
-    editor->get_document().subscribe([this] (const auto&) {
-      m_is_results_stale = true;
-      update_scope();
+    editor->get_document().subscribe([this] (const auto& changes) {
+      on_change(changes);
     });
   m_subscription = m_editor->get_selection().subscribe([this] {
     synchronize();
@@ -1270,6 +1269,38 @@ void LayersPanel::synchronize() {
   }
   if(is_searching()) {
     select_results();
+  }
+}
+
+void LayersPanel::on_change(const ChangeSet& changes) {
+  m_is_results_stale = true;
+  update_scope();
+  if(changes.m_inserted.empty() && changes.m_removed.empty() &&
+      changes.m_moved.empty()) {
+    return;
+  } else if(!m_editor) {
+    if(!m_current.is_nil() && !m_view->selectionModel()->isSelected(
+        m_model->find(m_current))) {
+      on_selection();
+    }
+    return;
+  }
+  auto shown = std::unordered_set<NodeId>();
+  for(auto& row :
+      m_view->selectionModel()->selectedRows(LayersModel::NAME)) {
+    if(auto id = m_model->get_id(row); id != LayersModel::PASTEBOARD) {
+      shown.insert(id);
+    }
+  }
+  auto selected = std::unordered_set<NodeId>();
+  for(auto& id : m_editor->get_selection().get_nodes()) {
+    if(m_model->find(id).isValid()) {
+      selected.insert(id);
+    }
+  }
+  if(shown != selected) {
+    auto guard = Guard(m_is_synchronizing);
+    synchronize();
   }
 }
 
