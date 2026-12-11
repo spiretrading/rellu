@@ -628,6 +628,8 @@ namespace {
         }
       }
     }
+    grid.m_column_spacing -= cell_size.m_width - grid.m_cell_size.m_width;
+    grid.m_row_spacing -= cell_size.m_height - grid.m_cell_size.m_height;
     auto base = get_transform(document, cells.front());
     auto columns = std::max(grid.m_column_count, 1);
     for(auto i = std::size_t(1); i < cells.size(); ++i) {
@@ -637,32 +639,11 @@ namespace {
         column * (cell_size.m_width + grid.m_column_spacing),
         row * (cell_size.m_height + grid.m_row_spacing)) * base);
     }
-    auto old_width = get_repeat_extent(
-      grid.m_column_count, grid.m_cell_size.m_width, grid.m_column_spacing);
-    auto old_height = get_repeat_extent(
-      grid.m_row_count, grid.m_cell_size.m_height, grid.m_row_spacing);
-    auto width = get_repeat_extent(
-      grid.m_column_count, cell_size.m_width, grid.m_column_spacing);
-    auto height = get_repeat_extent(
-      grid.m_row_count, cell_size.m_height, grid.m_row_spacing);
-    auto size = grid.m_size;
-    if(is_near(size.m_width, old_width)) {
-      size.m_width = width;
-    } else {
-      size.m_width += width - old_width;
-    }
-    if(is_near(size.m_height, old_height)) {
-      size.m_height = height;
-    } else {
-      size.m_height += height - old_height;
-    }
     if(!is_near(cell_size.m_width, grid.m_cell_size.m_width) ||
-        !is_near(cell_size.m_height, grid.m_cell_size.m_height) ||
-        !is_near(size.m_width, grid.m_size.m_width) ||
-        !is_near(size.m_height, grid.m_size.m_height)) {
+        !is_near(cell_size.m_height, grid.m_cell_size.m_height)) {
+      grid.m_cell_size = cell_size;
       auto payload = *document.get(id).get_group();
-      payload.m_repeat_grid->m_cell_size = cell_size;
-      payload.m_repeat_grid->m_size = size;
+      payload.m_repeat_grid = grid;
       context.m_transaction->replace_payload(id, std::move(payload));
       context.m_is_changed = true;
     }

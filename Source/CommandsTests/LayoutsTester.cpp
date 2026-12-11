@@ -764,7 +764,9 @@ TEST_SUITE("Layouts") {
     }
     auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
     REQUIRE(grid.m_cell_size == Size(60, 40));
-    REQUIRE(grid.m_size == Size(60, 140));
+    REQUIRE(grid.m_column_spacing == 0);
+    REQUIRE(grid.m_row_spacing == 10);
+    REQUIRE(grid.m_size == Size(40, 140));
     REQUIRE(get_transform(document, scene.m_cells[2]) ==
       make_translation(0, 100));
     REQUIRE(history.get_undo_count() == 1);
@@ -787,7 +789,26 @@ TEST_SUITE("Layouts") {
     REQUIRE(history.get_undo_count() == 1);
     auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
     REQUIRE(grid.m_cell_size == Size(55, 40));
-    REQUIRE(grid.m_size == Size(55, 140));
+    REQUIRE(grid.m_column_spacing == 5);
+    REQUIRE(grid.m_size == Size(40, 140));
+  }
+
+  TEST_CASE("overlapping_cells") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto history = History(document);
+    for(auto height : {60.0, 90.0}) {
+      history.execute(make_bounds_command(
+        document, scene.m_rectangles[1], Rect(0, 0, 40, height)));
+      for(auto i = 0; i != 3; ++i) {
+        REQUIRE(get_transform(document, scene.m_cells[i]) ==
+          make_translation(0, 50 * i));
+      }
+      auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
+      REQUIRE(grid.m_cell_size == Size(40, height));
+      REQUIRE(grid.m_row_spacing == 50 - height);
+      REQUIRE(grid.m_size == Size(40, 140));
+    }
   }
 
   TEST_CASE("cell_overrides") {
