@@ -326,15 +326,15 @@ namespace Rellu {
   bool refresh_components(Document& document, ChangeSet& changes);
 
   /**
-   * Propagates the changes laying out the repeat grids of components made to
-   * their cells to the components' instances, as part of the most recent
-   * revision.
+   * Propagates the changes laying out the repeat grids and stacks of
+   * components and their instances made to the layers they hold, as part of
+   * the most recent revision.
    * @param document The document changed.
    * @param changes The changes the layout made, to which the changes made
    *        here are appended.
    * @return <code>true</code> iff anything changed.
    */
-  bool refresh_component_grids(Document& document, ChangeSet& changes);
+  bool refresh_component_layouts(Document& document, ChangeSet& changes);
 
   /**
    * Updates the sizes Adobe XD records for the masters and component

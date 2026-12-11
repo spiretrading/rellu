@@ -470,7 +470,7 @@ bool History::refresh() {
       return false;
     }
     refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-    refresh_component_grids(*m_document, laid_out);
+    refresh_component_layouts(*m_document, laid_out);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();
