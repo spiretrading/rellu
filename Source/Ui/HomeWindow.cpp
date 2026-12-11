@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QScreen>
 #include "Rellu/Commands/ArtboardPresets.hpp"
@@ -108,6 +109,7 @@ void HomeWindow::show_over(const QWidget& window) {
 
 void HomeWindow::present(const QWidget* window) {
   if(!is_shown()) {
+    update();
     m_screen->setWindowState(Qt::WindowNoState);
     m_screen->resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
     if(m_placer) {
@@ -166,7 +168,11 @@ void HomeWindow::leave() {
 }
 
 void HomeWindow::update() {
-  if(m_screen->get_recent_paths() != m_windows->get_recent_files()) {
-    m_screen->set_recent_paths(m_windows->get_recent_files());
+  auto paths = QStringList();
+  for(auto& path : m_windows->get_recent_files()) {
+    if(QFileInfo::exists(path)) {
+      paths.push_back(path);
+    }
   }
+  m_screen->set_recent_paths(paths);
 }

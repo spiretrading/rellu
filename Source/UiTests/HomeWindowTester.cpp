@@ -6,8 +6,10 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
+#include <QFile>
 #include <QMouseEvent>
 #include <QRect>
+#include <QTemporaryDir>
 #include <QWidget>
 #include "Rellu/Commands/ArtboardPresets.hpp"
 #include "Rellu/Model/Document.hpp"
@@ -181,22 +183,28 @@ TEST_SUITE("HomeWindow") {
   TEST_CASE("open") {
     auto fixture = Fixture();
     auto& home = *fixture.m_home;
+    auto directory = QTemporaryDir();
+    auto file = QFile(directory.filePath("a.xd"));
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    file.close();
     auto requested = std::optional<QString>();
     home.set_open_dialog([&] (QWidget& parent) {
       REQUIRE(&parent == &home.get_screen());
-      requested = "a.xd";
+      requested = file.fileName();
       return *requested;
     });
     home.show();
     click(find(home.get_screen(), "open"));
     REQUIRE(requested);
     REQUIRE(fixture.m_made.size() == 1);
-    REQUIRE(fixture.m_made[0]->m_path == "a.xd");
+    REQUIRE(fixture.m_made[0]->m_path == file.fileName());
     REQUIRE(fixture.m_made[0]->m_host == &home.get_screen());
     REQUIRE(!home.is_shown());
     REQUIRE(home.get_screen().get_recent_paths() ==
-      QStringList({QDir::toNativeSeparators(
-        QDir::current().absoluteFilePath("a.xd"))}));
+      QStringList({QDir::toNativeSeparators(file.fileName())}));
+    REQUIRE(file.remove());
+    home.show();
+    REQUIRE(home.get_screen().get_recent_paths().isEmpty());
   }
 
   TEST_CASE("forwarded_file") {
