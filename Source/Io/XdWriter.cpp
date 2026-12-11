@@ -22,6 +22,7 @@
 #include "Rellu/Io/XdPatch.hpp"
 #include "Rellu/Io/XdValues.hpp"
 #include "Rellu/Io/XdWriter.hpp"
+#include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
 #include "Parallel.hpp"
 
@@ -38,6 +39,20 @@ namespace {
       return nullptr;
     }
     return ux;
+  }
+
+  void remove_replaced_key(const NodeHeader& header, XdValue& json) {
+    auto name = json.find("name");
+    auto ux = find_ux(json);
+    if(!header.m_has_custom_name || !name || !ux ||
+        name->to_string() != header.m_name) {
+      return;
+    }
+    auto key = ux->find("nameL10N");
+    if(key && localize_default_name(header.m_name, key->to_string(),
+        get_language()) != header.m_name) {
+      ux->erase("nameL10N");
+    }
   }
 
   const auto MIMETYPE =
@@ -578,6 +593,7 @@ namespace {
           }
         }
       }
+      remove_replaced_key(node.m_header, json);
     }
     if(m_options->m_hook) {
       m_options->m_hook(node.get_id(), json);

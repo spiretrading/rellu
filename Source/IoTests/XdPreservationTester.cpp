@@ -408,6 +408,35 @@ TEST_SUITE("XdPreservation") {
     REQUIRE(find_child(unchanged, MOVED).value("name"_L1) == "Rectangle 2"_L1);
   }
 
+  TEST_CASE("renamed_default_name") {
+    auto package = XdTestPackage();
+    package.m_pasteboard = parse_json_array(R"([
+      {"type": "text", "id": "00000000-0000-0000-0000-00000000000a",
+       "name": "Label", "meta": {"ux": {"hasCustomName": true,
+         "nameL10N": "SHAPE_GROUP"}},
+       "text": {"frame": {"type": "positioned"}, "rawText": "Words"}}])");
+    auto document = Document();
+    import_package(package, document);
+    auto get_json = [] (const QByteArray& bytes) {
+      return find_child(XdPackage(bytes).read_pasteboard().value(
+        "children"_L1).toArray(), SHAPE);
+    };
+    auto json = get_json(write_xd(document));
+    REQUIRE(json.value("name"_L1) == "Label"_L1);
+    REQUIRE(json.value("meta"_L1).toObject().value("ux"_L1).toObject().
+      value("nameL10N"_L1) == "SHAPE_GROUP"_L1);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(to_id(SHAPE)).m_header;
+      header.m_name = "Renamed";
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    }
+    auto reimported = Document();
+    import_package(write_xd(document), reimported);
+    REQUIRE(reimported.get(to_id(SHAPE)).m_header.m_name == "Renamed");
+  }
+
   TEST_CASE("unchanged_round_trip") {
     auto document = Document();
     import_package(make_package(), document);
