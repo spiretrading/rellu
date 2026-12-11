@@ -3671,6 +3671,7 @@ namespace {
         editable(source);
         auto children = m_document->get(id).m_children;
         auto is_changed = false;
+        auto left = std::vector<NodeId>();
         auto claimed = std::unordered_set<NodeId>();
         for(auto& child : children) {
           auto child_source = get_source(context, child);
@@ -3706,6 +3707,7 @@ namespace {
               leave(*scope, child_source);
             }
             record_nested(parent, ChangeMask::CHILDREN);
+            left.push_back(parent);
             is_changed = true;
           }
         }
@@ -3743,6 +3745,9 @@ namespace {
           clear_inverses();
           m_sources.push_back(Event(source, ChangeMask::CHILDREN));
           record_nested(source, ChangeMask::CHILDREN);
+          for(auto& parent : left) {
+            m_sources.push_back(Event(parent, ChangeMask::CHILDREN));
+          }
         }
       }
 
@@ -3955,13 +3960,13 @@ namespace {
       }
 
       NodeId find_host(const Context& context, const NodeId& source,
-          bool is_materialized) {
+          bool is_kept) {
         auto& copies = get_copies(context, source);
         if(copies.size() != 1) {
           return NodeId();
         }
         auto reference = m_document->get(copies.front()).get_reference();
-        if(reference && (!is_materialized || reference->m_has_children)) {
+        if(reference && !is_kept) {
           return NodeId();
         }
         return copies.front();
@@ -3969,7 +3974,8 @@ namespace {
 
       void adopt(const Context& context, const NodeId& host,
           const NodeId& child, const NodeId& source) {
-        if(m_document->get(host).get_reference()) {
+        if(auto reference = m_document->get(host).get_reference();
+            reference && !reference->m_has_children) {
           materialize_reference(*m_document, *m_transaction, host);
           invalidate(context);
         }
@@ -4213,8 +4219,10 @@ namespace {
           if(moved && (is_switched || find_tree(child_source) != tree)) {
             continue;
           }
-          auto host = moved ? find_host(context, moved->m_parent,
-            !m_document->get(child).get_reference()) : NodeId();
+          auto kept = std::vector<NodeId>();
+          collect_materialized(*m_document, child, kept);
+          auto host = moved ?
+            find_host(context, moved->m_parent, !kept.empty()) : NodeId();
           if(!host.is_nil() && host != id && host != child &&
               !is_ancestor(*m_document, child, host)) {
             adopt(context, host, child, child_source);

@@ -3023,6 +3023,58 @@ TEST_SUITE("ComponentCommands") {
     require_removed(2);
   }
 
+  TEST_CASE("reparented_reference") {
+    for(auto index : {0, 1, 2, 3}) {
+      auto is_forward = index % 2 == 0;
+      auto is_empty = index > 1;
+      CAPTURE(is_forward);
+      CAPTURE(is_empty);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto frames = std::vector<NodeId>();
+      auto box = NodeId();
+      {
+        auto transaction = Transaction(document);
+        for(auto i = 0; i != 2; ++i) {
+          frames.push_back(
+            transaction.append(parts.m_group, make_header("Frame"), Group()));
+          if(!is_empty) {
+            transaction.append(frames.back(), make_header("Edge"),
+              make_rectangle_shape(9, 9));
+          }
+        }
+        box = transaction.append(
+          frames[is_forward ? 0 : 1], make_header("Box"), Group());
+        for(auto i = 0; i != 2; ++i) {
+          transaction.append(
+            box, make_header("Dot"), make_rectangle_shape(4, 4));
+        }
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto instance =
+        add_instance(history, component, parts.m_artboard, 200, 0);
+      auto& sync_map = get_role(document, parts.m_group).m_sync_map;
+      auto box_copy = find_copy(document, instance, sync_map.at(box));
+      REQUIRE(document.get(box_copy).get_reference());
+      auto dot = document.get(box_copy).m_children.front();
+      edit(history, dot, make_fill(dot, make_color(0, 0, 255)));
+      REQUIRE(document.get(box_copy).get_reference());
+      auto target = frames[is_forward ? 1 : 0];
+      history.execute(std::make_unique<ReparentCommand>(
+        std::vector{box}, target, 0));
+      auto target_copy = find_copy(document, instance,
+        get_role(document, parts.m_group).m_sync_map.at(target));
+      REQUIRE(document.get(target_copy).m_children.size() ==
+        (is_empty ? 1 : 2));
+      REQUIRE(document.get(target_copy).m_children.front() == box_copy);
+      REQUIRE(document.get(box_copy).m_children.front() == dot);
+      REQUIRE(get_fill(document, dot) == make_color(0, 0, 255));
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("regrouped_removed_layer") {
     auto document = Document();
     auto parts = build_parts(document);
