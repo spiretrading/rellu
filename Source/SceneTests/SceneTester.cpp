@@ -1169,18 +1169,27 @@ TEST_SUITE("Scene") {
     auto transaction = Transaction(document);
     transaction.append(NodeId(), make_header(make_translation(5, 30)),
       make_text(u"Text"));
+    auto scroll = Group();
+    scroll.m_scroll_group =
+      ScrollGroup(ScrollDirection::VERTICAL, Size(40, 5), Point(0, 0));
+    auto group = transaction.append(
+      NodeId(), make_header(make_translation(100, 30)), scroll);
+    transaction.append(
+      group, make_header(make_translation(0, 0.5)), make_text(u"Text"));
     transaction.commit();
-    auto scene = Scene(document, TOLERANCE);
-    auto region = Rect(0, 0, 20000, 20000);
-    scene.set_text_transform(make_scale(0.01, 0.01));
-    scene.set_text_region(region);
-    for(auto i = 0; i != 20 && (!scene.is_current() || !scene.is_rasterized());
-        ++i) {
-      scene.update(region, std::chrono::hours(1));
-      scene.rasterize(region, std::chrono::hours(1));
+    for(auto scale : {0.01, 0.3, 0.5}) {
+      auto scene = Scene(document, TOLERANCE);
+      auto region = Rect(0, 0, 20000, 20000);
+      scene.set_text_transform(make_scale(scale, scale));
+      scene.set_text_region(region);
+      for(auto i = 0; i != 20 &&
+          (!scene.is_current() || !scene.is_rasterized()); ++i) {
+        scene.update(region, std::chrono::hours(1));
+        scene.rasterize(region, std::chrono::hours(1));
+      }
+      REQUIRE(scene.is_current());
+      REQUIRE(scene.is_rasterized());
     }
-    REQUIRE(scene.is_current());
-    REQUIRE(scene.is_rasterized());
   }
 
   TEST_CASE("canvas") {

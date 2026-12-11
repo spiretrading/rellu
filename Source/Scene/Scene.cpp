@@ -801,7 +801,9 @@ std::vector<DrawRegion> Scene::update(
     for(auto i = range.second; i != range.second + fragment.m_lists.size();
         ++i) {
       auto bounds = m_drawing->get_region(i).m_bounds;
-      if(fragment.m_bounds) {
+      if(bounds.m_width == 0 && bounds.m_height == 0) {
+        continue;
+      } else if(fragment.m_bounds) {
         fragment.m_bounds = unite(*fragment.m_bounds, bounds);
       } else {
         fragment.m_bounds = bounds;
