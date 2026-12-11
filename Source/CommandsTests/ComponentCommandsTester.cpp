@@ -2312,6 +2312,166 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_item_margin(document, copies[1]) == 10);
   }
 
+  TEST_CASE("edits_keeping_layout") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      auto padded = Group();
+      padded.m_padding = Padding(Margins(10, 10, 10, 10));
+      padded.m_padding->m_has_background = true;
+      card = transaction.append(
+        artboard, make_header("Card", make_translation(20, 20)), padded);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(100, 80));
+      auto row = transaction.append(
+        card, make_header("Row", make_translation(10, 10)), Group());
+      auto cell = transaction.append(row, make_header("Cell"), Group());
+      transaction.append(
+        cell, make_header("Left"), make_rectangle_shape(20, 20));
+      transaction.append(row, make_header("Right", make_translation(30, 0)),
+        make_rectangle_shape(20, 20));
+      transaction.append(card, make_header("Item", make_translation(10, 50)),
+        make_rectangle_shape(80, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto background = document.get(instance).m_children[0];
+    auto row = document.get(instance).m_children[1];
+    auto item = document.get(instance).m_children[2];
+    auto widen = [&] (const NodeId& background) {
+      edit(history, background, std::make_unique<SetOpacityCommand>(
+        std::vector{background}, 0.5));
+      auto transaction = Transaction(document);
+      auto shape = *document.get(background).get_shape();
+      std::get<RectangleShape>(shape.m_geometry).m_bounds =
+        Rect(0, 0, 110, 90);
+      transaction.replace_payload(background, std::move(shape));
+      transaction.commit();
+      return *get_world_bounds(document, background);
+    };
+    auto expected = widen(background);
+    REQUIRE(expected.m_width == 110);
+    edit(history, background, std::make_unique<SetLockCommand>(
+      std::vector{background}, true));
+    REQUIRE(*get_world_bounds(document, background) == expected);
+    edit(history, row,
+      std::make_unique<SetOpacityCommand>(std::vector{row}, 0.5));
+    REQUIRE(!document.get(row).get_reference());
+    REQUIRE(*get_world_bounds(document, background) == expected);
+    auto cell = document.get(row).m_children[0];
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{cell}, "Edit"));
+    REQUIRE(!document.get(cell).get_reference());
+    REQUIRE(*get_world_bounds(document, background) == expected);
+    edit(history, item, std::make_unique<TranslateCommand>(
+      std::vector{item}, Point(0, 30)));
+    REQUIRE(*get_world_bounds(document, background) != expected);
+    auto outer = std::vector{add_instance(
+      history, component, artboard, 20, 150)};
+    auto group = std::make_unique<GroupCommand>(outer);
+    auto& command = *group;
+    history.execute(std::move(group));
+    auto outer_main = command.get_group();
+    auto nested = document.get(add_instance(history,
+      make_component(history, outer_main), artboard, 200, 150)).
+        m_children[0];
+    background = document.get(nested).m_children[0];
+    expected = widen(background);
+    edit(history, nested,
+      std::make_unique<SetOpacityCommand>(std::vector{nested}, 0.5));
+    REQUIRE(*get_world_bounds(document, background) == expected);
+    background = document.get(outer.front()).m_children[0];
+    expected = *get_world_bounds(document, background);
+    edit(history, background, std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(7, 3)));
+    REQUIRE(*get_world_bounds(document, background) == expected);
+  }
+
+  TEST_CASE("edits_keeping_stack") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto background = NodeId();
+    auto row = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(
+        artboard, make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      row = transaction.append(list, make_header("Row"), Group());
+      auto cell = transaction.append(row, make_header("Cell"), Group());
+      transaction.append(
+        cell, make_header("Left"), make_rectangle_shape(20, 20));
+      item = transaction.append(list, make_header("Item",
+        make_translation(0, 30)), make_rectangle_shape(80, 20));
+      transaction.append(list, make_header("Last",
+        make_translation(0, 75)), make_rectangle_shape(80, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(list).get_group();
+      group.m_stack->m_padding = Margins(10, 10, 10, 10);
+      group.m_stack->m_has_background = true;
+      transaction.replace_payload(list, std::move(group));
+      background = transaction.insert(list, 0,
+        make_header("Background", make_translation(-10, -10)),
+        make_rectangle_shape(110, 130));
+      transaction.commit();
+    }
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto find = [&] (const NodeId& id) {
+      return find_copy(
+        document, instance, get_master_node(document, card, id));
+    };
+    auto list_copy = find(list);
+    edit(history, list_copy,
+      std::make_unique<SetOpacityCommand>(std::vector{list_copy}, 0.5));
+    auto background_copy = find(background);
+    auto row_copy = find(row);
+    auto item_copy = find(item);
+    edit(history, background_copy, std::make_unique<SetOpacityCommand>(
+      std::vector{background_copy}, 0.5));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(background_copy).get_shape();
+      std::get<RectangleShape>(shape.m_geometry).m_bounds =
+        Rect(0, 0, 120, 140);
+      transaction.replace_payload(background_copy, std::move(shape));
+      transaction.commit();
+    }
+    auto expected = *get_world_bounds(document, background_copy);
+    REQUIRE(expected.m_height == 140);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{row_copy}, "Edit"));
+    REQUIRE(!document.get(row_copy).get_reference());
+    REQUIRE(*get_world_bounds(document, background_copy) == expected);
+    edit(history, item_copy,
+      std::make_unique<SetOpacityCommand>(std::vector{item_copy}, 0.5));
+    REQUIRE(*get_world_bounds(document, background_copy) == expected);
+    edit(history, item_copy,
+      std::make_unique<DeleteCommand>(std::vector{item_copy}));
+    REQUIRE(*get_world_bounds(document, background_copy) != expected);
+  }
+
   TEST_CASE("sizes") {
     auto document = Document();
     auto parts = build_parts(document);

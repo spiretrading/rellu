@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <map>
@@ -26,6 +27,8 @@ namespace {
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto DEFAULT_MARGIN = 10.0;
   constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
+  constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 3>(
+    {"contentPadding", "hasContentBackground", "repeatGridStructure"});
   constexpr auto LAYOUT_CHANGES = ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::VISIBILITY | ChangeMask::ROLES | ChangeMask::REFERENCE;
@@ -37,6 +40,8 @@ namespace {
   constexpr auto RENDERING_CHANGES = ChangeMask::NAME | ChangeMask::LOCK |
     ChangeMask::OPACITY | ChangeMask::BLEND_MODE | ChangeMask::ISOLATION |
     ChangeMask::CONSTRAINTS | ChangeMask::EXPORT | ChangeMask::STYLE;
+  constexpr auto SHOWN_CHANGES = RENDERING_CHANGES | ChangeMask::TRANSFORM |
+    ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::VISIBILITY;
 
   struct Context {
     const Document* m_document;
@@ -1946,13 +1951,10 @@ namespace {
     return mask;
   }
 
-  ChangeMask find_rendered_changes(const Node& before, const Node& source,
-      const Node& after) {
+  ChangeMask find_rendered_changes(
+      const Node& source, const Matrix& transform, const Node& after) {
     auto mask = find_content_changes(source, after);
-    auto& reference = *before.get_reference();
     auto& header = source.m_header;
-    auto& transform =
-      reference.m_transform ? *reference.m_transform : header.m_transform;
     if(transform != after.m_header.m_transform ||
         header.m_transform_3d != after.m_header.m_transform_3d) {
       mask |= ChangeMask::TRANSFORM;
@@ -1960,30 +1962,224 @@ namespace {
     if(header.m_is_visible != after.m_header.m_is_visible) {
       mask |= ChangeMask::VISIBILITY;
     }
-    if(!reference.m_has_children && !after.m_children.empty() ||
-        reference.m_has_children && before.m_children != after.m_children) {
-      mask |= ChangeMask::CHILDREN;
-    }
     return mask;
   }
 
-  ChangeMask find_layout_changes(
-      const Document& document, const Node& before, ChangeMask mask) {
+  std::optional<ResolvedReference> resolve(
+      const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node) {
+      return std::nullopt;
+    }
+    if(!node->get_reference()) {
+      return ResolvedReference(id, node->m_header.m_transform, id);
+    }
+    return resolve_reference(document.get_nodes(), id);
+  }
+
+  class Expansions {
+    public:
+      Expansions(const Document& document, const ChangeSet& changes)
+          : m_document(&document),
+            m_inserted(
+              changes.m_inserted.begin(), changes.m_inserted.end()) {
+        for(auto& id : changes.m_inserted) {
+          mark(id);
+        }
+        for(auto& id : changes.m_moved) {
+          mark(id);
+        }
+        for(auto& change : changes.m_modified) {
+          if(is_set(change.m_mask, LAYOUT_CHANGES)) {
+            mark(change.m_id);
+          }
+        }
+        for(auto& entry : document.get_original_records()) {
+          auto node = document.find(entry.first);
+          auto reference =
+            entry.second ? entry.second->get_reference() : nullptr;
+          if(node && reference && !reference->m_has_children &&
+              !node->m_children.empty() &&
+              add(entry.first, reference->m_source)) {
+            m_expanded.insert(entry.first);
+          }
+        }
+      }
+
+      bool contains(const NodeId& id) const {
+        return m_expanded.contains(id);
+      }
+
+      std::optional<ChangeMask> find_changes(const NodeId& id) const {
+        if(auto entry = m_changes.find(id); entry != m_changes.end()) {
+          return entry->second;
+        }
+        return std::nullopt;
+      }
+
+    private:
+      const Document* m_document;
+      std::unordered_set<NodeId> m_inserted;
+      std::unordered_set<NodeId> m_containing;
+      std::unordered_set<NodeId> m_expanded;
+      std::unordered_map<NodeId, ChangeMask> m_changes;
+
+      void mark(const NodeId& id) {
+        auto current = id;
+        while(!current.is_nil() && m_containing.insert(current).second) {
+          auto node = m_document->find(current);
+          current = node ? node->m_parent : NodeId();
+        }
+      }
+
+      std::optional<ChangeMask> compare(
+          const NodeId& source, const NodeId& id) const {
+        auto shown = resolve(*m_document, source);
+        auto copy = resolve(*m_document, id);
+        if(!shown || !copy || !m_inserted.contains(id) ||
+            m_containing.contains(source) ||
+            m_containing.contains(shown->m_source)) {
+          return std::nullopt;
+        }
+        auto& node = m_document->get(id);
+        if(node.get_reference()) {
+          if(shown->m_source != copy->m_source) {
+            return std::nullopt;
+          }
+          return shown->m_transform == copy->m_transform ?
+            ChangeMask::NONE : ChangeMask::TRANSFORM;
+        }
+        auto& rendered = m_document->get(shown->m_source);
+        if(rendered.get_kind() != node.get_kind()) {
+          return std::nullopt;
+        }
+        return find_rendered_changes(rendered, shown->m_transform, node);
+      }
+
+      bool add(const NodeId& parent, const NodeId& source) {
+        auto resolution = resolve(*m_document, source);
+        if(!resolution || m_containing.contains(source) ||
+            m_containing.contains(resolution->m_child_source)) {
+          return false;
+        }
+        auto holder = m_document->find(resolution->m_child_source);
+        auto& children = m_document->get(parent).m_children;
+        if(!holder || holder->m_children.size() != children.size()) {
+          return false;
+        }
+        auto changes = std::vector<ChangeMask>();
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          auto change = compare(holder->m_children[i], children[i]);
+          if(!change) {
+            return false;
+          }
+          changes.push_back(*change);
+        }
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          if(!m_document->get(children[i]).m_children.empty() &&
+              !add(children[i], holder->m_children[i])) {
+            changes[i] |= ChangeMask::CHILDREN;
+          }
+          m_changes.insert_or_assign(children[i], changes[i]);
+        }
+        return true;
+      }
+  };
+
+  bool has_same_role(const NodeId& id, const ComponentInstance& before,
+      const ComponentInstance& after) {
+    auto is_overridden = [&] (
+        const ComponentInstance& instance, std::string_view property) {
+      auto names = instance.m_overrides.m_properties.find(id);
+      return names != instance.m_overrides.m_properties.end() &&
+        std::ranges::contains(names->second, property);
+    };
+    return before.m_component == after.m_component &&
+      before.m_state == after.m_state && before.m_size == after.m_size &&
+      std::ranges::all_of(LAYOUT_PROPERTIES, [&] (auto property) {
+        return is_overridden(before, property) ==
+          is_overridden(after, property);
+      });
+  }
+
+  void drop_kept_margins(const Document& document,
+      const std::unordered_map<NodeId, const Node*>& originals,
+      const Stack& before, Stack& after) {
+    std::erase_if(after.m_spacing, [&] (const auto& entry) {
+      if(before.m_spacing.contains(entry.first)) {
+        return false;
+      }
+      auto original = originals.find(entry.first);
+      auto reference = original != originals.end() && original->second ?
+        original->second->get_reference() : nullptr;
+      return reference && document.find(reference->m_source) &&
+        get_item_margin(document, reference->m_source) == entry.second;
+    });
+  }
+
+  bool has_same_roles(const Document& document,
+      const std::unordered_map<NodeId, const Node*>& originals,
+      const Node& before, const Node& after) {
+    auto original = before.get_group();
+    auto group = after.get_group();
+    if(!original || !group || *original == *group) {
+      return false;
+    }
+    auto copy = *group;
+    if(original->m_component_instance && copy.m_component_instance &&
+        has_same_role(before.get_id(), *original->m_component_instance,
+          *copy.m_component_instance)) {
+      copy.m_component_instance = original->m_component_instance;
+    }
+    if(original->m_stack && copy.m_stack) {
+      drop_kept_margins(
+        document, originals, *original->m_stack, *copy.m_stack);
+    }
+    return copy == *original;
+  }
+
+  ChangeMask find_layout_changes(const Document& document,
+      const std::unordered_map<NodeId, const Node*>& originals,
+      const Expansions& expansions, const Node& before, ChangeMask mask) {
     auto after = document.find(before.get_id());
-    if(!after || !before.get_reference() || after->get_reference()) {
+    if(!after) {
+      return mask;
+    } else if(!before.get_reference()) {
+      return has_same_roles(document, originals, before, *after) ?
+        mask & (SHOWN_CHANGES | ChangeMask::CHILDREN) : mask;
+    } else if(!is_set(mask, ChangeMask::REFERENCE)) {
       return mask;
     }
-    auto source = document.find(before.get_reference()->m_source);
-    if(source && source->get_reference()) {
-      auto resolution =
-        resolve_reference(document.get_nodes(), source->get_id());
-      source = resolution ? document.find(resolution->m_source) : nullptr;
+    auto& mirror = *before.get_reference();
+    auto is_expanded = expansions.contains(before.get_id());
+    if(auto reference = after->get_reference()) {
+      return is_expanded && reference->m_source == mirror.m_source &&
+        reference->m_transform == mirror.m_transform ?
+          mask & SHOWN_CHANGES : mask;
     }
-    if(!source) {
+    auto transform = std::optional<Matrix>();
+    auto source = &before;
+    for(auto depth = 0; source && source->get_reference() &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      auto& reference = *source->get_reference();
+      if(!transform) {
+        transform = reference.m_transform;
+      }
+      auto original = originals.find(reference.m_source);
+      source = original != originals.end() && original->second ?
+        original->second : document.find(reference.m_source);
+    }
+    if(!source || source->get_reference()) {
       return mask;
     }
-    return find_rendered_changes(before, *source, *after) |
-      mask & RENDERING_CHANGES;
+    auto changes = find_rendered_changes(*source,
+      transform.value_or(source->m_header.m_transform), *after);
+    if(!is_expanded && (mirror.m_has_children ?
+        before.m_children != after->m_children :
+        !after->m_children.empty())) {
+      changes |= ChangeMask::CHILDREN;
+    }
+    return changes | mask & RENDERING_CHANGES;
   }
 
   Analysis analyze(const Document& document, const ChangeSet& changes) {
@@ -1991,16 +2187,27 @@ namespace {
     for(auto& change : changes.m_modified) {
       analysis.m_masks[change.m_id] |= change.m_mask;
     }
+    auto originals = std::unordered_map<NodeId, const Node*>();
     for(auto& entry : document.get_original_records()) {
-      auto mask = analysis.m_masks.find(entry.first);
-      if(entry.second && mask != analysis.m_masks.end() &&
-          is_set(mask->second, ChangeMask::REFERENCE)) {
-        mask->second =
-          find_layout_changes(document, *entry.second, mask->second);
+      originals.emplace(entry.first, entry.second.get());
+    }
+    auto expansions = Expansions(document, changes);
+    for(auto& [id, mask] : analysis.m_masks) {
+      auto original = originals.find(id);
+      if(original != originals.end() && original->second &&
+          is_set(mask, ChangeMask::REFERENCE | ChangeMask::ROLES)) {
+        mask = find_layout_changes(
+          document, originals, expansions, *original->second, mask);
       }
     }
-    auto inserted = std::unordered_set<NodeId>(
-      changes.m_inserted.begin(), changes.m_inserted.end());
+    auto inserted = std::unordered_set<NodeId>();
+    for(auto& id : changes.m_inserted) {
+      if(auto mask = expansions.find_changes(id)) {
+        analysis.m_masks[id] |= *mask;
+      } else {
+        inserted.insert(id);
+      }
+    }
     analysis.m_arrived = inserted;
     analysis.m_arrived.insert(changes.m_moved.begin(), changes.m_moved.end());
     auto touched = std::vector<NodeId>();
