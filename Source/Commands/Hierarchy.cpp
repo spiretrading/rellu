@@ -153,6 +153,9 @@ std::vector<NodeId> Rellu::get_top_level(
 
 void Rellu::sort_by_z_order(
     const Document& document, std::vector<NodeId>& nodes) {
+  if(nodes.size() < 2) {
+    return;
+  }
   auto cache = IndexCache(document);
   auto keys = std::vector<std::pair<OrderKey, NodeId>>();
   keys.reserve(nodes.size());
