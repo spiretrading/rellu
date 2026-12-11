@@ -690,6 +690,33 @@ namespace {
     return originals;
   }
 
+  const Node* find_original(const Context& context,
+      const Originals& originals, const NodeId& id) {
+    auto entry = originals.m_records.find(id);
+    if(entry != originals.m_records.end()) {
+      return entry->second;
+    }
+    return context.m_document->find(id);
+  }
+
+  Matrix get_original_transform(const Context& context,
+      const Originals& originals, const Node& record) {
+    auto node = &record;
+    for(auto depth = 0; depth <= MAXIMUM_DEPTH; ++depth) {
+      auto reference = node->get_reference();
+      if(!reference) {
+        return node->m_header.m_transform;
+      } else if(reference->m_transform) {
+        return *reference->m_transform;
+      }
+      node = find_original(context, originals, reference->m_source);
+      if(!node) {
+        break;
+      }
+    }
+    return record.m_header.m_transform;
+  }
+
   std::optional<Rect> get_original_bounds(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
       int depth) {
@@ -710,14 +737,13 @@ namespace {
     if(!record || !record->m_header.m_is_visible) {
       return std::nullopt;
     }
-    if(auto reference = record->get_reference()) {
+    if(record->get_reference()) {
       if(!document.find(id)) {
         return std::nullopt;
       }
-      auto transform = reference->m_transform.value_or(
-        get_transform(document, id));
-      return get_bounds(document, id, parent * transform, BoundsType::GEOMETRY,
-        *context.m_measurer);
+      return get_bounds(document, id,
+        parent * get_original_transform(context, originals, *record),
+        BoundsType::GEOMETRY, *context.m_measurer);
     }
     auto matrix = parent * record->m_header.m_transform;
     if(auto shape = record->get_shape()) {
@@ -745,15 +771,6 @@ namespace {
         get_original_bounds(context, originals, child, matrix, depth + 1));
     }
     return bounds;
-  }
-
-  const Node* find_original(const Context& context,
-      const Originals& originals, const NodeId& id) {
-    auto entry = originals.m_records.find(id);
-    if(entry != originals.m_records.end()) {
-      return entry->second;
-    }
-    return context.m_document->find(id);
   }
 
   std::optional<Rect> get_original_child_bounds(const Context& context,

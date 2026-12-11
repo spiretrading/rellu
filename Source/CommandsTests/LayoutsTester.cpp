@@ -566,6 +566,38 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_c, Rect(0, 0, 40, 10));
   }
 
+  TEST_CASE("merged_stack_growth") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto source = transaction.append(NodeId(),
+      make_header("Source", make_translation(50, 0)),
+      make_rectangle_shape(20, 10));
+    auto group = Group();
+    group.m_stack = Stack(Orientation::HORIZONTAL);
+    auto stack = transaction.append(NodeId(), make_header("Stack"), group);
+    auto last = transaction.append(stack,
+      make_header("Last", make_translation(80, 0)),
+      make_rectangle_shape(20, 10));
+    auto reference =
+      transaction.append(stack, make_header(""), Reference(source));
+    auto first = transaction.append(
+      stack, make_header("First"), make_rectangle_shape(40, 10));
+    auto payload = *document.get(stack).get_group();
+    payload.m_stack->m_spacing.emplace(first, 10);
+    payload.m_stack->m_spacing.emplace(reference, 10);
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    for(auto width : {50, 60, 70}) {
+      REQUIRE(history.merge(
+        make_bounds_command(document, first, Rect(0, 0, width, 10))));
+    }
+    REQUIRE(history.get_undo_count() == 1);
+    require_frame(document, reference, Rect(80, 0, 20, 10));
+    require_frame(document, last, Rect(110, 0, 20, 10));
+  }
+
   TEST_CASE("held_layout") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
