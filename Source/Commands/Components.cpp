@@ -6582,10 +6582,13 @@ namespace {
       return Rect();
     });
     auto measured = std::vector<std::optional<Size>>(nodes.size());
-    std::for_each(std::execution::par, nodes.begin(), nodes.end(),
-      [&] (const auto& id) {
-        measure_size(document, id, collector);
-      });
+    {
+      auto memo = BoundsMemo(document);
+      std::for_each(std::execution::par, nodes.begin(), nodes.end(),
+        [&] (const auto& id) {
+          measure_size(document, id, collector);
+        });
+    }
     for(auto& entry : texts) {
       entry.second = measurer(*entry.first);
     }

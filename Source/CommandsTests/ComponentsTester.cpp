@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -146,6 +147,51 @@ TEST_SUITE("Components") {
     }
     REQUIRE(get_instance_role(document.get(instances.back()))->m_size ==
       Size(100, 15));
+  }
+
+  TEST_CASE("cached_bounds") {
+    auto measurer = TextMeasurer([] (const auto&) {
+      return Rect(0, 0, 30, 10);
+    });
+    auto document = Document();
+    auto component = ComponentId();
+    auto instances = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Button"), Group());
+      auto label = transaction.append(
+        master, make_header("Label", make_translation(5, 5)), Group());
+      transaction.append(label, make_header("Text"), make_text(u"Text"));
+      auto button = Component();
+      button.m_name = "Button";
+      button.m_master = master;
+      button.m_size = Size(30, 10);
+      component = transaction.add_component(button);
+      for(auto i = 0; i != 256; ++i) {
+        instances.push_back(insert_instance(document, transaction, component,
+          NodeId(), 0, make_translation(100 * i, 0), measurer));
+      }
+      transaction.commit();
+    }
+    auto changes = ChangeSet();
+    for(auto& instance : instances) {
+      changes.m_modified.push_back(
+        NodeChange(instance, ChangeMask::CHILDREN));
+    }
+    auto cache = BoundsCache();
+    auto bounds = std::vector<std::optional<Rect>>();
+    {
+      auto memo = BoundsMemo(document, cache);
+      refresh_component_sizes(document, changes, measurer);
+      for(auto& instance : instances) {
+        bounds.push_back(get_local_bounds(
+          document, instance, BoundsType::GEOMETRY, measurer));
+      }
+    }
+    for(auto i = std::size_t(0); i != instances.size(); ++i) {
+      REQUIRE(bounds[i] == get_local_bounds(
+        document, instances[i], BoundsType::GEOMETRY, measurer));
+    }
   }
 
   TEST_CASE("materialize_reference") {
