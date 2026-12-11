@@ -17,10 +17,12 @@ namespace {
   constexpr auto LEAF_SIZE = std::size_t(16);
   constexpr auto MAXIMUM_DAMAGE = std::size_t(64);
   constexpr auto MAXIMUM_COORDINATE = double(1 << 29);
+  constexpr auto MINIMUM_EXTENT = 1.0 / 1024;
 
   struct Extent {
     Rect m_bounds;
     double m_margin;
+    bool m_has_stroke;
   };
 
   struct Item {
@@ -67,8 +69,26 @@ namespace {
     return Rect(left, top, right - left, bottom - top);
   }
 
+  Rect clip_bounds(const Rect& bounds, const Rect& clip, bool has_stroke) {
+    if(!has_stroke || bounds.is_empty() || clip.is_empty() ||
+        bounds.intersects(clip)) {
+      return intersect(bounds, clip);
+    }
+    auto left =
+      std::clamp(bounds.get_left(), clip.get_left(), clip.get_right());
+    auto top =
+      std::clamp(bounds.get_top(), clip.get_top(), clip.get_bottom());
+    auto right =
+      std::clamp(bounds.get_right(), clip.get_left(), clip.get_right());
+    auto bottom =
+      std::clamp(bounds.get_bottom(), clip.get_top(), clip.get_bottom());
+    return Rect(left, top, std::max(right - left, MINIMUM_EXTENT),
+      std::max(bottom - top, MINIMUM_EXTENT));
+  }
+
   Rect get_bounds(const std::shared_ptr<const Path>& path,
-      const Matrix& transform, const std::optional<Rect>& clip) {
+      const Matrix& transform, const std::optional<Rect>& clip,
+      bool has_stroke = false) {
     auto left = std::numeric_limits<double>::infinity();
     auto top = left;
     auto right = -left;
@@ -95,7 +115,7 @@ namespace {
     }
     auto bounds = Rect(left, top, right - left, bottom - top);
     if(clip) {
-      return intersect(bounds, *clip);
+      return clip_bounds(bounds, *clip, has_stroke);
     }
     return bounds;
   }
@@ -140,13 +160,14 @@ namespace {
       margin += BLUR_MARGIN;
     }
     if(layer.m_clip) {
-      bounds = intersect(bounds, *layer.m_clip);
+      bounds = clip_bounds(bounds, *layer.m_clip, content.m_has_stroke);
     }
     if(layer.m_mask) {
-      bounds = intersect(bounds,
-        get_bounds(layer.m_mask->m_path, layer.m_mask->m_transform, {}));
+      bounds = clip_bounds(bounds,
+        get_bounds(layer.m_mask->m_path, layer.m_mask->m_transform, {}),
+        content.m_has_stroke);
     }
-    return Extent(bounds, margin);
+    return Extent(bounds, margin, content.m_has_stroke);
   }
 
   void analyze(const DrawList& list, std::vector<Item>& items) {
@@ -165,6 +186,7 @@ namespace {
         auto& top = stack.back().m_extent;
         top.m_bounds = unite(top.m_bounds, extent.m_bounds);
         top.m_margin = std::max(top.m_margin, extent.m_margin);
+        top.m_has_stroke |= extent.m_has_stroke;
       }
     };
     auto close = [&] (std::uint32_t end) {
@@ -178,21 +200,23 @@ namespace {
       auto& command = list[i];
       if(auto fill = std::get_if<FillCommand>(&command)) {
         auto bounds = Rect(0, 0, 0, 0);
+        auto has_stroke = fill->m_stroke.has_value();
         if(fill->m_bounds) {
           bounds = map_bounds(*fill->m_bounds, fill->m_transform);
           if(fill->m_clip) {
-            bounds = intersect(bounds, *fill->m_clip);
+            bounds = clip_bounds(bounds, *fill->m_clip, has_stroke);
           }
         } else {
-          bounds = get_bounds(fill->m_path, fill->m_transform, fill->m_clip);
+          bounds = get_bounds(
+            fill->m_path, fill->m_transform, fill->m_clip, has_stroke);
         }
-        add(Extent(bounds, MARGIN), i, i + 1, false);
+        add(Extent(bounds, MARGIN, has_stroke), i, i + 1, false);
       } else if(auto blur = std::get_if<BackdropBlurCommand>(&command)) {
         auto bounds = grow(get_bounds(blur->m_path, blur->m_transform,
           blur->m_clip), 3 * std::abs(blur->m_radius));
-        add(Extent(bounds, MARGIN + BLUR_MARGIN), i, i + 1, true);
+        add(Extent(bounds, MARGIN + BLUR_MARGIN, false), i, i + 1, true);
       } else if(std::holds_alternative<BeginLayerCommand>(command)) {
-        stack.push_back(Frame(i, Extent(Rect(0, 0, 0, 0), MARGIN)));
+        stack.push_back(Frame(i, Extent(Rect(0, 0, 0, 0), MARGIN, false)));
       } else if(!stack.empty()) {
         close(i + 1);
       }
@@ -328,7 +352,8 @@ namespace {
       right, full_bottom);
     auto bounds = Rect(left, top, right - left, bottom - top);
     if(fill->m_clip) {
-      bounds = intersect(bounds, *fill->m_clip);
+      bounds =
+        clip_bounds(bounds, *fill->m_clip, fill->m_stroke.has_value());
     }
     return bounds;
   }
@@ -386,7 +411,8 @@ namespace {
           return std::nullopt;
         }
         if(!bounds->is_empty()) {
-          auto extent = Extent(*bounds, MARGIN);
+          auto extent = Extent(*bounds, MARGIN, std::get<FillCommand>(
+            command).m_stroke.has_value());
           for(auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
             for(auto& shadow : (*layer)->m_inner_shadows) {
               extent.m_bounds = grow(extent.m_bounds,

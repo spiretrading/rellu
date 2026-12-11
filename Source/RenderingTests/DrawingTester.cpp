@@ -225,6 +225,35 @@ TEST_SUITE("Drawing") {
     REQUIRE(is_touching(damage, Rect(0, 49, 100, 2)));
   }
 
+  TEST_CASE("clipped_stroke_damage") {
+    auto make_border = [] (double top, bool is_stroke) {
+      auto stroke = std::optional<StrokeLine>();
+      if(is_stroke) {
+        auto line = Path();
+        line.move_to(Point(0, top + 0.5));
+        line.line_to(Point(100, top + 0.5));
+        stroke.emplace(share(std::move(line)), 1, StrokeCap::BUTT);
+      }
+      auto layer = BeginLayerCommand();
+      layer.m_opacity = 0.5;
+      return make_list({layer, FillCommand(
+        share(make_rectangle(Rect(0, top, 100, 1))), Matrix(),
+        SolidPaint(make_color(0, 0, 0)), Rect(0, 0, 100, 50), stroke),
+        EndLayerCommand()});
+    };
+    auto edge = Rect(90, 49, 5, 2);
+    auto drawing = Drawing();
+    REQUIRE(is_touching(drawing.set_lists({make_border(50, true)}), edge));
+    auto commands = DrawSequence();
+    drawing.query(edge, 1, commands);
+    REQUIRE(commands.size() == 3);
+    drawing.query(Rect(0, 0, 100, 10), 1, commands);
+    REQUIRE(commands.empty());
+    REQUIRE(is_touching(drawing.set_lists({make_border(20, true)}), edge));
+    drawing.set_lists({});
+    REQUIRE(drawing.set_lists({make_border(50, false)}).empty());
+  }
+
   TEST_CASE("bounds") {
     auto drawing = Drawing();
     REQUIRE(drawing.get_bounds().is_empty());
