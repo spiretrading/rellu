@@ -690,6 +690,44 @@ TEST_SUITE("TransformCommands") {
     REQUIRE(take_snapshot(document) == before);
   }
 
+  TEST_CASE("skewed_path") {
+    auto document = Document();
+    auto group = NodeId();
+    auto path = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 500, 500);
+      auto parent =
+        transaction.append(NodeId(), make_header("Artboard"), artboard);
+      group = transaction.append(parent, make_header("Group"), Group());
+      auto shape = make_rectangle_shape(40, 20);
+      auto geometry = PathShape();
+      geometry.m_path = Shared(to_path(shape.m_geometry));
+      geometry.m_fill_rule = FillRule::EVEN_ODD;
+      shape.m_geometry = geometry;
+      path = transaction.append(group, make_header("Path",
+        make_translation(50, 50) * make_rotation(std::numbers::pi / 6)),
+        shape);
+      transaction.append(group, make_header("Square",
+        make_translation(100, 100)), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto bounds = *get_world_bounds(document, group);
+    auto target =
+      Rect(bounds.m_x, bounds.m_y, 2 * bounds.m_width, bounds.m_height);
+    require_undoable(history, std::make_unique<TransformCommand>(
+      std::vector{group}, make_rect_mapping(bounds, target), "Resize",
+      TransformMode::RESIZE, ResizeRule::PROPORTIONAL, estimate_text_bounds));
+    auto& geometry =
+      std::get<PathShape>(document.get(path).get_shape()->m_geometry);
+    REQUIRE(geometry.m_fill_rule == FillRule::EVEN_ODD);
+    REQUIRE(geometry.m_path->get_fill_rule() == FillRule::NON_ZERO);
+    REQUIRE(std::abs(get_rotation(document.get(path).m_header.m_transform) -
+      30) < 1e-9);
+  }
+
   TEST_CASE("mirror_instance") {
     auto document = Document();
     auto transaction = Transaction(document);

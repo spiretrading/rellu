@@ -447,8 +447,10 @@ namespace {
     auto path = PathShape();
     if(auto source = std::get_if<PathShape>(&shape->m_geometry)) {
       path.m_fill_rule = source->m_fill_rule;
+      path.m_path = Shared(transform(*source->m_path, shear));
+    } else {
+      path.m_path = Shared(transform(to_path(shape->m_geometry), shear));
     }
-    path.m_path = Shared(transform(to_path(shape->m_geometry), shear));
     auto payload = *shape;
     payload.m_geometry = std::move(path);
     transaction.replace_payload(id, std::move(payload));
