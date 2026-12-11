@@ -503,7 +503,11 @@ void Rellu::add_repeat_grid_commands(
     if(nodes.empty() || std::any_of(nodes.begin(), nodes.end(),
         [&] (const auto& id) { return document.get(id).get_artboard(); }) ||
         std::all_of(nodes.begin(), nodes.end(),
-          [&] (const auto& id) { return is_repeat_grid(document, id); })) {
+          [&] (const auto& id) { return is_repeat_grid(document, id); }) ||
+        std::none_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
+          return has_local_bounds(
+            document, id, BoundsType::GEOMETRY, measurer);
+        })) {
       return nullptr;
     }
     return std::make_unique<RepeatGridCommand>(std::move(nodes), measurer);

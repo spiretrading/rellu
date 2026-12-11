@@ -222,6 +222,12 @@ TEST_SUITE("RepeatGridCommands") {
     auto made = history.execute(std::move(command));
     auto grid = static_cast<const RepeatGridCommand&>(*made).get_grid();
     REQUIRE(!registry.make("object.repeat_grid", document, std::vector{grid}));
+    auto transaction = Transaction(document);
+    auto empty = transaction.append(NodeId(), make_header("Empty"), Group());
+    transaction.commit();
+    REQUIRE(!registry.make("object.repeat_grid", document, std::vector{empty}));
+    REQUIRE(registry.make(
+      "object.repeat_grid", document, std::vector{empty, board.m_text}));
   }
 
   TEST_CASE("text_series") {
