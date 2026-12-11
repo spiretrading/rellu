@@ -1660,9 +1660,9 @@ namespace {
 
   class Refresh {
     public:
-      Refresh(Document& document, Transaction& transaction)
+      Refresh(const Document& document, Transaction* transaction)
           : m_document(&document),
-            m_transaction(&transaction) {
+            m_transaction(transaction) {
         for(auto& entry : document.get_resources().m_components) {
           m_masters.emplace(entry.second.m_master, entry.first);
           for(auto& state : entry.second.m_states) {
@@ -1690,6 +1690,20 @@ namespace {
         sync_interactions(changes);
       }
 
+      std::unordered_map<NodeId, NodeId> find_sources(
+          const NodeId& instance, const std::vector<NodeId>& ids) const {
+        auto sources = std::unordered_map<NodeId, NodeId>();
+        if(auto context = find_context(instance)) {
+          for(auto& id : ids) {
+            auto source = get_source(*context, id);
+            if(!source.is_nil()) {
+              sources.emplace(id, source);
+            }
+          }
+        }
+        return sources;
+      }
+
     private:
       struct MainInstance {
         NodeId m_instance;
@@ -1700,7 +1714,7 @@ namespace {
         std::unordered_map<InteractionId, std::size_t> m_positions;
         std::unordered_map<NodeId, std::vector<std::size_t>> m_owners;
       };
-      Document* m_document;
+      const Document* m_document;
       Transaction* m_transaction;
       std::unordered_map<NodeId, ComponentId> m_masters;
       std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
@@ -3341,6 +3355,12 @@ namespace {
   }
 }
 
+std::unordered_map<NodeId, NodeId> Rellu::find_sources(
+    const Document& document, const NodeId& instance,
+    const std::vector<NodeId>& ids) {
+  return Refresh(document, nullptr).find_sources(instance, ids);
+}
+
 InteractionId Rellu::derive_inherited_id(
     const InteractionId& source, const NodeId& owner) {
   return ::derive_inherited_id(
@@ -3367,7 +3387,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
     return is_changed;
   }
   return append(changes, amend(document, [&] (auto& transaction) {
-    auto refresh = Refresh(document, transaction);
+    auto refresh = Refresh(document, &transaction);
     refresh.run(changes);
   })) || is_changed;
 }

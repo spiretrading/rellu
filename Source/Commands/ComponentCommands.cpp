@@ -306,19 +306,6 @@ namespace {
     return source;
   }
 
-  NodeId get_mirrored(const Document& document, const ComponentInstance& role,
-      const NodeId& id) {
-    if(auto entry = role.m_sync_map.find(id); entry != role.m_sync_map.end()) {
-      return entry->second;
-    }
-    if(auto node = document.find(id)) {
-      if(auto reference = node->get_reference()) {
-        return reference->m_source;
-      }
-    }
-    return NodeId();
-  }
-
   std::optional<Node> resolve_node(const Document& document,
       const NodeId& id) {
     auto node = document.find(id);
@@ -389,12 +376,13 @@ namespace {
           added.insert(m_role.m_overrides.m_added.begin(),
             m_role.m_overrides.m_added.end());
         }
+        auto sources = find_sources(*m_document, m_instance, nodes);
         for(auto& id : nodes) {
-          auto mirrored = get_mirrored(*m_document, m_role, id);
-          if(mirrored.is_nil()) {
+          auto mirrored = sources.find(id);
+          if(mirrored == sources.end()) {
             continue;
           }
-          auto master = to_master(mirrored);
+          auto master = to_master(mirrored->second);
           m_old.try_emplace(master, id);
           if(keeps_overrides) {
             if(auto names = find_names(id); !names.empty()) {

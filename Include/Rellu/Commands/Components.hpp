@@ -46,6 +46,17 @@ namespace Rellu {
   NodeId find_mirrored_node(const Document& document, const NodeId& id);
 
   /**
+   * Finds the nodes that nodes within a component instance mirror, including
+   * those within the instances nested in it.
+   * @param document The document holding the nodes.
+   * @param instance The component instance's id.
+   * @param ids The ids of nodes within the instance.
+   * @return The mirrored nodes by the ids of the nodes mirroring them.
+   */
+  std::unordered_map<NodeId, NodeId> find_sources(const Document& document,
+    const NodeId& instance, const std::vector<NodeId>& ids);
+
+  /**
    * Tests whether a property of a node within a component instance is
    * recorded as overridden.
    * @param document The document holding the node.

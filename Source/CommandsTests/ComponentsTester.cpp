@@ -474,6 +474,38 @@ TEST_SUITE("Components") {
     REQUIRE(document.get(icon).m_children.front() == glyph);
   }
 
+  TEST_CASE("nested_state_change") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto history = History(document);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      nested.m_button, "State 2", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto icon = document.get(nested.m_instance).m_children.back();
+    auto glyph = NodeId();
+    {
+      auto transaction = Transaction(document);
+      glyph = materialize_reference(document, transaction, icon).front();
+      materialize_reference(document, transaction, glyph);
+      auto inner = *document.get(icon).get_group();
+      inner.m_component_instance->m_sync_map =
+        std::map<NodeId, NodeId>({{glyph, nested.m_nested_reference}});
+      transaction.replace_payload(icon, inner);
+      auto outer = *document.get(nested.m_instance).get_group();
+      outer.m_component_instance->m_sync_map.erase(glyph);
+      transaction.replace_payload(nested.m_instance, outer);
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{glyph}, 0.25));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{nested.m_instance}, state));
+    REQUIRE(get_instance_role(document.get(nested.m_instance))->m_state ==
+      state);
+    REQUIRE(document.find(glyph));
+    REQUIRE(document.get(glyph).m_header.m_opacity == 0.25);
+  }
+
   TEST_CASE("nested_main_sync_sources") {
     auto document = Document();
     auto nested = build_nested(document);
