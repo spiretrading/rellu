@@ -63,6 +63,8 @@ namespace {
   const auto THUMBNAIL = std::string_view("thumbnail.png");
   const auto RENDITIONS = std::string_view("renditions/");
   const auto COMPOUND_TOLERANCE = 0.01;
+  const auto DEFLATE_BLOCK = std::size_t(1) << 22;
+  const auto DEFLATE_WINDOW = std::size_t(1) << 15;
 
   using Hook = std::function<void (std::size_t, std::string&)>;
 
@@ -215,11 +217,20 @@ namespace {
     put16(out, value >> 16);
   }
 
-  void compress(Entry& entry) {
-    entry.m_crc = static_cast<std::uint32_t>(crc32(0,
-      reinterpret_cast<const Bytef*>(entry.m_data.data()),
-      static_cast<uInt>(entry.m_data.size())));
-    if(is_stored(entry.m_name) || entry.m_data.empty()) {
+  struct Block {
+    Entry* m_entry;
+    std::size_t m_offset;
+    std::size_t m_size;
+    std::string m_compressed;
+    std::uint32_t m_crc = 0;
+  };
+
+  void compress(Block& block) {
+    auto& data = block.m_entry->m_data;
+    auto input = reinterpret_cast<Bytef*>(data.data() + block.m_offset);
+    block.m_crc = static_cast<std::uint32_t>(
+      crc32(0, input, static_cast<uInt>(block.m_size)));
+    if(is_stored(block.m_entry->m_name) || data.empty()) {
       return;
     }
     auto stream = z_stream();
@@ -228,26 +239,59 @@ namespace {
         Z_OK) {
       throw XdError("The package cannot be compressed.");
     }
-    entry.m_compressed.resize(
-      deflateBound(&stream, static_cast<uLong>(entry.m_data.size())));
-    stream.next_in = reinterpret_cast<Bytef*>(entry.m_data.data());
-    stream.avail_in = static_cast<uInt>(entry.m_data.size());
-    stream.next_out = reinterpret_cast<Bytef*>(entry.m_compressed.data());
-    stream.avail_out = static_cast<uInt>(entry.m_compressed.size());
-    auto status = deflate(&stream, Z_FINISH);
+    if(block.m_offset != 0) {
+      auto window = std::min(block.m_offset, DEFLATE_WINDOW);
+      deflateSetDictionary(
+        &stream, input - window, static_cast<uInt>(window));
+    }
+    auto is_last = block.m_offset + block.m_size == data.size();
+    block.m_compressed.resize(
+      deflateBound(&stream, static_cast<uLong>(block.m_size)) + 16);
+    stream.next_in = input;
+    stream.avail_in = static_cast<uInt>(block.m_size);
+    stream.next_out = reinterpret_cast<Bytef*>(block.m_compressed.data());
+    stream.avail_out = static_cast<uInt>(block.m_compressed.size());
+    auto status = deflate(&stream, is_last ? Z_FINISH : Z_SYNC_FLUSH);
+    auto is_complete = is_last ? status == Z_STREAM_END :
+      status == Z_OK && stream.avail_in == 0 && stream.avail_out != 0;
     auto size = stream.total_out;
     deflateEnd(&stream);
-    if(status != Z_STREAM_END) {
+    if(!is_complete) {
       throw XdError("The package cannot be compressed.");
     }
-    entry.m_compressed.resize(size);
-    entry.m_is_compressed = true;
+    block.m_compressed.resize(size);
+  }
+
+  void compress(std::vector<Entry>& entries) {
+    auto blocks = std::vector<Block>();
+    for(auto& entry : entries) {
+      auto offset = std::size_t(0);
+      do {
+        auto size = std::min(DEFLATE_BLOCK, entry.m_data.size() - offset);
+        blocks.push_back(Block(&entry, offset, size));
+        offset += size;
+      } while(offset < entry.m_data.size());
+    }
+    parallel_for(blocks.size(), [&] (std::size_t i) {
+      compress(blocks[i]);
+    });
+    for(auto& block : blocks) {
+      auto& entry = *block.m_entry;
+      if(block.m_offset == 0) {
+        entry.m_crc = block.m_crc;
+        entry.m_compressed = std::move(block.m_compressed);
+      } else {
+        entry.m_crc = static_cast<std::uint32_t>(crc32_combine(entry.m_crc,
+          block.m_crc, static_cast<z_off_t>(block.m_size)));
+        entry.m_compressed += block.m_compressed;
+      }
+      entry.m_is_compressed =
+        !is_stored(entry.m_name) && !entry.m_data.empty();
+    }
   }
 
   QByteArray make_archive(std::vector<Entry>& entries) {
-    parallel_for(entries.size(), [&] (std::size_t i) {
-      compress(entries[i]);
-    });
+    compress(entries);
     auto now = std::chrono::system_clock::now();
     auto time = to_dos_time(now);
     auto date = to_dos_date(now);

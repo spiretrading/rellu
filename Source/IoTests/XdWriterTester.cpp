@@ -409,6 +409,26 @@ TEST_SUITE("XdWriter") {
     }
   }
 
+  TEST_CASE("large_entry") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto shape = Shape();
+    shape.m_geometry = RectangleShape(Rect(0, 0, 10, 10));
+    for(auto i = 0; i != 3000; ++i) {
+      transaction.append(NodeId(),
+        make_header(std::format("Rectangle {} {}", i, std::string(4000, 'x'))),
+        shape);
+    }
+    transaction.commit();
+    auto bytes = write_xd(document);
+    auto size = XdPackage(bytes).read(XdPackage::PASTEBOARD).size();
+    REQUIRE(size > 8 * 1024 * 1024);
+    auto imported = Document();
+    auto report = import_package(bytes, imported);
+    REQUIRE(report.m_warnings.empty());
+    REQUIRE(join(filter(find_differences(document, imported))) == "");
+  }
+
   TEST_CASE("polygon_points") {
     auto document = Document();
     auto transaction = Transaction(document);
