@@ -276,18 +276,7 @@ namespace {
       "view.guides", "guides"),
     Item(MENU, "window", "&Window", "", "", "window"),
     Item(TOGGLE, "window.preview", "Preview", "Ctrl+Return", "window",
-      "preview"),
-    Item(MENU, "help", "&Help", "", "", "help"),
-    Item(ACTION, "help.learn", "Learn Rellu...", "", "help", "learn"),
-    Item(ACTION, "help.tips", "Productivity Tips...", "", "help", "learn"),
-    Item(ACTION, "help.guide", "User Guide...", "", "help", "learn"),
-    Item(ACTION, "help.whats_new", "What's New...", "", "help", "news"),
-    Item(ACTION, "help.release_notes", "Release Notes...", "", "help", "news"),
-    Item(ACTION, "help.feedback", "Provide Feedback...", "", "help", "news"),
-    Item(ACTION, "help.about", "About Rellu", "", "help", "account"),
-    Item(ACTION, "help.account", "Manage My Account...", "", "help", "account"),
-    Item(ACTION, "help.sign_out", "Sign Out...", "", "help", "account"),
-    Item(ACTION, "help.updates", "Updates...", "", "help", "account")
+      "preview")
   });
 
   constexpr auto KEY_NAMES = std::to_array<std::pair<Qt::Key, const char*>>({
@@ -306,7 +295,7 @@ namespace {
     return name == "file.new" || name == "file.open" ||
       name == "file.open_local" || name == "file.close" ||
       name.starts_with("file.recent.") ||
-      name.starts_with("edit.preferences.") || name.starts_with("help.");
+      name.starts_with("edit.preferences.");
   }
 
   QString format_shortcut(const QKeySequence& shortcut, Language language,

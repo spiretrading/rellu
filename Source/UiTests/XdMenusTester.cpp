@@ -76,7 +76,7 @@ TEST_SUITE("XdMenus") {
       titles.push_back(strip_mnemonic(action->text()));
     }
     REQUIRE(titles == std::vector<QString>({"File", "Edit", "Object",
-      "Plugins", "View", "Window", "Help"}));
+      "Plugins", "View", "Window"}));
   }
 
   TEST_CASE("file") {
@@ -179,14 +179,6 @@ TEST_SUITE("XdMenus") {
       std::vector<QString>({"Preview  Ctrl+Enter [ ]"}));
   }
 
-  TEST_CASE("help") {
-    auto fixture = Fixture();
-    REQUIRE(fixture.get({"Help"}) == std::vector<QString>({"Learn Rellu...",
-      "Productivity Tips...", "User Guide...", "-", "What's New...",
-      "Release Notes...", "Provide Feedback...", "-", "About Rellu",
-      "Manage My Account...", "Sign Out...", "Updates..."}));
-  }
-
   TEST_CASE("disabled_placeholders") {
     auto fixture = Fixture();
     auto& actions = fixture.m_actions;
@@ -224,9 +216,7 @@ TEST_SUITE("XdMenus") {
       "edit.preferences.language.portuguese",
       "edit.preferences.language.russian", "edit.preferences.language.chinese",
       "edit.preferences.productivity_tips", "edit.preferences.auto_link",
-      "help.learn", "help.tips", "help.guide", "help.whats_new",
-      "help.release_notes", "help.feedback", "help.about", "help.account",
-      "help.sign_out", "help.updates", "file.recent.0"}));
+      "file.recent.0"}));
     update_document_actions(actions, Workspace::DESIGN, true);
     for(auto name : {"tool.select", "tool.rectangle", "tool.zoom",
         "view.zoom_in", "view.zoom_fit", "view.layers", "window.preview"}) {

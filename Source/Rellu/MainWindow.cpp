@@ -1286,10 +1286,6 @@ void MainWindow::add_actions() {
       });
     }
   }
-  m_actions.set_handler("help.about", [this] {
-    QMessageBox::about(this, translate("menu", "About Rellu"), "Rellu\n\n"
-      "An editor for Adobe XD documents.");
-  });
   for(auto& [name, shortcut, workspace] : std::to_array<
       std::tuple<const char*, const char*, Workspace>>({
         std::tuple("mode.design", "Alt+1", Workspace::DESIGN),
