@@ -39,6 +39,25 @@ TEST_SUITE("ImageSource") {
     REQUIRE(source.get_image() == decoded);
   }
 
+  TEST_CASE("prefetch") {
+    auto image = QImage(7, 5, QImage::Format_ARGB32);
+    image.fill(QColor(50, 60, 70));
+    auto data = encode(image);
+    auto source = ImageSource(data);
+    source.prefetch();
+    source.prefetch();
+    auto& decoded = source.get_image();
+    REQUIRE(decoded);
+    REQUIRE(*decoded == QImage::fromData(
+      reinterpret_cast<const uchar*>(data->data()),
+      static_cast<int>(data->size())));
+    auto undecodable = ImageSource(
+      std::make_shared<const std::vector<std::byte>>(
+        std::vector<std::byte>(16, std::byte(7))));
+    undecodable.prefetch();
+    REQUIRE(!undecodable.get_image());
+  }
+
   TEST_CASE("undecodable_data") {
     auto data = std::make_shared<const std::vector<std::byte>>(
       std::vector<std::byte>(16, std::byte(7)));

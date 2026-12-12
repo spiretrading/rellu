@@ -1,3 +1,5 @@
+#include <future>
+#include <system_error>
 #include <utility>
 #include <QBuffer>
 #include <QByteArray>
@@ -51,4 +53,15 @@ const std::shared_ptr<const QImage>& ImageSource::get_image() const {
     }
   });
   return m_image;
+}
+
+void ImageSource::prefetch() const {
+  std::call_once(m_prefetching, [&] {
+    try {
+      m_prefetch = std::async(std::launch::async, [this] {
+        get_image();
+      });
+    } catch(const std::system_error&) {
+    }
+  });
 }

@@ -109,6 +109,7 @@ std::shared_ptr<const ImageSource> PaintConverter::get_image(
     if(!entry.m_image) {
       auto image = std::make_shared<const ImageSource>(data);
       if(!image->get_size().isEmpty()) {
+        image->prefetch();
         entry.m_image = std::move(image);
         add_decoded(data, entry.m_image);
       }

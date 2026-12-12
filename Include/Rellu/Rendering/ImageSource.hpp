@@ -1,6 +1,7 @@
 #ifndef RELLU_RENDERING_IMAGE_SOURCE_HPP
 #define RELLU_RENDERING_IMAGE_SOURCE_HPP
 #include <cstddef>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -31,11 +32,16 @@ namespace Rellu {
       /** Returns the decoded image, null if the data can not be decoded. */
       const std::shared_ptr<const QImage>& get_image() const;
 
+      /** Starts decoding the image on another thread. */
+      void prefetch() const;
+
     private:
       std::shared_ptr<const std::vector<std::byte>> m_data;
       QSize m_size;
       mutable std::once_flag m_decoding;
       mutable std::shared_ptr<const QImage> m_image;
+      mutable std::once_flag m_prefetching;
+      mutable std::future<void> m_prefetch;
 
       ImageSource(const ImageSource&) = delete;
       ImageSource& operator =(const ImageSource&) = delete;
