@@ -10,6 +10,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -449,7 +450,8 @@ namespace {
       path.m_fill_rule = source->m_fill_rule;
       path.m_path = Shared(transform(*source->m_path, shear));
     } else {
-      path.m_path = Shared(transform(to_path(shape->m_geometry), shear));
+      path.m_path =
+        Shared(transform(to_editable_path(shape->m_geometry), shear));
     }
     auto payload = *shape;
     payload.m_geometry = std::move(path);

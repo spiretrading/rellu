@@ -12,6 +12,8 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
+#include "Rellu/Editor/Editor.hpp"
+#include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPackage.hpp"
 #include "Rellu/Io/XdWriter.hpp"
 #include "Rellu/Model/Transaction.hpp"
@@ -250,5 +252,57 @@ TEST_SUITE("RotationRoundTrip") {
     REQUIRE(shape.value("y"_L1).toDouble() == 0);
     REQUIRE(shape.value("width"_L1).toDouble() == doctest::Approx(104));
     REQUIRE(shape.value("height"_L1).toDouble() == doctest::Approx(60));
+  }
+
+  TEST_CASE("skewed_rounded_rectangle_reopens") {
+    auto document = Document();
+    auto group = NodeId();
+    auto rectangle = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 500, 500);
+      auto parent = transaction.append(
+        NodeId(), make_header("Artboard", Matrix(), 0), artboard);
+      group = transaction.append(
+        parent, make_header("Group", Matrix(), 0), Group());
+      auto shape = make_rectangle(40, 20);
+      shape.m_geometry =
+        RectangleShape(Rect(0, 0, 40, 20), CornerRadii(6, 6, 6, 6));
+      rectangle = transaction.append(group, make_header("Thumb",
+        make_translation(50, 50) * make_rotation(std::numbers::pi / 6), 30),
+        shape);
+      transaction.append(group, make_header("Square",
+        make_translation(100, 100), 0), make_rectangle(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto bounds = *get_world_bounds(document, group);
+    auto target =
+      Rect(bounds.m_x, bounds.m_y, 2 * bounds.m_width, bounds.m_height);
+    REQUIRE(editor.execute(std::make_unique<TransformCommand>(
+      std::vector{group}, make_rect_mapping(bounds, target), "Resize",
+      TransformMode::RESIZE, ResizeRule::PROPORTIONAL,
+      estimate_text_bounds)));
+    auto& path =
+      std::get<PathShape>(document.get(rectangle).get_shape()->m_geometry);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto& read =
+      std::get<PathShape>(reopened.get(rectangle).get_shape()->m_geometry);
+    auto& segments = path.m_path->get_segments();
+    auto& read_segments = read.m_path->get_segments();
+    REQUIRE(segments.size() == read_segments.size());
+    for(auto i = std::size_t(0); i != segments.size(); ++i) {
+      REQUIRE(segments[i].m_type == read_segments[i].m_type);
+      REQUIRE(segments[i].m_is_arc == read_segments[i].m_is_arc);
+      for(auto j = std::size_t(0); j != segments[i].m_points.size(); ++j) {
+        REQUIRE(segments[i].m_points[j].m_x ==
+          doctest::Approx(read_segments[i].m_points[j].m_x).epsilon(1e-4));
+        REQUIRE(segments[i].m_points[j].m_y ==
+          doctest::Approx(read_segments[i].m_points[j].m_y).epsilon(1e-4));
+      }
+    }
   }
 }
