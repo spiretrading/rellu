@@ -9,6 +9,16 @@
 using namespace Rellu;
 
 namespace {
+  bool is_in_main(const Document& document, const NodeId& id) {
+    for(auto node = document.find(id); node;
+        node = document.find(node->m_parent)) {
+      if(auto role = get_instance_role(*node); role && role->m_is_main) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   class Guard {
     public:
       explicit Guard(bool& flag)
@@ -475,8 +485,15 @@ void History::follow_component_layouts(ChangeSet& laid_out) {
   if(!refresh_component_layouts(*m_document, laid_out)) {
     return;
   }
-  auto pushed = std::exchange(m_changes, ChangeSet());
-  if(refresh_layouts(*m_document, pushed, m_layout)) {
+  auto pushed = ChangeSet();
+  for(auto& change : std::exchange(m_changes, ChangeSet()).m_modified) {
+    if(is_set(change.m_mask, ChangeMask::ROLES) &&
+        !is_in_main(*m_document, change.m_id)) {
+      pushed.m_modified.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
+    }
+  }
+  if(!pushed.m_modified.empty() &&
+      refresh_layouts(*m_document, pushed, m_layout)) {
     auto again = std::exchange(m_changes, ChangeSet());
     refresh_compounds(*m_document, again, m_filter, m_outliner);
     append(laid_out, again);

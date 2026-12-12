@@ -110,6 +110,28 @@ namespace {
       history.get_document(), std::vector{id}, std::move(command)));
   }
 
+  void require_alike(
+      const Document& document, const NodeId& main, const NodeId& copy) {
+    auto& source = document.get(main);
+    auto& target = document.get(copy);
+    REQUIRE(get_transform(document, main) == get_transform(document, copy));
+    auto source_group = source.get_group();
+    auto target_group = target.get_group();
+    REQUIRE(static_cast<bool>(source_group) ==
+      static_cast<bool>(target_group));
+    if(source_group && source_group->m_stack) {
+      REQUIRE(target_group->m_stack);
+      REQUIRE(source_group->m_stack->m_has_background ==
+        target_group->m_stack->m_has_background);
+      REQUIRE(source_group->m_stack->m_padding ==
+        target_group->m_stack->m_padding);
+    }
+    REQUIRE(source.m_children.size() == target.m_children.size());
+    for(auto i = std::size_t(0); i != source.m_children.size(); ++i) {
+      require_alike(document, source.m_children[i], target.m_children[i]);
+    }
+  }
+
   std::unique_ptr<Command> make_fill(const NodeId& id, const Color& color) {
     return std::make_unique<SetFillCommand>(
       std::vector{id}, Fill(SolidFill(color)));
@@ -1062,6 +1084,61 @@ TEST_SUITE("ComponentCommands") {
       get_transform(document, end));
     REQUIRE(get_transform(document, copy) ==
       get_transform(document, instance));
+  }
+
+  TEST_CASE("nested_background_grouped") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto split = NodeId();
+    auto panel = NodeId();
+    auto tags = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto board = Artboard();
+      board.m_frame = Rect(0, 0, 600, 400);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), board);
+      auto button = Group();
+      button.m_stack = Stack(Orientation::HORIZONTAL);
+      button.m_stack->m_padding = Margins(0, 5, 0, 5);
+      button.m_stack->m_has_background = true;
+      split = transaction.append(artboard,
+        make_header("Split", make_translation(10, 300)), button);
+      transaction.append(split, make_header("Container"),
+        make_rectangle_shape(64, 18));
+      transaction.append(split, make_header("Delete",
+        make_translation(44, 0)), make_rectangle_shape(20, 18));
+      transaction.append(split, make_header("Label",
+        make_translation(5, 0)), make_rectangle_shape(40, 18));
+      panel = transaction.append(artboard,
+        make_header("Panel", make_translation(10, 10)), Group());
+      auto row = Group();
+      row.m_stack = Stack(Orientation::HORIZONTAL);
+      tags = transaction.append(panel, make_header("Tags"), row);
+      transaction.append(tags, make_header("End",
+        make_translation(70, 0)), make_rectangle_shape(20, 18));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, split);
+    auto instance = add_instance(history, inner, tags, 0, 0);
+    {
+      auto transaction = Transaction(document);
+      transaction.move(instance, tags, 1);
+      auto payload = *document.get(tags).get_group();
+      payload.m_stack->m_spacing.emplace(instance, 10);
+      transaction.replace_payload(tags, payload);
+      transaction.commit();
+    }
+    auto outer = make_component(history, panel);
+    auto other = add_instance(history, outer, artboard, 10, 200);
+    auto children = document.get(instance).m_children;
+    edit(history, children[0], std::make_unique<GroupCommand>(
+      std::vector{children[0], children[1]}));
+    auto copy = find_copy(
+      document, other, get_master_node(document, panel, instance));
+    REQUIRE(document.find(copy));
+    require_alike(document, instance, copy);
   }
 
   TEST_CASE("missing_override_layers") {
