@@ -429,6 +429,35 @@ TEST_SUITE("XdWriter") {
     REQUIRE(join(filter(find_differences(document, imported))) == "");
   }
 
+  TEST_CASE("children_order") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 600, 200);
+    auto board =
+      transaction.append(NodeId(), make_header("Artboard"), artboard);
+    auto shape = Shape();
+    shape.m_geometry = RectangleShape(Rect(0, 0, 10, 10));
+    for(auto i = 0; i != 10; ++i) {
+      auto group = transaction.append(
+        board, make_header(std::format("Group {}", i)), Group());
+      for(auto j = 0; j != 10; ++j) {
+        transaction.append(group,
+          make_header(std::format("Rectangle {}", 10 * i + j)), shape);
+      }
+    }
+    transaction.commit();
+    auto package = XdPackage(write_xd(document));
+    auto bytes = package.read(package.get_artboard_entries().front());
+    auto position = qsizetype(-1);
+    for(auto i = 0; i != 100; ++i) {
+      auto next = bytes.indexOf(
+        QByteArray::fromStdString(std::format("\"Rectangle {}\"", i)));
+      REQUIRE(next > position);
+      position = next;
+    }
+  }
+
   TEST_CASE("polygon_points") {
     auto document = Document();
     auto transaction = Transaction(document);

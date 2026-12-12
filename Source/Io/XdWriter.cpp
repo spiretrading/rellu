@@ -65,6 +65,7 @@ namespace {
   const auto COMPOUND_TOLERANCE = 0.01;
   const auto DEFLATE_BLOCK = std::size_t(1) << 22;
   const auto DEFLATE_WINDOW = std::size_t(1) << 15;
+  const auto PARALLEL_DEPTH = 4;
 
   using Hook = std::function<void (std::size_t, std::string&)>;
 
@@ -541,11 +542,11 @@ namespace {
       QSize m_preview_size;
       QSize m_thumbnail_size;
 
-      void write_node(const Node& node, std::string& out) const;
-      void write_nodes(const std::vector<NodeId>& nodes,
-        std::string& out) const;
-      void write_nodes_in_parallel(const std::vector<NodeId>& nodes,
-        std::string& out) const;
+      void write_node(const Node& node, std::string& out, int depth) const;
+      void write_nodes(const std::vector<NodeId>& nodes, std::string& out,
+        int depth) const;
+      std::vector<std::optional<std::string>> write_each(
+        const std::vector<NodeId>& nodes, int depth) const;
       std::string write_artboard(const Node& node) const;
       std::string write_pasteboard() const;
       std::string write_resources() const;
@@ -591,45 +592,43 @@ namespace {
     }
   }
 
-  void Writer::write_nodes(
-      const std::vector<NodeId>& nodes, std::string& out) const {
+  void Writer::write_nodes(const std::vector<NodeId>& nodes,
+      std::string& out, int depth) const {
+    auto written = write_each(nodes, depth);
     out += '[';
     auto is_first = true;
-    for(auto& id : nodes) {
-      if(auto node = m_document->find(id)) {
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      if(auto node = m_document->find(nodes[i])) {
         if(!is_first) {
           out += ',';
         }
         is_first = false;
-        write_node(*node, out);
+        if(written.empty()) {
+          write_node(*node, out, depth - 1);
+        } else {
+          out += *written[i];
+        }
       }
     }
     out += ']';
   }
 
-  void Writer::write_nodes_in_parallel(
-      const std::vector<NodeId>& nodes, std::string& out) const {
+  std::vector<std::optional<std::string>> Writer::write_each(
+      const std::vector<NodeId>& nodes, int depth) const {
+    if(depth <= 0 || nodes.size() < 2) {
+      return std::vector<std::optional<std::string>>();
+    }
     auto written = std::vector<std::optional<std::string>>(nodes.size());
     parallel_for(nodes.size(), [&] (std::size_t i) {
       if(auto node = m_document->find(nodes[i])) {
-        write_node(*node, written[i].emplace());
+        write_node(*node, written[i].emplace(), depth - 1);
       }
     });
-    out += '[';
-    auto is_first = true;
-    for(auto& node : written) {
-      if(node) {
-        if(!is_first) {
-          out += ',';
-        }
-        is_first = false;
-        out += *node;
-      }
-    }
-    out += ']';
+    return written;
   }
 
-  void Writer::write_node(const Node& node, std::string& out) const {
+  void Writer::write_node(
+      const Node& node, std::string& out, int depth) const {
     auto json = m_generator.make_node(node);
     if(auto shape = node.get_shape()) {
       if(auto compound = std::get_if<CompoundShape>(&shape->m_geometry)) {
@@ -669,7 +668,7 @@ namespace {
     serialize(json, out, XdStructure::get_node(),
       [&] (std::size_t index, std::string& out) {
         if(index == 3) {
-          write_nodes(m_generator.get_states(node), out);
+          write_nodes(m_generator.get_states(node), out, depth - 1);
           return;
         }
         out += '[';
@@ -699,11 +698,16 @@ namespace {
         };
         auto children = std::unordered_set<NodeId>(
           node.m_children.begin(), node.m_children.end());
-        for(auto& id : node.m_children) {
-          write_orphans(id);
-          if(auto child = m_document->find(id)) {
+        auto written = write_each(node.m_children, depth);
+        for(auto i = std::size_t(0); i != node.m_children.size(); ++i) {
+          write_orphans(node.m_children[i]);
+          if(auto child = m_document->find(node.m_children[i])) {
             add([&] {
-              write_node(*child, out);
+              if(written.empty()) {
+                write_node(*child, out, depth - 1);
+              } else {
+                out += *written[i];
+              }
             });
           }
         }
@@ -743,7 +747,7 @@ namespace {
     serialize(json, out, XdStructure::get_part(),
       [&] (std::size_t, std::string& out) {
         out += '[';
-        write_node(node, out);
+        write_node(node, out, PARALLEL_DEPTH);
         out += ']';
       });
     return out;
@@ -758,7 +762,7 @@ namespace {
     auto out = std::string();
     serialize(json, out, XdStructure::get_part(),
       [&] (std::size_t, std::string& out) {
-        write_nodes_in_parallel(nodes, out);
+        write_nodes(nodes, out, PARALLEL_DEPTH);
       });
     return out;
   }
@@ -791,7 +795,7 @@ namespace {
     auto out = std::string();
     serialize(json, out, XdStructure::get_resources(),
       [&] (std::size_t, std::string& out) {
-        write_nodes_in_parallel(masters, out);
+        write_nodes(masters, out, PARALLEL_DEPTH);
       });
     return out;
   }
@@ -1219,7 +1223,7 @@ namespace {
 
   std::string Writer::write_list(const std::vector<NodeId>& nodes) const {
     auto out = std::string();
-    write_nodes(nodes, out);
+    write_nodes(nodes, out, 0);
     return out;
   }
 }
