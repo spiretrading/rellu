@@ -500,6 +500,8 @@ namespace {
       void write_node(const Node& node, std::string& out) const;
       void write_nodes(const std::vector<NodeId>& nodes,
         std::string& out) const;
+      void write_nodes_in_parallel(const std::vector<NodeId>& nodes,
+        std::string& out) const;
       std::string write_artboard(const Node& node) const;
       std::string write_pasteboard() const;
       std::string write_resources() const;
@@ -556,6 +558,28 @@ namespace {
         }
         is_first = false;
         write_node(*node, out);
+      }
+    }
+    out += ']';
+  }
+
+  void Writer::write_nodes_in_parallel(
+      const std::vector<NodeId>& nodes, std::string& out) const {
+    auto written = std::vector<std::optional<std::string>>(nodes.size());
+    parallel_for(nodes.size(), [&] (std::size_t i) {
+      if(auto node = m_document->find(nodes[i])) {
+        write_node(*node, written[i].emplace());
+      }
+    });
+    out += '[';
+    auto is_first = true;
+    for(auto& node : written) {
+      if(node) {
+        if(!is_first) {
+          out += ',';
+        }
+        is_first = false;
+        out += *node;
       }
     }
     out += ']';
@@ -690,7 +714,7 @@ namespace {
     auto out = std::string();
     serialize(json, out, XdStructure::get_part(),
       [&] (std::size_t, std::string& out) {
-        write_nodes(nodes, out);
+        write_nodes_in_parallel(nodes, out);
       });
     return out;
   }
@@ -723,7 +747,7 @@ namespace {
     auto out = std::string();
     serialize(json, out, XdStructure::get_resources(),
       [&] (std::size_t, std::string& out) {
-        write_nodes(masters, out);
+        write_nodes_in_parallel(masters, out);
       });
     return out;
   }

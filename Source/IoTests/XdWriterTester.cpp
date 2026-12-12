@@ -390,6 +390,25 @@ TEST_SUITE("XdWriter") {
     REQUIRE(join(find_differences(imported, rewritten)) == "");
   }
 
+  TEST_CASE("pasteboard_order") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto shape = Shape();
+    shape.m_geometry = RectangleShape(Rect(0, 0, 10, 10));
+    for(auto i = 0; i != 100; ++i) {
+      transaction.append(
+        NodeId(), make_header(std::format("Rectangle {}", i)), shape);
+    }
+    transaction.commit();
+    auto children = XdPackage(write_xd(document)).read_pasteboard().value(
+      "children"_L1).toArray();
+    REQUIRE(children.size() == 100);
+    for(auto i = 0; i != 100; ++i) {
+      REQUIRE(children.at(i).toObject().value("name"_L1).toString().
+        toStdString() == std::format("Rectangle {}", i));
+    }
+  }
+
   TEST_CASE("polygon_points") {
     auto document = Document();
     auto transaction = Transaction(document);
