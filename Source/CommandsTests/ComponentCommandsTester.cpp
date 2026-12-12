@@ -4398,6 +4398,36 @@ TEST_SUITE("ComponentCommands") {
     require_kept(2);
   }
 
+  TEST_CASE("repeat_grid_made_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tag = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(parts.m_group,
+        make_header("Tag", make_translation(0, 40)), Group());
+      transaction.append(tag, make_header("Box"), make_rectangle_shape(8, 11));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto tag_copy = document.get(instance).m_children.back();
+    auto box_copy = document.get(tag_copy).m_children.front();
+    edit(history, box_copy, make_bounds_command(
+      document, box_copy, Rect(0, 0, 18, 14), estimate_text_bounds));
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{tag})));
+    auto get_grid = [&] (const NodeId& id) {
+      return *resolve_node(document, id).get_group()->m_repeat_grid;
+    };
+    auto grid = get_grid(made.get_grid());
+    REQUIRE(grid.m_cell_size == Size(8, 11));
+    auto copy = document.get(instance).m_children.back();
+    REQUIRE(resolve_node(document, copy).get_group()->m_repeat_grid);
+    REQUIRE(get_grid(copy) == grid);
+  }
+
   TEST_CASE("repeat_grid_cells_of_state") {
     auto document = Document();
     auto parts = build_parts(document);

@@ -752,7 +752,7 @@ namespace {
           column * pitch.m_width, row * pitch.m_height) * base);
       }
     }
-    if(!is_measured) {
+    if(!is_measured || !original) {
       return;
     }
     auto size = get_cell_extent(cells, [&] (const auto& cell) {
@@ -761,12 +761,10 @@ namespace {
     if(!size) {
       return;
     }
-    if(original) {
-      auto& cell_size = original->m_grid.m_cell_size;
-      size = Size(
-        cell_size.m_width + size->m_width - original->m_extent.m_width,
-        cell_size.m_height + size->m_height - original->m_extent.m_height);
-    }
+    auto& cell_size = original->m_grid.m_cell_size;
+    size = Size(
+      cell_size.m_width + size->m_width - original->m_extent.m_width,
+      cell_size.m_height + size->m_height - original->m_extent.m_height);
     if(!is_near(size->m_width, grid.m_cell_size.m_width) ||
         !is_near(size->m_height, grid.m_cell_size.m_height)) {
       grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
