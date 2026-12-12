@@ -46,11 +46,12 @@ namespace {
     return PointerEvent(position, button, buttons, Qt::KeyboardModifiers());
   }
 
-  void drag(ToolManager& tools, Point from, Point to) {
+  void drag(ToolManager& tools, Point from, Point to,
+      Qt::KeyboardModifiers modifiers = {}) {
     tools.press(make_event(from, Qt::LeftButton, Qt::LeftButton));
     for(auto i = 1; i <= 4; ++i) {
-      tools.move(make_event(
-        interpolate(from, to, i / 4.0), Qt::NoButton, Qt::LeftButton));
+      tools.move(PointerEvent(interpolate(from, to, i / 4.0), Qt::NoButton,
+        Qt::LeftButton, modifiers));
     }
     tools.release(make_event(to, Qt::LeftButton, Qt::NoButton));
   }
@@ -198,6 +199,27 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(editor.get_history().get_undo_count() == 2);
     editor.undo();
     REQUIRE(document.get(board.m_grid).m_children.size() == 3);
+  }
+
+  TEST_CASE("grid_resize_snaps") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto transaction = Transaction(document);
+    transaction.append(NodeId(), make_header("Target",
+      make_translation(263, 200)), make_rectangle_shape(40, 40));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_grid);
+    drag(tools, Point(200, 120), Point(260, 120));
+    REQUIRE(get_grid(document, board.m_grid).m_size == Size(163, 40));
+    REQUIRE(get_grid(document, board.m_grid).m_column_count == 3);
+    drag(tools, Point(180, 140), Point(180, 238));
+    REQUIRE(get_grid(document, board.m_grid).m_size == Size(163, 140));
+    drag(tools, Point(180, 240), Point(180, 243), Qt::ControlModifier);
+    REQUIRE(get_grid(document, board.m_grid).m_size == Size(163, 143));
   }
 
   TEST_CASE("spacing") {

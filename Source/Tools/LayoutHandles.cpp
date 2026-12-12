@@ -14,6 +14,7 @@
 #include "Rellu/Tools/LayoutHandles.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
+#include "Rellu/Tools/SnapService.hpp"
 
 using namespace Rellu;
 
@@ -498,6 +499,10 @@ bool LayoutHandles::press(
     m_padding = m_initial_padding;
   } else {
     auto& grid = *find_grid(document, m_node);
+    if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
+      context.get_snap_service().begin(
+        document.get(m_node).m_parent, std::vector{m_node});
+    }
     if(m_target.m_part == Part::RIGHT) {
       m_initial = grid.m_size.m_width;
     } else if(m_target.m_part == Part::BOTTOM) {
@@ -609,12 +614,27 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
   }
   if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
     auto size = grid->m_size;
-    if(m_target.m_part == Part::RIGHT) {
-      size.m_width =
-        std::max(std::round(m_initial + delta.m_x), MINIMUM_SIZE);
+    auto is_right = m_target.m_part == Part::RIGHT;
+    auto edge = Point(m_press.m_x, m_initial + delta.m_y);
+    if(is_right) {
+      edge = Point(m_initial + delta.m_x, m_press.m_y);
+    }
+    auto& snap = context.get_snap_service();
+    auto& transform = m_press_transform;
+    if(transform.m_b == 0 && transform.m_c == 0) {
+      if(auto local = invert(transform)) {
+        edge = local->map(snap.snap_point(transform.map(edge),
+          is_right ? SnapAxes::HORIZONTAL : SnapAxes::VERTICAL,
+          event.m_modifiers));
+      }
+    }
+    if(is_right) {
+      size.m_width = std::max(std::round(edge.m_x), MINIMUM_SIZE);
     } else {
-      size.m_height =
-        std::max(std::round(m_initial + delta.m_y), MINIMUM_SIZE);
+      size.m_height = std::max(std::round(edge.m_y), MINIMUM_SIZE);
+    }
+    if(transform.m_b == 0 && transform.m_c == 0) {
+      snap.place(transform.map(Rect(0, 0, size.m_width, size.m_height)));
     }
     if(size == grid->m_size) {
       return;
@@ -642,6 +662,9 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
 void LayoutHandles::release(ToolContext& context) {
   if(m_target.m_part != Part::NONE) {
     context.get_editor().get_history().seal();
+  }
+  if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
+    context.get_snap_service().end();
   }
   m_target = Target(Part::NONE, 0, NodeId());
   m_node = NodeId();
