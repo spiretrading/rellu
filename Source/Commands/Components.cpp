@@ -2838,10 +2838,15 @@ namespace {
           std::unordered_set<NodeId>(ids.begin(), ids.end());
         auto copied = std::map<NodeId, std::unordered_set<NodeId>>();
         auto sources = std::unordered_map<NodeId, NodeId>();
-        for(auto& id : ids) {
+        auto found = find_conformed_nodes(ids);
+        auto is_found = true;
+        auto looked_up = std::vector<NodeId>();
+        for(auto i = std::size_t(0); i != ids.size(); ++i) {
+          auto& id = ids[i];
           auto node = m_document->find(id);
           auto reference = node ? node->get_reference() : nullptr;
-          auto scope = reference ? find_scope(id) : std::nullopt;
+          auto scope = !reference ? std::nullopt :
+            is_found ? found[i].m_scope : find_scope(id);
           if(!scope || scope->m_kind != ContextKind::INSTANCE) {
             continue;
           }
@@ -2856,12 +2861,24 @@ namespace {
               }
             }
           }
-          auto source = find_conformed_source(id, sources);
+          auto source = NodeId();
+          if(is_found) {
+            source = found[i].m_source;
+            looked_up.push_back(id);
+          } else {
+            source = find_conformed_source(id, sources);
+          }
           if(!m_document->find(source)) {
             source = reference->m_source;
           }
           if(entry->second.insert(source).second) {
             continue;
+          }
+          if(is_found) {
+            is_found = false;
+            for(auto& looked : looked_up) {
+              find_conformed_source(looked, sources);
+            }
           }
           auto detached = detach(id);
           edit_sync_map(*scope, [&] (auto& sync_map) {
