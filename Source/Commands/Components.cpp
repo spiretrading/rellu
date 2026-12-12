@@ -1667,6 +1667,10 @@ std::vector<NodeId> Rellu::materialize_reference(
   }
   if(auto group = std::get_if<Group>(&payload);
       group && group->m_stack && reference.m_has_children) {
+    auto scope = find_instance(document, parent);
+    auto role =
+      scope.is_nil() ? nullptr : get_instance_role(document.get(scope));
+    auto is_in_main = role && role->m_is_main;
     auto& spacing = group->m_stack->m_spacing;
     spacing.clear();
     for(auto& child : own) {
@@ -1675,6 +1679,10 @@ std::vector<NodeId> Rellu::materialize_reference(
           child_header.m_stack_margin, std::nullopt)) {
         spacing.emplace(child, *space);
         transaction.replace_header(std::move(child_header));
+      } else if(is_in_main) {
+        if(auto space = get_item_margin(document, child)) {
+          spacing.emplace(child, *space);
+        }
       }
     }
   }

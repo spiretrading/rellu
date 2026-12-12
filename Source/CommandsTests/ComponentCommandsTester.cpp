@@ -3246,6 +3246,63 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_overridden(document, instance, copy_b).empty());
   }
 
+  TEST_CASE("hidden_stack_in_main") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto controls = NodeId();
+    auto button = NodeId();
+    auto indicator = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      transaction.append(card, make_header("Background"),
+        make_rectangle_shape(120, 26));
+      controls = transaction.append(card,
+        make_header("Controls", make_translation(89, 5)), Group());
+      button = transaction.append(controls,
+        make_header("Button", make_translation(9, 0)),
+        make_rectangle_shape(16, 16));
+      indicator = transaction.append(controls,
+        make_header("Indicator", make_translation(0, 5)),
+        make_rectangle_shape(5, 6));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{controls}, Orientation::HORIZONTAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      controls, indicator, 4, estimate_text_bounds));
+    REQUIRE(get_transform(document, button) == make_translation(9, 0));
+    auto component = make_component(history, card);
+    add_instance(history, component, artboard, 200, 20);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{card}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(500, 0)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto find = [&] (const NodeId& parent, const std::string& name) {
+      for(auto& child : document.get(parent).m_children) {
+        if(resolve_node(document, child).m_header.m_name == name) {
+          return child;
+        }
+      }
+      return NodeId();
+    };
+    auto main_controls = find(main, "Controls");
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{main_controls}, false));
+    REQUIRE(get_transform(document, find(main_controls, "Button")) ==
+      make_translation(9, 0));
+    REQUIRE(get_item_margin(document, find(main_controls, "Indicator")) == 4);
+  }
+
   TEST_CASE("editable_stack") {
     auto document = Document();
     auto artboard = NodeId();
