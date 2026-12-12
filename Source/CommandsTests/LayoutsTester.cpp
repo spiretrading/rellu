@@ -962,6 +962,34 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_background_text") {
+    for(auto is_overlapping : {false, true}) {
+      CAPTURE(is_overlapping);
+      auto document = Document();
+      auto box = NodeId();
+      auto label = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        group.m_padding = Padding(Margins(), true, false);
+        box = transaction.append(NodeId(), make_header("Box"), group);
+        transaction.append(box, make_header("Body",
+          make_translation(10, is_overlapping ? 5 : 40)),
+          make_rectangle_shape(50, 50));
+        auto text = make_text(u"Label");
+        text.m_frame = AreaFrame(Size(100, 20));
+        label = transaction.append(box, make_header("Label"), text);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      history.execute(
+        std::make_unique<ReparentCommand>(std::vector{label}, box, 0));
+      REQUIRE(document.get(box).m_children.front() == label);
+      REQUIRE(!document.get(box).get_group()->m_padding->m_has_background);
+    }
+  }
+
   TEST_CASE("background_deleted_in_stack") {
     for(auto is_stacked : {false, true}) {
       CAPTURE(is_stacked);
