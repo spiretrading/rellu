@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -42,6 +43,39 @@ TEST_SUITE("Editor") {
       std::vector{scene.m_rectangle, scene.m_mask});
     selection.select({scene.m_rectangle});
     REQUIRE(!editor.execute(registry, "object.ungroup"));
+  }
+
+  TEST_CASE("repeat_grid_border_and_ungroup") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto editor = Editor(document);
+    auto registry = make_registry();
+    add_repeat_grid_commands(registry);
+    auto& selection = editor.get_selection();
+    selection.select({scene.m_rectangle});
+    REQUIRE(editor.execute(registry, "object.repeat_grid"));
+    auto grid = selection.get_primary();
+    REQUIRE(editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 20))));
+    auto get_grid = [&] {
+      return *document.get(grid).get_group()->m_repeat_grid;
+    };
+    REQUIRE(get_grid().m_column_count == 3);
+    auto stroke = StrokeEdit();
+    stroke.m_width = 5;
+    stroke.m_alignment = StrokeAlignment::OUTSIDE;
+    REQUIRE(editor.execute(std::make_unique<SetStrokeCommand>(
+      std::vector{scene.m_rectangle}, stroke)));
+    REQUIRE(get_grid().m_cell_size == Size(50, 30));
+    REQUIRE(get_grid().m_column_spacing == 10);
+    selection.select({grid});
+    REQUIRE(editor.execute(registry, "object.ungroup"));
+    REQUIRE(!document.find(grid));
+    REQUIRE(selection.get_size() == 3);
+    for(auto& id : selection.get_nodes()) {
+      REQUIRE(document.get(id).m_parent == scene.m_artboard);
+      REQUIRE(document.get(id).get_shape());
+    }
   }
 
   TEST_CASE("delete") {
