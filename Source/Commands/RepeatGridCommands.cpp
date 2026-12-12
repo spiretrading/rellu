@@ -252,11 +252,12 @@ void RepeatGridCommand::apply(
       document, std::string(localize("name", "Repeat Grid")) + ' ');
   }
   header.m_transform = make_translation(bounds->m_x, bounds->m_y);
+  auto container = document.find(parent);
+  auto layout = container ? container->get_group() : nullptr;
+  auto is_stacked = layout && layout->m_stack;
   if(is_cell) {
-    if(auto container = document.find(parent)) {
-      if(auto stack = container->get_group(); stack && stack->m_stack) {
-        header.m_stack_margin = get_item_margin(document, nodes.front());
-      }
+    if(is_stacked) {
+      header.m_stack_margin = get_item_margin(document, nodes.front());
     }
   } else {
     header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
@@ -272,12 +273,36 @@ void RepeatGridCommand::apply(
       document, transaction);
     return;
   }
+  auto margins = std::vector<std::optional<double>>();
+  if(is_stacked) {
+    for(auto& id : nodes) {
+      margins.push_back(get_item_margin(document, id));
+    }
+  }
   auto cell = NodeHeader();
   cell.m_is_naming_disabled = true;
   cell.m_transform = make_translation(-bounds->m_x, -bounds->m_y);
   auto cell_id = transaction.append(m_grid, std::move(cell), Group());
-  ReparentCommand(std::move(nodes), cell_id, 0,
-    EmptiedParents::GROUPS).apply(document, transaction);
+  ReparentCommand(nodes, cell_id, 0, EmptiedParents::GROUPS).apply(
+    document, transaction);
+  if(is_stacked) {
+    auto margin = document.get(m_grid).m_header.m_stack_margin;
+    if(!margin) {
+      margin = get_arrival_margin(document, m_grid);
+    }
+    if(margin) {
+      auto header = document.get(cell_id).m_header;
+      header.m_stack_margin = margin;
+      transaction.replace_header(std::move(header));
+    }
+  }
+  for(auto i = std::size_t(0); i != margins.size(); ++i) {
+    auto moved = document.get(nodes[i]).m_header;
+    if(margins[i] && moved.m_stack_margin != margins[i]) {
+      moved.m_stack_margin = margins[i];
+      transaction.replace_header(std::move(moved));
+    }
+  }
 }
 
 std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {

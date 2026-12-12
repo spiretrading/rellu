@@ -1198,6 +1198,10 @@ namespace {
             (parent->get_group() && parent->get_group()->m_stack)) {
           continue;
         }
+        auto grid = document.find(parent->m_parent);
+        if(grid && grid->get_group() && grid->get_group()->m_repeat_grid) {
+          continue;
+        }
       }
       if(node->m_header.m_stack_margin) {
         cleared.push_back(id);
@@ -2634,6 +2638,31 @@ std::optional<double> Rellu::get_item_margin(
     node = document.find(reference->m_source);
   }
   return std::nullopt;
+}
+
+std::optional<double> Rellu::get_arrival_margin(
+    const Document& document, const NodeId& id) {
+  auto node = document.find(id);
+  auto parent = node ? document.find(node->m_parent) : nullptr;
+  auto group = parent ? parent->get_group() : nullptr;
+  if(!group || !group->m_stack) {
+    return std::nullopt;
+  }
+  auto children = parent->m_children;
+  if(group->m_stack->m_has_background && !children.empty()) {
+    children.erase(children.begin());
+  }
+  auto entries = std::vector<NodeId>(children.rbegin(), children.rend());
+  auto position = std::find(entries.begin(), entries.end(), id);
+  if(position == entries.end() || position + 1 == entries.end()) {
+    return std::nullopt;
+  } else if(position == entries.begin()) {
+    if(entries.size() == 2) {
+      return DEFAULT_MARGIN;
+    }
+    return get_item_margin(document, entries[1]);
+  }
+  return get_item_margin(document, *(position - 1));
 }
 
 std::optional<double> Rellu::get_wrapper_margin(const Document& document,

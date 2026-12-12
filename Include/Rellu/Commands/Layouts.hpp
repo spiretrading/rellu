@@ -145,6 +145,17 @@ namespace Rellu {
     const NodeId& parent, const std::vector<NodeId>& nodes);
 
   /**
+   * Returns the space Adobe XD gives a node arriving in a stack at its
+   * place: none for the last item, the default space or the next item's for
+   * the first, and the previous item's for any other.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   * @return The space, or none.
+   */
+  std::optional<double> get_arrival_margin(
+    const Document& document, const NodeId& id);
+
+  /**
    * Arranges the visible items of a stack one after another from the start
    * of the first, each keeping its position across the stack, and fits the
    * stack's background around them.
