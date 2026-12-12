@@ -6944,18 +6944,14 @@ namespace {
     return false;
   }
 
-  bool is_main_layout_change(
+  bool is_nested_role_change(
       const Document& document, const NodeChange& change) {
-    auto node = document.find(change.m_id);
-    if(!node || !is_in_main(document, change.m_id)) {
+    if(!is_set(change.m_mask, ChangeMask::ROLES) ||
+        !is_arranged(document, change.m_id)) {
       return false;
     }
-    if(is_set(change.m_mask, ChangeMask::ROLES) &&
-        is_arranged(document, change.m_id)) {
-      return true;
-    }
-    return is_set(change.m_mask, ChangeMask::TRANSFORM) &&
-      is_arranged(document, node->m_parent);
+    auto role = get_instance_role(document.get(change.m_id));
+    return role && !role->m_is_main && is_in_main(document, change.m_id);
   }
 
   bool is_in_component_grid(const Document& document, const NodeId& id) {
@@ -7109,6 +7105,7 @@ bool Rellu::refresh_component_layouts(
     std::back_inserter(repeated.m_inserted), is_repeated);
   std::copy_if(changes.m_moved.begin(), changes.m_moved.end(),
     std::back_inserter(repeated.m_moved), is_repeated);
+  auto roles = std::vector<NodeChange>();
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
@@ -7116,18 +7113,19 @@ bool Rellu::refresh_component_layouts(
         is_arranged(document, change.m_id)) {
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
-    } else if(is_main_layout_change(document, change)) {
-      repeated.m_modified.push_back(NodeChange(change.m_id,
-        change.m_mask & (ChangeMask::ROLES | ChangeMask::TRANSFORM)));
+    } else if(is_nested_role_change(document, change)) {
+      roles.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     }
   }
-  if(repeated.m_modified.empty()) {
+  if(repeated.m_modified.empty() && roles.empty()) {
     return false;
   }
   repeated.m_removed = changes.m_removed;
   append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).drop_repeated(changes, repeated);
   }));
+  repeated.m_modified.insert(
+    repeated.m_modified.end(), roles.begin(), roles.end());
   if(!append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).run(repeated);
   }))) {
