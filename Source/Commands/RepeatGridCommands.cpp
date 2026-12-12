@@ -230,11 +230,16 @@ void RepeatGridCommand::apply(
     throw std::invalid_argument("The container's transform is singular.");
   }
   auto bounds = std::optional<Rect>();
+  auto drawn = std::optional<Rect>();
   for(auto& id : nodes) {
-    if(auto rect = get_bounds(document, id,
-        *inverse * get_world_transform(document, id), BoundsType::GEOMETRY,
-        m_measurer)) {
+    auto transform = *inverse * get_world_transform(document, id);
+    if(auto rect = get_bounds(
+        document, id, transform, BoundsType::GEOMETRY, m_measurer)) {
       bounds = bounds ? unite(*bounds, *rect) : *rect;
+    }
+    if(auto rect =
+        get_bounds(document, id, transform, BoundsType::DRAW, m_measurer)) {
+      drawn = drawn ? unite(*drawn, *rect) : *rect;
     }
   }
   if(!bounds) {
@@ -262,11 +267,17 @@ void RepeatGridCommand::apply(
   } else {
     header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   }
+  auto geometry = Size(std::ceil(bounds->m_width - TOLERANCE),
+    std::ceil(bounds->m_height - TOLERANCE));
+  auto size = geometry;
+  if(drawn) {
+    size = Size(std::ceil(drawn->m_width - TOLERANCE),
+      std::ceil(drawn->m_height - TOLERANCE));
+  }
   auto group = Group();
-  group.m_repeat_grid = RepeatGrid(
-    Size(std::ceil(bounds->m_width - TOLERANCE),
-      std::ceil(bounds->m_height - TOLERANCE)),
-    DEFAULT_REPEAT_SPACING, DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
+  group.m_repeat_grid = RepeatGrid(size, DEFAULT_REPEAT_SPACING -
+    (size.m_width - geometry.m_width), DEFAULT_REPEAT_SPACING -
+    (size.m_height - geometry.m_height), 1, 1, bounds->get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
   if(is_cell) {
     ReparentCommand(nodes, m_grid, 0, EmptiedParents::GROUPS).apply(

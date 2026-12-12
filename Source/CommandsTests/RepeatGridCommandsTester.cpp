@@ -265,6 +265,54 @@ TEST_SUITE("RepeatGridCommands") {
     }
   }
 
+  TEST_CASE("cell_drawn_when_made") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(board.m_rectangle).get_shape();
+      shape.m_style.m_stroke = Stroke(make_color(0, 0, 0), 5);
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::OUTSIDE;
+      transaction.replace_payload(board.m_rectangle, std::move(shape));
+      transaction.commit();
+    }
+    auto command = RepeatGridCommand(std::vector{board.m_rectangle});
+    auto transaction = Transaction(document);
+    command.apply(document, transaction);
+    transaction.commit();
+    auto& grid = get_grid(document, command.get_grid());
+    REQUIRE(grid.m_cell_size == Size(50, 30));
+    REQUIRE(grid.m_column_spacing == 10);
+    REQUIRE(grid.m_row_spacing == 10);
+    REQUIRE(grid.m_size == Size(40, 20));
+  }
+
+  TEST_CASE("cell_measured_as_laid_out") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(board.m_rectangle).get_shape();
+      shape.m_geometry = RectangleShape(Rect(0, 0, 11.000001, 11.000001));
+      transaction.replace_payload(board.m_rectangle, std::move(shape));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    auto made = get_grid(document, grid);
+    REQUIRE(made.m_cell_size == Size(11, 11));
+    REQUIRE(made.m_column_spacing == 20);
+    auto command = RepeatGridCommand(std::vector{board.m_rectangle});
+    REQUIRE(history.undo());
+    auto transaction = Transaction(document);
+    command.apply(document, transaction);
+    transaction.commit();
+    REQUIRE(get_grid(document, command.get_grid()).m_cell_size ==
+      made.m_cell_size);
+  }
+
   TEST_CASE("cell_draw_bounds") {
     auto document = Document();
     auto board = build_board(document);
