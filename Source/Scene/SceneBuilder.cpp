@@ -1353,15 +1353,17 @@ void SceneBuilder::add_segments(const Node& source,
   auto run = Segment(begin, begin, false, false);
   run.m_dependencies = make_dependencies();
   auto list = DrawList();
+  list.reserve(limit);
   auto outer = std::exchange(m_dependencies, &run.m_dependencies);
   auto flush = [&] (std::size_t position) {
     if(position != run.m_begin || !list.empty()) {
       run.m_end = position;
       run.m_size = list.size();
       if(!list.empty()) {
-        run.m_lists.push_back(
-          std::make_shared<const DrawList>(std::move(list)));
-        list = DrawList();
+        run.m_lists.push_back(std::make_shared<const DrawList>(
+          std::make_move_iterator(list.begin()),
+          std::make_move_iterator(list.end())));
+        list.clear();
       }
       normalize(run.m_dependencies);
       run.m_tolerance = m_tolerance;
