@@ -33,6 +33,7 @@
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/Resources.hpp"
 #include "Rellu/Model/Subscription.hpp"
+#include "Rellu/Ui/ActionRegistry.hpp"
 #include "Rellu/Ui/ColorPicker.hpp"
 
 namespace Rellu {
@@ -218,6 +219,13 @@ namespace Rellu {
        *        outlive this panel or be replaced first.
        */
       void set_editor(Editor* editor);
+
+      /**
+       * Sets the actions that the add buttons of the Colors, Character
+       * Styles and Components sections trigger and take their state from.
+       * @param actions The actions, or <code>nullptr</code> for none.
+       */
+      void set_actions(ActionRegistry* actions);
 
       /**
        * Sets the function rendering the thumbnails of components.
@@ -790,6 +798,7 @@ namespace Rellu {
       class StyleEditor;
       Document* m_document;
       Editor* m_editor;
+      ActionRegistry* m_actions;
       Subscription m_subscription;
       std::vector<std::vector<QString>> m_entries;
       std::vector<SwatchId> m_swatches;

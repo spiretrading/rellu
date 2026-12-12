@@ -50,6 +50,7 @@
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
 #include "Rellu/Ui/Translation.hpp"
+#include "Rellu/Ui/XdMenus.hpp"
 #include "Colors.hpp"
 #include "FontChoices.hpp"
 #include "Icons.hpp"
@@ -384,6 +385,19 @@ namespace {
         GRID_NAME_HEIGHT);
     }
     return label.geometry();
+  }
+
+  std::pair<const char*, const char*> get_add_action(AssetSection section) {
+    if(section == AssetSection::COLORS) {
+      return std::pair("object.add_color", "Add color from selection (%1)");
+    } else if(section == AssetSection::CHARACTER_STYLES) {
+      return std::pair("object.add_character_style",
+        "Add character style from selection (%1)");
+    } else if(section == AssetSection::COMPONENTS) {
+      return std::pair(
+        "object.make_component", "Make Component from selection (%1)");
+    }
+    return std::pair(nullptr, nullptr);
   }
 
   QToolButton* make_tool_button(Glyph glyph, const QString& tip) {
@@ -2124,6 +2138,7 @@ AssetsPanel::AssetsPanel(QWidget* parent)
     : QWidget(parent),
       m_document(nullptr),
       m_editor(nullptr),
+      m_actions(nullptr),
       m_entries(4),
       m_group_names(4),
       m_is_group_deletion_confirmed(true),
@@ -2350,6 +2365,11 @@ void AssetsPanel::set_document(Document* document) {
 
 Editor* AssetsPanel::get_editor() const {
   return m_editor;
+}
+
+void AssetsPanel::set_actions(ActionRegistry* actions) {
+  m_actions = actions;
+  rebuild();
 }
 
 void AssetsPanel::set_editor(Editor* editor) {
@@ -4124,7 +4144,20 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   auto add = make_tool_button(Glyph::PLUS, "Add");
   add->setFixedHeight(ADD_HEIGHT);
   add->setEnabled(false);
-  if(m_editor && !m_found && section == AssetSection::COLORS) {
+  auto [name, tip] = get_add_action(section);
+  auto action = m_actions && name ? m_actions->find(name) : nullptr;
+  if(m_editor && !m_found && action) {
+    add->setToolTip(translate("assets", tip).arg(
+      to_xd_tool_tip_shortcut_text(action->shortcut())));
+    add->setAccessibleName(add->toolTip());
+    add->setEnabled(action->isEnabled());
+    QObject::connect(action, &QAction::changed, add, [=] {
+      add->setEnabled(action->isEnabled());
+    });
+    QObject::connect(add, &QToolButton::clicked, action, [=] {
+      action->trigger();
+    });
+  } else if(m_editor && !m_found && section == AssetSection::COLORS) {
     add->setToolTip(translate("assets", "Add Color"));
     add->setAccessibleName(add->toolTip());
     add->setEnabled(true);

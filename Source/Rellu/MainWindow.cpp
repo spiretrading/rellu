@@ -336,6 +336,7 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   m_inspector->set_font_styles(list_default_font_styles);
   m_inspector->set_actions(&m_actions);
   m_layers->set_actions(&m_actions);
+  m_assets->set_actions(&m_actions);
   m_layers->set_activation_handler([this] (const auto& id) {
     reveal(id);
   });

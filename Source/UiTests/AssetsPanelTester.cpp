@@ -924,6 +924,46 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(is_add_enabled());
   }
 
+  TEST_CASE("add_actions") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto owner = QWidget();
+    auto actions = ActionRegistry(owner);
+    actions.add(ActionDefinition("object.add_color", "Add Color to Assets",
+      QKeySequence("Shift+Ctrl+C")));
+    actions.add(ActionDefinition(
+      "object.make_component", "Make Component", QKeySequence("Ctrl+K")));
+    auto triggered = 0;
+    actions.set_handler("object.add_color", [] {});
+    actions.set_handler("object.make_component", [&] {
+      ++triggered;
+    });
+    actions.set_enabled("object.add_color", false);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    panel.set_actions(&actions);
+    auto find = [&] (const QString& tip) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      for(auto button : panel.findChildren<QToolButton*>()) {
+        if(button->toolTip() == tip) {
+          return button;
+        }
+      }
+      return static_cast<QToolButton*>(nullptr);
+    };
+    auto add_color = find("Add color from selection (Shift + Ctrl + C)");
+    REQUIRE(add_color);
+    REQUIRE(!add_color->isEnabled());
+    actions.set_enabled("object.add_color", true);
+    REQUIRE(add_color->isEnabled());
+    auto make = find("Make Component from selection (Ctrl + K)");
+    REQUIRE(make);
+    REQUIRE(make->isEnabled());
+    make->click();
+    REQUIRE(triggered == 1);
+  }
+
   TEST_CASE("overlay_scroll_bar") {
     auto document = Document();
     build_test_document(document);
