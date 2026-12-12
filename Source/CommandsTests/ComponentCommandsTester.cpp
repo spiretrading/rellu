@@ -1006,6 +1006,64 @@ TEST_SUITE("ComponentCommands") {
       m_states.empty());
   }
 
+  TEST_CASE("nested_background_moved_out") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto split = NodeId();
+    auto panel = NodeId();
+    auto tags = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto board = Artboard();
+      board.m_frame = Rect(0, 0, 600, 400);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), board);
+      auto button = Group();
+      button.m_stack = Stack(Orientation::HORIZONTAL);
+      button.m_stack->m_padding = Margins(0, 5, 0, 5);
+      button.m_stack->m_has_background = true;
+      split = transaction.append(artboard,
+        make_header("Split", make_translation(10, 300)), button);
+      transaction.append(split, make_header("Container"),
+        make_rectangle_shape(50, 18));
+      transaction.append(split, make_header("Label",
+        make_translation(5, 0)), make_rectangle_shape(40, 18));
+      panel = transaction.append(artboard,
+        make_header("Panel", make_translation(10, 10)), Group());
+      auto row = Group();
+      row.m_stack = Stack(Orientation::HORIZONTAL);
+      tags = transaction.append(panel, make_header("Tags"), row);
+      transaction.append(tags, make_header("End",
+        make_translation(60, 0)), make_rectangle_shape(20, 18));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, split);
+    auto instance = add_instance(history, inner, tags, 0, 0);
+    {
+      auto transaction = Transaction(document);
+      transaction.move(instance, tags, 1);
+      auto payload = *document.get(tags).get_group();
+      payload.m_stack->m_spacing.emplace(instance, 10);
+      transaction.replace_payload(tags, payload);
+      transaction.commit();
+    }
+    auto outer = make_component(history, panel);
+    auto master = document.get_resources().m_components.at(outer).m_master;
+    auto copy = get_master_node(document, panel, instance);
+    auto end = document.get(tags).m_children.front();
+    auto background = document.get(instance).m_children.front();
+    edit(history, background, std::make_unique<ReparentCommand>(
+      std::vector{background}, panel, 0));
+    auto master_end = get_master_node(document, panel, end);
+    REQUIRE(!document.get(copy).get_group()->m_stack->m_has_background);
+    REQUIRE(document.find(master));
+    REQUIRE(get_transform(document, master_end) ==
+      get_transform(document, end));
+    REQUIRE(get_transform(document, copy) ==
+      get_transform(document, instance));
+  }
+
   TEST_CASE("missing_override_layers") {
     auto document = Document();
     auto parts = build_parts(document);

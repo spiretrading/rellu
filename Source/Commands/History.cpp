@@ -470,6 +470,19 @@ void History::synchronize() {
   m_signal();
 }
 
+void History::follow_component_layouts(ChangeSet& laid_out) {
+  m_changes = ChangeSet();
+  if(!refresh_component_layouts(*m_document, laid_out)) {
+    return;
+  }
+  auto pushed = std::exchange(m_changes, ChangeSet());
+  if(refresh_layouts(*m_document, pushed, m_layout)) {
+    auto again = std::exchange(m_changes, ChangeSet());
+    refresh_compounds(*m_document, again, m_filter, m_outliner);
+    append(laid_out, again);
+  }
+}
+
 bool History::refresh() {
   auto changes = std::exchange(m_changes, ChangeSet());
   auto count = m_document->get_undo_count();
@@ -497,7 +510,7 @@ bool History::refresh() {
       return false;
     }
     refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-    refresh_component_layouts(*m_document, laid_out);
+    follow_component_layouts(laid_out);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();
@@ -521,7 +534,7 @@ bool History::refresh() {
         return false;
       }
       refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-      refresh_component_layouts(*m_document, laid_out);
+      follow_component_layouts(laid_out);
       append(changes, laid_out);
     }
     m_changes = ChangeSet();

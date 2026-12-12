@@ -6933,6 +6933,31 @@ namespace {
     return group && (group->m_stack || group->m_padding);
   }
 
+  bool is_in_main(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    for(node = node ? document.find(node->m_parent) : nullptr; node;
+        node = document.find(node->m_parent)) {
+      if(auto role = get_instance_role(*node)) {
+        return role->m_is_main;
+      }
+    }
+    return false;
+  }
+
+  bool is_main_layout_change(
+      const Document& document, const NodeChange& change) {
+    auto node = document.find(change.m_id);
+    if(!node || !is_in_main(document, change.m_id)) {
+      return false;
+    }
+    if(is_set(change.m_mask, ChangeMask::ROLES) &&
+        is_arranged(document, change.m_id)) {
+      return true;
+    }
+    return is_set(change.m_mask, ChangeMask::TRANSFORM) &&
+      is_arranged(document, node->m_parent);
+  }
+
   bool is_in_component_grid(const Document& document, const NodeId& id) {
     auto is_repeated = false;
     auto node = document.find(id);
@@ -7091,6 +7116,9 @@ bool Rellu::refresh_component_layouts(
         is_arranged(document, change.m_id)) {
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
+    } else if(is_main_layout_change(document, change)) {
+      repeated.m_modified.push_back(NodeChange(change.m_id,
+        change.m_mask & (ChangeMask::ROLES | ChangeMask::TRANSFORM)));
     }
   }
   if(repeated.m_modified.empty()) {

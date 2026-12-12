@@ -313,6 +313,7 @@ namespace Rellu {
       bool refresh();
       Rect measure(const Text& text);
       void forget_measurements();
+      void follow_component_layouts(ChangeSet& laid_out);
       void hold_sizes(const ChangeSet& changes);
       void release_sizes();
       bool settle(std::vector<NodeId> nodes);
