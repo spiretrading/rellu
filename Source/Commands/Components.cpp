@@ -4465,6 +4465,14 @@ namespace {
       }
 
       void deduplicate_mains(const ChangeSet& changes) {
+        if(std::none_of(std::execution::par, changes.m_inserted.begin(),
+            changes.m_inserted.end(), [&] (const auto& id) {
+              auto node = m_document->find(id);
+              auto role = node ? get_instance_role(*node) : nullptr;
+              return role && role->m_is_main;
+            })) {
+          return;
+        }
         auto inserted = std::unordered_set<NodeId>(
           changes.m_inserted.begin(), changes.m_inserted.end());
         auto kept = std::unordered_set<ComponentId>();

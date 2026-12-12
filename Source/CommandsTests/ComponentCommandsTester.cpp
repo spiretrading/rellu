@@ -4094,6 +4094,29 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(mains == 1);
   }
 
+  TEST_CASE("duplicated_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{parts.m_group}));
+    auto mains = std::vector<NodeId>();
+    auto instances = 0;
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto role = get_instance_role(node);
+          role && role->m_component == component) {
+        if(role->m_is_main) {
+          mains.push_back(node.get_id());
+        } else {
+          ++instances;
+        }
+      }
+    });
+    REQUIRE(mains == std::vector{parts.m_group});
+    REQUIRE(instances == 1);
+  }
+
   TEST_CASE("nested_mains") {
     auto document = Document();
     auto parts = build_parts(document);
