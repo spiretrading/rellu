@@ -397,6 +397,38 @@ namespace {
     return radii.m_bottom_left;
   }
 
+  void set_corner_radius(
+      CornerRadii& radii, std::size_t corner, double radius) {
+    if(corner == 0) {
+      radii.m_top_left = radius;
+    } else if(corner == 1) {
+      radii.m_top_right = radius;
+    } else if(corner == 2) {
+      radii.m_bottom_right = radius;
+    } else {
+      radii.m_bottom_left = radius;
+    }
+  }
+
+  double get_corner_limit(
+      const Rect& rect, const CornerRadii& radii, std::size_t corner) {
+    auto fit = [] (double length, double radius) {
+      return std::max(0.0, length - radius);
+    };
+    if(corner == 0) {
+      return std::min(fit(rect.m_width, radii.m_top_right),
+        fit(rect.m_height, radii.m_bottom_left));
+    } else if(corner == 1) {
+      return std::min(fit(rect.m_width, radii.m_top_left),
+        fit(rect.m_height, radii.m_bottom_right));
+    } else if(corner == 2) {
+      return std::min(fit(rect.m_width, radii.m_bottom_left),
+        fit(rect.m_height, radii.m_top_right));
+    }
+    return std::min(fit(rect.m_width, radii.m_bottom_right),
+      fit(rect.m_height, radii.m_top_left));
+  }
+
   Point get_corner_point(const Rect& rect, std::size_t corner) {
     if(corner == 0) {
       return rect.get_top_left();
@@ -768,6 +800,7 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
     m_radius = std::max(
       std::round(get_corner_radius(m_radius_handles->m_radii, m_corner)),
       m_radius_handles->m_minimum);
+    m_radii = std::nullopt;
     m_gesture = Gesture::RADIUS;
     editor.get_history().seal();
     return true;
@@ -1158,6 +1191,7 @@ std::optional<SelectionHandles::RadiusHandles>
     if(shown[kept] && shown[hidden] &&
         distance(points[kept], points[hidden]) < RADIUS_OVERLAP) {
       shown[hidden] = false;
+      handles.m_overlaps[kept].push_back(hidden);
     }
   };
   hide_overlap(0, 3);
@@ -1762,16 +1796,69 @@ void SelectionHandles::update_radius(
   }
   auto offset = inverse->map(context.to_document(event.m_position)) -
     inverse->map(m_press_document);
-  auto inward = get_inward(m_corner);
-  auto radius = std::round(std::min(m_radius_handles->m_limit,
-    std::max(m_radius + std::max(offset.m_x * inward.m_x,
-      offset.m_y * inward.m_y), 0.0)));
-  auto nodes = std::vector{m_radius_handles->m_id};
-  if(is_alt(event.m_modifiers)) {
-    m_is_applied = static_cast<bool>(context.get_editor().merge(
-      std::make_unique<SetCornerRadiusCommand>(
-        std::move(nodes), static_cast<Corner>(m_corner), radius)));
+  auto& handles = *m_radius_handles;
+  auto is_corner = is_alt(event.m_modifiers);
+  if(!m_radii) {
+    auto& radii = handles.m_radii;
+    if(is_corner) {
+      m_radii = CornerRadii(std::round(radii.m_top_left),
+        std::round(radii.m_top_right), std::round(radii.m_bottom_right),
+        std::round(radii.m_bottom_left));
+    } else {
+      auto radius = std::round(radii.m_top_left);
+      m_radii = CornerRadii(radius, radius, radius, radius);
+    }
+  }
+  auto drag = [&] (std::size_t corner, bool is_corner) {
+    auto limit = handles.m_limit;
+    if(is_corner) {
+      limit = get_corner_limit(handles.m_rect, *m_radii, corner);
+    }
+    auto inward = get_inward(corner);
+    return std::round(std::min(limit, std::max(m_radius +
+      std::max(offset.m_x * inward.m_x, offset.m_y * inward.m_y), 0.0)));
+  };
+  auto radius = drag(m_corner, is_corner);
+  if(radius == m_radius) {
+    auto overlaps = std::vector<std::size_t>();
+    auto pending = std::vector{m_corner};
+    while(!pending.empty()) {
+      auto corner = pending.back();
+      pending.pop_back();
+      for(auto overlap : handles.m_overlaps[corner]) {
+        if(overlap != m_corner && std::ranges::find(overlaps, overlap) ==
+            overlaps.end()) {
+          overlaps.push_back(overlap);
+          pending.push_back(overlap);
+        }
+      }
+    }
+    auto change = 0.0;
+    auto switched = std::optional<std::size_t>();
+    for(auto overlap : overlaps) {
+      auto candidate = drag(overlap, false);
+      if(std::abs(m_radius - candidate) > change) {
+        change = std::abs(m_radius - candidate);
+        radius = candidate;
+        switched = overlap;
+      }
+    }
+    if(switched) {
+      m_corner = *switched;
+      m_radius = std::max(std::round(get_corner_radius(clamp_corner_radii(
+        *m_radii, handles.m_rect.get_size()), m_corner)), handles.m_minimum);
+      handles.m_overlaps = {};
+    }
   } else {
+    handles.m_overlaps = {};
+  }
+  auto nodes = std::vector{handles.m_id};
+  if(is_corner) {
+    set_corner_radius(*m_radii, m_corner, radius);
+    m_is_applied = static_cast<bool>(context.get_editor().merge(
+      std::make_unique<SetCornerRadiusCommand>(std::move(nodes), *m_radii)));
+  } else {
+    m_radii = CornerRadii(radius, radius, radius, radius);
     m_is_applied = static_cast<bool>(context.get_editor().merge(
       std::make_unique<SetCornerRadiusCommand>(std::move(nodes), radius)));
   }
@@ -1880,6 +1967,7 @@ void SelectionHandles::finish(ToolContext& context) {
   m_gesture = Gesture::NONE;
   m_is_scroll_drag = false;
   m_radius_handles = std::nullopt;
+  m_radii = std::nullopt;
   m_line = NodeId();
   m_nodes.clear();
 }

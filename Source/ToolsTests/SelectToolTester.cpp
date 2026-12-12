@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CornerRadiusCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -1033,7 +1034,7 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_selection().get_nodes() ==
       std::vector{board.m_rectangle});
     drag(tools, Point(476, 176), Point(473, 175), Qt::AltModifier);
-    REQUIRE(get_radii() == CornerRadii(24, 24, 25, 24));
+    REQUIRE(get_radii() == CornerRadii(24, 24, 26, 24));
     REQUIRE(editor.get_history().get_undo_count() == 2);
     drag(tools, Point(424, 174), Point(300, 100));
     REQUIRE(get_radii() == CornerRadii(0, 0, 0, 0));
@@ -1050,6 +1051,16 @@ TEST_SUITE("SelectTool") {
     REQUIRE(overlay.m_shapes[1].m_fill == make_color(255, 255, 255));
     REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
     REQUIRE(get_radii() == CornerRadii(25, 25, 25, 25));
+    drag(tools, Point(425, 175), Point(415, 185));
+    REQUIRE(get_radii() == CornerRadii(15, 15, 15, 15));
+    REQUIRE(editor.execute(std::make_unique<SetCornerRadiusCommand>(
+      std::vector{board.m_rectangle}, 40)));
+    drag(tools, Point(425, 175), Point(420, 170), Qt::AltModifier);
+    REQUIRE(get_radii() == CornerRadii(20, 25, 25, 25));
+    REQUIRE(editor.execute(std::make_unique<SetCornerRadiusCommand>(
+      std::vector{board.m_rectangle}, 0)));
+    drag(tools, Point(414, 164), Point(460, 210), Qt::AltModifier);
+    REQUIRE(get_radii() == CornerRadii(50, 0, 0, 0));
     editor.get_selection().select(board.m_locked);
     REQUIRE(get_handle_centers(tools.draw()).empty());
   }

@@ -289,6 +289,7 @@ namespace Rellu {
         double m_minimum;
         std::array<Point, 4> m_points;
         std::array<bool, 4> m_is_shown;
+        std::array<std::vector<std::size_t>, 4> m_overlaps;
       };
       struct PolygonHandles {
         NodeId m_id;
@@ -340,6 +341,7 @@ namespace Rellu {
       std::optional<PolygonHandles> m_polygon;
       std::size_t m_corner;
       double m_radius;
+      std::optional<CornerRadii> m_radii;
       NodeId m_line;
       Matrix m_parent_transform;
       std::size_t m_endpoint;
