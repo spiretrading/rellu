@@ -192,6 +192,26 @@ namespace {
       BoundsType::GEOMETRY, measurer);
   }
 
+  Rect expand_by_padding(const Group* group, const Rect& bounds) {
+    auto padding = std::optional<Margins>();
+    if(!group) {
+      return bounds;
+    } else if(group->m_stack) {
+      if(!group->m_stack->m_has_background) {
+        padding = group->m_stack->m_padding;
+      }
+    } else if(group->m_padding && group->m_padding->m_is_content_aware &&
+        !group->m_padding->m_has_background) {
+      padding = group->m_padding->m_padding;
+    }
+    if(!padding) {
+      return bounds;
+    }
+    return Rect(bounds.m_x - padding->m_left, bounds.m_y - padding->m_top,
+      bounds.m_width + padding->m_left + padding->m_right,
+      bounds.m_height + padding->m_top + padding->m_bottom);
+  }
+
   std::optional<Rect> unite(
       const std::optional<Rect>& left, const std::optional<Rect>& right) {
     if(!left) {
@@ -445,7 +465,9 @@ namespace {
       if(is_shown(document, entry) &&
           !(plan.m_is_detached && plan.m_floating.contains(entry))) {
         if(auto rect = measure_child(document, entry, *context.m_measurer)) {
-          bounds.emplace(entry, *rect);
+          auto rendered = find_rendered_node(document, entry);
+          bounds.emplace(entry, expand_by_padding(
+            rendered ? rendered->get_group() : nullptr, *rect));
         }
       }
     }
@@ -985,6 +1007,10 @@ namespace {
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
       if(auto bounds =
           get_original_child_bounds(context, originals, id, *i)) {
+        if(group->m_stack) {
+          *bounds = expand_by_padding(find_original_group(context, originals,
+            find_original(context, originals, *i)), *bounds);
+        }
         baseline.m_bounds.emplace(*i, *bounds);
         baseline.m_order.push_back(*i);
         baseline.m_content = unite(baseline.m_content, *bounds);

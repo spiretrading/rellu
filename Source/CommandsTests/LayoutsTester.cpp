@@ -962,6 +962,52 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("background_deleted_in_stack") {
+    for(auto is_stacked : {false, true}) {
+      CAPTURE(is_stacked);
+      auto document = Document();
+      auto item = NodeId();
+      auto background = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        group.m_stack = Stack(Orientation::VERTICAL);
+        auto outer = transaction.append(NodeId(),
+          make_header("Outer", make_translation(100, 100)), group);
+        auto inner = Group();
+        if(is_stacked) {
+          inner.m_stack = Stack(Orientation::VERTICAL);
+          inner.m_stack->m_padding = Margins(50, 50, 50, 50);
+          inner.m_stack->m_has_background = true;
+        } else {
+          inner.m_padding = Padding(Margins(50, 50, 50, 50), true, true);
+        }
+        item = transaction.append(
+          outer, make_header("Item", make_translation(0, 60)), inner);
+        background = transaction.append(
+          item, make_header("Background"), make_rectangle_shape(200, 120));
+        transaction.append(item,
+          make_header("Content", make_translation(50, 50)),
+          make_rectangle_shape(100, 20));
+        auto top = transaction.append(
+          outer, make_header("Top"), make_rectangle_shape(200, 50));
+        auto payload = *document.get(outer).get_group();
+        payload.m_stack->m_spacing.emplace(top, 10);
+        transaction.replace_payload(outer, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto transform = get_transform(document, item);
+      history.execute(
+        std::make_unique<DeleteCommand>(std::vector{background}));
+      REQUIRE(get_transform(document, item) == transform);
+      auto group = document.get(item).get_group();
+      REQUIRE((is_stacked ? group->m_stack->m_padding :
+        group->m_padding->m_padding) == Margins(50, 50, 50, 50));
+    }
+  }
+
   TEST_CASE("repeat_grid_stack_margins") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL, true);
