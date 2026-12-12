@@ -1741,6 +1741,42 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("resized_mask") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto clip = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      auto shape = MaskShape();
+      shape.m_id = generate_node_id();
+      shape.m_geometry = make_rectangle_shape(16, 16).m_geometry;
+      group.m_mask = Mask(std::vector{shape});
+      clip = transaction.append(parts.m_group,
+        make_header("Clip", make_translation(5, 5)), group);
+      transaction.append(clip, make_header("Icon"),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy = document.get(instance).m_children.back();
+    auto get_mask = [&] (const NodeId& id) {
+      return resolve_node(document, id).get_group()->m_mask->m_shapes.front();
+    };
+    REQUIRE(get_mask(copy).m_transform == Matrix());
+    history.execute(make_bounds_command(
+      document, clip, Rect(0, 0, 20, 20), estimate_text_bounds));
+    auto mask = get_mask(clip);
+    REQUIRE(mask.m_transform != Matrix());
+    REQUIRE(get_mask(copy).m_transform == mask.m_transform);
+    REQUIRE(get_mask(copy).m_geometry == mask.m_geometry);
+    REQUIRE(get_mask(copy).m_id != mask.m_id);
+    REQUIRE(history.undo());
+    REQUIRE(get_mask(copy).m_transform == Matrix());
+  }
+
   TEST_CASE("overflowing_instance") {
     auto document = Document();
     auto parts = build_parts(document);

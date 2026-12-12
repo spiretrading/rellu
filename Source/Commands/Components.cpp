@@ -962,6 +962,53 @@ namespace {
     return node.m_header != header || node.m_payload != payload;
   }
 
+  bool copy_mask(Node& node, const Node& source, const Node* previous,
+      const Overrides* overrides) {
+    auto group = std::get_if<Group>(&node.m_payload);
+    auto source_group = source.get_group();
+    if(!group || !group->m_mask || !source_group || !source_group->m_mask ||
+        group->m_mask->m_shapes.size() !=
+          source_group->m_mask->m_shapes.size()) {
+      return false;
+    }
+    auto previous_group = previous ? previous->get_group() : nullptr;
+    auto previous_mask = previous_group && previous_group->m_mask &&
+      previous_group->m_mask->m_shapes.size() ==
+        source_group->m_mask->m_shapes.size() ?
+      &*previous_group->m_mask : nullptr;
+    auto is_changed = false;
+    for(auto i = std::size_t(0); i != group->m_mask->m_shapes.size(); ++i) {
+      auto& shape = group->m_mask->m_shapes[i];
+      auto& source_shape = source_group->m_mask->m_shapes[i];
+      auto overridden = Names();
+      if(overrides) {
+        if(auto names = overrides->m_properties.find(shape.m_id);
+            names != overrides->m_properties.end()) {
+          overridden = names->second;
+        }
+      }
+      if(!contains(overridden, "transform") &&
+          shape.m_transform != source_shape.m_transform && (!previous_mask ||
+            previous_mask->m_shapes[i].m_transform !=
+              source_shape.m_transform)) {
+        shape.m_transform = source_shape.m_transform;
+        is_changed = true;
+      }
+      auto is_reshaped = std::ranges::any_of(PLACED_PROPERTIES,
+        [&] (auto name) {
+          return name != "transform" && name != "rotation" &&
+            contains(overridden, name);
+        });
+      if(!is_reshaped && shape.m_geometry != source_shape.m_geometry &&
+          (!previous_mask ||
+            previous_mask->m_shapes[i].m_geometry != source_shape.m_geometry)) {
+        shape.m_geometry = source_shape.m_geometry;
+        is_changed = true;
+      }
+    }
+    return is_changed;
+  }
+
   std::optional<Node> resolve(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     if(!node) {
@@ -4961,8 +5008,13 @@ namespace {
           auto values = resolve(*m_document, id);
           editable(source);
           auto target = m_document->get(source);
-          if(values && assign(target, *values, mask & PROPERTY_CHANGES,
-              is_root, Names(), false)) {
+          auto is_assigned = values && assign(target, *values,
+            mask & PROPERTY_CHANGES, is_root, Names(), false);
+          if(values && is_set(mask, ChangeMask::ROLES) &&
+              copy_mask(target, *values, find_unchanged(id), nullptr)) {
+            is_assigned = true;
+          }
+          if(is_assigned) {
             auto changes = find_changes(m_document->get(source), target) &
               mask & PROPERTY_CHANGES;
             note_previous(source, changes);
@@ -5459,11 +5511,13 @@ namespace {
           auto target = *node;
           auto kept = get_overridden(context, id);
           auto is_moved = false;
+          auto is_laid_out = false;
           if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
               values && has_own_layout(context, id, *values)) {
             for(auto& name : LAYOUT_PROPERTIES) {
               add_name(kept, name);
             }
+            is_laid_out = true;
           } else if(is_set(mask, LAYOUT_CHANGES) &&
               is_resized(context, id)) {
             auto own = find_own_layout(id, source, mask);
@@ -5472,9 +5526,15 @@ namespace {
             for(auto& name : own) {
               add_name(kept, name);
             }
+            is_laid_out = true;
           }
           auto is_assigned = values && assign(target, *values,
             mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+          if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
+              copy_mask(target, *values, find_unchanged(source),
+                get_overrides(context))) {
+            is_assigned = true;
+          }
           if(is_assigned || is_moved) {
             keep_margins(context, *node, target);
             if(std::any_of(node->m_children.begin(), node->m_children.end(),
