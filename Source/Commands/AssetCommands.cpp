@@ -958,6 +958,9 @@ void ApplySwatchCommand::apply(
         gradient->m_stops = std::move(stops);
       }
     }
+    if(std::holds_alternative<NoFill>(*fill)) {
+      painted = disable_fill(painted);
+    }
     SetFillCommand(std::vector{id}, std::move(painted)).apply(
       document, transaction);
   };

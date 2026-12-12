@@ -254,7 +254,9 @@ TEST_SUITE("AssetsPanel") {
     editor.get_selection().select(ids.m_ellipse);
     REQUIRE(panel.apply_swatch(swatch, false));
     REQUIRE(document.get(ids.m_ellipse).get_shape()->m_style.m_fill ==
-      Fill(SolidFill(make_color(255, 0, 0), swatch)));
+      disable_fill(SolidFill(make_color(255, 0, 0), swatch)));
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{ids.m_ellipse}, SolidFill(make_color(255, 0, 0), swatch))));
     REQUIRE(panel.apply_swatch(swatch, true));
     REQUIRE(document.get(ids.m_ellipse).get_shape()->m_style.m_stroke->
       m_color == make_color(255, 0, 0));
@@ -348,6 +350,13 @@ TEST_SUITE("AssetsPanel") {
     editor.get_selection().select(ids.m_label);
     REQUIRE(get_menu(gradient).front() == "Edit");
     REQUIRE(!panel.apply_swatch(gradient, false));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{ids.m_background},
+      disable_fill(SolidFill(make_color(9, 9, 9))))));
+    REQUIRE(panel.apply_swatch(green, false));
+    REQUIRE(style(ids.m_background).m_fill ==
+      disable_fill(SolidFill(make_color(0, 255, 0), green)));
   }
 
   TEST_CASE("click_application") {

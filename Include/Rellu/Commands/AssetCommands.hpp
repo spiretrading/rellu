@@ -545,7 +545,7 @@ namespace Rellu {
    * fill, the swatch paints the nodes other than lines and the shapes and
    * text within groups whose fill is on and not an image, a gradient
    * skipping text and keeping the geometry of a gradient of its kind it
-   * replaces. As a border, its color
+   * replaces, and a fill that is off staying off. As a border, its color
    * turns on the border of the nodes other than artboards and of the shapes
    * and text within groups whose border is on.
    */
