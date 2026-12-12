@@ -121,6 +121,13 @@ namespace Rellu {
       void set_zoom(double zoom);
 
       /**
+       * Zooms about the center of the view by a factor, animated as the mouse
+       * wheel zooms.
+       * @param factor The factor to zoom by.
+       */
+      void zoom_by(double factor);
+
+      /**
        * Sets the view region, keeping the document where it appears in the
        * window as the view moves within it, as Adobe XD keeps it when a
        * panel beside the canvas opens or closes.

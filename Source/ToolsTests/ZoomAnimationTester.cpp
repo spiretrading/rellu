@@ -46,6 +46,16 @@ TEST_SUITE("ZoomAnimation") {
     REQUIRE(!animation.is_active());
   }
 
+  TEST_CASE("reversed_step") {
+    auto animation = ZoomAnimation();
+    REQUIRE(animation.zoom(0.127, 2));
+    auto shown = animation.step(3);
+    REQUIRE(animation.zoom(shown, 0.5));
+    REQUIRE(animation.get_target() == 0.127);
+    REQUIRE(animation.step(ZoomAnimation::FRAMES) == 0.127);
+    REQUIRE(!animation.is_active());
+  }
+
   TEST_CASE("limits") {
     auto animation = ZoomAnimation();
     REQUIRE(animation.zoom(MAXIMUM_ZOOM / 1.1, 1.3));

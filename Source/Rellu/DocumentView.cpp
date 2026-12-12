@@ -263,6 +263,11 @@ void DocumentView::set_zoom(double zoom) {
   this->zoom(zoom / m_zoom, QPointF(center.m_x, center.m_y));
 }
 
+void DocumentView::zoom_by(double factor) {
+  auto center = get_view_region().get_center();
+  animate_zoom(factor, QPointF(center.m_x, center.m_y));
+}
+
 void DocumentView::set_view_region(const std::optional<Rect>& region) {
   auto position = mapTo(window(), QPoint(0, 0));
   if(m_window_position && !m_is_fitting) {
