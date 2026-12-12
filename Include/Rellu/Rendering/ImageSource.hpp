@@ -30,7 +30,13 @@ namespace Rellu {
       QSize get_size() const;
 
       /** Returns the decoded image, null if the data can not be decoded. */
-      const std::shared_ptr<const QImage>& get_image() const;
+      std::shared_ptr<const QImage> get_image() const;
+
+      /**
+       * Returns the decoded image in Format_RGBA8888_Premultiplied, null if
+       * the data can not be decoded.
+       */
+      std::shared_ptr<const QImage> get_premultiplied() const;
 
       /** Starts decoding the image on another thread. */
       void prefetch() const;
@@ -38,8 +44,11 @@ namespace Rellu {
     private:
       std::shared_ptr<const std::vector<std::byte>> m_data;
       QSize m_size;
-      mutable std::once_flag m_decoding;
+      mutable std::mutex m_mutex;
+      mutable bool m_is_decoded;
+      mutable bool m_is_premultiplied;
       mutable std::shared_ptr<const QImage> m_image;
+      mutable std::shared_ptr<const QImage> m_premultiplied;
       mutable std::once_flag m_prefetching;
       mutable std::future<void> m_prefetch;
 

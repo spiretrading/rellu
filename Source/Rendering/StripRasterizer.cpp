@@ -86,7 +86,7 @@ namespace {
     if(auto solid = std::get_if<SolidPaint>(&paint)) {
       return to_premultiplied(solid->m_color);
     } else if(auto image = std::get_if<ImagePaint>(&paint)) {
-      if(!image->m_image || !image->m_image->get_image()) {
+      if(!image->m_image || !image->m_image->get_premultiplied()) {
         return to_premultiplied(Color(0, 0, 0, 0));
       }
       return to_premultiplied(Color(1, 1, 1, image->m_opacity));

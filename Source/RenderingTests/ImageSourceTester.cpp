@@ -31,12 +31,33 @@ TEST_SUITE("ImageSource") {
     auto data = encode(image);
     auto source = ImageSource(data);
     REQUIRE(source.get_size() == QSize(5, 3));
-    auto& decoded = source.get_image();
+    auto decoded = source.get_image();
     REQUIRE(decoded);
     REQUIRE(*decoded == QImage::fromData(
       reinterpret_cast<const uchar*>(data->data()),
       static_cast<int>(data->size())));
     REQUIRE(source.get_image() == decoded);
+  }
+
+  TEST_CASE("premultiplied") {
+    auto image = QImage(6, 4, QImage::Format_ARGB32);
+    image.fill(QColor(200, 100, 50, 128));
+    image.setPixelColor(0, 0, QColor(10, 20, 30, 7));
+    auto data = encode(image);
+    auto decoded = QImage::fromData(reinterpret_cast<const uchar*>(
+      data->data()), static_cast<int>(data->size()));
+    auto premultiplied =
+      decoded.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    auto source = ImageSource(data);
+    REQUIRE(*source.get_premultiplied() == premultiplied);
+    REQUIRE(source.get_premultiplied()->format() ==
+      QImage::Format_RGBA8888_Premultiplied);
+    REQUIRE(*source.get_image() == decoded);
+    REQUIRE(source.get_image() == source.get_image());
+    auto other = ImageSource(data);
+    REQUIRE(*other.get_image() == decoded);
+    REQUIRE(*other.get_premultiplied() == premultiplied);
+    REQUIRE(*ImageSource(decoded).get_premultiplied() == premultiplied);
   }
 
   TEST_CASE("prefetch") {
@@ -46,16 +67,17 @@ TEST_SUITE("ImageSource") {
     auto source = ImageSource(data);
     source.prefetch();
     source.prefetch();
-    auto& decoded = source.get_image();
+    auto decoded = source.get_premultiplied();
     REQUIRE(decoded);
     REQUIRE(*decoded == QImage::fromData(
       reinterpret_cast<const uchar*>(data->data()),
-      static_cast<int>(data->size())));
+      static_cast<int>(data->size())).convertToFormat(
+        QImage::Format_RGBA8888_Premultiplied));
     auto undecodable = ImageSource(
       std::make_shared<const std::vector<std::byte>>(
         std::vector<std::byte>(16, std::byte(7))));
     undecodable.prefetch();
-    REQUIRE(!undecodable.get_image());
+    REQUIRE(!undecodable.get_premultiplied());
   }
 
   TEST_CASE("undecodable_data") {

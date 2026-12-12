@@ -490,7 +490,7 @@ namespace {
     if(!paint.m_image) {
       return;
     }
-    auto& image = paint.m_image->get_image();
+    auto image = paint.m_image->get_premultiplied();
     if(!image || image->isNull()) {
       return;
     }
