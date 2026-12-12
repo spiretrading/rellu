@@ -9,10 +9,12 @@
 using namespace Rellu;
 
 namespace {
-  bool is_in_main(const Document& document, const NodeId& id) {
+  bool is_in_main_or_grid(const Document& document, const NodeId& id) {
     for(auto node = document.find(id); node;
         node = document.find(node->m_parent)) {
       if(auto role = get_instance_role(*node); role && role->m_is_main) {
+        return true;
+      } else if(auto group = node->get_group(); group && group->m_repeat_grid) {
         return true;
       }
     }
@@ -488,7 +490,7 @@ void History::follow_component_layouts(ChangeSet& laid_out) {
   auto pushed = ChangeSet();
   for(auto& change : std::exchange(m_changes, ChangeSet()).m_modified) {
     if(is_set(change.m_mask, ChangeMask::ROLES) &&
-        !is_in_main(*m_document, change.m_id)) {
+        !is_in_main_or_grid(*m_document, change.m_id)) {
       pushed.m_modified.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     }
   }
