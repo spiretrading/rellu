@@ -1187,15 +1187,19 @@ TEST_SUITE("Layouts") {
     auto nodes = std::vector{scene.m_rectangles[0]};
     history.execute(std::make_unique<SetFillCommand>(
       nodes, SolidFill(make_color(0, 0, 255))));
+    history.execute(std::make_unique<SetBlendModeCommand>(
+      nodes, BlendMode::MULTIPLY));
+    REQUIRE(*document.get(scene.m_grid).get_group() == group);
     auto stroke = StrokeEdit();
     stroke.m_width = 8;
     history.execute(std::make_unique<SetStrokeCommand>(nodes, stroke));
-    history.execute(std::make_unique<SetBlendModeCommand>(
-      nodes, BlendMode::MULTIPLY));
     REQUIRE(
       document.get(scene.m_rectangles[2]).get_shape()->m_style.m_stroke->
         m_width == 8);
-    REQUIRE(*document.get(scene.m_grid).get_group() == group);
+    auto& grid = *document.get(scene.m_grid).get_group()->m_repeat_grid;
+    REQUIRE(grid.m_cell_size == Size(38.5, 39.5));
+    REQUIRE(grid.m_column_spacing == 12);
+    REQUIRE(grid.m_row_spacing == 6);
   }
 
   TEST_CASE("cell_placement") {

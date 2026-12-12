@@ -9,9 +9,11 @@
 #include <unordered_set>
 #include <vector>
 #include "Rellu/Geometry/Matrix.hpp"
+#include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/NodeId.hpp"
+#include "Rellu/Model/Style.hpp"
 #include "Rellu/Model/Text.hpp"
 
 namespace Rellu {
@@ -94,6 +96,19 @@ namespace Rellu {
   std::optional<Rect> get_bounds(const Document& document, const NodeId& id,
     const Matrix& matrix, BoundsType type = BoundsType::GEOMETRY,
     const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Measures what a shape's outline and style paint.
+   * @param path The outline in the shape's local space.
+   * @param style The shape's style.
+   * @param is_open Whether the outline is open.
+   * @param matrix The transform from the shape's local space to the space
+   *        measured in.
+   * @param type The extents measured.
+   * @return The bounds in the measured space.
+   */
+  Rect get_styled_bounds(const Path& path, const Style& style, bool is_open,
+    const Matrix& matrix, BoundsType type);
 
   /**
    * Measures the content of a container, its visible children, in its local

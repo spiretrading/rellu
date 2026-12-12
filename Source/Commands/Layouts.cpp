@@ -756,7 +756,8 @@ namespace {
       return;
     }
     auto size = get_cell_extent(cells, [&] (const auto& cell) {
-      return measure_child(document, cell, *context.m_measurer);
+      return get_bounds(document, cell, get_transform(document, cell),
+        BoundsType::DRAW, *context.m_measurer);
     });
     if(!size) {
       return;
@@ -849,7 +850,7 @@ namespace {
 
   std::optional<Rect> get_original_bounds(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
-      int depth) {
+      int depth, BoundsType type = BoundsType::GEOMETRY) {
     auto& document = *context.m_document;
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
@@ -860,7 +861,7 @@ namespace {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
-        BoundsType::GEOMETRY, *context.m_measurer);
+        type, *context.m_measurer);
     }
     auto record = entry != originals.m_records.end() ? entry->second :
       document.find(id);
@@ -877,6 +878,8 @@ namespace {
       auto path = to_path(shape->m_geometry);
       if(path.is_empty()) {
         return std::nullopt;
+      } else if(type == BoundsType::DRAW) {
+        return get_styled_bounds(path, shape->m_style, false, matrix, type);
       }
       return get_bounds(path, matrix);
     } else if(auto text = source->get_text()) {
@@ -898,8 +901,8 @@ namespace {
     auto bounds = std::optional<Rect>();
     auto is_own = record == source || record->get_reference()->m_has_children;
     for(auto& child : is_own ? record->m_children : source->m_children) {
-      bounds = unite(bounds,
-        get_original_bounds(context, originals, child, inner, depth + 1));
+      bounds = unite(bounds, get_original_bounds(
+        context, originals, child, inner, depth + 1, type));
     }
     if(is_scrolled && bounds) {
       return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
@@ -908,12 +911,13 @@ namespace {
   }
 
   std::optional<Rect> get_original_child_bounds(const Context& context,
-      const Originals& originals, const NodeId& parent, const NodeId& id) {
+      const Originals& originals, const NodeId& parent, const NodeId& id,
+      BoundsType type = BoundsType::GEOMETRY) {
     auto record = find_original(context, originals, id);
     if(!record || record->m_parent != parent) {
       return std::nullopt;
     }
-    return get_original_bounds(context, originals, id, Matrix(), 0);
+    return get_original_bounds(context, originals, id, Matrix(), 0, type);
   }
 
   std::optional<double> get_original_margin(const Context& context,
@@ -1218,7 +1222,8 @@ namespace {
       return std::nullopt;
     }
     auto extent = get_cell_extent(record->m_children, [&] (const auto& cell) {
-      return get_original_child_bounds(context, originals, id, cell);
+      return get_original_child_bounds(
+        context, originals, id, cell, BoundsType::DRAW);
     });
     if(!extent) {
       return std::nullopt;
@@ -2429,6 +2434,9 @@ namespace {
           }
           auto is_cell_changed = child == id ? !is_arrived &&
             is_set(mask, CONTENT_CHANGES) : !is_inside_arrival;
+          if(group.m_repeat_grid && is_set(mask, ChangeMask::STYLE)) {
+            entry.m_is_changed = true;
+          }
           if(group.m_repeat_grid && is_cell_changed && !is_inside_component &&
               std::find(entry.m_cells.begin(), entry.m_cells.end(), child) ==
                 entry.m_cells.end()) {

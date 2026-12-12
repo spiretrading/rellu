@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Fixture.hpp"
 
@@ -261,6 +263,34 @@ TEST_SUITE("RepeatGridCommands") {
       REQUIRE(get_world_transform(document, layers[i]) ==
         make_translation(110 + 60 * static_cast<double>(i), 60));
     }
+  }
+
+  TEST_CASE("cell_draw_bounds") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 20)));
+    auto stroke = StrokeEdit();
+    stroke.m_width = 5;
+    stroke.m_alignment = StrokeAlignment::OUTSIDE;
+    require_undoable(history, std::make_unique<SetStrokeCommand>(
+      std::vector{board.m_rectangle}, stroke));
+    REQUIRE(get_grid(document, grid).m_cell_size == Size(50, 30));
+    REQUIRE(get_grid(document, grid).m_column_spacing == 10);
+    REQUIRE(get_grid(document, grid).m_row_spacing == 10);
+    auto shadow = EffectEdit();
+    shadow.m_x = 0;
+    shadow.m_y = 3;
+    shadow.m_blur = 3;
+    require_undoable(history, std::make_unique<SetEffectCommand>(
+      std::vector{board.m_rectangle}, EffectKind::DROP_SHADOW, shadow));
+    REQUIRE(get_grid(document, grid).m_cell_size == Size(68, 48));
+    REQUIRE(get_grid(document, grid).m_column_spacing == -8);
+    REQUIRE(get_grid(document, grid).m_row_spacing == -8);
   }
 
   TEST_CASE("registry") {

@@ -146,20 +146,20 @@ namespace {
     return get_bounds(outline, matrix);
   }
 
-  void add_styled(BoundsMeasurement& measurement, const Rect& bounds,
-      const Style& style, bool is_open, const Matrix& matrix,
-      const Path* path = nullptr) {
+  void add_styled(Accumulator& accumulator, BoundsType type,
+      const Rect& bounds, const Style& style, bool is_open,
+      const Matrix& matrix, const Path* path = nullptr) {
     auto painted = bounds;
-    if(measurement.m_type == BoundsType::DRAW && path && style.m_stroke) {
+    if(type == BoundsType::DRAW && path && style.m_stroke) {
       if(auto stroke = get_stroke_bounds(*path, *style.m_stroke, matrix)) {
         painted = unite(painted, *stroke);
       }
-    } else if(measurement.m_type != BoundsType::GEOMETRY) {
+    } else if(type != BoundsType::GEOMETRY) {
       painted = inflate(bounds,
         get_stroke_extent(style.m_stroke, is_open) * get_scale(matrix));
     }
-    measurement.m_accumulator.add(painted);
-    if(measurement.m_type != BoundsType::DRAW) {
+    accumulator.add(painted);
+    if(type != BoundsType::DRAW) {
       return;
     }
     auto scale = get_scale(matrix);
@@ -170,13 +170,12 @@ namespace {
           auto shadowed = painted;
           shadowed.m_x += offset.m_x;
           shadowed.m_y += offset.m_y;
-          measurement.m_accumulator.add(
+          accumulator.add(
             inflate(shadowed, SHADOW_EXTENT * shadow->m_blur * scale));
         }
       } else if(auto blur = std::get_if<Blur>(&effect)) {
         if(blur->m_is_visible && !blur->m_is_background) {
-          measurement.m_accumulator.add(
-            inflate(painted, blur->m_amount * scale));
+          accumulator.add(inflate(painted, blur->m_amount * scale));
         }
       }
     }
@@ -308,12 +307,12 @@ void BoundsMeasurement::add_content(const Node& source,
       path = to_path(shape->m_geometry);
     }
     if(!path.is_empty()) {
-      add_styled(*this, get_bounds(path, matrix), shape->m_style,
-        is_open(shape->m_geometry), matrix, &path);
+      add_styled(m_accumulator, m_type, get_bounds(path, matrix),
+        shape->m_style, is_open(shape->m_geometry), matrix, &path);
     }
   } else if(auto text = source.get_text()) {
-    add_styled(
-      *this, matrix.map((*m_measurer)(*text)), text->m_style, false, matrix);
+    add_styled(m_accumulator, m_type, matrix.map((*m_measurer)(*text)),
+      text->m_style, false, matrix);
   } else if(auto group = source.get_group();
       group && group->m_mask && !group->m_mask->m_shapes.empty()) {
     for(auto& shape : group->m_mask->m_shapes) {
@@ -547,6 +546,14 @@ std::optional<Rect> Rellu::get_content_bounds(const Document& document,
     measurement.add_child(child, Matrix(), 0, false);
   }
   return measurement.m_accumulator.m_bounds;
+}
+
+Rect Rellu::get_styled_bounds(const Path& path, const Style& style,
+    bool is_open, const Matrix& matrix, BoundsType type) {
+  auto accumulator = Accumulator();
+  add_styled(
+    accumulator, type, get_bounds(path, matrix), style, is_open, matrix, &path);
+  return *accumulator.m_bounds;
 }
 
 std::optional<Rect> Rellu::get_local_bounds(const Document& document,
