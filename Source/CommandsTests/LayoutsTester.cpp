@@ -1036,6 +1036,40 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("stack_padding_cross_axis") {
+    auto document = Document();
+    auto background = NodeId();
+    auto top = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      group.m_stack->m_has_background = true;
+      auto outer = transaction.append(NodeId(),
+        make_header("Outer", make_translation(100, 100)), group);
+      background = transaction.append(
+        outer, make_header("Background"), make_rectangle_shape(200, 50));
+      auto row = Group();
+      row.m_stack = Stack(Orientation::HORIZONTAL);
+      row.m_stack->m_padding = Margins(0, 0, 0, 16);
+      auto header = transaction.append(
+        outer, make_header("Header", make_translation(11, 30)), row);
+      transaction.append(
+        header, make_header("Cell"), make_rectangle_shape(100, 20));
+      top = transaction.append(
+        outer, make_header("Top"), make_rectangle_shape(200, 20));
+      auto payload = *document.get(outer).get_group();
+      payload.m_stack->m_spacing.emplace(top, 10);
+      transaction.replace_payload(outer, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{top}, Point(0, 1), "Move"));
+    require_frame(document, background, Rect(0, 0, 200, 50));
+  }
+
   TEST_CASE("repeat_grid_stack_margins") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL, true);

@@ -192,7 +192,8 @@ namespace {
       BoundsType::GEOMETRY, measurer);
   }
 
-  Rect expand_by_padding(const Group* group, const Rect& bounds) {
+  Rect expand_by_padding(
+      const Group* group, const Rect& bounds, Orientation orientation) {
     auto padding = std::optional<Margins>();
     if(!group) {
       return bounds;
@@ -206,10 +207,12 @@ namespace {
     }
     if(!padding) {
       return bounds;
+    } else if(orientation == Orientation::VERTICAL) {
+      return Rect(bounds.m_x, bounds.m_y - padding->m_top, bounds.m_width,
+        bounds.m_height + padding->m_top + padding->m_bottom);
     }
-    return Rect(bounds.m_x - padding->m_left, bounds.m_y - padding->m_top,
-      bounds.m_width + padding->m_left + padding->m_right,
-      bounds.m_height + padding->m_top + padding->m_bottom);
+    return Rect(bounds.m_x - padding->m_left, bounds.m_y,
+      bounds.m_width + padding->m_left + padding->m_right, bounds.m_height);
   }
 
   std::optional<Rect> unite(
@@ -467,7 +470,8 @@ namespace {
         if(auto rect = measure_child(document, entry, *context.m_measurer)) {
           auto rendered = find_rendered_node(document, entry);
           bounds.emplace(entry, expand_by_padding(
-            rendered ? rendered->get_group() : nullptr, *rect));
+            rendered ? rendered->get_group() : nullptr, *rect,
+            stack.m_orientation));
         }
       }
     }
@@ -1009,7 +1013,8 @@ namespace {
           get_original_child_bounds(context, originals, id, *i)) {
         if(group->m_stack) {
           *bounds = expand_by_padding(find_original_group(context, originals,
-            find_original(context, originals, *i)), *bounds);
+            find_original(context, originals, *i)), *bounds,
+            group->m_stack->m_orientation);
         }
         baseline.m_bounds.emplace(*i, *bounds);
         baseline.m_order.push_back(*i);
