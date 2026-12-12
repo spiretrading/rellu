@@ -865,16 +865,10 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       margins = make_stack_margins(document, id, *stack, children, m_measurer);
     }
     if(auto container = document.find(parent); container && index == 0) {
-      if(auto layout = container->get_group(); layout &&
-          ((layout->m_stack && layout->m_stack->m_has_background) ||
-            (layout->m_padding && layout->m_padding->m_has_background))) {
+      if(auto layout = container->get_group(); layout && !layout->m_stack &&
+          layout->m_padding && layout->m_padding->m_has_background) {
         auto payload = *layout;
-        if(payload.m_stack) {
-          payload.m_stack->m_has_background = false;
-        }
-        if(payload.m_padding) {
-          payload.m_padding->m_has_background = false;
-        }
+        payload.m_padding->m_has_background = false;
         transaction.replace_payload(parent, std::move(payload));
       }
     }

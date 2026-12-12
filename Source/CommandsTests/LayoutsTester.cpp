@@ -345,9 +345,13 @@ TEST_SUITE("Layouts") {
     REQUIRE(document.get(scene.m_stack).m_children.front() == group);
     REQUIRE(document.get(scene.m_stack).get_group()->m_stack->
       m_has_background);
+    auto transform = get_world_transform(document, scene.m_background);
     history.execute(std::make_unique<UngroupCommand>(std::vector{group}));
-    REQUIRE(!document.get(scene.m_stack).get_group()->m_stack->
+    REQUIRE(document.get(scene.m_stack).get_group()->m_stack->
       m_has_background);
+    REQUIRE(document.get(scene.m_stack).m_children.front() ==
+      scene.m_background);
+    REQUIRE(get_world_transform(document, scene.m_background) == transform);
   }
 
   TEST_CASE("stack_item_ungroup") {
