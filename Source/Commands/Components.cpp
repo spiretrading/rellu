@@ -4524,6 +4524,17 @@ namespace {
       }
 
       void renumber_copies(const ChangeSet& changes) {
+        if(std::none_of(std::execution::par, changes.m_inserted.begin(),
+            changes.m_inserted.end(), [&] (const auto& id) {
+              auto node = m_document->find(id);
+              auto role = node ? get_instance_role(*node) : nullptr;
+              auto component =
+                role ? find_component(role->m_component) : nullptr;
+              return component && !role->m_is_main && get_instance_number(
+                node->m_header.m_name, component->m_name);
+            })) {
+          return;
+        }
         auto inserted = std::unordered_set<NodeId>(
           changes.m_inserted.begin(), changes.m_inserted.end());
         for(auto& id : changes.m_inserted) {

@@ -4117,6 +4117,33 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(instances == 1);
   }
 
+  TEST_CASE("renumbered_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto name = std::string("Button \xE2\x80\x93 1");
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(instance).m_header;
+      header.m_name = name;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<DuplicateCommand>(std::vector{instance}));
+    auto names = std::vector<std::string>();
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto role = get_instance_role(node); role && !role->m_is_main) {
+        names.push_back(node.m_header.m_name);
+      }
+    });
+    REQUIRE(names.size() == 2);
+    REQUIRE(std::ranges::count(names, name) == 1);
+    REQUIRE(names[0].starts_with("Button"));
+    REQUIRE(names[1].starts_with("Button"));
+  }
+
   TEST_CASE("nested_mains") {
     auto document = Document();
     auto parts = build_parts(document);
