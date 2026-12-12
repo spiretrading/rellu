@@ -284,8 +284,10 @@ std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {
   return std::vector{m_grid};
 }
 
-UngroupGridCommand::UngroupGridCommand(std::vector<NodeId> nodes) noexcept
-  : m_nodes(std::move(nodes)) {}
+UngroupGridCommand::UngroupGridCommand(
+  std::vector<NodeId> nodes, TextMeasurer measurer) noexcept
+  : m_nodes(std::move(nodes)),
+    m_measurer(std::move(measurer)) {}
 
 std::string UngroupGridCommand::get_label() const {
   if(m_nodes.size() > 1) {
@@ -296,6 +298,7 @@ std::string UngroupGridCommand::get_label() const {
 
 void UngroupGridCommand::apply(
     const Document& document, Transaction& transaction) {
+  m_selection.clear();
   for(auto& id : get_top_level(document, m_nodes)) {
     if(!is_rendered_grid(document, id)) {
       continue;
@@ -304,7 +307,50 @@ void UngroupGridCommand::apply(
     auto group = *document.get(id).get_group();
     group.m_repeat_grid = std::nullopt;
     transaction.replace_payload(id, std::move(group));
+    auto grid = document.get(id).m_header;
+    auto cells = document.get(id).m_children;
+    auto is_unwrapped = !cells.empty() &&
+      document.get(cells.front()).m_children.size() == 1;
+    for(auto& cell : cells) {
+      auto& node = document.get(cell);
+      if(is_unwrapped) {
+        auto extra = std::vector<NodeId>();
+        if(node.m_children.size() > 1) {
+          extra.assign(node.m_children.begin() + 1, node.m_children.end());
+        }
+        for(auto& child : extra) {
+          transaction.remove(child);
+        }
+        continue;
+      }
+      auto header = node.m_header;
+      header.m_is_naming_disabled = false;
+      if(grid.m_has_custom_name && !header.m_has_custom_name) {
+        header.m_name = grid.m_name;
+        header.m_has_custom_name = true;
+      } else if(header.m_name.empty()) {
+        header.m_name = make_node_name(
+          document, std::string(localize("name", "Group")) + ' ');
+      }
+      if(header != node.m_header) {
+        transaction.replace_header(std::move(header));
+      }
+    }
+    if(is_unwrapped) {
+      auto unwrap = UngroupCommand(cells, "Ungroup", m_measurer);
+      unwrap.apply(document, transaction);
+    }
+    auto dissolve = UngroupCommand(std::vector{id}, "Ungroup", m_measurer);
+    dissolve.apply(document, transaction);
+    if(auto selection = dissolve.get_selection()) {
+      m_selection.insert(m_selection.end(), selection->begin(),
+        selection->end());
+    }
   }
+}
+
+std::optional<std::vector<NodeId>> UngroupGridCommand::get_selection() const {
+  return m_selection;
 }
 
 struct ResizeRepeatGridCommand::RemovedCells {
@@ -497,13 +543,14 @@ bool SetRepeatGridSpacingCommand::merge(const Command& command) {
 }
 
 std::unique_ptr<Command> Rellu::make_ungroup_grid_command(
-    const Document& document, const std::vector<NodeId>& targets) {
+    const Document& document, const std::vector<NodeId>& targets,
+    const TextMeasurer& measurer) {
   auto nodes = get_top_level(document, targets);
   if(nodes.empty() || !std::all_of(nodes.begin(), nodes.end(),
       [&] (const auto& id) { return is_rendered_grid(document, id); })) {
     return nullptr;
   }
-  return std::make_unique<UngroupGridCommand>(std::move(nodes));
+  return std::make_unique<UngroupGridCommand>(std::move(nodes), measurer);
 }
 
 void Rellu::add_repeat_grid_commands(

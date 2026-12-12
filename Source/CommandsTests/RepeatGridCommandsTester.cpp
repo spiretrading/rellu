@@ -216,9 +216,15 @@ TEST_SUITE("RepeatGridCommands") {
       std::vector{grid, board.m_group}));
     auto command = make_ungroup_grid_command(document, std::vector{grid});
     REQUIRE(command->get_label() == "Ungroup Grid");
-    history.execute(std::move(command));
-    REQUIRE(!is_repeat_grid(document, grid));
-    REQUIRE(document.get(grid).m_children.size() == 1);
+    auto cell = document.get(grid).m_children.front();
+    auto ungrouped = require_undoable(history, std::move(command));
+    REQUIRE(!document.find(grid));
+    REQUIRE(ungrouped->get_selection() == std::vector{cell});
+    REQUIRE(document.get(cell).m_parent == board.m_artboard);
+    REQUIRE(!document.get(cell).m_header.m_is_naming_disabled);
+    REQUIRE(document.get(cell).m_header.m_name == "Group 1");
+    REQUIRE(get_world_transform(document, board.m_rectangle) ==
+      make_translation(110, 60));
     auto registry = CommandRegistry();
     add_standard_commands(registry);
     history.undo();
@@ -229,6 +235,32 @@ TEST_SUITE("RepeatGridCommands") {
         get_grid();
     REQUIRE(registry.make("object.ungroup", document,
       std::vector{grid, other})->get_label() == "Ungroup Grids");
+  }
+
+  TEST_CASE("ungroup_single_layer_cells") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 20)));
+    auto& cells = document.get(grid).m_children;
+    REQUIRE(cells.size() == 3);
+    auto layers = std::vector<NodeId>();
+    for(auto& cell : cells) {
+      layers.push_back(document.get(cell).m_children.front());
+    }
+    auto command = require_undoable(history,
+      std::make_unique<UngroupGridCommand>(std::vector{grid}));
+    REQUIRE(!document.find(grid));
+    REQUIRE(command->get_selection() == layers);
+    for(auto i = std::size_t(0); i != layers.size(); ++i) {
+      REQUIRE(document.get(layers[i]).m_parent == board.m_artboard);
+      REQUIRE(get_world_transform(document, layers[i]) ==
+        make_translation(110 + 60 * static_cast<double>(i), 60));
+    }
   }
 
   TEST_CASE("registry") {

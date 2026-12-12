@@ -58,8 +58,9 @@ namespace Rellu {
   };
 
   /**
-   * Turns repeat grids into plain groups of their cells, labelled Ungroup
-   * Grid.
+   * Ungroups repeat grids as Adobe XD does, labelled Ungroup Grid: the layers
+   * of cells that each hold one layer take the grid's place, and otherwise
+   * its cells do, as named groups.
    */
   class UngroupGridCommand : public Command {
     public:
@@ -67,14 +68,19 @@ namespace Rellu {
       /**
        * Constructs an UngroupGridCommand.
        * @param nodes The repeat grids, other nodes being left unchanged.
+       * @param measurer Measures text bounds.
        */
-      explicit UngroupGridCommand(std::vector<NodeId> nodes) noexcept;
+      explicit UngroupGridCommand(std::vector<NodeId> nodes,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
       std::vector<NodeId> m_nodes;
+      TextMeasurer m_measurer;
+      std::vector<NodeId> m_selection;
   };
 
   /**
@@ -206,11 +212,13 @@ namespace Rellu {
    * Makes the command ungrouping targets that are all repeat grids.
    * @param document The document holding the targets.
    * @param targets The targets.
+   * @param measurer Measures text bounds.
    * @return An UngroupGridCommand, or <code>nullptr</code> unless every
    *         top-level target is a repeat grid.
    */
   std::unique_ptr<Command> make_ungroup_grid_command(
-    const Document& document, const std::vector<NodeId>& targets);
+    const Document& document, const std::vector<NodeId>& targets,
+    const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
    * Adds object.repeat_grid, making a repeat grid of the targets unless they

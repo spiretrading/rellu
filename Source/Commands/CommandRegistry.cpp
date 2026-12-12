@@ -103,7 +103,8 @@ namespace {
 
   std::unique_ptr<Command> make_ungroup(const Document& document,
       const std::vector<NodeId>& targets, const TextMeasurer& measurer) {
-    if(auto command = make_ungroup_grid_command(document, targets)) {
+    if(auto command =
+        make_ungroup_grid_command(document, targets, measurer)) {
       return command;
     }
     if(auto command = make_unlink_component(document, targets)) {
