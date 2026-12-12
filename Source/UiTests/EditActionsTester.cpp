@@ -21,6 +21,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Ui/EditActions.hpp"
@@ -659,6 +660,39 @@ TEST_SUITE("EditActions") {
       "\xE2\x80\x9EKit.xd\xE2\x80\x9C heraus eine Bibliothek ver\xC3\xB6"
       "ffentlichen. [Weitere Infos|https://www.adobe.com/go/"
       "xd_designsys_migration_links_not_migrated_learnmore_de] "));
+  }
+
+  TEST_CASE("clean_after_undo") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_editor(&editor);
+    fixture.m_edit_actions->set_view_provider([] {
+      return std::optional(Rect(0, 0, 2000, 1000));
+    });
+    auto nudge = [&] {
+      if(!editor.get_history().is_dirty()) {
+        editor.get_history().seal();
+      }
+      editor.merge(std::make_unique<TranslateCommand>(
+        editor.get_selection().get_nodes(), Point(10, 0), "Nudge Right"));
+    };
+    editor.get_selection().select(ids.m_card);
+    REQUIRE(actions.trigger("edit.copy"));
+    REQUIRE(actions.trigger("edit.paste"));
+    nudge();
+    REQUIRE(actions.trigger("edit.undo"));
+    REQUIRE(actions.trigger("edit.undo"));
+    REQUIRE(!editor.get_history().is_dirty());
+    editor.get_selection().select(ids.m_card);
+    REQUIRE(actions.trigger("edit.duplicate"));
+    nudge();
+    REQUIRE(actions.trigger("edit.undo"));
+    REQUIRE(actions.trigger("edit.undo"));
+    REQUIRE(!editor.get_history().is_dirty());
+    REQUIRE(!fixture.is_enabled("edit.undo"));
   }
 
   TEST_CASE("duplicate") {
