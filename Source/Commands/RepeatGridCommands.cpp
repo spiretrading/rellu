@@ -257,7 +257,7 @@ void RepeatGridCommand::apply(
       document, std::string(localize("name", "Repeat Grid")) + ' ');
   }
   header.m_transform = make_translation(bounds->m_x, bounds->m_y);
-  auto container = document.find(parent);
+  auto container = find_rendered_node(document, parent);
   auto layout = container ? container->get_group() : nullptr;
   auto is_stacked = layout && layout->m_stack;
   if(is_cell) {

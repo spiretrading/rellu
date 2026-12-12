@@ -1239,6 +1239,9 @@ namespace {
       auto& copy = copies[i];
       if(i == 0) {
         if(position) {
+          if(!copy.first.m_stack_margin) {
+            copy.first.m_stack_margin = get_item_margin(document, id);
+          }
           root = transaction.insert(position->first, position->second,
             std::move(copy.first), std::move(copy.second));
         } else {
@@ -5118,6 +5121,9 @@ namespace {
         }
         auto header = node.m_header;
         header.m_id = generate_node_id();
+        if(!header.m_stack_margin) {
+          header.m_stack_margin = get_item_margin(*m_document, id);
+        }
         auto payload = node.m_payload;
         auto copy = m_transaction->insert(
           parent, index, std::move(header), std::move(payload));

@@ -4642,6 +4642,165 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_grid(copy) == grid);
   }
 
+  TEST_CASE("repeat_grid_made_in_instance_stack") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto first = NodeId();
+    auto second = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      first = transaction.append(list, make_header("First"), Group());
+      transaction.append(first, make_header("Box"),
+        make_rectangle_shape(26, 22));
+      second = transaction.append(list,
+        make_header("Second", make_translation(26, 0)),
+        make_rectangle_shape(26, 22));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      list, first, 0, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto find = [&] (const NodeId& id) {
+      return find_copy(
+        document, instance, get_master_node(document, card, id));
+    };
+    auto first_copy = find(first);
+    auto second_copy = find(second);
+    auto place = get_transform(document, second_copy);
+    edit(history, first_copy,
+      std::make_unique<RepeatGridCommand>(std::vector{first_copy}));
+    REQUIRE(get_transform(document, second_copy) == place);
+  }
+
+  TEST_CASE("repeat_grid_made_in_main_stack") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto first = NodeId();
+    auto second = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      first = transaction.append(list, make_header("First"), Group());
+      transaction.append(first, make_header("Box"),
+        make_rectangle_shape(26, 22));
+      second = transaction.append(list,
+        make_header("Second", make_translation(26, 0)),
+        make_rectangle_shape(26, 22));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      list, first, 0, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto find = [&] (const NodeId& id) {
+      return find_copy(
+        document, instance, get_master_node(document, card, id));
+    };
+    auto first_copy = find(first);
+    auto second_copy = find(second);
+    auto place = get_transform(document, second);
+    auto copied_place = get_transform(document, second_copy);
+    edit(history, first,
+      std::make_unique<RepeatGridCommand>(std::vector{first}));
+    REQUIRE(get_transform(document, second) == place);
+    REQUIRE(get_transform(document, second_copy) == copied_place);
+    auto master_second = get_master_node(document, card, second);
+    REQUIRE(get_transform(document, master_second) == place);
+  }
+
+  TEST_CASE("repeat_grid_made_in_nested_stack") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto bar = NodeId();
+    auto buttons = NodeId();
+    auto card = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 600, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      bar = transaction.append(artboard,
+        make_header("Bar", make_translation(20, 200)), Group());
+      auto actions = transaction.append(bar, make_header("Actions"), Group());
+      buttons = transaction.append(actions, make_header("Buttons"), Group());
+      for(auto name : {"A", "B", "C"}) {
+        auto x = items.empty() ? 0.0 : items.size() == 1 ? 26.0 : 60.0;
+        items.push_back(transaction.append(buttons,
+          make_header(name, make_translation(x, 0)), Group()));
+        transaction.append(items.back(), make_header("Box"),
+          make_rectangle_shape(26, 22));
+      }
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      transaction.append(card, make_header("Background"),
+        make_rectangle_shape(200, 40));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{buttons}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto bar_component = make_component(history, bar);
+    auto nested = add_instance(history, bar_component, card, 10, 10);
+    auto component = make_component(history, card);
+    add_instance(history, component, artboard, 300, 20);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{card}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(0, 100)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto find = [&] (const NodeId& parent, const std::string& name) {
+      for(auto& child : document.get(parent).m_children) {
+        if(resolve_node(document, child).m_header.m_name == name) {
+          return child;
+        }
+      }
+      return NodeId();
+    };
+    auto find_bar = [&] (const NodeId& root) {
+      for(auto& child : document.get(root).m_children) {
+        if(get_instance_role(resolve_node(document, child))) {
+          return child;
+        }
+      }
+      return NodeId();
+    };
+    auto main_bar = find(find(find_bar(main), "Actions"), "Buttons");
+    auto item = find(main_bar, "B");
+    edit(history, item,
+      std::make_unique<RepeatGridCommand>(std::vector{item}));
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto master_bar = find(find(find_bar(master), "Actions"), "Buttons");
+    REQUIRE(get_item_margin(document, find(main_bar, "B")) == 8);
+    REQUIRE(get_item_margin(document, find(master_bar, "B")) == 8);
+  }
+
   TEST_CASE("repeat_grid_cells_of_state") {
     auto document = Document();
     auto parts = build_parts(document);

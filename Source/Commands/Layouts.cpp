@@ -2675,7 +2675,9 @@ std::optional<double> Rellu::get_arrival_margin(
     const Document& document, const NodeId& id) {
   auto node = document.find(id);
   auto parent = node ? document.find(node->m_parent) : nullptr;
-  auto group = parent ? parent->get_group() : nullptr;
+  auto rendered = parent ? find_rendered_node(document, parent->get_id()) :
+    nullptr;
+  auto group = rendered ? rendered->get_group() : nullptr;
   if(!group || !group->m_stack) {
     return std::nullopt;
   }
@@ -2699,7 +2701,8 @@ std::optional<double> Rellu::get_arrival_margin(
 std::optional<double> Rellu::get_wrapper_margin(const Document& document,
     const NodeId& parent, const std::vector<NodeId>& nodes) {
   auto container = document.find(parent);
-  auto group = container ? container->get_group() : nullptr;
+  auto rendered = find_rendered_node(document, parent);
+  auto group = rendered ? rendered->get_group() : nullptr;
   if(!group || !group->m_stack || nodes.empty() ||
       container->m_children.empty() ||
       std::find(nodes.begin(), nodes.end(), container->m_children.front()) !=
