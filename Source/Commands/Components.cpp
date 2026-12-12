@@ -2050,6 +2050,8 @@ namespace {
     Margins m_overflow;
   };
 
+  using DirectSources = std::unordered_map<NodeId, std::vector<NodeId>>;
+
   struct ConformedNode {
     std::optional<Context> m_scope;
     std::vector<Context> m_outers;
@@ -3917,7 +3919,8 @@ namespace {
           }
         }
         if(is_nested(context)) {
-          inherit_overridden(id, get_tree(context), 0, overridden);
+          auto found = DirectSources();
+          inherit_overridden(id, get_tree(context), 0, overridden, found);
         }
         if(id == context.m_root) {
           return overridden;
@@ -4140,19 +4143,34 @@ namespace {
         return sources;
       }
 
+      const std::vector<NodeId>& get_direct_sources(
+          const NodeId& id, DirectSources& found) const {
+        auto entry = found.find(id);
+        if(entry == found.end()) {
+          entry = found.emplace(id, get_direct_sources(id)).first;
+        }
+        return entry->second;
+      }
+
       NodeId trace_source(
           const NodeId& id, const NodeId& tree, int depth) const {
+        auto found = DirectSources();
+        return trace_source(id, tree, depth, found);
+      }
+
+      NodeId trace_source(const NodeId& id, const NodeId& tree, int depth,
+          DirectSources& found) const {
         if(tree.is_nil() || depth == MAXIMUM_NESTING) {
           return NodeId();
         }
-        auto sources = get_direct_sources(id);
+        auto& sources = get_direct_sources(id, found);
         for(auto& source : sources) {
           if(find_tree(source) == tree) {
             return source;
           }
         }
         for(auto& source : sources) {
-          auto traced = trace_source(source, tree, depth + 1);
+          auto traced = trace_source(source, tree, depth + 1, found);
           if(!traced.is_nil()) {
             return traced;
           }
@@ -4161,19 +4179,25 @@ namespace {
       }
 
       void inherit_overridden(const NodeId& id, const NodeId& tree,
-          int depth, Names& overridden) const {
+          int depth, Names& overridden, DirectSources& found) const {
         if(depth == MAXIMUM_NESTING) {
           return;
         }
-        for(auto& source : get_direct_sources(id)) {
-          inherit_overridden_from(source, tree, depth, overridden);
+        for(auto& source : get_direct_sources(id, found)) {
+          inherit_overridden_from(source, tree, depth, overridden, found);
         }
       }
 
       void inherit_overridden_from(const NodeId& source, const NodeId& tree,
           int depth, Names& overridden) const {
+        auto found = DirectSources();
+        inherit_overridden_from(source, tree, depth, overridden, found);
+      }
+
+      void inherit_overridden_from(const NodeId& source, const NodeId& tree,
+          int depth, Names& overridden, DirectSources& found) const {
         if(find_tree(source) == tree ||
-            trace_source(source, tree, 0).is_nil()) {
+            trace_source(source, tree, 0, found).is_nil()) {
           return;
         }
         auto parent = m_document->get(source).m_parent;
@@ -4196,7 +4220,7 @@ namespace {
         if(auto role = get_nested_role(source)) {
           add(&role->m_overrides);
         }
-        inherit_overridden(source, tree, depth + 1, overridden);
+        inherit_overridden(source, tree, depth + 1, overridden, found);
       }
 
       void edit_copy(const Context& context, auto edit) {

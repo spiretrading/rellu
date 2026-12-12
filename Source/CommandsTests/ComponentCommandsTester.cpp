@@ -3078,6 +3078,34 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, rectangle) == make_color(0, 255, 0));
   }
 
+  TEST_CASE("doubly_nested_override") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto inner = make_component(history, parts.m_group);
+    auto middle_main = add_instance(history, inner, parts.m_artboard, 200, 20);
+    auto middle = make_component(history, middle_main);
+    auto outer_main =
+      add_instance(history, middle, parts.m_artboard, 0, 150);
+    auto outer = make_component(history, outer_main);
+    auto instance = add_instance(history, outer, parts.m_artboard, 0, 250);
+    auto layer = instance;
+    for(auto i = 0; i != 3; ++i) {
+      history.execute(std::make_unique<MakeEditableCommand>(
+        std::vector{layer}, "Edit"));
+      layer = document.get(layer).m_children.front();
+    }
+    edit(history, layer, make_fill(layer, make_color(0, 255, 0)));
+    REQUIRE(get_overridden(document, instance, layer) ==
+      std::vector<std::string>{"fill"});
+    history.execute(make_fill(parts.m_rectangle, make_color(0, 0, 255)));
+    REQUIRE(get_fill(document, layer) == make_color(0, 255, 0));
+    auto main_rectangle = document.get(middle_main).m_children.front();
+    edit(history, main_rectangle,
+      make_fill(main_rectangle, make_color(9, 9, 9)));
+    REQUIRE(get_fill(document, layer) == make_color(0, 255, 0));
+  }
+
   TEST_CASE("own_component") {
     auto document = Document();
     auto parts = build_parts(document);
