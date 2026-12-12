@@ -248,6 +248,44 @@ namespace {
 }
 
 TEST_SUITE("ComponentCommands") {
+  TEST_CASE("duplicated_instances") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instances = std::vector<NodeId>();
+    for(auto i = 0; i != 300; ++i) {
+      instances.push_back(
+        add_instance(history, component, parts.m_artboard, 200 + i, 20));
+    }
+    auto get_sources = [&] (const NodeId& id) {
+      auto sources = std::vector<NodeId>();
+      for(auto& entry : get_role(document, id).m_sync_map) {
+        sources.push_back(entry.second);
+      }
+      std::ranges::sort(sources);
+      return sources;
+    };
+    auto sources = get_sources(instances.front());
+    REQUIRE(!sources.empty());
+    history.execute(std::make_unique<DuplicateCommand>(instances));
+    auto copies = std::vector<NodeId>();
+    document.get_nodes().for_each([&] (const Node& node) {
+      auto role = get_instance_role(node);
+      if(role && role->m_component == component && !role->m_is_main &&
+          !std::ranges::contains(instances, node.get_id())) {
+        copies.push_back(node.get_id());
+      }
+    });
+    REQUIRE(copies.size() == instances.size());
+    for(auto& copy : copies) {
+      REQUIRE(get_sources(copy) == sources);
+      for(auto& entry : get_role(document, copy).m_sync_map) {
+        REQUIRE(document.get(entry.first).m_parent == copy);
+      }
+    }
+  }
+
   TEST_CASE("make_component") {
     auto document = Document();
     auto parts = build_parts(document);

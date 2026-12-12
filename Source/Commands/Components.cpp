@@ -72,6 +72,7 @@ namespace {
     ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto PARALLEL_SIZES = std::size_t(8);
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
+  constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
@@ -1990,6 +1991,12 @@ namespace {
     Margins m_overflow;
   };
 
+  struct ConformedNode {
+    std::optional<Context> m_scope;
+    std::vector<Context> m_outers;
+    NodeId m_source;
+  };
+
   struct LayoutJob {
     const Context* m_context;
     std::pair<double, double> m_growth;
@@ -3228,26 +3235,25 @@ namespace {
         auto removed = std::map<NodeId, std::unordered_set<NodeId>>();
         auto contexts = std::map<NodeId, Context>();
         auto references = std::unordered_map<NodeId, Reference>();
-        auto conformed_sources = std::unordered_map<NodeId, NodeId>();
         for(auto& entry : displaced) {
           if(auto context = find_context(entry.first)) {
             contexts.emplace(entry.first, *context);
             removed[entry.first].insert(entry.second);
           }
         }
-        for(auto& id : ids) {
-          auto scope = find_scope(id);
+        auto found = find_conformed_nodes(ids);
+        for(auto i = std::size_t(0); i != ids.size(); ++i) {
+          auto& id = ids[i];
+          auto& scope = found[i].m_scope;
           if(!scope) {
             continue;
           }
           contexts.emplace(scope->m_root, *scope);
-          for(auto outer = find_outer_context(*scope);
-              outer && outer->m_kind != ContextKind::MASTER;
-              outer = find_outer_context(*outer)) {
-            contexts.emplace(outer->m_root, *outer);
-            removed[outer->m_root].insert(id);
+          for(auto& outer : found[i].m_outers) {
+            contexts.emplace(outer.m_root, outer);
+            removed[outer.m_root].insert(id);
           }
-          auto source = find_conformed_source(id, conformed_sources);
+          auto& source = found[i].m_source;
           if(m_document->find(source)) {
             entries[scope->m_root].insert_or_assign(id, source);
             auto reference = m_document->get(id).get_reference();
@@ -3280,6 +3286,34 @@ namespace {
             });
           }
         }
+      }
+
+      std::vector<ConformedNode> find_conformed_nodes(
+          const std::vector<NodeId>& ids) const {
+        auto found = std::vector<ConformedNode>(ids.size());
+        auto starts = std::vector<std::size_t>();
+        for(auto i = std::size_t(0); i < ids.size(); i += CONFORMED_CHUNK) {
+          starts.push_back(i);
+        }
+        std::for_each(std::execution::par, starts.begin(), starts.end(),
+          [&] (auto start) {
+            auto sources = std::unordered_map<NodeId, NodeId>();
+            auto end = std::min(start + CONFORMED_CHUNK, ids.size());
+            for(auto i = start; i != end; ++i) {
+              auto& entry = found[i];
+              entry.m_scope = find_scope(ids[i]);
+              if(!entry.m_scope) {
+                continue;
+              }
+              for(auto outer = find_outer_context(*entry.m_scope);
+                  outer && outer->m_kind != ContextKind::MASTER;
+                  outer = find_outer_context(*outer)) {
+                entry.m_outers.push_back(*outer);
+              }
+              entry.m_source = find_conformed_source(ids[i], sources);
+            }
+          });
+        return found;
       }
 
       NodeId find_conformed_source(const NodeId& id,
