@@ -4384,6 +4384,9 @@ namespace {
             roots.push_back(change.m_id);
           }
         }
+        if(!has_main(roots)) {
+          return;
+        }
         auto visited = std::unordered_set<NodeId>();
         for(auto& root : roots) {
           auto pending = std::vector<NodeId>({root});
@@ -4405,6 +4408,26 @@ namespace {
               pending.end(), node->m_children.begin(), node->m_children.end());
           }
         }
+      }
+
+      bool has_main(const std::vector<NodeId>& roots) const {
+        return std::any_of(std::execution::par, roots.begin(), roots.end(),
+          [&] (const auto& root) {
+            auto pending = std::vector<NodeId>({root});
+            while(!pending.empty()) {
+              auto node = m_document->find(pending.back());
+              pending.pop_back();
+              if(!node) {
+                continue;
+              }
+              if(auto role = get_instance_role(*node); role && role->m_is_main) {
+                return true;
+              }
+              pending.insert(pending.end(), node->m_children.begin(),
+                node->m_children.end());
+            }
+            return false;
+          });
       }
 
       bool is_nested_main(const NodeId& id) const {

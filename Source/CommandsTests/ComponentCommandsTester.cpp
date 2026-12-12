@@ -4077,6 +4077,23 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(instance).m_children == order);
   }
 
+  TEST_CASE("kept_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    history.execute(std::make_unique<DuplicateCommand>(std::vector{instance}));
+    REQUIRE(get_role(document, parts.m_group).m_is_main);
+    auto mains = 0;
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto role = get_instance_role(node); role && role->m_is_main) {
+        ++mains;
+      }
+    });
+    REQUIRE(mains == 1);
+  }
+
   TEST_CASE("nested_mains") {
     auto document = Document();
     auto parts = build_parts(document);
