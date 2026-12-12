@@ -153,6 +153,32 @@ TEST_SUITE("GradientHandles") {
     REQUIRE(edit.m_fill->m_transform.is_identity());
   }
 
+  TEST_CASE("handle_snapping") {
+    auto handles = GradientHandles();
+    auto frame = make_frame();
+    auto fill = make_fill(LinearGradient(Point(0, 0.5), Point(1, 0.5)));
+    auto get_end = [] (const GradientEdit& edit) {
+      return std::get<LinearGradient>(edit.m_fill->m_geometry).m_end;
+    };
+    handles.press(fill, frame, Point(110, 35));
+    require_near(get_end(handles.move(fill, frame, Point(108, 33), {})),
+      Point(1, 0.5));
+    require_near(get_end(handles.move(fill, frame, Point(106, 31), {})),
+      Point(0.96, 0.42));
+    require_near(get_end(handles.move(
+      fill, frame, Point(108, 33), Qt::ControlModifier)), Point(0.98, 0.46));
+    handles.release();
+    auto radial = make_fill(RadialGradient());
+    auto& bounds = frame.m_bounds;
+    handles.press(radial, frame, Point(110, 60));
+    auto edit = handles.move(radial, frame, Point(130, 62), {});
+    auto& circle = std::get<RadialGradient>(edit.m_fill->m_geometry);
+    require_near(map(*edit.m_fill, bounds,
+      circle.m_center + Point(circle.m_radius, 0)), Point(120, 25));
+    require_near(map(*edit.m_fill, bounds,
+      circle.m_center + Point(0, circle.m_radius)), Point(50, 50));
+  }
+
   TEST_CASE("angular") {
     auto handles = GradientHandles();
     auto frame = make_frame();

@@ -168,31 +168,37 @@ namespace {
       radial.m_radius, 0.0, 1.0);
   }
 
-  Point snap_unit(const GradientFrame& frame, Point unit) {
+  Point snap_position(const GradientFrame& frame, Point position,
+      Qt::KeyboardModifiers modifiers) {
+    if(modifiers.testFlag(Qt::ControlModifier)) {
+      return position;
+    }
     auto to_view = get_unit_to_view(frame);
-    auto view = to_view.map(unit);
-    auto snapped = unit;
-    for(auto is_x : {true, false}) {
+    auto first = to_view.map(Point(0, 0));
+    auto left = first.m_x;
+    auto right = first.m_x;
+    auto top = first.m_y;
+    auto bottom = first.m_y;
+    for(auto corner : {Point(1, 0), Point(1, 1), Point(0, 1)}) {
+      auto point = to_view.map(corner);
+      left = std::min(left, point.m_x);
+      right = std::max(right, point.m_x);
+      top = std::min(top, point.m_y);
+      bottom = std::max(bottom, point.m_y);
+    }
+    auto snap = [] (double value, double start, double end) {
+      auto snapped = value;
       auto best = GradientHandles::SNAP_DISTANCE;
-      for(auto value : {0.0, 0.5, 1.0}) {
-        auto candidate = unit;
-        if(is_x) {
-          candidate.m_x = value;
-        } else {
-          candidate.m_y = value;
-        }
-        auto gap = get_length(to_view.map(candidate) - view);
-        if(gap <= best) {
-          best = gap;
-          if(is_x) {
-            snapped.m_x = value;
-          } else {
-            snapped.m_y = value;
-          }
+      for(auto side : {start, (start + end) / 2, end}) {
+        if(std::abs(side - value) < best) {
+          best = std::abs(side - value);
+          snapped = side;
         }
       }
-    }
-    return snapped;
+      return snapped;
+    };
+    return Point(snap(position.m_x, left, right),
+      snap(position.m_y, top, bottom));
   }
 
   double get_segment_distance(Point point, Point start, Point end) {
@@ -689,6 +695,7 @@ GradientEdit GradientHandles::move(const GradientFill& fill,
   edit.m_is_handled = true;
   edit.m_label = "Drag Handle";
   auto changed = fill;
+  position = snap_position(frame, position, modifiers);
   auto unit = to_unit(frame, position);
   if(auto angular = std::get_if<AngularGradient>(&changed.m_geometry)) {
     if(m_part == Part::CENTER) {
@@ -713,9 +720,9 @@ GradientEdit GradientHandles::move(const GradientFill& fill,
   }
   if(auto linear = std::get_if<LinearGradient>(&changed.m_geometry)) {
     if(m_part == Part::START) {
-      linear->m_start = snap_unit(frame, unit);
+      linear->m_start = unit;
     } else if(m_part == Part::END) {
-      linear->m_end = snap_unit(frame, unit);
+      linear->m_end = unit;
     } else if(m_part == Part::STOP &&
         m_stop < static_cast<int>(changed.m_stops.size())) {
       auto direction = linear->m_end - linear->m_start;
@@ -734,8 +741,7 @@ GradientEdit GradientHandles::move(const GradientFill& fill,
   auto ellipse = get_ellipse(fill, bounds);
   auto local = to_local(frame, position);
   if(m_part == Part::START) {
-    auto snapped = snap_unit(frame, unit);
-    ellipse.m_center = get_box(bounds).map(snapped);
+    ellipse.m_center = get_box(bounds).map(unit);
   } else if(m_part == Part::END) {
     turn_edge(ellipse, local, modifiers.testFlag(Qt::ShiftModifier));
   } else if(m_part == Part::RESIZE) {

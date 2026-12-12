@@ -106,7 +106,10 @@ namespace Rellu {
        */
       static constexpr auto DEFAULT_ROTATION_HANDLE_ANGLE = -90.0;
 
-      /** The distance in logical units within which an end point snaps. */
+      /**
+       * The distance in logical units within which a dragged handle snaps
+       * to the filled node's sides and center.
+       */
       static constexpr auto SNAP_DISTANCE = 4.0;
 
       /**
