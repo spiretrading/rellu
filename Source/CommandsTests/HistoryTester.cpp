@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -508,6 +509,32 @@ TEST_SUITE("History") {
     subscription.release();
     history.execute(make_move(scene.m_rectangle, Point(1, 0)));
     REQUIRE(count == 7);
+  }
+
+  TEST_CASE("shared_measurements") {
+    auto document = Document();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      auto stack = transaction.append(
+        NodeId(), make_header("Stack", make_translation(100, 100)), group);
+      for(auto i = 0; i != 4; ++i) {
+        items.push_back(transaction.append(stack,
+          make_header("Item", make_translation(0, 20 * i)),
+          make_text(u"Item")));
+      }
+      transaction.commit();
+    }
+    auto count = 0;
+    auto history = History(document);
+    history.set_text_measurer([&] (const Text&) {
+      ++count;
+      return Rect(0, 0, 40, 10);
+    });
+    history.execute(make_move(items.front(), Point(5, 0)));
+    REQUIRE(count == 1);
   }
 
   TEST_CASE("clear") {

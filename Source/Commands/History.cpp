@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <string_view>
 #include <utility>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/History.hpp"
@@ -48,7 +49,11 @@ History::History(Document& document)
       m_is_open(false),
       m_is_applying(false),
       m_is_recording(false),
+      m_measurer(estimate_text_bounds),
       m_hold(0) {
+  m_layout.m_measurer = [this] (const Text& text) {
+    return measure(text);
+  };
   m_subscription = document.subscribe([this] (const auto& changes) {
     on_change(changes);
   });
@@ -63,7 +68,8 @@ void History::set_compound_filter(CompoundFilter filter) {
 }
 
 void History::set_text_measurer(TextMeasurer measurer) {
-  m_layout.m_measurer = std::move(measurer);
+  m_measurer = std::move(measurer);
+  forget_measurements();
   m_bounds_cache.clear();
 }
 
@@ -122,6 +128,7 @@ void History::release_settling() {
   {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
+    forget_measurements();
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
     release_sizes();
     if(is_extended && m_document->get_undo_count() == get_depth()) {
@@ -167,6 +174,7 @@ void History::release_layout() {
   {
     auto guard = Guard(m_is_applying);
     auto recording = Guard(m_is_recording);
+    forget_measurements();
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
     auto options = m_layout;
     options.m_floating = nodes;
@@ -473,6 +481,7 @@ bool History::refresh() {
     return true;
   };
   auto guard = Guard(m_is_applying);
+  forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   refresh_components(*m_document, changes);
   auto recording = Guard(m_is_recording);
@@ -553,6 +562,25 @@ bool History::refresh() {
   auto is_settled = settle(std::move(nodes));
   m_changes = ChangeSet();
   return is_settled;
+}
+
+Rect History::measure(const Text& text) {
+  auto lock = std::lock_guard(m_measured_mutex);
+  auto& entries =
+    m_measured[std::hash<std::u16string_view>()(*text.m_content)];
+  for(auto& entry : entries) {
+    if(entry.first == text) {
+      return entry.second;
+    }
+  }
+  auto bounds = m_measurer(text);
+  entries.emplace_back(text, bounds);
+  return bounds;
+}
+
+void History::forget_measurements() {
+  auto lock = std::lock_guard(m_measured_mutex);
+  m_measured.clear();
 }
 
 void History::hold_sizes(const ChangeSet& changes) {

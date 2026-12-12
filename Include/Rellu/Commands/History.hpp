@@ -4,10 +4,12 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Command.hpp"
@@ -15,9 +17,11 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/Signal.hpp"
 #include "Rellu/Geometry/Point.hpp"
+#include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/ChangeSet.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/Subscription.hpp"
+#include "Rellu/Model/Text.hpp"
 
 namespace Rellu {
 
@@ -280,6 +284,10 @@ namespace Rellu {
       bool m_is_recording;
       CompoundFilter m_filter;
       TextOutliner m_outliner;
+      TextMeasurer m_measurer;
+      std::mutex m_measured_mutex;
+      std::unordered_map<std::size_t, std::vector<std::pair<Text, Rect>>>
+        m_measured;
       LayoutOptions m_layout;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
@@ -303,6 +311,8 @@ namespace Rellu {
       void push(Step step);
       void synchronize();
       bool refresh();
+      Rect measure(const Text& text);
+      void forget_measurements();
       void hold_sizes(const ChangeSet& changes);
       void release_sizes();
       bool settle(std::vector<NodeId> nodes);
