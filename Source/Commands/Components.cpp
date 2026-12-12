@@ -1113,6 +1113,18 @@ namespace {
       collect_materialized(document, child, nodes);
     }
   }
+
+  void collect_synced(const Document& document, const NodeId& id,
+      std::vector<NodeId>& nodes) {
+    auto& node = document.get(id);
+    auto reference = node.get_reference();
+    if(!reference || reference->m_transform) {
+      nodes.push_back(id);
+    }
+    for(auto& child : node.m_children) {
+      collect_synced(document, child, nodes);
+    }
+  }
 }
 
 namespace {
@@ -2762,6 +2774,8 @@ namespace {
       std::deque<Event> m_sources;
       std::optional<std::unordered_map<NodeId, const Node*>> m_originals;
       std::optional<Baseline> m_baseline;
+      std::unordered_map<NodeId, const Node*> m_unchanged;
+      std::size_t m_unchanged_count = 0;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
       mutable std::once_flag m_owners_flag;
@@ -5223,7 +5237,7 @@ namespace {
         std::for_each(std::execution::par, jobs.begin(), jobs.end(),
           [&] (auto& job) {
             auto nodes = std::vector<NodeId>();
-            collect_materialized(*m_document, job.m_context->m_root, nodes);
+            collect_synced(*m_document, job.m_context->m_root, nodes);
             job.m_inverse = invert(*job.m_context, nodes);
           });
         for(auto& job : jobs) {
@@ -5305,6 +5319,64 @@ namespace {
         }
       }
 
+      const Node* find_unchanged(const NodeId& id) {
+        if(m_transaction) {
+          auto& records = m_transaction->get_original_records();
+          for(; m_unchanged_count != records.size(); ++m_unchanged_count) {
+            m_unchanged.emplace(records[m_unchanged_count].first,
+              records[m_unchanged_count].second.get());
+          }
+          if(auto entry = m_unchanged.find(id); entry != m_unchanged.end()) {
+            return entry->second;
+          }
+        }
+        return find_original(id);
+      }
+
+      std::optional<Matrix> get_previous_transform(const NodeId& source) {
+        auto id = source;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto node = find_unchanged(id);
+          if(!node) {
+            node = m_document->find(id);
+          }
+          if(!node) {
+            return std::nullopt;
+          }
+          auto reference = node->get_reference();
+          if(!reference) {
+            return node->m_header.m_transform;
+          } else if(reference->m_transform) {
+            return *reference->m_transform;
+          }
+          id = reference->m_source;
+        }
+        return std::nullopt;
+      }
+
+      bool follow_transform(const Context& context, const NodeId& id,
+          const NodeId& source, ChangeMask mask) {
+        auto& node = m_document->get(id);
+        auto values = resolve(*m_document, source);
+        if(!values || contains(get_overridden(context, id), "transform") ||
+            is_resized(context, id) || has_own_bounds(context) &&
+              has_own_layout(context, id, *values)) {
+          return false;
+        }
+        auto reference = *node.get_reference();
+        auto previous = get_previous_transform(source);
+        if(reference.m_transform == values->m_header.m_transform ||
+            !previous || !is_near(*reference.m_transform, *previous)) {
+          return false;
+        }
+        reference.m_transform = values->m_header.m_transform;
+        auto target = node;
+        target.m_payload = reference;
+        note_previous(id, mask);
+        write(*m_document, *m_transaction, id, target);
+        return true;
+      }
+
       void sync_copy(const Context& context, const NodeId& id,
           const NodeId& source, ChangeMask mask) {
         auto node = m_document->find(id);
@@ -5317,6 +5389,11 @@ namespace {
         if(is_emptied) {
           is_changed = sync_structure(context, id, source);
           node = m_document->find(id);
+        }
+        if(is_set(mask, ChangeMask::TRANSFORM) && node->get_reference() &&
+            node->get_reference()->m_transform) {
+          is_changed = follow_transform(context, id, source, mask) ||
+            is_changed;
         }
         if(is_set(mask, PROPERTY_CHANGES) && !node->get_reference()) {
           auto values = resolve(*m_document, source);

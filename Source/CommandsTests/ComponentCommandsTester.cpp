@@ -2802,6 +2802,74 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fill(document, rectangle) == make_color(0, 0, 255));
   }
 
+  TEST_CASE("move_in_restored_main_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto inner = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      inner = transaction.append(parts.m_group,
+        make_header("Inner", make_translation(40, 5)), Group());
+      dot = transaction.append(inner,
+        make_header("Dot", make_translation(2, 3)), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(500, 0)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto main_dot = document.get(document.get(main).m_children.back()).
+      m_children.front();
+    auto copy = document.get(document.get(instance).m_children.back()).
+      m_children.front();
+    REQUIRE(get_transform(document, copy) == make_translation(2, 3));
+    edit(history, main_dot, std::make_unique<TranslateCommand>(
+      std::vector{main_dot}, Point(7, 3)));
+    REQUIRE(get_transform(document, main_dot) == make_translation(9, 6));
+    REQUIRE(get_transform(document, copy) == make_translation(9, 6));
+  }
+
+  TEST_CASE("follow_main_transform_with_own_transform") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy = document.get(instance).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(copy).get_reference();
+      reference.m_transform = make_translation(10.00003, 5);
+      transaction.replace_payload(copy, reference);
+      transaction.commit();
+    }
+    auto count = history.get_undo_count();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_label}, Point(7, 3)));
+    REQUIRE(get_transform(document, parts.m_label) ==
+      make_translation(17, 8));
+    REQUIRE(get_transform(document, copy) == make_translation(17, 8));
+    history.hold_settling();
+    for(auto i = 0; i != 2; ++i) {
+      history.merge(std::make_unique<TranslateCommand>(
+        std::vector{parts.m_label}, Point(1, 0)));
+    }
+    history.release_settling();
+    REQUIRE(get_transform(document, copy) == make_translation(19, 8));
+    while(history.get_undo_count() != count) {
+      history.undo();
+    }
+    REQUIRE(get_transform(document, copy) ==
+      make_translation(10.00003, 5));
+  }
+
   TEST_CASE("linked_component") {
     auto document = Document();
     auto parts = build_parts(document);
