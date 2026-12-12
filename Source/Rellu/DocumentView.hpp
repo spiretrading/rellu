@@ -13,6 +13,7 @@
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
+#include "Rellu/Io/DiscardHold.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/Subscription.hpp"
 #include "Rellu/Rendering/Canvas.hpp"
@@ -53,6 +54,13 @@ namespace Rellu {
        * @param document The document to show.
        */
       void set_document(std::unique_ptr<Document> document);
+
+      /**
+       * Keeps a DiscardHold until the document shown is first drawn, another
+       * document is shown or the view is destroyed.
+       * @param hold The hold to keep.
+       */
+      void keep_until_drawn(std::unique_ptr<DiscardHold> hold);
 
       /**
        * Returns the Editor the document is edited through, or
@@ -172,6 +180,7 @@ namespace Rellu {
       QTimer m_text_timer;
       QLineEdit* m_title_editor;
       NodeId m_renamed;
+      std::unique_ptr<DiscardHold> m_discard_hold;
 
       void frame(const Rect& region);
       void zoom(double factor, QPointF center);

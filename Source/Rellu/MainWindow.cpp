@@ -510,6 +510,10 @@ void MainWindow::set_document(
   }
 }
 
+void MainWindow::keep_until_drawn(std::unique_ptr<DiscardHold> hold) {
+  m_view->keep_until_drawn(std::move(hold));
+}
+
 void MainWindow::set_home_handler(std::function<void ()> handler) {
   m_app_bar->set_home_handler(std::move(handler));
 }
@@ -539,6 +543,8 @@ bool MainWindow::revert() {
   }
   QApplication::setOverrideCursor(Qt::WaitCursor);
   auto document = std::make_unique<Document>();
+  DiscardHold::release_all();
+  auto hold = std::make_unique<DiscardHold>();
   try {
     import_xd(std::filesystem::path(path.toStdU16String()), *document);
   } catch(const std::exception& error) {
@@ -548,6 +554,7 @@ bool MainWindow::revert() {
     return false;
   }
   install(std::move(document), path);
+  keep_until_drawn(std::move(hold));
   QApplication::restoreOverrideCursor();
   return true;
 }
@@ -2112,7 +2119,10 @@ std::unique_ptr<MainWindow> Rellu::make_main_window(DocumentWindows& windows,
     const QString& path, std::unique_ptr<Document> document,
     QWidget* origin) {
   QApplication::setOverrideCursor(Qt::WaitCursor);
+  auto hold = std::unique_ptr<DiscardHold>();
   if(!document) {
+    DiscardHold::release_all();
+    hold = std::make_unique<DiscardHold>();
     document = std::make_unique<Document>();
     try {
       import_xd(std::filesystem::path(path.toStdU16String()), *document);
@@ -2124,6 +2134,7 @@ std::unique_ptr<MainWindow> Rellu::make_main_window(DocumentWindows& windows,
   }
   auto window = std::make_unique<MainWindow>(windows);
   window->set_document(std::move(document), path);
+  window->keep_until_drawn(std::move(hold));
   QApplication::restoreOverrideCursor();
   return window;
 }

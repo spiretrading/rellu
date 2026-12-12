@@ -170,6 +170,7 @@ const Document* DocumentView::get_document() const {
 }
 
 void DocumentView::set_document(std::unique_ptr<Document> document) {
+  m_discard_hold = nullptr;
   finish_rename(false);
   get_renderer().set_draw_list(nullptr);
   get_renderer().set_overlay(CanvasOverlay());
@@ -203,6 +204,10 @@ void DocumentView::set_document(std::unique_ptr<Document> document) {
   }
   attach_tools();
   fit();
+}
+
+void DocumentView::keep_until_drawn(std::unique_ptr<DiscardHold> hold) {
+  m_discard_hold = std::move(hold);
 }
 
 Editor* DocumentView::get_editor() const {
@@ -370,6 +375,9 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     get_renderer().set_overlay(std::move(overlay));
   }
   Canvas::render(buffer);
+  if(m_scene && m_scene->is_current()) {
+    m_discard_hold = nullptr;
+  }
   m_is_rendering = false;
 }
 

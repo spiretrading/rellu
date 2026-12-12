@@ -228,14 +228,7 @@ XdImport::~XdImport() {
   m_pasteboard = nullptr;
   m_artboards.clear();
   m_interactions = nullptr;
-  auto block_size = std::size_t(1024);
-  parallel_for((m_records.size() + block_size - 1) / block_size,
-    [&] (std::size_t block) {
-      auto end = std::min(m_records.size(), (block + 1) * block_size);
-      for(auto i = block * block_size; i != end; ++i) {
-        m_records[i] = XdNodeRecord();
-      }
-    });
+  discard(std::make_shared<std::vector<XdNodeRecord>>(std::move(m_records)));
 }
 
 const XdPackage& XdImport::get_package() const {

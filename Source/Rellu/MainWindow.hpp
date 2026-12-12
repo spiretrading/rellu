@@ -16,6 +16,7 @@
 #include <QString>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Io/DiscardHold.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/NodeId.hpp"
@@ -94,6 +95,13 @@ namespace Rellu {
        */
       void set_document(std::unique_ptr<Document> document,
         const QString& path);
+
+      /**
+       * Keeps a DiscardHold until the document shown is first drawn, another
+       * document is shown or the window is destroyed.
+       * @param hold The hold to keep.
+       */
+      void keep_until_drawn(std::unique_ptr<DiscardHold> hold);
 
       /**
        * Sets the function called when the app bar's Home button is pressed.

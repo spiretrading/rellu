@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <deque>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -60,6 +61,14 @@ namespace Rellu {
       WorkerPool& operator =(const WorkerPool&) = delete;
       void serve();
   };
+
+  /**
+   * Destroys a value on a background thread while no DiscardHold holds,
+   * after the values passed before it. The values left are destroyed
+   * before the program exits.
+   * @param value The value to destroy.
+   */
+  void discard(std::shared_ptr<void> value);
 
   /**
    * Calls a function with every index in [0, count) on all processors,

@@ -25,6 +25,7 @@
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
+#include "Rellu/Io/DiscardHold.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPreview.hpp"
 #include "Rellu/Io/XdWriter.hpp"
@@ -533,6 +534,7 @@ namespace {
 void Rellu::run_operations(const std::filesystem::path& path,
     const std::filesystem::path& folder, const std::string& phase) {
   auto document = Document();
+  auto hold = DiscardHold();
   auto start = Clock::now();
   import_xd(path, document);
   std::printf("%s: %zu nodes, import %.1f ms\n",
@@ -596,12 +598,14 @@ void Rellu::run_operations(const std::filesystem::path& path,
     stage.look_at(stage.get_scene().get_drawing()->get_bounds());
     std::printf("  first settled drawing of the whole canvas: %.1f ms\n",
       to_milliseconds(Clock::now() - start));
+    hold.release();
     return;
   }
   start = Clock::now();
   stage.look_at(*artboard_bounds);
   std::printf("  first drawing of the largest artboard (%zu nodes): %.1f "
     "ms\n", largest_size, to_milliseconds(Clock::now() - start));
+  hold.release();
   if(!phase.empty() && phase != "edits") {
     if(phase == "memory") {
       std::printf("  idle frame: %.1f ms\n", stage.draw());
