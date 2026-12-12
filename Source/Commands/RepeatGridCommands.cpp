@@ -17,6 +17,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto MINIMUM_CELL = 1.0;
+  constexpr auto TOLERANCE = 1e-6;
 
   bool is_tree_root(const Document& document, const NodeId& id) {
     return document.get(id).m_parent.is_nil() && !document.is_on_canvas(id);
@@ -262,7 +263,8 @@ void RepeatGridCommand::apply(
   }
   auto group = Group();
   group.m_repeat_grid = RepeatGrid(
-    Size(std::ceil(bounds->m_width), std::ceil(bounds->m_height)),
+    Size(std::ceil(bounds->m_width - TOLERANCE),
+      std::ceil(bounds->m_height - TOLERANCE)),
     DEFAULT_REPEAT_SPACING, DEFAULT_REPEAT_SPACING, 1, 1, bounds->get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
   if(is_cell) {

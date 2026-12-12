@@ -90,6 +90,30 @@ TEST_SUITE("RepeatGridCommands") {
       Rect(300, 150, 30, 30));
   }
 
+  TEST_CASE("make_with_rounding_error") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto outline = Path();
+    outline.move_to(Point(4.3, 0));
+    outline.line_to(Point(8.3, 0));
+    outline.line_to(Point(8.3, 6));
+    outline.line_to(Point(4.3, 6));
+    outline.close();
+    auto shape = Shape();
+    shape.m_geometry = PathShape(Shared(outline), FillRule::NON_ZERO);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(board.m_artboard, make_header("Icon"), shape);
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto command = history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{icon}));
+    auto grid = static_cast<const RepeatGridCommand&>(*command).get_grid();
+    REQUIRE(get_grid(document, grid).m_cell_size == Size(4, 6));
+  }
+
   TEST_CASE("make_from_styled_group") {
     auto document = Document();
     auto board = build_board(document);
