@@ -7,10 +7,10 @@
 namespace Rellu {
 
   /** The smallest zoom of the canvas. */
-  constexpr auto MINIMUM_ZOOM = 1.0 / 64;
+  constexpr auto MINIMUM_ZOOM = 0.025;
 
   /** The largest zoom of the canvas. */
-  constexpr auto MAXIMUM_ZOOM = 256.0;
+  constexpr auto MAXIMUM_ZOOM = 64.0;
 
   /**
    * The space in logical pixels Adobe XD leaves to the left and right of a
