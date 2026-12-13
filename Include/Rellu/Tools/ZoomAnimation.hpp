@@ -30,6 +30,20 @@ namespace Rellu {
        */
       static double get_wheel_factor(double delta);
 
+      /**
+       * Returns the smallest of Adobe XD's preset zooms above a zoom, or the
+       * zoom when none is above it.
+       * @param zoom The zoom.
+       */
+      static double get_next_preset(double zoom);
+
+      /**
+       * Returns the largest of Adobe XD's preset zooms below a zoom, or the
+       * zoom when none is below it.
+       * @param zoom The zoom.
+       */
+      static double get_previous_preset(double zoom);
+
       /** Constructs an idle ZoomAnimation. */
       ZoomAnimation();
 
@@ -50,6 +64,23 @@ namespace Rellu {
       bool zoom(double zoom, double factor);
 
       /**
+       * Sets the target to the next preset above it, starting from the zoom
+       * shown when idle, and animates from the zoom shown to the new target.
+       * @param zoom The zoom shown.
+       * @return <code>true</code> iff the target changed.
+       */
+      bool zoom_in(double zoom);
+
+      /**
+       * Sets the target to the previous preset below it, starting from the
+       * zoom shown when idle, and animates from the zoom shown to the new
+       * target.
+       * @param zoom The zoom shown.
+       * @return <code>true</code> iff the target changed.
+       */
+      bool zoom_out(double zoom);
+
+      /**
        * Returns the zoom shown at a time since the target last changed,
        * stopping the animation once the target is reached.
        * @param frame The time in frames of the display, the first frame shown
@@ -65,6 +96,9 @@ namespace Rellu {
       double m_origin;
       double m_target;
       bool m_is_active;
+
+      double get_start(double zoom) const;
+      bool animate(double zoom, double target);
   };
 }
 

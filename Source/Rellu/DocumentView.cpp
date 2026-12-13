@@ -263,9 +263,18 @@ void DocumentView::set_zoom(double zoom) {
   this->zoom(zoom / m_zoom, QPointF(center.m_x, center.m_y));
 }
 
-void DocumentView::zoom_by(double factor) {
-  auto center = get_view_region().get_center();
-  animate_zoom(factor, QPointF(center.m_x, center.m_y));
+void DocumentView::zoom_in() {
+  if(m_zoom_animation.zoom_in(m_zoom)) {
+    auto center = get_view_region().get_center();
+    start_zoom(QPointF(center.m_x, center.m_y));
+  }
+}
+
+void DocumentView::zoom_out() {
+  if(m_zoom_animation.zoom_out(m_zoom)) {
+    auto center = get_view_region().get_center();
+    start_zoom(QPointF(center.m_x, center.m_y));
+  }
 }
 
 void DocumentView::set_view_region(const std::optional<Rect>& region) {
@@ -640,9 +649,12 @@ void DocumentView::zoom_about(double zoom, QPointF center) {
 }
 
 void DocumentView::animate_zoom(double factor, QPointF center) {
-  if(!m_zoom_animation.zoom(m_zoom, factor)) {
-    return;
+  if(m_zoom_animation.zoom(m_zoom, factor)) {
+    start_zoom(center);
   }
+}
+
+void DocumentView::start_zoom(QPointF center) {
   m_zoom_start = std::chrono::steady_clock::now();
   m_is_fitting = false;
   m_zoom_anchor = center;

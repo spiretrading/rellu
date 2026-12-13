@@ -77,7 +77,6 @@
 using namespace Rellu;
 
 namespace {
-  constexpr auto ZOOM_STEP = 2.0;
   constexpr auto LEFT_PANEL_WIDTH = 1222.0 / 3;
   const auto LEFT_PANEL_WIDTH_KEY = QString("main_window/left_panel_width");
   constexpr auto MENU_ROW_HEIGHT = 32;
@@ -1245,10 +1244,10 @@ void MainWindow::add_actions() {
   auto& zoom_in = m_actions.get("view.zoom_in");
   zoom_in.setShortcuts({QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")});
   m_actions.set_handler("view.zoom_in", [this] {
-    m_view->zoom_by(ZOOM_STEP);
+    m_view->zoom_in();
   });
   m_actions.set_handler("view.zoom_out", [this] {
-    m_view->zoom_by(1 / ZOOM_STEP);
+    m_view->zoom_out();
   });
   m_actions.set_handler("view.zoom_actual", [this] { m_view->set_zoom(1); });
   m_actions.set_handler("view.zoom_double", [this] { m_view->set_zoom(2); });

@@ -121,11 +121,16 @@ namespace Rellu {
       void set_zoom(double zoom);
 
       /**
-       * Zooms about the center of the view by a factor, animated as the mouse
-       * wheel zooms.
-       * @param factor The factor to zoom by.
+       * Zooms about the center of the view to the next of Adobe XD's preset
+       * zooms above it, animated as the mouse wheel zooms.
        */
-      void zoom_by(double factor);
+      void zoom_in();
+
+      /**
+       * Zooms about the center of the view to the next of Adobe XD's preset
+       * zooms below it, animated as the mouse wheel zooms.
+       */
+      void zoom_out();
 
       /**
        * Sets the view region, keeping the document where it appears in the
@@ -193,6 +198,7 @@ namespace Rellu {
       void zoom(double factor, QPointF center);
       void zoom_about(double zoom, QPointF center);
       void animate_zoom(double factor, QPointF center);
+      void start_zoom(QPointF center);
       double get_refresh_rate() const;
       void stop_zoom();
       void pan(QPointF delta);

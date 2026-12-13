@@ -56,6 +56,37 @@ TEST_SUITE("ZoomAnimation") {
     REQUIRE(!animation.is_active());
   }
 
+  TEST_CASE("presets") {
+    REQUIRE(ZoomAnimation::get_next_preset(0.127) == 0.15);
+    REQUIRE(ZoomAnimation::get_previous_preset(0.127) == 0.1);
+    REQUIRE(ZoomAnimation::get_next_preset(1) == 1.5);
+    REQUIRE(ZoomAnimation::get_previous_preset(1) == 0.75);
+    REQUIRE(ZoomAnimation::get_next_preset(0.025) == 0.05);
+    REQUIRE(ZoomAnimation::get_previous_preset(0.025) == 0.025);
+    REQUIRE(ZoomAnimation::get_next_preset(64) == 64);
+    REQUIRE(ZoomAnimation::get_previous_preset(64) == 32);
+  }
+
+  TEST_CASE("preset_steps") {
+    auto animation = ZoomAnimation();
+    REQUIRE(animation.zoom_in(0.127));
+    REQUIRE(animation.get_target() == 0.15);
+    auto shown = animation.step(3);
+    REQUIRE(animation.zoom_in(shown));
+    REQUIRE(animation.get_target() == 0.25);
+    shown = animation.step(2);
+    REQUIRE(animation.zoom_out(shown));
+    REQUIRE(animation.get_target() == 0.15);
+    REQUIRE(animation.step(ZoomAnimation::FRAMES) == 0.15);
+    REQUIRE(!animation.is_active());
+    REQUIRE(animation.zoom_out(0.15));
+    REQUIRE(animation.get_target() == 0.1);
+    animation.stop();
+    REQUIRE(!animation.zoom_out(0.025));
+    REQUIRE(!animation.zoom_in(64));
+    REQUIRE(!animation.is_active());
+  }
+
   TEST_CASE("limits") {
     auto animation = ZoomAnimation();
     REQUIRE(animation.zoom(MAXIMUM_ZOOM / 1.1, 1.3));
