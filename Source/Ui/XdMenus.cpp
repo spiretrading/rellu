@@ -112,8 +112,6 @@ namespace {
     Item(TOGGLE, "edit.preferences.language.chinese",
       "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87", "",
       "edit.preferences.language", "languages"),
-    Item(CHECKED, "edit.preferences.productivity_tips",
-      "Show Productivity Tips", "", "edit.preferences", "tips"),
     Item(CHECKED, "edit.preferences.auto_link", "Auto-create Link when Sharing",
       "", "edit.preferences", "sharing"),
     Item(MENU, "object", "&Object", "", "", "object"),

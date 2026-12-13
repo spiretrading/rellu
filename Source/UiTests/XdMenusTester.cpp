@@ -105,8 +105,7 @@ TEST_SUITE("XdMenus") {
     REQUIRE(fixture.get({"Edit", "Color Profile"}) ==
       std::vector<QString>({"sRGB [ ]", "Unmanaged [x]"}));
     REQUIRE(fixture.get({"Edit", "Preferences"}) == std::vector<QString>({
-      "Language >", "-", "Show Productivity Tips [x]", "-",
-      "Auto-create Link when Sharing [x]"}));
+      "Language >", "-", "Auto-create Link when Sharing [x]"}));
   }
 
   TEST_CASE("object") {
@@ -215,8 +214,7 @@ TEST_SUITE("XdMenus") {
       "edit.preferences.language.japanese", "edit.preferences.language.korean",
       "edit.preferences.language.portuguese",
       "edit.preferences.language.russian", "edit.preferences.language.chinese",
-      "edit.preferences.productivity_tips", "edit.preferences.auto_link",
-      "file.recent.0"}));
+      "edit.preferences.auto_link", "file.recent.0"}));
     update_document_actions(actions, Workspace::DESIGN, true);
     for(auto name : {"tool.select", "tool.rectangle", "tool.zoom",
         "view.zoom_in", "view.zoom_fit", "view.layers", "window.preview"}) {
