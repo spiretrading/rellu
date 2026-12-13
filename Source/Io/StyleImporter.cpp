@@ -10,7 +10,7 @@ using namespace Qt::StringLiterals;
 using namespace Rellu;
 
 namespace {
-  SwatchId read_swatch(XdObject& fill, XdObject& color, XdImport& import) {
+  SwatchId read_swatch(XdObject& fill, XdObject& color) {
     auto link = fill.get_string("linkId"_L1);
     if(auto color_link = color.get_string("linkId"_L1)) {
       link = color_link;
@@ -18,13 +18,7 @@ namespace {
     if(!link || link->isEmpty()) {
       return SwatchId();
     }
-    auto id = to_node_id(*link);
-    if(auto ids = import.get_states().find<XdResourceIds>()) {
-      if(ids->m_swatches.contains(id)) {
-        return id;
-      }
-    }
-    return SwatchId();
+    return to_node_id(*link);
   }
 
   std::optional<std::vector<GradientStop>> read_stops(XdArray& stops) {
@@ -219,7 +213,7 @@ namespace {
       if(!color) {
         return std::nullopt;
       }
-      return SolidFill(*color, read_swatch(fill, *color_json, import));
+      return SolidFill(*color, read_swatch(fill, *color_json));
     } else if(type == "gradient"_L1) {
       if(auto gradient = fill.get_object("gradient"_L1)) {
         return read_gradient(*gradient);

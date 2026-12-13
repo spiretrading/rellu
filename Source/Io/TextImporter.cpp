@@ -94,8 +94,7 @@ namespace {
       attributes.get_number("letterSpacing"_L1, base.m_letter_spacing);
   }
 
-  TextRun read_range(XdObject& range, const TextStyle& base,
-      XdImport& import) {
+  TextRun read_range(XdObject& range, const TextStyle& base) {
     auto run = TextRun();
     auto& style = run.m_style;
     style = base;
@@ -136,12 +135,7 @@ namespace {
       range.consume("textScript"_L1);
     }
     if(auto link = range.get_string("linkId"_L1); link && !link->isEmpty()) {
-      auto id = to_node_id(*link);
-      if(auto ids = import.get_states().find<XdResourceIds>()) {
-        if(ids->m_character_styles.contains(id)) {
-          run.m_character_style = id;
-        }
-      }
+      run.m_character_style = to_node_id(*link);
     }
     if(auto hyperlink = range.get_string("hyperlinkUrl"_L1)) {
       run.m_hyperlink = to_std_string(*hyperlink);
@@ -149,8 +143,8 @@ namespace {
     return run;
   }
 
-  std::vector<TextRun> read_runs(XdArray& ranges, std::size_t length,
-      const TextStyle& base, XdImport& import) {
+  std::vector<TextRun> read_runs(
+      XdArray& ranges, std::size_t length, const TextStyle& base) {
     auto runs = std::vector<TextRun>();
     runs.reserve(ranges.get_size());
     auto remaining = length;
@@ -159,7 +153,7 @@ namespace {
       if(!range) {
         continue;
       }
-      auto run = read_range(*range, base, import);
+      auto run = read_range(*range, base);
       auto count = static_cast<std::size_t>(
         std::max(0.0, range->get_number("length"_L1, 0)));
       if(i + 1 == ranges.get_size()) {
@@ -330,7 +324,7 @@ void Rellu::add_text_importer(XdImporter& importer) {
     if(auto ux = get_ux(json)) {
       if(auto ranges = ux->get_array("rangedStyles"_L1)) {
         if(length != 0) {
-          text.m_runs = read_runs(*ranges, length, text.m_base_style, import);
+          text.m_runs = read_runs(*ranges, length, text.m_base_style);
           if(!is_colored && !text.m_runs.empty()) {
             text.m_base_style.m_color = text.m_runs.front().m_style.m_color;
           }
@@ -338,7 +332,7 @@ void Rellu::add_text_importer(XdImporter& importer) {
           for(auto i = std::size_t(0); i != ranges->get_size(); ++i) {
             if(auto range = ranges->get_object(i)) {
               if(i == 0) {
-                auto caret = read_range(*range, text.m_base_style, import);
+                auto caret = read_range(*range, text.m_base_style);
                 auto& base = text.m_base_style;
                 base.m_is_underlined = caret.m_style.m_is_underlined;
                 base.m_is_struck_through = caret.m_style.m_is_struck_through;

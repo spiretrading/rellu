@@ -41,14 +41,18 @@ TEST_SUITE("StyleImporter") {
       *parse_node_id("92d3f5d2-977c-413e-852c-4ef73e7354c9"));
   }
 
-  TEST_CASE("unresolved_swatch") {
+  TEST_CASE("dangling_swatch") {
     auto document = Document();
-    import_nodes(make_shape(R"({"fill": {"type": "solid",
-      "linkId": "afc3949c-826b-46b3-93fb-5f32fba65dc7",
-      "color": {"mode": "RGB", "value": {"r": 0, "g": 0, "b": 0}}}})"),
-      document);
-    REQUIRE(std::get<SolidFill>(get_style(document).m_fill).m_swatch.
-      is_nil());
+    auto report = import_nodes(make_shape(R"({"fill": {"type": "solid",
+      "linkId": "3cae48c1-07a5-4b19-9bd1-5d4e3c8a7a25",
+      "color": {"mode": "RGB", "value": {"r": 0, "g": 102, "b": 255},
+      "linkId": "3cae48c1-07a5-4b19-9bd1-5d4e3c8a7a25"}}})"), document);
+    REQUIRE(report.m_unconsumed.empty());
+    REQUIRE(document.get_resources().m_swatches.empty());
+    auto fill = std::get<SolidFill>(get_style(document).m_fill);
+    REQUIRE(fill.m_color == make_color(0, 102, 255));
+    REQUIRE(fill.m_swatch ==
+      *parse_node_id("3cae48c1-07a5-4b19-9bd1-5d4e3c8a7a25"));
   }
 
   TEST_CASE("no_fill") {

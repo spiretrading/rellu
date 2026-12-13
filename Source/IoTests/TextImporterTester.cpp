@@ -245,6 +245,16 @@ TEST_SUITE("TextImporter") {
       *parse_node_id("c7210564-0a10-4afa-ae89-55e964bc5147"));
   }
 
+  TEST_CASE("dangling_character_style_link") {
+    auto document = Document();
+    auto& text = import_text(document, R"([{"length": 1,
+      "linkId": "c7210564-0a10-4afa-ae89-55e964bc5147"}])",
+      R"({"rawText": "x"})");
+    REQUIRE(document.get_resources().m_character_styles.empty());
+    REQUIRE(text.m_runs.front().m_character_style ==
+      *parse_node_id("c7210564-0a10-4afa-ae89-55e964bc5147"));
+  }
+
   TEST_CASE("hyperlink") {
     auto document = Document();
     auto report = ImportReport();

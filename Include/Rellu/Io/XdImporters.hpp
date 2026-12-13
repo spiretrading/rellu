@@ -16,10 +16,7 @@
 
 namespace Rellu {
 
-  /**
-   * The ids of the resources imported, kept in an import's states so that
-   * importers link only to resources that exist.
-   */
+  /** The ids of the resources imported, kept in an import's states. */
   struct XdResourceIds {
 
     /** The image resources. */

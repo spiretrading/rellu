@@ -27,7 +27,11 @@
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
+#include "Rellu/Io/XdImporters.hpp"
+#include "Rellu/Io/XdPackage.hpp"
+#include "Rellu/Io/XdWriter.hpp"
 #include "Rellu/Localization/Localization.hpp"
+#include "Rellu/Model/DocumentComparison.hpp"
 #include "Rellu/Ui/Clipboard.hpp"
 #include "TestDocument.hpp"
 
@@ -720,6 +724,51 @@ TEST_SUITE("Clipboard") {
     REQUIRE(other.get(copies[1]).m_header.m_name == "Loose");
     REQUIRE(editor.undo());
     REQUIRE(!other.find(ids.m_master_shape));
+  }
+
+  TEST_CASE("other_document_assets") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto swatch = ColorSwatch();
+      swatch.m_name = "Accent";
+      swatch.m_color = make_color(0, 0, 255);
+      auto swatch_id = transaction.add_swatch(swatch);
+      auto style = CharacterStyle();
+      style.m_name = "Title";
+      style.m_style = document.get(ids.m_label).get_text()->m_base_style;
+      auto style_id = transaction.add_character_style(style);
+      auto shape = *document.get(ids.m_background).get_shape();
+      shape.m_style.m_fill = SolidFill(swatch.m_color, swatch_id);
+      transaction.replace_payload(ids.m_background, shape);
+      auto text = *document.get(ids.m_label).get_text();
+      for(auto& run : text.m_runs) {
+        run.m_character_style = style_id;
+      }
+      transaction.replace_payload(ids.m_label, text);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_card}));
+    auto other = Document();
+    auto editor = Editor(other);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    REQUIRE(other.get_resources().m_swatches.empty());
+    REQUIRE(other.get_resources().m_character_styles.empty());
+    auto& card = other.get(editor.get_selection().get_primary());
+    auto& background = other.get(card.m_children.front());
+    REQUIRE(std::get<SolidFill>(background.get_shape()->m_style.m_fill) ==
+      std::get<SolidFill>(
+        document.get(ids.m_background).get_shape()->m_style.m_fill));
+    auto& label = other.get(card.m_children.back());
+    REQUIRE(label.get_text()->m_runs ==
+      document.get(ids.m_label).get_text()->m_runs);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(other)), reopened);
+    auto differences = find_differences(other, reopened);
+    std::erase(differences, "document opaque data differs");
+    REQUIRE(differences.empty());
   }
 
   TEST_CASE("other_document_components") {
