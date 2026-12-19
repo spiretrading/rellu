@@ -320,13 +320,14 @@ namespace {
         QTreeView::paintEvent(event);
         setDropIndicatorShown(is_shown);
         auto position = dropIndicatorPosition();
-        if(!is_dropping() || (position != AboveItem &&
+        if(!is_dropping() || (!m_is_after_last && position != AboveItem &&
             position != BelowItem)) {
           return;
         }
         auto rect =
           visualRect(m_drop.sibling(m_drop.row(), LayersModel::NAME));
-        auto top = position == AboveItem ? rect.top() : rect.bottom() + 1;
+        auto top = position == AboveItem && !m_is_after_last ? rect.top() :
+          rect.bottom() + 1;
         auto painter = QPainter(viewport());
         painter.fillRect(QRect(rect.left() + DROP_LINE_LEFT, top,
           viewport()->width() - DROP_LINE_RIGHT - rect.left() -
@@ -334,13 +335,27 @@ namespace {
       }
 
       void dragMoveEvent(QDragMoveEvent* event) override {
-        QTreeView::dragMoveEvent(event);
+        auto point = event->position().toPoint();
+        auto last = find_last_row();
+        auto is_after_last = is_below(last, point);
+        if(is_after_last) {
+          if(model()->canDropMimeData(event->mimeData(), Qt::MoveAction,
+              last.row() + 1, 0, last.parent())) {
+            event->setDropAction(Qt::MoveAction);
+            event->accept();
+          } else {
+            event->ignore();
+          }
+        } else {
+          QTreeView::dragMoveEvent(event);
+        }
         auto drop = QPersistentModelIndex();
         if(event->isAccepted()) {
-          drop = indexAt(event->position().toPoint());
+          drop = is_after_last ? last : indexAt(point);
         }
-        if(drop != m_drop) {
+        if(drop != m_drop || is_after_last != m_is_after_last) {
           m_drop = drop;
+          m_is_after_last = is_after_last;
           viewport()->update();
         }
       }
@@ -348,12 +363,27 @@ namespace {
       void dragLeaveEvent(QDragLeaveEvent* event) override {
         QTreeView::dragLeaveEvent(event);
         m_drop = QPersistentModelIndex();
+        m_is_after_last = false;
         viewport()->update();
       }
 
       void dropEvent(QDropEvent* event) override {
-        QTreeView::dropEvent(event);
+        auto last = find_last_row();
+        if(is_below(last, event->position().toPoint())) {
+          if(model()->dropMimeData(event->mimeData(), Qt::MoveAction,
+              last.row() + 1, 0, last.parent())) {
+            event->setDropAction(Qt::MoveAction);
+            event->accept();
+          } else {
+            event->ignore();
+          }
+          stopAutoScroll();
+          setState(NoState);
+        } else {
+          QTreeView::dropEvent(event);
+        }
         m_drop = QPersistentModelIndex();
+        m_is_after_last = false;
         viewport()->update();
       }
 
@@ -384,14 +414,33 @@ namespace {
 
     private:
       QPersistentModelIndex m_drop;
+      bool m_is_after_last = false;
 
       bool is_dropping() const {
         return state() == DraggingState && m_drop.isValid();
       }
 
       bool is_drop_target(const QModelIndex& index) const {
-        return is_dropping() && dropIndicatorPosition() == OnItem &&
-          index.row() == m_drop.row() && index.parent() == m_drop.parent();
+        return is_dropping() && !m_is_after_last &&
+          dropIndicatorPosition() == OnItem && index.row() == m_drop.row() &&
+          index.parent() == m_drop.parent();
+      }
+
+      QModelIndex find_last_row() const {
+        auto count = model() ? model()->rowCount(rootIndex()) : 0;
+        if(count == 0) {
+          return QModelIndex();
+        }
+        auto last = model()->index(count - 1, 0, rootIndex());
+        while(isExpanded(last) && model()->rowCount(last) != 0) {
+          last = model()->index(model()->rowCount(last) - 1, 0, last);
+        }
+        return last;
+      }
+
+      bool is_below(const QModelIndex& last, QPoint point) const {
+        return last.isValid() && !indexAt(point).isValid() &&
+          point.y() > visualRect(last).bottom();
       }
   };
 

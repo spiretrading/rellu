@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDropEvent>
 #include <QFont>
 #include <QFontMetrics>
 #include <QHeaderView>
@@ -16,6 +17,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QRect>
@@ -55,6 +57,15 @@ namespace {
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier);
     QCoreApplication::sendEvent(view.viewport(), &release);
+  }
+
+  struct DropHandler : QTreeView {
+    using QTreeView::dropEvent;
+  };
+
+  void send_drop(QTreeView& view, QDropEvent& event) {
+    auto handler = &DropHandler::dropEvent;
+    (view.*handler)(&event);
   }
 
   void hover(QTreeView& view, const QModelIndex& index) {
@@ -544,6 +555,36 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(document.get(ids.m_card).m_children.back() == ids.m_ellipse);
     REQUIRE(panel.move(std::vector{ids.m_ellipse}, ids.m_card, 0));
     REQUIRE(document.get(ids.m_card).m_children.front() == ids.m_ellipse);
+  }
+
+  TEST_CASE("drop_below_last_row") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    auto& model = panel.get_model();
+    auto& view = panel.get_view();
+    editor.get_selection().select(ids.m_label);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto last = model.find(ids.m_background);
+    REQUIRE(view.indexBelow(last) == QModelIndex());
+    auto rect = view.visualRect(last);
+    auto point = QPointF(rect.center().x(), rect.bottom() + 4);
+    REQUIRE(!view.indexAt(point.toPoint()).isValid());
+    auto data = std::unique_ptr<QMimeData>(
+      model.mimeData({model.find(ids.m_label).siblingAtColumn(
+        LayersModel::NAME)}));
+    auto drop = QDropEvent(point, Qt::MoveAction, data.get(), Qt::LeftButton,
+      Qt::NoModifier);
+    send_drop(view, drop);
+    REQUIRE(drop.isAccepted());
+    REQUIRE(document.get(ids.m_label).m_parent == ids.m_card);
+    REQUIRE(document.get(ids.m_card).m_children ==
+      std::vector({ids.m_label, ids.m_background}));
+    panel.hide();
   }
 
   TEST_CASE("selected_move") {
