@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -10,6 +13,7 @@
 #include <unordered_set>
 #include <utility>
 #include <variant>
+#include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -42,6 +46,82 @@ namespace {
     ChangeMask::CONSTRAINTS | ChangeMask::EXPORT | ChangeMask::STYLE;
   constexpr auto SHOWN_CHANGES = RENDERING_CHANGES | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::VISIBILITY;
+
+  class IdSet {
+    public:
+      IdSet()
+        : m_size(0),
+          m_has_nil(false) {}
+
+      template<typename Iterator>
+      IdSet(Iterator first, Iterator last)
+          : IdSet() {
+        reserve(static_cast<std::size_t>(std::distance(first, last)));
+        insert(first, last);
+      }
+
+      void reserve(std::size_t count) {
+        auto capacity = std::bit_ceil(std::max<std::size_t>(16, 2 * count));
+        if(capacity > m_slots.size()) {
+          rehash(capacity);
+        }
+      }
+
+      bool insert(const NodeId& id) {
+        if(id.is_nil()) {
+          return !std::exchange(m_has_nil, true);
+        }
+        if(2 * (m_size + 1) > m_slots.size()) {
+          rehash(std::max<std::size_t>(16, 2 * m_slots.size()));
+        }
+        auto& slot = m_slots[find(id)];
+        if(!slot.is_nil()) {
+          return false;
+        }
+        slot = id;
+        ++m_size;
+        return true;
+      }
+
+      template<typename Iterator>
+      void insert(Iterator first, Iterator last) {
+        for(; first != last; ++first) {
+          insert(*first);
+        }
+      }
+
+      bool contains(const NodeId& id) const {
+        if(id.is_nil()) {
+          return m_has_nil;
+        }
+        return !m_slots.empty() && !m_slots[find(id)].is_nil();
+      }
+
+    private:
+      std::vector<NodeId> m_slots;
+      std::size_t m_size;
+      bool m_has_nil;
+
+      std::size_t find(const NodeId& id) const {
+        auto mask = m_slots.size() - 1;
+        auto hash = static_cast<std::uint64_t>(std::hash<NodeId>()(id));
+        auto i = static_cast<std::size_t>(
+          (hash * 0x9E3779B97F4A7C15ULL) >> 32) & mask;
+        while(!m_slots[i].is_nil() && m_slots[i] != id) {
+          i = (i + 1) & mask;
+        }
+        return i;
+      }
+
+      void rehash(std::size_t capacity) {
+        auto slots = std::exchange(m_slots, std::vector<NodeId>(capacity));
+        for(auto& id : slots) {
+          if(!id.is_nil()) {
+            m_slots[find(id)] = id;
+          }
+        }
+      }
+  };
 
   struct Context {
     const Document* m_document;
@@ -88,8 +168,8 @@ namespace {
 
   struct Analysis {
     std::unordered_map<NodeId, ChangeMask> m_masks;
-    std::unordered_set<NodeId> m_arrived;
-    std::unordered_set<NodeId> m_containing;
+    IdSet m_arrived;
+    IdSet m_containing;
     std::unordered_map<NodeId, Entry> m_entries;
     std::vector<NodeId> m_references;
   };
@@ -2181,6 +2261,8 @@ namespace {
           : m_document(&document),
             m_inserted(
               changes.m_inserted.begin(), changes.m_inserted.end()) {
+        m_containing.reserve(changes.m_inserted.size() +
+          changes.m_moved.size() + changes.m_modified.size());
         for(auto& id : changes.m_inserted) {
           mark(id);
         }
@@ -2217,14 +2299,14 @@ namespace {
 
     private:
       const Document* m_document;
-      std::unordered_set<NodeId> m_inserted;
-      std::unordered_set<NodeId> m_containing;
-      std::unordered_set<NodeId> m_expanded;
+      IdSet m_inserted;
+      IdSet m_containing;
+      IdSet m_expanded;
       std::unordered_map<NodeId, ChangeMask> m_changes;
 
       void mark(const NodeId& id) {
         auto current = id;
-        while(!current.is_nil() && m_containing.insert(current).second) {
+        while(!current.is_nil() && m_containing.insert(current)) {
           auto node = m_document->find(current);
           current = node ? node->m_parent : NodeId();
         }
@@ -2424,7 +2506,8 @@ namespace {
           document, originals, expansions, *original->second, mask);
       }
     }
-    auto inserted = std::unordered_set<NodeId>();
+    auto inserted = IdSet();
+    inserted.reserve(changes.m_inserted.size());
     for(auto& id : changes.m_inserted) {
       if(auto mask = expansions.find_changes(id)) {
         analysis.m_masks[id] |= *mask;
@@ -2434,6 +2517,9 @@ namespace {
     }
     analysis.m_arrived = inserted;
     analysis.m_arrived.insert(changes.m_moved.begin(), changes.m_moved.end());
+    analysis.m_containing.reserve(
+      changes.m_inserted.size() + changes.m_moved.size() +
+      changes.m_modified.size());
     auto touched = std::vector<NodeId>();
     touched.insert(
       touched.end(), changes.m_inserted.begin(), changes.m_inserted.end());
@@ -2442,6 +2528,8 @@ namespace {
     for(auto& change : changes.m_modified) {
       touched.push_back(change.m_id);
     }
+    auto rooted = IdSet();
+    auto path = std::vector<NodeId>();
     for(auto& id : touched) {
       auto node = document.find(id);
       if(!node) {
@@ -2483,12 +2571,21 @@ namespace {
       auto parent_id = node->m_parent;
       auto is_inside_arrival = is_arrived;
       auto is_inside_component = false;
-      for(auto depth = 0; !parent_id.is_nil() && depth != MAXIMUM_DEPTH;
-          ++depth) {
-        auto parent = document.find(parent_id);
-        if(!parent) {
+      auto is_passive = !is_layout && !is_set(mask, ChangeMask::STYLE);
+      auto is_rooted = false;
+      path.clear();
+      for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+        if(parent_id.is_nil() || is_passive && is_inside_arrival &&
+            child != id && rooted.contains(parent_id)) {
+          is_rooted = true;
           break;
         }
+        auto parent = document.find(parent_id);
+        if(!parent) {
+          is_rooted = true;
+          break;
+        }
+        path.push_back(parent_id);
         analysis.m_containing.insert(parent_id);
         if(has_layout(*parent)) {
           auto& group = *parent->get_group();
@@ -2531,6 +2628,9 @@ namespace {
             group && group->m_component_instance) {
           is_inside_component = true;
         }
+      }
+      if(is_rooted) {
+        rooted.insert(path.begin(), path.end());
       }
     }
     for(auto& entry : analysis.m_entries) {
