@@ -5482,27 +5482,6 @@ namespace {
         return find_original(id);
       }
 
-      std::optional<Matrix> get_previous_transform(const NodeId& source) {
-        auto id = source;
-        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
-          auto node = find_unchanged(id);
-          if(!node) {
-            node = m_document->find(id);
-          }
-          if(!node) {
-            return std::nullopt;
-          }
-          auto reference = node->get_reference();
-          if(!reference) {
-            return node->m_header.m_transform;
-          } else if(reference->m_transform) {
-            return *reference->m_transform;
-          }
-          id = reference->m_source;
-        }
-        return std::nullopt;
-      }
-
       bool follow_transform(const Context& context, const NodeId& id,
           const NodeId& source, ChangeMask mask) {
         auto& node = m_document->get(id);
@@ -5513,12 +5492,15 @@ namespace {
           return false;
         }
         auto reference = *node.get_reference();
-        auto previous = get_previous_transform(source);
-        if(reference.m_transform == values->m_header.m_transform ||
-            !previous || !is_near(*reference.m_transform, *previous)) {
+        auto transform = keep_stacked(id, values->m_header.m_transform);
+        if(reference.m_transform == transform) {
           return false;
         }
-        reference.m_transform = values->m_header.m_transform;
+        if(transform == values->m_header.m_transform) {
+          reference.m_transform = std::nullopt;
+        } else {
+          reference.m_transform = transform;
+        }
         auto target = node;
         target.m_payload = reference;
         note_previous(id, mask);

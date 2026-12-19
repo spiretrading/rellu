@@ -3039,7 +3039,7 @@ TEST_SUITE("ComponentCommands") {
     {
       auto transaction = Transaction(document);
       auto reference = *document.get(copy).get_reference();
-      reference.m_transform = make_translation(10.00003, 5);
+      reference.m_transform = make_translation(10.1, 5);
       transaction.replace_payload(copy, reference);
       transaction.commit();
     }
@@ -3060,7 +3060,7 @@ TEST_SUITE("ComponentCommands") {
       history.undo();
     }
     REQUIRE(get_transform(document, copy) ==
-      make_translation(10.00003, 5));
+      make_translation(10.1, 5));
   }
 
   TEST_CASE("linked_component") {
