@@ -200,6 +200,32 @@ TEST_SUITE("Bounds") {
       m_scroll_group, Rect(0, 0, 100, 100)) == Rect(2, 3, 20, 30));
   }
 
+  TEST_CASE("repeat_grid") {
+    auto document = Document();
+    auto grid = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      auto role = RepeatGrid();
+      role.m_cell_size = Size(55, 20);
+      role.m_row_count = 2;
+      role.m_size = Size(48, 40);
+      group.m_repeat_grid = role;
+      grid = transaction.append(NodeId(),
+        make_header("Grid", make_translation(100, 100)), group);
+      for(auto y : {0, 20}) {
+        transaction.append(grid, make_header("Cell", make_translation(0, y)),
+          make_rectangle_shape(55, 20));
+      }
+      transaction.commit();
+    }
+    REQUIRE(get_local_bounds(document, grid) == Rect(0, 0, 48, 40));
+    REQUIRE(get_world_bounds(document, grid, BoundsType::VISUAL) ==
+      Rect(100, 100, 48, 40));
+    REQUIRE(get_world_bounds(document, grid, BoundsType::DRAW) ==
+      Rect(100, 100, 48, 40));
+  }
+
   TEST_CASE("text_measurer") {
     auto document = Document();
     auto scene = build_scene(document);
