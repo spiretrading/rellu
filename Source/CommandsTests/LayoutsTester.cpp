@@ -1070,6 +1070,19 @@ TEST_SUITE("Layouts") {
     require_frame(document, background, Rect(0, 0, 200, 50));
   }
 
+  TEST_CASE("group_background") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto transform = get_transform(document, scene.m_background);
+    auto history = History(document);
+    auto group = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(
+        std::vector{scene.m_background}))).get_group();
+    REQUIRE(document.get(group).m_parent == scene.m_stack);
+    REQUIRE(document.get(group).m_header.m_transform == Matrix());
+    REQUIRE(get_transform(document, scene.m_background) == transform);
+  }
+
   TEST_CASE("repeat_grid_stack_margins") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL, true);

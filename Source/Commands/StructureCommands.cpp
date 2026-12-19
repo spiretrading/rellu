@@ -550,31 +550,14 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
   auto& topmost = nodes.back();
   auto parent = document.get(topmost).m_parent;
   auto index = get_index(document, topmost) + 1;
-  auto inverse = invert(get_world_transform(document, parent));
-  if(!inverse) {
+  if(!invert(get_world_transform(document, parent))) {
     throw std::invalid_argument("The container's transform is singular.");
-  }
-  auto origin = std::optional<Point>();
-  for(auto& id : nodes) {
-    if(auto bounds = get_bounds(document, id,
-        *inverse * get_world_transform(document, id), BoundsType::GEOMETRY,
-        m_measurer)) {
-      if(origin) {
-        origin = Point(std::min(origin->m_x, bounds->m_x),
-          std::min(origin->m_y, bounds->m_y));
-      } else {
-        origin = bounds->get_top_left();
-      }
-    }
   }
   auto header = NodeHeader();
   header.m_name = m_name;
   if(header.m_name.empty()) {
     header.m_name = make_node_name(
       document, std::string(localize("name", "Group")) + ' ');
-  }
-  if(origin) {
-    header.m_transform = make_translation(origin->m_x, origin->m_y);
   }
   header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   m_group = transaction.insert(parent, index, std::move(header), Group());

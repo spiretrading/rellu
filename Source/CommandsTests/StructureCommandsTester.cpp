@@ -144,6 +144,7 @@ TEST_SUITE("StructureCommands") {
     auto history = History(document);
     auto rectangle = get_world_transform(document, scene.m_rectangle);
     auto mask = get_world_transform(document, scene.m_mask);
+    auto transform = get_transform(document, scene.m_rectangle);
     auto command = require_undoable(history, std::make_unique<GroupCommand>(
       std::vector{scene.m_mask, scene.m_rectangle}));
     REQUIRE(history.get_undo_label() == "Group");
@@ -154,8 +155,8 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(document.get_children(group) ==
       std::vector{scene.m_rectangle, scene.m_mask});
     REQUIRE(document.get(group).m_header.m_name == "Group 1");
-    REQUIRE(document.get(group).m_header.m_transform ==
-      make_translation(10, 10));
+    REQUIRE(document.get(group).m_header.m_transform == Matrix());
+    REQUIRE(get_transform(document, scene.m_rectangle) == transform);
     require_near(get_world_transform(document, scene.m_rectangle), rectangle);
     require_near(get_world_transform(document, scene.m_mask), mask);
   }
