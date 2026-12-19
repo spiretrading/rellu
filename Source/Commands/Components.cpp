@@ -3179,6 +3179,18 @@ namespace {
           previous->m_component != role->m_component);
       }
 
+      bool has_stored_state(const NodeId& id, const StateId& state) const {
+        auto role = get_instance_role(m_document->get(id));
+        auto component = find_component(role->m_component);
+        if(!component) {
+          return false;
+        }
+        auto target = state.is_nil() ? component->m_default_state : state;
+        return std::ranges::any_of(role->m_states, [&] (const auto& stored) {
+          return stored.m_id == target && m_document->find(stored.m_tree);
+        });
+      }
+
       bool shows_other_state(
           const NodeId& id, const ComponentInstance& instance) const {
         auto node = m_document->find(id);
@@ -3200,7 +3212,12 @@ namespace {
           if(context && context->m_kind == ContextKind::MAIN) {
             auto source = get_source(*context, change.m_id);
             if(shows_other_state(source, role)) {
+              auto is_stored = has_stored_state(source, role.m_state);
               show_state(source, role);
+              if(is_stored) {
+                follow_instance_state(
+                  *m_document, *m_transaction, change.m_id, source);
+              }
             }
           } else if(is_definition(find_tree(change.m_id))) {
             show_state(change.m_id, role);
