@@ -2803,7 +2803,7 @@ std::optional<double> Rellu::get_item_margin(
 }
 
 std::optional<double> Rellu::get_arrival_margin(
-    const Document& document, const NodeId& id) {
+    const Document& document, const NodeId& id, bool has_background) {
   auto node = document.find(id);
   auto parent = node ? document.find(node->m_parent) : nullptr;
   auto rendered = parent ? find_rendered_node(document, parent->get_id()) :
@@ -2813,7 +2813,8 @@ std::optional<double> Rellu::get_arrival_margin(
     return std::nullopt;
   }
   auto children = parent->m_children;
-  if(group->m_stack->m_has_background && !children.empty()) {
+  if(has_background && group->m_stack->m_has_background &&
+      !children.empty()) {
     children.erase(children.begin());
   }
   auto entries = std::vector<NodeId>(children.rbegin(), children.rend());

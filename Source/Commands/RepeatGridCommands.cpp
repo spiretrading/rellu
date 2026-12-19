@@ -279,10 +279,14 @@ void RepeatGridCommand::apply(
     return;
   }
   auto margins = std::vector<std::optional<double>>();
+  auto has_background = true;
   if(is_stacked) {
     for(auto& id : nodes) {
       margins.push_back(get_item_margin(document, id));
     }
+    auto& siblings = document.get(parent).m_children;
+    has_background = !layout->m_stack->m_has_background ||
+      std::find(nodes.begin(), nodes.end(), siblings.front()) == nodes.end();
   }
   auto cell = NodeHeader();
   cell.m_is_naming_disabled = true;
@@ -293,7 +297,7 @@ void RepeatGridCommand::apply(
   if(is_stacked) {
     auto margin = document.get(m_grid).m_header.m_stack_margin;
     if(!margin) {
-      margin = get_arrival_margin(document, m_grid);
+      margin = get_arrival_margin(document, m_grid, has_background);
     }
     if(margin) {
       auto header = document.get(cell_id).m_header;

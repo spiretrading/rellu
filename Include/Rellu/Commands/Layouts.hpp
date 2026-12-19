@@ -150,10 +150,13 @@ namespace Rellu {
    * the first, and the previous item's for any other.
    * @param document The document holding the node.
    * @param id The node's id.
+   * @param has_background Whether the stack's first child is its background
+   *        when the stack has one, as it is not just after the background
+   *        has been moved out.
    * @return The space, or none.
    */
   std::optional<double> get_arrival_margin(
-    const Document& document, const NodeId& id);
+    const Document& document, const NodeId& id, bool has_background = true);
 
   /**
    * Arranges the visible items of a stack one after another from the start

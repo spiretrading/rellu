@@ -1105,6 +1105,18 @@ TEST_SUITE("Layouts") {
     REQUIRE(document.get(cell).m_header.m_stack_margin == margin);
   }
 
+  TEST_CASE("repeat_grid_cell_arrival_margin") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{scene.m_background, scene.m_b, scene.m_c}))).get_grid();
+    auto cell = document.get(grid).m_children.front();
+    REQUIRE(document.get(cell).m_header.m_stack_margin == 10.0);
+    REQUIRE(get_item_margin(document, grid) == 10.0);
+  }
+
   TEST_CASE("padding_background_gain") {
     auto document = Document();
     auto transaction = Transaction(document);
