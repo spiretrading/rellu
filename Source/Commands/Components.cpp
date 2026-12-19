@@ -2447,6 +2447,78 @@ namespace {
         }
       }
 
+      bool has_own_layers(const NodeId& root) const {
+        auto pending = std::vector<NodeId>(m_document->get(root).m_children);
+        while(!pending.empty()) {
+          auto& node = m_document->get(pending.back());
+          pending.pop_back();
+          auto reference = node.get_reference();
+          if(!reference || reference->m_transform) {
+            return true;
+          }
+          pending.insert(
+            pending.end(), node.m_children.begin(), node.m_children.end());
+        }
+        return false;
+      }
+
+      bool is_placed_alike(const NodeId& copy, const NodeId& source) const {
+        auto& placed = m_document->get(source);
+        auto& node = m_document->get(copy);
+        return !placed.get_reference() && !node.get_reference() &&
+          node.m_header.m_transform == placed.m_header.m_transform;
+      }
+
+      void follow_placements(const std::vector<NodeId>& ids) {
+        auto trees = std::vector<std::pair<NodeId, std::vector<NodeId>>>();
+        auto indices = std::unordered_map<NodeId, std::size_t>();
+        for(auto& id : ids) {
+          if(!m_document->find(id)) {
+            continue;
+          }
+          auto tree = find_tree(id);
+          if(tree.is_nil()) {
+            continue;
+          }
+          auto index = indices.try_emplace(tree, trees.size());
+          if(index.second) {
+            trees.emplace_back(tree, std::vector<NodeId>());
+          }
+          trees[index.first->second].second.push_back(id);
+        }
+        auto is_followed = false;
+        for(auto& [tree, placed] : trees) {
+          auto dependents = get_dependents(tree);
+          std::erase_if(dependents, [&] (const auto& dependent) {
+            return dependent.m_kind == ContextKind::MAIN ||
+              !has_own_layers(dependent.m_root);
+          });
+          if(dependents.empty()) {
+            continue;
+          }
+          is_followed = true;
+          prepare_materialized_copies(dependents);
+          for(auto& dependent : dependents) {
+            for(auto& id : placed) {
+              for(auto& copy : get_materialized_copies(dependent, id)) {
+                if(!is_placed_alike(copy, id)) {
+                  sync_copy(dependent, copy, id, ChangeMask::TRANSFORM);
+                }
+              }
+            }
+          }
+        }
+        if(!is_followed) {
+          return;
+        }
+        while(!m_sources.empty()) {
+          auto event = m_sources.front();
+          m_sources.pop_front();
+          propagate(event);
+        }
+        write_sync_maps();
+      }
+
       void run(const ChangeSet& changes) {
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
@@ -6988,6 +7060,16 @@ namespace {
     return role && !role->m_is_main && is_in_main(document, change.m_id);
   }
 
+  bool is_arranged_placement(
+      const Document& document, const NodeChange& change) {
+    if(!is_set(change.m_mask, ChangeMask::TRANSFORM)) {
+      return false;
+    }
+    auto node = document.find(change.m_id);
+    return node && is_arranged(document, node->m_parent) &&
+      is_definition(document, find_root(document, change.m_id));
+  }
+
   bool is_in_component_grid(const Document& document, const NodeId& id) {
     auto is_repeated = false;
     auto node = document.find(id);
@@ -7139,7 +7221,8 @@ bool Rellu::refresh_component_layouts(
     std::back_inserter(repeated.m_inserted), is_repeated);
   std::copy_if(changes.m_moved.begin(), changes.m_moved.end(),
     std::back_inserter(repeated.m_moved), is_repeated);
-  auto roles = std::vector<NodeChange>();
+  auto followed = std::vector<NodeChange>();
+  auto placements = std::vector<NodeId>();
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
@@ -7148,22 +7231,28 @@ bool Rellu::refresh_component_layouts(
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
     } else if(is_nested_role_change(document, change)) {
-      roles.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
+      followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
+    } else if(is_arranged_placement(document, change)) {
+      placements.push_back(change.m_id);
     }
   }
-  if(repeated.m_modified.empty() && roles.empty()) {
-    return false;
+  auto is_placed = !placements.empty() &&
+    append(changes, amend(document, [&] (auto& transaction) {
+      Refresh(document, &transaction).follow_placements(placements);
+    }));
+  if(repeated.m_modified.empty() && followed.empty()) {
+    return is_placed;
   }
   repeated.m_removed = changes.m_removed;
   append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).drop_repeated(changes, repeated);
   }));
   repeated.m_modified.insert(
-    repeated.m_modified.end(), roles.begin(), roles.end());
+    repeated.m_modified.end(), followed.begin(), followed.end());
   if(!append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).run(repeated);
   }))) {
-    return false;
+    return is_placed;
   }
   append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).conform(changes);
