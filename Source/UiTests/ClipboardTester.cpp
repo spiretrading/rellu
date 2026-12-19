@@ -12,10 +12,12 @@
 #include <variant>
 #include <vector>
 #include <doctest/doctest.h>
+#include <QClipboard>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
 #include <QTemporaryDir>
@@ -1290,6 +1292,20 @@ TEST_SUITE("Clipboard") {
     foreign.setText("Other");
     Clipboard::remove_stale_images(directory, &foreign);
     REQUIRE(list().empty());
+  }
+
+  TEST_CASE("release_system_data") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto clipboard = Clipboard(std::filesystem::path());
+    REQUIRE(clipboard.copy(document, {ids.m_card}));
+    QGuiApplication::clipboard()->setMimeData(
+      clipboard.make_mime_data().release());
+    Clipboard::release_system_data();
+    auto data = QGuiApplication::clipboard()->mimeData();
+    REQUIRE(data);
+    REQUIRE(Clipboard::is_loadable(*data));
+    QGuiApplication::clipboard()->clear();
   }
 
   TEST_CASE("svg") {

@@ -158,5 +158,6 @@ int main(int argc, char** argv) {
   }
   auto result = application.exec();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  Clipboard::release_system_data();
   return result;
 }

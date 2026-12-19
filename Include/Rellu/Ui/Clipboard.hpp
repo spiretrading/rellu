@@ -133,6 +133,13 @@ namespace Rellu {
       static void remove_stale_images(
         const std::filesystem::path& directory, const QMimeData* data);
 
+      /**
+       * Empties the system clipboard if it holds copied nodes this
+       * application placed there, as Adobe XD leaves nothing to paste once
+       * it quits.
+       */
+      static void release_system_data();
+
       /** Returns <code>true</code> iff nothing is held. */
       bool is_empty() const;
 

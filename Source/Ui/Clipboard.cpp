@@ -16,10 +16,12 @@
 #include <utility>
 #include <variant>
 #include <QBuffer>
+#include <QClipboard>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
 #include <QJsonDocument>
@@ -2637,6 +2639,16 @@ void Clipboard::remove_stale_images(
   }
   for(auto& path : stale) {
     std::filesystem::remove_all(path, error);
+  }
+}
+
+void Clipboard::release_system_data() {
+  auto clipboard = QGuiApplication::clipboard();
+  if(!clipboard || !clipboard->ownsClipboard()) {
+    return;
+  }
+  if(auto data = clipboard->mimeData(); data && data->hasFormat(XD_TYPE)) {
+    clipboard->clear();
   }
 }
 
