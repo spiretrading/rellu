@@ -156,6 +156,7 @@ namespace {
     bool m_is_copied = false;
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
+    NodeId m_kept;
   };
 
   struct Entry {
@@ -675,6 +676,9 @@ namespace {
         }
         if(start) {
           *start -= plan.m_shift;
+        }
+        if(!plan.m_kept.is_nil() && items.front() == plan.m_kept) {
+          start = get_start(bounds.at(plan.m_kept));
         }
       }
       if(!start) {
@@ -1307,6 +1311,35 @@ namespace {
       }
     }
     return 0;
+  }
+
+  NodeId find_vacated_item(
+      const Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto& children = document.get(id).m_children;
+    for(auto i = children.rbegin(); i != children.rend(); ++i) {
+      auto node = document.find(*i);
+      auto group = node ? node->get_group() : nullptr;
+      if(!group || !group->m_padding || !group->m_padding->m_is_content_aware ||
+          group->m_padding->m_has_background) {
+        continue;
+      }
+      auto record = find_original(context, originals, *i);
+      auto original = find_original_group(context, originals, record);
+      if(!original || !original->m_padding ||
+          original->m_padding->m_has_background) {
+        continue;
+      }
+      auto& layers = node->m_children;
+      if(std::any_of(record->m_children.begin(), record->m_children.end(),
+          [&] (const auto& layer) {
+            return std::find(layers.begin(), layers.end(), layer) ==
+              layers.end();
+          })) {
+        return *i;
+      }
+    }
+    return NodeId();
   }
 
   std::optional<MarginPlan> make_margin_plan(
@@ -3096,6 +3129,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           plan.m_margins = make_margin_plan(context, originals, id);
           plan.m_shift = get_emptied_shift(
             context, originals, id, payload.m_stack->m_orientation);
+          plan.m_kept = find_vacated_item(context, originals, id);
           for(auto& item : entry.m_translated) {
             if(!entry.m_reshaped.contains(item)) {
               plan.m_moved.insert(item);

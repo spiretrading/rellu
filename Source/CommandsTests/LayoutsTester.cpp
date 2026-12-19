@@ -1039,6 +1039,33 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_child_leaves") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto stack = Group();
+    stack.m_stack = Stack(Orientation::VERTICAL);
+    auto parent = transaction.append(
+      NodeId(), make_header("Stack", make_translation(300, 400)), stack);
+    auto group = Group();
+    group.m_padding = Padding(Margins(50, 50, 50, 50), true, false);
+    auto box = transaction.append(
+      parent, make_header("Box", make_translation(-700, -300)), group);
+    auto body = transaction.append(box,
+      make_header("Body", make_translation(50, 126)),
+      make_rectangle_shape(100, 40));
+    auto title = transaction.append(box,
+      make_header("Title", make_translation(50, 52)),
+      make_rectangle_shape(100, 24));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{title}, NodeId(), 0, EmptiedParents::ALL));
+    REQUIRE(document.get(title).m_parent.is_nil());
+    REQUIRE(get_transform(document, box) == make_translation(-700, -300));
+    REQUIRE(get_transform(document, body) == make_translation(50, 126));
+  }
+
   TEST_CASE("padding_background_text") {
     for(auto is_overlapping : {false, true}) {
       CAPTURE(is_overlapping);
