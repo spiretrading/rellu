@@ -152,6 +152,18 @@ namespace {
     return Placement(source, resolution->m_transform);
   }
 
+  void accumulate(std::optional<Rect>& bounds, const Rect& rect) {
+    if(!bounds) {
+      bounds = rect;
+      return;
+    }
+    auto left = std::min(bounds->get_left(), rect.get_left());
+    auto top = std::min(bounds->get_top(), rect.get_top());
+    auto right = std::max(bounds->get_right(), rect.get_right());
+    auto bottom = std::max(bounds->get_bottom(), rect.get_bottom());
+    bounds = Rect(left, top, right - left, bottom - top);
+  }
+
   std::optional<Rect> get_box(const Document& document, const Node& node,
       const TextMeasurer& measurer) {
     auto group = node.get_group();
@@ -167,8 +179,7 @@ namespace {
         continue;
       }
       if(auto bounds = get_box(document, *child, measurer)) {
-        auto mapped = get_transform(document, id).map(*bounds);
-        box = box ? unite(*box, mapped) : mapped;
+        accumulate(box, get_transform(document, id).map(*bounds));
       }
     }
     return box;
@@ -1283,8 +1294,7 @@ std::optional<Rect> Rellu::get_frame(const Document& document,
       continue;
     }
     if(auto box = get_box(document, *selected, measurer)) {
-      auto mapped = get_world_transform(document, id).map(*box);
-      bounds = bounds ? unite(*bounds, mapped) : mapped;
+      accumulate(bounds, get_world_transform(document, id).map(*box));
     }
   }
   if(!bounds) {

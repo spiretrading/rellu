@@ -473,6 +473,38 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_text(properties, "transform.y") == "200");
   }
 
+  TEST_CASE("axis_aligned_lines") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(100, 50, 800, 600);
+    auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+    auto header = make_header("Rules");
+    header.m_transform = make_translation(10, 100);
+    auto group = transaction.append(board, header, Group());
+    auto add = [&] (ShapeGeometry geometry) {
+      auto shape = Shape();
+      shape.m_geometry = std::move(geometry);
+      return transaction.append(group, make_header("Shape"), shape);
+    };
+    auto horizontal = add(LineShape(Point(-20, 0), Point(60, 0)));
+    add(RectangleShape(Rect(0, 10, 40, 20)));
+    auto vertical = add(LineShape(Point(80, -10), Point(80, 50)));
+    transaction.commit();
+    auto get_frame = [] (const std::vector<PropertyDescriptor>& properties) {
+      return get_text(properties, "transform.x") + ", " +
+        get_text(properties, "transform.y") + ", " +
+        get_text(properties, "transform.width") + ", " +
+        get_text(properties, "transform.height");
+    };
+    REQUIRE(get_frame(extract_properties(document, group)) ==
+      "-10, 90, 100, 60");
+    auto properties =
+      extract_common_properties(document, std::vector{horizontal, vertical});
+    REQUIRE(get_text(properties, "transform.x") == "-10");
+    REQUIRE(get_text(properties, "transform.y") == "90");
+  }
+
   TEST_CASE("missing_node") {
     auto document = Document();
     build_test_document(document);
