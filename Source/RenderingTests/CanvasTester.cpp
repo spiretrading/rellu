@@ -1,8 +1,11 @@
 #include <QtSystemDetection>
 #ifdef Q_OS_WIN
+#include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <doctest/doctest.h>
 #include <QCoreApplication>
 #include <QEvent>
@@ -116,6 +119,29 @@ namespace {
     return image;
   }
 
+  DisplayProfile make_adobe_rgb() {
+    auto profile = DisplayProfile();
+    profile.m_primaries = std::array<std::array<double, 3>, 3>({
+      std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0608673}),
+      std::array<double, 3>({0.0194702, 0.0632019, 0.7445679})});
+    auto curve = ToneCurve(563 / 256.0);
+    profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
+    return profile;
+  }
+
+  bool is_near(QColor color, QColor expected) {
+    return std::abs(color.red() - expected.red()) <= 1 &&
+      std::abs(color.green() - expected.green()) <= 1 &&
+      std::abs(color.blue() - expected.blue()) <= 1 &&
+      color.alpha() == expected.alpha();
+  }
+
+  void send(QWidget& widget, QEvent::Type type) {
+    auto event = QEvent(type);
+    QCoreApplication::sendEvent(&widget, &event);
+  }
+
   std::shared_ptr<Drawing> make_drawing(BlendMode mode) {
     auto list = std::make_shared<DrawList>();
     auto layer = BeginLayerCommand();
@@ -154,6 +180,55 @@ TEST_SUITE("Canvas") {
     REQUIRE(window.paint() == make_image(CANVAS_BACKGROUND));
     window.m_now += milliseconds(1);
     REQUIRE(window.paint() == make_image(QColor(232, 0, 0)));
+  }
+
+  TEST_CASE("color_managed") {
+    auto window = Window();
+    auto& canvas = window.m_canvas;
+    auto& renderer = canvas.get_renderer();
+    renderer.set_drawing(make_drawing(BlendMode::NORMAL));
+    auto profile = std::optional<DisplayProfile>(make_adobe_rgb());
+    auto reads = 0;
+    canvas.set_profile_reader([&] (const QScreen&) {
+      ++reads;
+      return profile;
+    });
+    REQUIRE(!canvas.is_color_managed());
+    REQUIRE(reads == 0);
+    REQUIRE(window.paint() == make_image(QColor(255, 0, 0)));
+    canvas.set_color_managed(true);
+    REQUIRE(canvas.is_color_managed());
+    REQUIRE(reads == 1);
+    auto conversion = renderer.get_conversion();
+    REQUIRE(conversion);
+    REQUIRE(conversion->get_profile() == *profile);
+    auto image = window.paint();
+    auto background = conversion->convert(CANVAS_BACKGROUND);
+    REQUIRE(is_near(image.pixelColor(30, 20), QColor(219, 0, 0)));
+    REQUIRE(is_near(image.pixelColor(2, 2), background));
+    profile = get_srgb_profile();
+    send(canvas, QEvent::ScreenChangeInternal);
+    REQUIRE(reads == 2);
+    REQUIRE(!renderer.get_conversion());
+    REQUIRE(window.paint() == make_image(QColor(255, 0, 0)));
+    profile = make_adobe_rgb();
+    send(canvas, QEvent::WindowActivate);
+    REQUIRE(reads == 3);
+    auto restored = renderer.get_conversion();
+    REQUIRE(restored);
+    send(canvas, QEvent::WindowActivate);
+    REQUIRE(reads == 4);
+    REQUIRE(renderer.get_conversion() == restored);
+    profile = std::nullopt;
+    send(canvas, QEvent::Show);
+    REQUIRE(!renderer.get_conversion());
+    profile = make_adobe_rgb();
+    send(canvas, QEvent::Show);
+    REQUIRE(renderer.get_conversion());
+    canvas.set_color_managed(false);
+    REQUIRE(!renderer.get_conversion());
+    send(canvas, QEvent::WindowActivate);
+    REQUIRE(!renderer.get_conversion());
   }
 }
 #endif

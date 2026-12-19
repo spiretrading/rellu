@@ -62,8 +62,13 @@ bool CanvasFrame::event(QEvent* event) {
 void CanvasFrame::paintEvent(QPaintEvent* event) {
   auto painter = QPainter(this);
   auto region = QRegion(rect()).subtracted(m_canvas->geometry());
+  auto& renderer = m_canvas->get_renderer();
+  auto background = renderer.get_background();
+  if(auto& conversion = renderer.get_conversion()) {
+    background = conversion->convert(background);
+  }
   for(const auto& area : region) {
-    painter.fillRect(area, m_canvas->get_renderer().get_background());
+    painter.fillRect(area, background);
   }
 }
 

@@ -235,6 +235,7 @@ void PreviewWindow::stop() {
   m_player.reset();
   m_document = nullptr;
   m_shown = NodeId();
+  m_view->set_color_managed(false);
   m_view->update();
 }
 
@@ -287,6 +288,8 @@ void PreviewWindow::advance(double seconds) {
 }
 
 void PreviewWindow::update_frame() {
+  m_view->set_color_managed(m_document &&
+    m_document->get_resources().m_color_profile == ColorProfile::SRGB);
   if(!m_player || !m_composer) {
     m_view->get_renderer().set_draw_list(nullptr);
     m_view->update();

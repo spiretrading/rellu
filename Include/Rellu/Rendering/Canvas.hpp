@@ -6,6 +6,7 @@
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Rendering/CanvasRenderer.hpp"
 #include "Rellu/Rendering/DeviceRecovery.hpp"
+#include "Rellu/Rendering/ScreenProfile.hpp"
 
 namespace Rellu {
 
@@ -45,7 +46,31 @@ namespace Rellu {
        */
       virtual void set_view_region(const std::optional<Rect>& region);
 
+      /**
+       * Returns <code>true</code> iff the colors drawn are converted from
+       * sRGB to the profile of the canvas's screen.
+       */
+      bool is_color_managed() const;
+
+      /**
+       * Sets whether the colors drawn are converted from sRGB to the profile
+       * of the canvas's screen, which is read again when the canvas shows,
+       * moves to another screen or its window is activated, drawing again
+       * when the conversion changes. Nothing is converted for a screen
+       * whose profile is sRGB or unknown.
+       * @param is_color_managed <code>true</code> iff colors are converted.
+       */
+      void set_color_managed(bool is_color_managed);
+
+      /**
+       * Sets how the profile of the canvas's screen is read, by default with
+       * read_screen_profile, reading it again.
+       * @param reader The function reading the profile.
+       */
+      void set_profile_reader(ScreenProfileReader reader);
+
     protected:
+      bool event(QEvent* event) override;
       void initialize(QRhiCommandBuffer* buffer) override;
       void render(QRhiCommandBuffer* buffer) override;
       void releaseResources() override;
@@ -57,6 +82,11 @@ namespace Rellu {
       DeviceRecovery m_recovery;
       QTimer m_retry_timer;
       std::optional<Rect> m_view_region;
+      bool m_is_color_managed;
+      ScreenProfileReader m_profile_reader;
+      std::optional<DisplayProfile> m_profile;
+
+      void update_conversion();
   };
 }
 

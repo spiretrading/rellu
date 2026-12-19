@@ -1,5 +1,7 @@
 #include <exception>
+#include <memory>
 #include <utility>
+#include <QEvent>
 #include "Rellu/Rendering/Canvas.hpp"
 
 using namespace Rellu;
@@ -11,7 +13,9 @@ Canvas::Canvas(DeviceRecovery recovery, QWidget* parent)
     : QRhiWidget(parent),
       m_rhi(nullptr),
       m_has_failed(false),
-      m_recovery(std::move(recovery)) {
+      m_recovery(std::move(recovery)),
+      m_is_color_managed(false),
+      m_profile_reader(read_screen_profile) {
   m_retry_timer.setSingleShot(true);
   m_retry_timer.callOnTimeout(this, [this] {
     update();
@@ -31,6 +35,32 @@ Rect Canvas::get_view_region() const {
 
 void Canvas::set_view_region(const std::optional<Rect>& region) {
   m_view_region = region;
+}
+
+bool Canvas::is_color_managed() const {
+  return m_is_color_managed;
+}
+
+void Canvas::set_color_managed(bool is_color_managed) {
+  if(is_color_managed == m_is_color_managed) {
+    return;
+  }
+  m_is_color_managed = is_color_managed;
+  update_conversion();
+}
+
+void Canvas::set_profile_reader(ScreenProfileReader reader) {
+  m_profile_reader = std::move(reader);
+  update_conversion();
+}
+
+bool Canvas::event(QEvent* event) {
+  auto type = event->type();
+  if(type == QEvent::Show || type == QEvent::ScreenChangeInternal ||
+      type == QEvent::WindowActivate) {
+    update_conversion();
+  }
+  return QRhiWidget::event(event);
 }
 
 void Canvas::initialize(QRhiCommandBuffer* buffer) {
@@ -87,4 +117,28 @@ void Canvas::releaseResources() {
   m_has_failed = false;
   m_renderer.release();
   m_rhi = nullptr;
+}
+
+void Canvas::update_conversion() {
+  auto profile = std::optional<DisplayProfile>();
+  if(m_is_color_managed && m_profile_reader) {
+    if(auto display = screen()) {
+      profile = m_profile_reader(*display);
+    }
+  }
+  if(profile == m_profile) {
+    return;
+  }
+  m_profile = std::move(profile);
+  auto conversion = std::shared_ptr<const DisplayConversion>();
+  if(m_profile) {
+    conversion = std::make_shared<const DisplayConversion>(*m_profile);
+    if(conversion->is_identity()) {
+      conversion = nullptr;
+    }
+  }
+  if(conversion || m_renderer.get_conversion()) {
+    m_renderer.set_conversion(std::move(conversion));
+    update();
+  }
 }

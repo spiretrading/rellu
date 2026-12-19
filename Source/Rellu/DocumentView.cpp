@@ -388,6 +388,8 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
       overlay.m_shapes.begin(), outside.begin(), outside.end());
     get_renderer().set_overlay(std::move(overlay));
   }
+  set_color_managed(m_document &&
+    m_document->get_resources().m_color_profile == ColorProfile::SRGB);
   Canvas::render(buffer);
   if(m_scene && m_scene->is_current()) {
     m_discard_hold = nullptr;

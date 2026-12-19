@@ -141,4 +141,37 @@ TEST_SUITE("PreviewWindow") {
     REQUIRE(player.get_stage().get(scene.m_second).m_header.m_name ==
       "Renamed");
   }
+
+  TEST_CASE("color_profile") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto window = PreviewWindow();
+    window.play(document, scene.m_home);
+    window.update_frame();
+    REQUIRE(!window.get_view().is_color_managed());
+    {
+      auto transaction = Transaction(document);
+      transaction.set_color_profile(ColorProfile::SRGB);
+      transaction.commit();
+    }
+    window.reload();
+    window.update_frame();
+    REQUIRE(window.get_view().is_color_managed());
+    {
+      auto transaction = Transaction(document);
+      transaction.set_color_profile(ColorProfile::UNMANAGED);
+      transaction.commit();
+    }
+    window.reload();
+    window.update_frame();
+    REQUIRE(!window.get_view().is_color_managed());
+    {
+      auto transaction = Transaction(document);
+      transaction.set_color_profile(ColorProfile::SRGB);
+      transaction.commit();
+    }
+    window.update_frame();
+    window.stop();
+    REQUIRE(!window.get_view().is_color_managed());
+  }
 }
