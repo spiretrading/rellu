@@ -106,6 +106,7 @@ namespace {
     NodeId m_target;
     std::unordered_map<NodeId, NodeId> m_counterparts;
     std::vector<std::pair<NodeId, NodeId>> m_displaced;
+    bool m_is_nested = false;
   };
 
   struct CellLayout {
@@ -1299,19 +1300,21 @@ namespace {
     return std::holds_alternative<ImageFill>(fill);
   }
 
+  std::vector<std::pair<TextStyle, CharacterStyleId>> get_styles(
+      const std::vector<TextRun>& runs) {
+    auto styles = std::vector<std::pair<TextStyle, CharacterStyleId>>();
+    for(auto& run : runs) {
+      auto style = std::pair(run.m_style, run.m_character_style);
+      if(std::find(styles.begin(), styles.end(), style) == styles.end()) {
+        styles.push_back(std::move(style));
+      }
+    }
+    return styles;
+  }
+
   bool has_same_styles(
       const std::vector<TextRun>& left, const std::vector<TextRun>& right) {
-    auto collect = [] (const std::vector<TextRun>& runs) {
-      auto styles = std::vector<std::pair<TextStyle, CharacterStyleId>>();
-      for(auto& run : runs) {
-        auto style = std::pair(run.m_style, run.m_character_style);
-        if(std::find(styles.begin(), styles.end(), style) == styles.end()) {
-          styles.push_back(std::move(style));
-        }
-      }
-      return styles;
-    };
-    return collect(left) == collect(right);
+    return get_styles(left) == get_styles(right);
   }
 
   std::vector<TextRun> restyle(const Text& source, std::size_t length) {
@@ -1419,7 +1422,9 @@ namespace {
     if(!(before.m_paragraph_style == after.m_paragraph_style)) {
       text.m_paragraph_style = after.m_paragraph_style;
     }
-    if(has_same_styles(before.m_runs, after.m_runs)) {
+    if(has_same_styles(before.m_runs, after.m_runs) ||
+        before.m_base_style == after.m_base_style &&
+          get_styles(after.m_runs).size() > 1) {
       return;
     }
     if(before.m_runs.empty() || after.m_runs.empty() ||
@@ -1440,7 +1445,8 @@ namespace {
   }
 
   void copy_changes(Context& context, const Originals& originals,
-      const NodeId& source_id, const NodeId& target_id, ChangeMask mask) {
+      const NodeId& source_id, const NodeId& target_id, ChangeMask mask,
+      bool is_nested) {
     auto& document = *context.m_document;
     auto& source = document.get(source_id);
     auto& target = document.get(target_id);
@@ -1449,8 +1455,8 @@ namespace {
     }
     auto header = target.m_header;
     auto& from = source.m_header;
-    auto is_new = is_inserted(originals, source_id);
-    if(is_set(mask, ChangeMask::NAME) && (is_new ||
+    auto is_copied = is_nested || is_inserted(originals, source_id);
+    if(is_set(mask, ChangeMask::NAME) && (is_copied ||
         !(source.get_text() && is_set(mask, ChangeMask::TEXT)))) {
       header.m_name = from.m_name;
       header.m_has_custom_name = from.m_has_custom_name;
@@ -1521,7 +1527,7 @@ namespace {
         copy_changes(
           before ? &before->m_style : nullptr, text->m_style, copy.m_style);
       }
-      if(is_set(mask, ChangeMask::TEXT) && is_new) {
+      if(is_set(mask, ChangeMask::TEXT) && is_copied) {
         copy.m_content = text->m_content;
         copy.m_base_style = text->m_base_style;
         copy.m_paragraph_style = text->m_paragraph_style;
@@ -1588,6 +1594,24 @@ namespace {
       }
       auto node = document.find(current);
       current = node ? node->m_parent : NodeId();
+    }
+    return false;
+  }
+
+  bool is_nested(
+      const Document& document, const NodeId& id, const NodeId& cell) {
+    auto node = document.find(id);
+    auto current = node ? node->m_parent : NodeId();
+    for(auto depth = 0; !current.is_nil() && current != cell &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      auto parent = document.find(current);
+      if(!parent) {
+        return false;
+      }
+      if(auto group = parent->get_group(); group && group->m_repeat_grid) {
+        return true;
+      }
+      current = parent->m_parent;
     }
     return false;
   }
@@ -1879,7 +1903,9 @@ namespace {
       context, analysis, originals, sync, source, target, depth);
     if(auto mask = analysis.m_masks.find(source);
         mask != analysis.m_masks.end()) {
-      copy_changes(context, originals, source, target, mask->second);
+      copy_changes(context, originals, source, target, mask->second,
+        sync.m_is_nested ||
+          is_nested(*context.m_document, source, sync.m_source));
     }
   }
 
@@ -1958,9 +1984,9 @@ namespace {
 
   void propagate(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source,
-      const NodeId& target) {
+      const NodeId& target, bool is_nested) {
     auto& document = *context.m_document;
-    auto sync = CellSync(source, target, {}, {});
+    auto sync = CellSync(source, target, {}, {}, is_nested);
     match_cells(context, analysis, originals, source, target, 0, sync);
     auto layouts = find_layouts(context, analysis, originals, sync);
     synchronize_children(
@@ -2044,12 +2070,17 @@ namespace {
   void synchronize_grids(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& id, NodeId source) {
     auto& document = *context.m_document;
+    auto& siblings = document.get(id).m_children;
+    auto index = static_cast<std::size_t>(
+      std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
       auto original = get_original_cell(context, originals, grid);
-      for(auto& cell : std::vector(document.get(grid).m_children)) {
-        if(cell != source) {
-          propagate(context, analysis, originals, source, cell);
+      auto cells = document.get(grid).m_children;
+      for(auto i = std::size_t(0); i != cells.size(); ++i) {
+        if(cells[i] != source) {
+          propagate(context, analysis, originals, source, cells[i],
+            grid != id && i == index);
         }
       }
       if(grid != id && analysis.m_entries.at(id).m_is_changed) {

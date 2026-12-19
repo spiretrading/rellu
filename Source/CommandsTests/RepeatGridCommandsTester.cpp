@@ -554,6 +554,119 @@ TEST_SUITE("RepeatGridCommands") {
     }
   }
 
+  TEST_CASE("nested_cell_edit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto measurer = [] (const Text& text) {
+      auto width = 0.0;
+      for(auto character : *text.m_content) {
+        width += character == u'C' ? 13 : 12;
+      }
+      return Rect(0, 0, width, text.m_base_style.m_font.m_size + 8);
+    };
+    history.set_text_measurer(measurer);
+    auto letter = NodeId();
+    {
+      auto text = make_text(u"a");
+      text.m_frame = PositionedFrame();
+      text.m_base_style.m_font.m_size = 20;
+      text.m_runs.front().m_style = text.m_base_style;
+      auto transaction = Transaction(document);
+      letter = transaction.append(board.m_artboard,
+        make_header("Letter", make_translation(10, 100)), text);
+      transaction.commit();
+    }
+    auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{letter}, measurer))).
+        get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(inner, Size(44, 28)));
+    auto second = document.get(document.get(inner).m_children[1]).
+      m_children.front();
+    history.execute(std::make_unique<EditTextCommand>(second,
+      replace_text(*document.get(second).get_text(), TextRange(0, 1), u"B")));
+    auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{inner, board.m_rectangle}, measurer))).get_grid();
+    auto cell = get_grid(document, outer).m_cell_size;
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      outer, Size(cell.m_width, 2 * cell.m_height + 20)));
+    REQUIRE(document.get(outer).m_children.size() == 2);
+    auto get_inner = [&] (std::size_t index) {
+      for(auto& child :
+          document.get(document.get(outer).m_children[index]).m_children) {
+        if(is_repeat_grid(document, child)) {
+          return child;
+        }
+      }
+      return NodeId();
+    };
+    auto get_letter = [&] (std::size_t outer_index, std::size_t inner_index) {
+      return document.get(document.get(get_inner(outer_index)).
+        m_children[inner_index]).m_children.front();
+    };
+    auto get_content = [&] (std::size_t outer_index, std::size_t inner_index) {
+      return *document.get(
+        get_letter(outer_index, inner_index)).get_text()->m_content;
+    };
+    REQUIRE(get_grid(document, get_inner(1)) ==
+      RepeatGrid(Size(12, 28), 20, 20, 2, 1, Size(44, 28)));
+    auto edited = get_letter(1, 0);
+    history.execute(std::make_unique<EditTextCommand>(edited,
+      replace_text(*document.get(edited).get_text(), TextRange(0, 1), u"C")));
+    for(auto i = std::size_t(0); i != 2; ++i) {
+      REQUIRE(get_content(i, 0) == u"C");
+      REQUIRE(get_content(i, 1) == u"B");
+      REQUIRE(get_grid(document, get_inner(i)) ==
+        RepeatGrid(Size(13, 28), 19, 20, 2, 1, Size(44, 28)));
+    }
+    history.execute(std::make_unique<EditTextCommand>(edited,
+      replace_text(*document.get(edited).get_text(), TextRange(0, 1),
+        u"aaaa")));
+    auto plain = document.get(second).get_text()->m_runs;
+    auto bold = TextStyleEdit();
+    bold.m_style = "Bold";
+    history.execute(std::make_unique<SetTextStyleCommand>(
+      edited, TextRange(0, 1), bold));
+    for(auto i = std::size_t(0); i != 2; ++i) {
+      REQUIRE(get_content(i, 0) == u"aaaa");
+      REQUIRE(get_content(i, 1) == u"B");
+      REQUIRE(document.get(get_letter(i, 0)).get_text()->m_runs ==
+        document.get(edited).get_text()->m_runs);
+      REQUIRE(document.get(get_letter(i, 1)).get_text()->m_runs ==
+        plain);
+      REQUIRE(get_grid(document, get_inner(i)) ==
+        RepeatGrid(Size(48, 28), -16, 20, 2, 1, Size(44, 28)));
+    }
+    auto size = TextStyleEdit();
+    size.m_size = 22;
+    history.execute(
+      std::make_unique<SetTextStyleCommand>(std::vector{edited}, size));
+    for(auto i = std::size_t(0); i != 2; ++i) {
+      for(auto j = std::size_t(0); j != 2; ++j) {
+        REQUIRE(document.get(get_letter(i, j)).get_text()->
+          m_base_style.m_font.m_size == 22);
+      }
+      REQUIRE(get_grid(document, get_inner(i)) ==
+        RepeatGrid(Size(48, 30), -16, 18, 2, 1, Size(44, 28)));
+    }
+    auto insertion = TextInsertion();
+    insertion.m_parent = document.get(edited).m_parent;
+    insertion.m_header = make_header("zz", make_translation(10, 130));
+    history.execute(
+      std::make_unique<EditTextCommand>(insertion, make_text(u"zz")));
+    for(auto i = std::size_t(0); i != 2; ++i) {
+      for(auto j = std::size_t(0); j != 2; ++j) {
+        auto& children = document.get(document.get(get_inner(i)).
+          m_children[j]).m_children;
+        REQUIRE(children.size() == 2);
+        REQUIRE(*document.get(children.back()).get_text()->m_content ==
+          u"zz");
+      }
+    }
+  }
+
   TEST_CASE("measurer") {
     auto document = Document();
     auto board = build_board(document);
