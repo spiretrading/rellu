@@ -3,6 +3,7 @@
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Fixture.hpp"
@@ -186,6 +187,29 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(document.get(grid).m_children.size() == 2);
     history.undo();
     REQUIRE(document.get(grid).m_children == cells);
+  }
+
+  TEST_CASE("group_cell") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(40, 160)));
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() == 3);
+    auto positions = std::vector<Matrix>();
+    for(auto& cell : cells) {
+      positions.push_back(get_world_transform(document, cell));
+    }
+    auto group = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{cells[1]}))).get_group();
+    REQUIRE(document.get(cells[1]).m_parent == group);
+    REQUIRE(get_offset(document, group) == Point(-10, 50));
+    REQUIRE(get_transform(document, cells[1]) == Matrix());
+    for(auto i = std::size_t(0); i != cells.size(); ++i) {
+      REQUIRE(get_world_transform(document, cells[i]) == positions[i]);
+    }
   }
 
   TEST_CASE("spacing") {

@@ -560,6 +560,11 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
       document, std::string(localize("name", "Group")) + ' ');
   }
   header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
+  auto container = document.find(parent);
+  if(container && container->get_group() &&
+      container->get_group()->m_repeat_grid) {
+    header.m_transform = get_transform(document, topmost);
+  }
   m_group = transaction.insert(parent, index, std::move(header), Group());
   auto parents = get_parents(document, nodes);
   reparent(document, transaction, nodes, m_group, 0, false);
