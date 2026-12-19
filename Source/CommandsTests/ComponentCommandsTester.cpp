@@ -4881,6 +4881,43 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_item_margin(document, find(master_bar, "B")) == 8);
   }
 
+  TEST_CASE("padded_background_switch_and_restore") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(parts.m_group).get_group();
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      transaction.replace_payload(parts.m_group, group);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto require_followed = [&] {
+      document.get_nodes().for_each([&] (const Node& node) {
+        if(get_instance_role(node)) {
+          REQUIRE(!is_property_overridden(
+            document, node.get_id(), "contentPadding"));
+        }
+      });
+    };
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, state));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, state));
+    require_followed();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+    history.execute(std::make_unique<RestoreMainComponentCommand>(
+      component, make_translation(500, 0)));
+    require_followed();
+  }
+
   TEST_CASE("group_referenced_grid_cell") {
     auto document = Document();
     auto parts = build_parts(document);

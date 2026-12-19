@@ -1230,12 +1230,23 @@ namespace {
         drop_background(context, id, background);
         return true;
       }
-      if(!group->m_stack) {
+      auto holder = document.find(background);
+      for(auto depth = 0; holder && holder->m_parent != id &&
+          depth != MAXIMUM_DEPTH; ++depth) {
+        holder = document.find(holder->m_parent);
+      }
+      if(!group->m_stack && holder && holder->get_id() == front) {
         if(auto padding = measure_padding(context, id, true)) {
-          auto payload = *group;
-          payload.m_padding->m_padding = *padding;
-          context.m_transaction->replace_payload(id, std::move(payload));
-          context.m_is_changed = true;
+          auto& current = group->m_padding->m_padding;
+          if(!is_near(padding->m_top, current.m_top) ||
+              !is_near(padding->m_right, current.m_right) ||
+              !is_near(padding->m_bottom, current.m_bottom) ||
+              !is_near(padding->m_left, current.m_left)) {
+            auto payload = *group;
+            payload.m_padding->m_padding = *padding;
+            context.m_transaction->replace_payload(id, std::move(payload));
+            context.m_is_changed = true;
+          }
           return true;
         }
       }
