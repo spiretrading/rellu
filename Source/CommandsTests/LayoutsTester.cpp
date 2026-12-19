@@ -992,8 +992,10 @@ TEST_SUITE("Layouts") {
   }
 
   TEST_CASE("padding_contents_hidden") {
-    for(auto is_stacked : {false, true}) {
-      CAPTURE(is_stacked);
+    for(auto mode : {0, 1, 2}) {
+      CAPTURE(mode);
+      auto is_stacked = mode != 0;
+      auto is_deleted = mode == 2;
       auto document = Document();
       auto transaction = Transaction(document);
       auto parent = NodeId();
@@ -1025,12 +1027,17 @@ TEST_SUITE("Layouts") {
       transaction.commit();
       document.clear_history();
       auto history = History(document);
-      history.execute(std::make_unique<SetVisibilityCommand>(
-        std::vector{content}, false));
+      if(is_deleted) {
+        history.execute(
+          std::make_unique<DeleteCommand>(std::vector{content}));
+      } else {
+        history.execute(std::make_unique<SetVisibilityCommand>(
+          std::vector{content}, false));
+      }
       auto& padding = *document.get(box).get_group()->m_padding;
       REQUIRE(!padding.m_has_background);
       REQUIRE(get_transform(document, background) == make_translation(5, 10));
-      if(is_stacked) {
+      if(is_stacked && !is_deleted) {
         REQUIRE(get_transform(document, box) == make_translation(0, 20));
         REQUIRE(get_transform(document, first) == make_translation(0, -10));
       } else {

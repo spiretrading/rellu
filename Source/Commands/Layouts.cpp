@@ -1279,13 +1279,16 @@ namespace {
 
   double get_emptied_shift(const Context& context, const Originals& originals,
       const NodeId& id, Orientation orientation) {
+    if(orientation != Orientation::VERTICAL) {
+      return 0;
+    }
     auto& document = *context.m_document;
     auto& children = document.get(id).m_children;
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
       auto node = document.find(*i);
       auto group = node ? node->get_group() : nullptr;
       if(!group || !group->m_padding || group->m_padding->m_has_background ||
-          node->m_children.empty()) {
+          node->m_children.size() < 2) {
         continue;
       }
       auto record = find_original(context, originals, *i);
@@ -1293,21 +1296,22 @@ namespace {
       auto& layers = node->m_children;
       if(!original || !original->m_padding ||
           !original->m_padding->m_has_background ||
-          record->m_children.empty() ||
-          record->m_children.front() != layers.front()) {
+          record->m_children != layers) {
         continue;
       }
       if(!is_shown(document, layers.front()) ||
           std::any_of(layers.begin() + 1, layers.end(),
-            [&] (const auto& layer) { return is_shown(document, layer); })) {
+            [&] (const auto& layer) { return is_shown(document, layer); }) ||
+          std::none_of(layers.begin() + 1, layers.end(),
+            [&] (const auto& layer) {
+              auto before = find_original(context, originals, layer);
+              return before && before->m_header.m_is_visible;
+            })) {
         continue;
       }
       if(auto bounds =
           measure_child(document, layers.front(), *context.m_measurer)) {
-        if(orientation == Orientation::VERTICAL) {
-          return bounds->m_y;
-        }
-        return bounds->m_x;
+        return bounds->m_y;
       }
     }
     return 0;
