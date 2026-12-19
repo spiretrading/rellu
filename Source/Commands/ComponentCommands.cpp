@@ -356,14 +356,16 @@ namespace {
             m_role(*get_instance_role(document.get(instance))),
             m_component(&get_component(document, m_role.m_component)) {}
 
-      void run(const StateId& state, bool keeps_overrides) {
+      void run(const StateId& state, bool keeps_overrides,
+          const NodeId& canonical) {
         auto new_state = state;
         if(new_state == m_component->m_default_state) {
           new_state = StateId();
         }
         auto role = m_role;
         role.m_state = new_state;
-        auto tree = get_source_tree(*m_document, role);
+        auto tree = canonical.is_nil() ?
+          get_source_tree(*m_document, role) : canonical;
         if(tree.is_nil()) {
           throw std::invalid_argument("The component has no master.");
         }
@@ -378,6 +380,21 @@ namespace {
             collect(*m_document, state.m_tree, nodes);
             nodes.erase(nodes.begin());
             m_masters.merge(find_sources(*m_document, state.m_tree, nodes));
+          }
+        }
+        if(!canonical.is_nil()) {
+          auto nodes = std::vector<NodeId>();
+          collect(*m_document, canonical, nodes);
+          nodes.erase(nodes.begin());
+          for(auto& [node, source] :
+              find_sources(*m_document, canonical, nodes)) {
+            m_masters.try_emplace(node, to_master(source));
+          }
+          for(auto& stored : get_instance_role(
+              m_document->get(canonical))->m_states) {
+            for(auto& [node, source] : stored.m_sync_map) {
+              m_masters.try_emplace(node, to_master(source));
+            }
           }
         }
         auto nodes = std::vector<NodeId>();
@@ -446,6 +463,11 @@ namespace {
           m_state ? m_state->m_size : m_component->m_size;
         m_role.m_overflow =
           m_state ? m_state->m_overflow : Margins();
+        if(auto source = canonical.is_nil() ? nullptr :
+            get_instance_role(m_document->get(canonical))) {
+          m_role.m_size = source->m_size;
+          m_role.m_overflow = source->m_overflow;
+        }
         auto index = std::size_t(0);
         for(auto& child : m_document->get(tree).m_children) {
           if(build(child, m_instance, index)) {
@@ -634,7 +656,7 @@ namespace {
   void rebuild(const Document& document, Transaction& transaction,
       const NodeId& instance, const StateId& state, bool keeps_overrides) {
     auto rebuild = Rebuild(document, transaction, instance);
-    rebuild.run(state, keeps_overrides);
+    rebuild.run(state, keeps_overrides, NodeId());
   }
 
   void materialize_own(const Document& document, Transaction& transaction,
@@ -719,6 +741,150 @@ namespace {
       current = node.m_parent;
     }
     return false;
+  }
+
+  StateId get_shown_state(
+      const Component& component, const ComponentInstance& role) {
+    if(role.m_state.is_nil()) {
+      return component.m_default_state;
+    }
+    return role.m_state;
+  }
+
+  bool is_state_kept(const Document& document, const NodeId& id) {
+    return !is_on_canvas_tree(document, id) || has_overrides(document, id);
+  }
+
+  void rekey_root(Overrides& overrides, const NodeId& from, const NodeId& to) {
+    auto names = overrides.m_properties.extract(from);
+    if(!names.empty()) {
+      names.key() = to;
+      overrides.m_properties.insert(std::move(names));
+    }
+  }
+
+  struct Layer {
+    NodeHeader m_header;
+    Payload m_payload;
+    std::vector<Layer> m_children;
+  };
+
+  std::vector<Layer> take_children(const Document& document, const NodeId& id) {
+    auto layers = std::vector<Layer>();
+    for(auto& child : document.get(id).m_children) {
+      auto& node = document.get(child);
+      layers.push_back(Layer(node.m_header, node.m_payload,
+        take_children(document, child)));
+    }
+    return layers;
+  }
+
+  void put_layer(Transaction& transaction, const NodeId& parent,
+      std::size_t index, Layer layer) {
+    auto id = transaction.insert(parent, index, std::move(layer.m_header),
+      std::move(layer.m_payload));
+    for(auto i = std::size_t(0); i != layer.m_children.size(); ++i) {
+      put_layer(transaction, id, i, std::move(layer.m_children[i]));
+    }
+  }
+
+  bool restore_state(const Document& document, Transaction& transaction,
+      const NodeId& id, const StateId& state) {
+    auto role = *get_instance_role(document.get(id));
+    auto& component = get_component(document, role.m_component);
+    auto target = state.is_nil() ? component.m_default_state : state;
+    auto stored = std::ranges::find_if(role.m_states,
+      [&] (const auto& candidate) {
+        return candidate.m_id == target && document.find(candidate.m_tree);
+      });
+    if(stored == role.m_states.end()) {
+      return false;
+    }
+    auto record = *stored;
+    role.m_states.erase(stored);
+    auto is_kept = is_state_kept(document, id);
+    auto header = document.get(id).m_header;
+    auto tree_header = document.get(record.m_tree).m_header;
+    auto group = *document.get(id).get_group();
+    auto tree_group = Group();
+    if(auto stored_group = document.get(record.m_tree).get_group()) {
+      tree_group = *stored_group;
+    }
+    auto nodes = std::vector<NodeId>();
+    collect(document, id, nodes);
+    collect(document, record.m_tree, nodes);
+    auto subtree = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
+    auto interactions = std::vector<Interaction>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      if(subtree.contains(interaction.m_owner)) {
+        interactions.push_back(interaction);
+      }
+    }
+    auto active = take_children(document, id);
+    auto shown = take_children(document, record.m_tree);
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      transaction.remove(child);
+    }
+    for(auto& child :
+        std::vector<NodeId>(document.get(record.m_tree).m_children)) {
+      transaction.remove(child);
+    }
+    for(auto i = std::size_t(0); i != shown.size(); ++i) {
+      put_layer(transaction, id, i, std::move(shown[i]));
+    }
+    if(is_kept) {
+      for(auto i = std::size_t(0); i != active.size(); ++i) {
+        put_layer(transaction, record.m_tree, i, std::move(active[i]));
+      }
+    }
+    auto existing = std::unordered_set<InteractionId>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      existing.insert(interaction.m_id);
+    }
+    for(auto& interaction : interactions) {
+      if(!existing.contains(interaction.m_id) &&
+          document.find(interaction.m_owner)) {
+        transaction.add_interaction(interaction);
+      }
+    }
+    auto current = ComponentState();
+    current.m_id = get_shown_state(component, role);
+    current.m_name = tree_header.m_name;
+    current.m_tree = record.m_tree;
+    current.m_sync_map = role.m_sync_map;
+    current.m_overrides = role.m_overrides;
+    rekey_root(current.m_overrides, id, record.m_tree);
+    current.m_size = role.m_size;
+    current.m_overflow = role.m_overflow;
+    auto shift = Point(role.m_overflow.m_left - record.m_overflow.m_left,
+      role.m_overflow.m_top - record.m_overflow.m_top);
+    auto root_names = role.m_overrides.m_properties.find(id);
+    auto overrides = record.m_overrides;
+    overrides.m_properties.erase(record.m_tree);
+    if(root_names != role.m_overrides.m_properties.end()) {
+      overrides.m_properties.emplace(id, root_names->second);
+    }
+    role.m_state = target == component.m_default_state ? StateId() : target;
+    role.m_size = record.m_size;
+    role.m_overflow = record.m_overflow;
+    role.m_sync_map = std::move(record.m_sync_map);
+    role.m_overrides = std::move(overrides);
+    if(is_kept) {
+      role.m_states.push_back(std::move(current));
+      auto stored_group = std::move(group);
+      stored_group.m_component_instance = std::nullopt;
+      tree_header.m_transform = header.m_transform;
+      transaction.replace_payload(record.m_tree, std::move(stored_group));
+      transaction.replace_header(std::move(tree_header));
+    } else {
+      transaction.remove(record.m_tree);
+    }
+    tree_group.m_component_instance = std::move(role);
+    transaction.replace_payload(id, std::move(tree_group));
+    header.m_transform =
+      header.m_transform * make_translation(shift.m_x, shift.m_y);
+    transaction.replace_header(std::move(header));
+    return true;
   }
 
   bool is_in_repeat_grid(const Document& document, const NodeId& id) {
@@ -1192,8 +1358,21 @@ void SetInstanceStateCommand::apply(
         role.m_state == component.m_default_state && state.is_nil()) {
       continue;
     }
+    if(restore_state(document, transaction, id, state)) {
+      continue;
+    }
     rebuild(document, transaction, id, state, true);
   }
+}
+
+void Rellu::follow_instance_state(const Document& document,
+    Transaction& transaction, const NodeId& copy, const NodeId& canonical) {
+  auto state = get_instance_role(document.get(canonical))->m_state;
+  if(restore_state(document, transaction, copy, state)) {
+    return;
+  }
+  auto rebuild = Rebuild(document, transaction, copy);
+  rebuild.run(state, true, canonical);
 }
 
 SwapComponentCommand::SwapComponentCommand(std::vector<NodeId> nodes,

@@ -506,6 +506,16 @@ namespace Rellu {
   bool has_instance_overrides(const Document& document, const NodeId& id);
 
   /**
+   * Shows a copy of an instance in the state the instance it mirrors shows.
+   * @param document The document holding the copy.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param copy The copy's id.
+   * @param canonical The id of the instance the copy mirrors.
+   */
+  void follow_instance_state(const Document& document,
+    Transaction& transaction, const NodeId& copy, const NodeId& canonical);
+
+  /**
    * Adds the component commands acting on targets: object.make_component,
    * object.ungroup_component and object.reset_main_state, which applies to
    * a single instance with overrides other than a main component, an

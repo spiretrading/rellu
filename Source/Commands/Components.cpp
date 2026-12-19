@@ -3210,6 +3210,7 @@ namespace {
 
       void show_state(const NodeId& id, const ComponentInstance& shown) {
         auto nodes = std::vector<NodeId>({id});
+        auto canonicals = std::vector<NodeId>({NodeId()});
         for(auto i = std::size_t(0); i != nodes.size(); ++i) {
           auto node = nodes[i];
           for(auto& dependent : get_dependents(find_tree(node))) {
@@ -3217,16 +3218,23 @@ namespace {
               if(shows_other_state(copy, shown) && !contains(nodes, copy) &&
                   !contains(get_overridden(dependent, copy), "stateId")) {
                 nodes.push_back(copy);
+                canonicals.push_back(node);
               }
             }
           }
         }
-        for(auto& node : nodes | std::views::reverse) {
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          auto& node = nodes[i];
           if(!shows_other_state(node, shown)) {
             continue;
           }
-          SetInstanceStateCommand(std::vector{node}, shown.m_state).apply(
-            *m_document, *m_transaction);
+          if(canonicals[i].is_nil()) {
+            SetInstanceStateCommand(std::vector{node}, shown.m_state).apply(
+              *m_document, *m_transaction);
+          } else {
+            follow_instance_state(
+              *m_document, *m_transaction, node, canonicals[i]);
+          }
           if(is_definition(find_tree(node))) {
             materialize_references(
               *m_document, *m_transaction, m_document->get(node).m_children);

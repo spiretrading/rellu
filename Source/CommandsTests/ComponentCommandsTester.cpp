@@ -184,6 +184,9 @@ namespace {
     document.get_nodes().for_each([&] (const auto& node) {
       if(auto role = get_instance_role(node)) {
         maps.emplace(node.get_id(), role->m_sync_map);
+        for(auto& state : role->m_states) {
+          maps.emplace(state.m_tree, state.m_sync_map);
+        }
       }
     });
     auto masks = std::set<NodeId>();
@@ -2524,6 +2527,138 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(label == copy);
     REQUIRE(*document.get(label).get_text()->m_content == u"Cancel");
     REQUIRE(role.m_overrides.m_properties.contains(label));
+  }
+
+  TEST_CASE("stored_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto rectangle = document.get(instance).m_children.front();
+    edit(history, rectangle, make_fill(rectangle, make_color(0, 0, 255)));
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto own = NodeId();
+    auto tip = NodeId();
+    {
+      auto transaction = Transaction(document);
+      own = transaction.insert_root(make_header("Button"), Group());
+      auto group = *document.get(instance).get_group();
+      auto record = ComponentState();
+      record.m_id = state;
+      record.m_name = "Button";
+      record.m_tree = own;
+      for(auto& child : document.get(tree).m_children) {
+        record.m_sync_map.emplace(
+          transaction.append(own, make_header(""), Reference(child)), child);
+      }
+      tip = transaction.append(own, make_header("Tip",
+        make_translation(0, 30)), make_rectangle_shape(120, 20));
+      record.m_overrides.m_added.push_back(tip);
+      record.m_size = Size(120, 50);
+      record.m_overflow = Margins(2, 36, 18, 4);
+      group.m_component_instance->m_states.push_back(record);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+    }
+    auto shown = document.get(instance).m_children;
+    auto size = get_role(document, instance).m_size;
+    auto transform = get_transform(document, instance);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, state));
+    auto& role = get_role(document, instance);
+    REQUIRE(role.m_state == state);
+    REQUIRE(role.m_size == Size(120, 50));
+    REQUIRE(role.m_overflow == Margins(2, 36, 18, 4));
+    REQUIRE(role.m_overrides.m_added == std::vector{tip});
+    REQUIRE(document.get(instance).m_children.back() == tip);
+    REQUIRE(get_transform(document, instance) ==
+      transform * make_translation(-4, -2));
+    REQUIRE(role.m_states.size() == 1);
+    REQUIRE(role.m_states.front().m_id == component);
+    REQUIRE(role.m_states.front().m_tree == own);
+    REQUIRE(role.m_states.front().m_size == size);
+    REQUIRE(document.get(own).m_children == shown);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, component));
+    auto& restored = get_role(document, instance);
+    REQUIRE(restored.m_state.is_nil());
+    REQUIRE(restored.m_size == size);
+    REQUIRE(document.get(instance).m_children == shown);
+    REQUIRE(get_fill(document, rectangle) == make_color(0, 0, 255));
+    REQUIRE(restored.m_overrides.m_properties.contains(rectangle));
+    REQUIRE(get_transform(document, instance) == transform);
+    REQUIRE(restored.m_states.size() == 1);
+    REQUIRE(restored.m_states.front().m_id == state);
+    REQUIRE(restored.m_states.front().m_tree == own);
+    REQUIRE(document.get(own).m_children.back() == tip);
+  }
+
+  TEST_CASE("copies_of_switched_nested_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto outer_main = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outer_main =
+        transaction.append(parts.m_artboard, make_header("Card"), Group());
+      transaction.append(
+        outer_main, make_header("Back"), make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    add_instance(history, component, outer_main, 20, 20);
+    auto outer = make_component(history, outer_main);
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 150);
+    auto& components = document.get_resources().m_components;
+    auto nested =
+      document.get(components.at(outer).m_master).m_children.back();
+    auto copy = document.get(instance).m_children.back();
+    REQUIRE(get_instance_role(document.get(copy)));
+    auto tree = components.at(component).m_states.front().m_tree;
+    auto own = NodeId();
+    auto tip = NodeId();
+    {
+      auto transaction = Transaction(document);
+      own = transaction.insert_root(make_header("Button"), Group());
+      auto group = *document.get(nested).get_group();
+      auto record = ComponentState();
+      record.m_id = state;
+      record.m_name = "Button";
+      record.m_tree = own;
+      for(auto& child : document.get(tree).m_children) {
+        record.m_sync_map.emplace(
+          transaction.append(own, make_header(""), Reference(child)), child);
+      }
+      tip = transaction.append(own, make_header("Tip",
+        make_translation(0, 30)), make_rectangle_shape(120, 20));
+      record.m_overrides.m_added.push_back(tip);
+      record.m_size = Size(120, 50);
+      record.m_overflow = Margins(0, 40, 20, 0);
+      group.m_component_instance->m_states.push_back(record);
+      transaction.replace_payload(nested, group);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{nested}, state));
+    REQUIRE(get_role(document, nested).m_size == Size(120, 50));
+    REQUIRE(document.get(nested).m_children.back() == tip);
+    auto& role = get_role(document, copy);
+    REQUIRE(role.m_state == state);
+    REQUIRE(role.m_size == Size(120, 50));
+    REQUIRE(role.m_overflow == Margins(0, 40, 20, 0));
+    auto& children = document.get(copy).m_children;
+    REQUIRE(children.size() == document.get(nested).m_children.size());
+    REQUIRE(role.m_sync_map.at(children.back()) == tip);
+    REQUIRE(resolve_node(document, children.back()).get_shape());
   }
 
   TEST_CASE("swap_component") {
