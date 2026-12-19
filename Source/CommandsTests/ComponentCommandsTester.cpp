@@ -4910,7 +4910,12 @@ TEST_SUITE("ComponentCommands") {
     auto group = static_cast<const GroupCommand&>(*history.execute(
       std::make_unique<GroupCommand>(std::vector{cells[1]}))).get_group();
     REQUIRE(document.get(cells[1]).m_parent == group);
-    REQUIRE(get_transform(document, cells[1]) == Matrix());
+    for(auto i = std::size_t(0); i != cells.size(); ++i) {
+      REQUIRE(get_world_transform(document, cells[i]) == positions[i]);
+    }
+    history.undo();
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{cells[1], cells[2]}));
     for(auto i = std::size_t(0); i != cells.size(); ++i) {
       REQUIRE(get_world_transform(document, cells[i]) == positions[i]);
     }

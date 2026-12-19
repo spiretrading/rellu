@@ -563,7 +563,7 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
   auto container = find_rendered_node(document, parent);
   if(container && container->get_group() &&
       container->get_group()->m_repeat_grid) {
-    header.m_transform = get_transform(document, topmost);
+    header.m_transform = get_transform(document, nodes.front());
   }
   m_group = transaction.insert(parent, index, std::move(header), Group());
   auto parents = get_parents(document, nodes);
