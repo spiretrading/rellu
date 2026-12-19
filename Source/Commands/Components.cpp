@@ -5488,7 +5488,8 @@ namespace {
         auto values = resolve(*m_document, source);
         if(!values || contains(get_overridden(context, id), "transform") ||
             is_resized(context, id) || has_own_bounds(context) &&
-              has_own_layout(context, id, *values)) {
+              has_own_layout(context, id, *values) ||
+            is_padding_background(id)) {
           return false;
         }
         auto reference = *node.get_reference();
@@ -5953,6 +5954,16 @@ namespace {
               (get_instance_role(*placed) || are_shown_as_placed(
                 m_document->get(id).m_children, layout, depth + 1));
           });
+      }
+
+      bool is_padding_background(const NodeId& id) const {
+        auto parent = m_document->find(m_document->get(id).m_parent);
+        auto resolved =
+          parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
+        auto group = resolved ? resolved->get_group() : nullptr;
+        return group && group->m_padding &&
+          group->m_padding->m_has_background &&
+          parent->m_children.front() == id;
       }
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
