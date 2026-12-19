@@ -4881,6 +4881,41 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_item_margin(document, find(master_bar, "B")) == 8);
   }
 
+  TEST_CASE("group_referenced_grid_cell") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      cell = transaction.append(parts.m_group, make_header("Cell"), Group());
+      transaction.append(
+        cell, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{cell})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(4, 60)));
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto grid = document.get(instance).m_children.back();
+    REQUIRE(document.get(grid).get_reference());
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() == 3);
+    auto positions = std::vector<Matrix>();
+    for(auto& id : cells) {
+      positions.push_back(get_world_transform(document, id));
+    }
+    auto group = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{cells[1]}))).get_group();
+    REQUIRE(document.get(cells[1]).m_parent == group);
+    REQUIRE(get_transform(document, cells[1]) == Matrix());
+    for(auto i = std::size_t(0); i != cells.size(); ++i) {
+      REQUIRE(get_world_transform(document, cells[i]) == positions[i]);
+    }
+  }
+
   TEST_CASE("repeat_grid_cells_of_state") {
     auto document = Document();
     auto parts = build_parts(document);
