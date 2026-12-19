@@ -67,7 +67,7 @@ TEST_SUITE("Editor") {
     REQUIRE(editor.execute(std::make_unique<SetStrokeCommand>(
       std::vector{scene.m_rectangle}, stroke)));
     REQUIRE(get_grid().m_cell_size == Size(50, 30));
-    REQUIRE(get_grid().m_column_spacing == 10);
+    REQUIRE(get_grid().m_column_spacing == 14);
     selection.select({grid});
     REQUIRE(editor.execute(registry, "object.ungroup"));
     REQUIRE(!document.find(grid));

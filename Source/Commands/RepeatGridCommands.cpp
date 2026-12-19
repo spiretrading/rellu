@@ -256,7 +256,8 @@ void RepeatGridCommand::apply(
     header.m_name = make_node_name(
       document, std::string(localize("name", "Repeat Grid")) + ' ');
   }
-  header.m_transform = make_translation(bounds->m_x, bounds->m_y);
+  auto origin = drawn ? *drawn : *bounds;
+  header.m_transform = make_translation(origin.m_x, origin.m_y);
   auto container = find_rendered_node(document, parent);
   auto layout = container ? container->get_group() : nullptr;
   auto is_stacked = layout && layout->m_stack;
@@ -267,17 +268,10 @@ void RepeatGridCommand::apply(
   } else {
     header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   }
-  auto geometry = Size(std::ceil(bounds->m_width - TOLERANCE),
-    std::ceil(bounds->m_height - TOLERANCE));
-  auto size = geometry;
-  if(drawn) {
-    size = Size(std::ceil(drawn->m_width - TOLERANCE),
-      std::ceil(drawn->m_height - TOLERANCE));
-  }
   auto group = Group();
-  group.m_repeat_grid = RepeatGrid(size, DEFAULT_REPEAT_SPACING -
-    (size.m_width - geometry.m_width), DEFAULT_REPEAT_SPACING -
-    (size.m_height - geometry.m_height), 1, 1, bounds->get_size());
+  group.m_repeat_grid = RepeatGrid(Size(std::ceil(origin.m_width - TOLERANCE),
+    std::ceil(origin.m_height - TOLERANCE)), DEFAULT_REPEAT_SPACING,
+    DEFAULT_REPEAT_SPACING, 1, 1, origin.get_size());
   m_grid = transaction.insert(parent, index, std::move(header), group);
   if(is_cell) {
     ReparentCommand(nodes, m_grid, 0, EmptiedParents::GROUPS).apply(
@@ -292,7 +286,7 @@ void RepeatGridCommand::apply(
   }
   auto cell = NodeHeader();
   cell.m_is_naming_disabled = true;
-  cell.m_transform = make_translation(-bounds->m_x, -bounds->m_y);
+  cell.m_transform = make_translation(-origin.m_x, -origin.m_y);
   auto cell_id = transaction.append(m_grid, std::move(cell), Group());
   ReparentCommand(nodes, cell_id, 0, EmptiedParents::GROUPS).apply(
     document, transaction);

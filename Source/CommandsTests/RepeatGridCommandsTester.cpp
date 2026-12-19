@@ -268,23 +268,36 @@ TEST_SUITE("RepeatGridCommands") {
   TEST_CASE("cell_drawn_when_made") {
     auto document = Document();
     auto board = build_board(document);
-    {
-      auto transaction = Transaction(document);
-      auto shape = *document.get(board.m_rectangle).get_shape();
-      shape.m_style.m_stroke = Stroke(make_color(0, 0, 0), 5);
-      shape.m_style.m_stroke->m_alignment = StrokeAlignment::OUTSIDE;
-      transaction.replace_payload(board.m_rectangle, std::move(shape));
-      transaction.commit();
-    }
-    auto command = RepeatGridCommand(std::vector{board.m_rectangle});
-    auto transaction = Transaction(document);
-    command.apply(document, transaction);
-    transaction.commit();
-    auto& grid = get_grid(document, command.get_grid());
-    REQUIRE(grid.m_cell_size == Size(50, 30));
-    REQUIRE(grid.m_column_spacing == 10);
-    REQUIRE(grid.m_row_spacing == 10);
-    REQUIRE(grid.m_size == Size(40, 20));
+    auto history = History(document);
+    auto stroke = StrokeEdit();
+    stroke.m_width = 3;
+    stroke.m_alignment = StrokeAlignment::OUTSIDE;
+    history.execute(std::make_unique<SetStrokeCommand>(
+      std::vector{board.m_rectangle}, stroke));
+    auto stroked = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    REQUIRE(get_transform(document, stroked) == make_translation(7, 7));
+    REQUIRE(get_grid(document, stroked) ==
+      RepeatGrid(Size(46, 26), 20, 20, 1, 1, Size(46, 26)));
+    REQUIRE(get_world_bounds(document, board.m_rectangle) ==
+      Rect(110, 60, 40, 20));
+    history.undo();
+    history.undo();
+    auto shadow = EffectEdit();
+    shadow.m_x = 4;
+    shadow.m_y = 6;
+    shadow.m_blur = 8;
+    history.execute(std::make_unique<SetEffectCommand>(
+      std::vector{board.m_rectangle}, EffectKind::DROP_SHADOW, shadow));
+    auto shadowed = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    REQUIRE(get_transform(document, shadowed) == make_translation(-10, -8));
+    REQUIRE(get_grid(document, shadowed) ==
+      RepeatGrid(Size(88, 68), 20, 20, 1, 1, Size(88, 68)));
+    REQUIRE(get_world_bounds(document, board.m_rectangle) ==
+      Rect(110, 60, 40, 20));
   }
 
   TEST_CASE("cell_measured_as_laid_out") {

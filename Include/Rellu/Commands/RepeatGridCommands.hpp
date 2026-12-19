@@ -30,8 +30,8 @@ namespace Rellu {
    * single plain group that is opaque, not blended, not rotated, scaled or
    * turned in 3D becomes the cell itself, the grid taking its custom name;
    * otherwise the nodes are grouped into the cell. The grid takes the place
-   * of the topmost node and starts at the top left of the nodes' bounds,
-   * which every node keeps where it appears on the canvas.
+   * of the topmost node and covers what the nodes draw, its cell sized to
+   * match, and every node keeps where it appears on the canvas.
    */
   class RepeatGridCommand : public Command {
     public:
