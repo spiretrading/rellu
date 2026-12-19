@@ -991,6 +991,54 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_contents_hidden") {
+    for(auto is_stacked : {false, true}) {
+      CAPTURE(is_stacked);
+      auto document = Document();
+      auto transaction = Transaction(document);
+      auto parent = NodeId();
+      auto first = NodeId();
+      if(is_stacked) {
+        auto stack = Group();
+        stack.m_stack = Stack(Orientation::VERTICAL);
+        parent = transaction.append(
+          NodeId(), make_header("Stack", make_translation(100, 100)), stack);
+      }
+      auto group = Group();
+      group.m_padding = Padding(Margins(10, 10, 10, 10), true, true);
+      auto box = transaction.append(
+        parent, make_header("Box", make_translation(0, 30)), group);
+      auto background = transaction.append(box,
+        make_header("Background", make_translation(5, 10)),
+        make_rectangle_shape(100, 40));
+      auto content = transaction.append(box,
+        make_header("Content", make_translation(15, 20)),
+        make_rectangle_shape(80, 20));
+      if(is_stacked) {
+        first = transaction.append(parent,
+          make_header("First", make_translation(0, 0)),
+          make_rectangle_shape(100, 20));
+        auto payload = *document.get(parent).get_group();
+        payload.m_stack->m_spacing.emplace(first, 20);
+        transaction.replace_payload(parent, payload);
+      }
+      transaction.commit();
+      document.clear_history();
+      auto history = History(document);
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{content}, false));
+      auto& padding = *document.get(box).get_group()->m_padding;
+      REQUIRE(!padding.m_has_background);
+      REQUIRE(get_transform(document, background) == make_translation(5, 10));
+      if(is_stacked) {
+        REQUIRE(get_transform(document, box) == make_translation(0, 20));
+        REQUIRE(get_transform(document, first) == make_translation(0, -10));
+      } else {
+        REQUIRE(get_transform(document, box) == make_translation(0, 30));
+      }
+    }
+  }
+
   TEST_CASE("padding_background_text") {
     for(auto is_overlapping : {false, true}) {
       CAPTURE(is_overlapping);
