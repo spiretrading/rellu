@@ -328,6 +328,9 @@ namespace {
           visualRect(m_drop.sibling(m_drop.row(), LayersModel::NAME));
         auto top = position == AboveItem && !m_is_after_last ? rect.top() :
           rect.bottom() + 1;
+        if(m_is_after_last) {
+          top = visualRect(find_last_row()).bottom() + 1;
+        }
         auto painter = QPainter(viewport());
         painter.fillRect(QRect(rect.left() + DROP_LINE_LEFT, top,
           viewport()->width() - DROP_LINE_RIGHT - rect.left() -
@@ -336,11 +339,11 @@ namespace {
 
       void dragMoveEvent(QDragMoveEvent* event) override {
         auto point = event->position().toPoint();
-        auto last = find_last_row();
-        auto is_after_last = is_below(last, point);
+        auto anchor = find_anchor(point);
+        auto is_after_last = anchor.isValid();
         if(is_after_last) {
           if(model()->canDropMimeData(event->mimeData(), Qt::MoveAction,
-              last.row() + 1, 0, last.parent())) {
+              anchor.row() + 1, 0, anchor.parent())) {
             event->setDropAction(Qt::MoveAction);
             event->accept();
           } else {
@@ -351,7 +354,7 @@ namespace {
         }
         auto drop = QPersistentModelIndex();
         if(event->isAccepted()) {
-          drop = is_after_last ? last : indexAt(point);
+          drop = is_after_last ? anchor : indexAt(point);
         }
         if(drop != m_drop || is_after_last != m_is_after_last) {
           m_drop = drop;
@@ -368,10 +371,10 @@ namespace {
       }
 
       void dropEvent(QDropEvent* event) override {
-        auto last = find_last_row();
-        if(is_below(last, event->position().toPoint())) {
+        auto anchor = find_anchor(event->position().toPoint());
+        if(anchor.isValid()) {
           if(model()->dropMimeData(event->mimeData(), Qt::MoveAction,
-              last.row() + 1, 0, last.parent())) {
+              anchor.row() + 1, 0, anchor.parent())) {
             event->setDropAction(Qt::MoveAction);
             event->accept();
           } else {
@@ -438,9 +441,26 @@ namespace {
         return last;
       }
 
-      bool is_below(const QModelIndex& last, QPoint point) const {
-        return last.isValid() && !indexAt(point).isValid() &&
-          point.y() > visualRect(last).bottom();
+      QModelIndex find_anchor(QPoint point) const {
+        auto last = find_last_row();
+        if(!last.isValid() || indexAt(point).isValid() ||
+            point.y() <= visualRect(last).bottom()) {
+          return QModelIndex();
+        }
+        auto depth = 0;
+        for(auto parent = last.parent();
+            parent.isValid() && parent != rootIndex();
+            parent = parent.parent()) {
+          ++depth;
+        }
+        auto level = std::clamp((point.x() -
+          columnViewportPosition(LayersModel::NAME)) / indentation(), 0,
+          depth);
+        auto anchor = last;
+        for(; depth > level; --depth) {
+          anchor = anchor.parent();
+        }
+        return anchor;
       }
   };
 

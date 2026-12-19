@@ -569,21 +569,31 @@ TEST_SUITE("LayersPanel") {
     editor.get_selection().select(ids.m_label);
     panel.show();
     QCoreApplication::processEvents();
-    auto last = model.find(ids.m_background);
-    REQUIRE(view.indexBelow(last) == QModelIndex());
-    auto rect = view.visualRect(last);
-    auto point = QPointF(rect.center().x(), rect.bottom() + 4);
-    REQUIRE(!view.indexAt(point.toPoint()).isValid());
-    auto data = std::unique_ptr<QMimeData>(
-      model.mimeData({model.find(ids.m_label).siblingAtColumn(
-        LayersModel::NAME)}));
-    auto drop = QDropEvent(point, Qt::MoveAction, data.get(), Qt::LeftButton,
-      Qt::NoModifier);
-    send_drop(view, drop);
-    REQUIRE(drop.isAccepted());
-    REQUIRE(document.get(ids.m_label).m_parent == ids.m_card);
+    auto drop_at = [&] (bool is_indented) {
+      auto last = model.find(ids.m_background);
+      REQUIRE(view.indexBelow(last) == QModelIndex());
+      auto rect = view.visualRect(last);
+      auto x = is_indented ? rect.center().x() :
+        view.columnViewportPosition(LayersModel::NAME) + 2;
+      auto point = QPointF(x, rect.bottom() + 4);
+      REQUIRE(!view.indexAt(point.toPoint()).isValid());
+      auto data = std::unique_ptr<QMimeData>(
+        model.mimeData({model.find(ids.m_label)}));
+      auto drop = QDropEvent(point, Qt::MoveAction, data.get(),
+        Qt::LeftButton, Qt::NoModifier);
+      send_drop(view, drop);
+      REQUIRE(drop.isAccepted());
+    };
+    drop_at(true);
     REQUIRE(document.get(ids.m_card).m_children ==
       std::vector({ids.m_label, ids.m_background}));
+    editor.undo();
+    QCoreApplication::processEvents();
+    drop_at(false);
+    REQUIRE(document.get(ids.m_card).m_children ==
+      std::vector({ids.m_background}));
+    REQUIRE(document.get(ids.m_artboard).m_children == std::vector({
+      ids.m_label, ids.m_card, ids.m_ellipse, ids.m_instance}));
     panel.hide();
   }
 
