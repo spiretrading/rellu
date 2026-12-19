@@ -921,6 +921,35 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_background_grouped_with_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding(Margins(7, 8, 0, 8), true, true);
+    auto box = transaction.append(
+      NodeId(), make_header("Box", make_translation(100, 100)), group);
+    auto background = transaction.append(
+      box, make_header("Background"), make_rectangle_shape(50, 28));
+    auto marker = transaction.append(box,
+      make_header("Marker", make_translation(8, 26)),
+      make_rectangle_shape(34, 2));
+    transaction.append(box, make_header("Label", make_translation(8, 7)),
+      make_rectangle_shape(34, 14));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto wrapper = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{background, marker})))
+        .get_group();
+    REQUIRE(document.get(box).m_children.front() == wrapper);
+    auto& padding = *document.get(box).get_group()->m_padding;
+    REQUIRE(padding.m_has_background);
+    REQUIRE(padding.m_padding == Margins(7, 8, 7, 8));
+    REQUIRE(get_transform(document, background) == Matrix());
+    REQUIRE(get_transform(document, marker) == make_translation(8, 26));
+    require_frame(document, background, Rect(0, 0, 50, 28));
+  }
+
   TEST_CASE("padding_background_removal") {
     for(auto is_overlapping : {false, true}) {
       CAPTURE(is_overlapping);

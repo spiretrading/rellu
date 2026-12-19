@@ -1230,6 +1230,15 @@ namespace {
         drop_background(context, id, background);
         return true;
       }
+      if(!group->m_stack) {
+        if(auto padding = measure_padding(context, id, true)) {
+          auto payload = *group;
+          payload.m_padding->m_padding = *padding;
+          context.m_transaction->replace_payload(id, std::move(payload));
+          context.m_is_changed = true;
+          return true;
+        }
+      }
     }
     if(is_changed && !is_valid_background(document, front)) {
       drop_background(context, id, background);
