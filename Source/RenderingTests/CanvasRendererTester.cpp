@@ -1,3 +1,5 @@
+#include <array>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <doctest/doctest.h>
@@ -10,6 +12,24 @@ using namespace Rellu;
 namespace {
   auto share(Path path) {
     return std::make_shared<const Path>(std::move(path));
+  }
+
+  auto make_adobe_rgb() {
+    auto profile = DisplayProfile();
+    profile.m_primaries = std::array<std::array<double, 3>, 3>({
+      std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0608673}),
+      std::array<double, 3>({0.0194702, 0.0632019, 0.7445679})});
+    auto curve = ToneCurve(563 / 256.0);
+    profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
+    return std::make_shared<const DisplayConversion>(profile);
+  }
+
+  auto is_near(QColor color, QColor expected) {
+    return std::abs(color.red() - expected.red()) <= 1 &&
+      std::abs(color.green() - expected.green()) <= 1 &&
+      std::abs(color.blue() - expected.blue()) <= 1 &&
+      color.alpha() == expected.alpha();
   }
 
   auto is_filled(const QImage& image, QColor color) {
@@ -71,5 +91,49 @@ TEST_SUITE("CanvasRenderer") {
     REQUIRE(moved.pixelColor(7, 7) == CANVAS_BACKGROUND);
     renderer.set_draw_list(nullptr);
     REQUIRE(is_filled(offscreen.render(QSize(16, 16), 1), CANVAS_BACKGROUND));
+  }
+
+  TEST_CASE("conversion") {
+    auto renderer = CanvasRenderer();
+    auto list = std::make_shared<DrawList>();
+    list->push_back(FillCommand(
+      share(make_rectangle(Rect(2, 3, 5, 4))), Matrix(),
+      SolidPaint(make_color(255, 0, 0))));
+    renderer.set_draw_list(list);
+    auto overlay = CanvasOverlay();
+    auto box = OverlayShape();
+    box.m_center = Point(12, 12);
+    box.m_size = Size(4, 4);
+    box.m_fill = make_color(255, 0, 0);
+    overlay.m_shapes.push_back(box);
+    renderer.set_overlay(overlay);
+    auto conversion = make_adobe_rgb();
+    renderer.set_conversion(conversion);
+    REQUIRE(renderer.get_conversion() == conversion);
+    auto background = conversion->convert(CANVAS_BACKGROUND);
+    REQUIRE(background != CANVAS_BACKGROUND);
+    auto red = QColor(255, 0, 0);
+    auto converted = QColor(219, 0, 0);
+    auto offscreen = OffscreenRenderer(renderer);
+    auto image = offscreen.render(QSize(16, 16), 1);
+    REQUIRE(is_near(image.pixelColor(3, 4), converted));
+    REQUIRE(is_near(image.pixelColor(0, 0), background));
+    REQUIRE(image.pixelColor(12, 12) == red);
+    offscreen.set_tile_size(8);
+    auto regions = offscreen.render(QSize(16, 16), 1);
+    REQUIRE(is_near(regions.pixelColor(3, 4), converted));
+    REQUIRE(is_near(regions.pixelColor(15, 15), background));
+    offscreen.set_tile_size(64);
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({list});
+    renderer.set_drawing(drawing);
+    auto tiles = offscreen.render(QSize(16, 16), 1);
+    REQUIRE(is_near(tiles.pixelColor(3, 4), converted));
+    REQUIRE(is_near(tiles.pixelColor(0, 0), background));
+    REQUIRE(tiles.pixelColor(12, 12) == red);
+    renderer.set_conversion(nullptr);
+    auto unconverted = offscreen.render(QSize(16, 16), 1);
+    REQUIRE(unconverted.pixelColor(3, 4) == red);
+    REQUIRE(unconverted.pixelColor(0, 0) == CANVAS_BACKGROUND);
   }
 }

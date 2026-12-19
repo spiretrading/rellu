@@ -88,6 +88,16 @@ void CanvasRenderer::set_overlay(CanvasOverlay overlay) {
   m_overlay = std::move(overlay);
 }
 
+const std::shared_ptr<const DisplayConversion>&
+    CanvasRenderer::get_conversion() const {
+  return m_converter.get_conversion();
+}
+
+void CanvasRenderer::set_conversion(
+    std::shared_ptr<const DisplayConversion> conversion) {
+  m_converter.set_conversion(std::move(conversion));
+}
+
 void CanvasRenderer::initialize(
     QRhi& rhi, QRhiRenderPassDescriptor& descriptor, int sample_count) {
   m_rhi = &rhi;
@@ -96,10 +106,12 @@ void CanvasRenderer::initialize(
   m_is_initialized = false;
   m_tiles.initialize(rhi, descriptor, sample_count);
   m_overlays.initialize(rhi);
+  m_converter.initialize(rhi);
   m_is_prepared = false;
 }
 
 void CanvasRenderer::release() {
+  m_converter.release();
   m_overlays.release();
   m_tiles.release();
   m_paths.release();
@@ -117,6 +129,7 @@ void CanvasRenderer::render(
     m_tiles.render(buffer, target, *m_drawing, view, m_background);
     m_is_complete = m_tiles.is_complete();
     m_is_prepared = false;
+    m_converter.render(buffer, target);
     m_overlays.render(buffer, target, scale, m_overlay);
     return;
   }
@@ -140,6 +153,7 @@ void CanvasRenderer::render(
     m_scale = scale;
   }
   get_paths().render(buffer, target, m_background, batch);
+  m_converter.render(buffer, target);
   m_overlays.render(buffer, target, scale, m_overlay);
 }
 
@@ -165,6 +179,7 @@ void CanvasRenderer::render(QRhiCommandBuffer& buffer, QRhiTexture& texture,
   auto batch = m_rhi->nextResourceUpdateBatch();
   get_paths().prepare(*batch, m_commands, view, size, extent);
   m_paths.render(buffer, m_background, batch);
+  m_converter.render(buffer, m_paths.get_region_texture());
   m_is_prepared = false;
   m_is_complete = true;
   auto& source = m_paths.get_region_texture();

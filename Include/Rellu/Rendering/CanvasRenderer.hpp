@@ -8,6 +8,8 @@
 #include "Rellu/Rendering/DrawList.hpp"
 #include "Rellu/Rendering/Drawing.hpp"
 #include "Rellu/Rendering/CanvasOverlay.hpp"
+#include "Rellu/Rendering/DisplayConverter.hpp"
+#include "Rellu/Rendering/DisplayProfile.hpp"
 #include "Rellu/Rendering/OverlayRenderer.hpp"
 #include "Rellu/Rendering/PathRenderer.hpp"
 #include "Rellu/Rendering/Renderer.hpp"
@@ -97,6 +99,17 @@ namespace Rellu {
        */
       void set_overlay(CanvasOverlay overlay);
 
+      /** Returns the conversion of the colors drawn, or null. */
+      const std::shared_ptr<const DisplayConversion>& get_conversion() const;
+
+      /**
+       * Sets the conversion of the colors drawn from sRGB to a display's,
+       * which applies to the background and what is drawn over it but not
+       * to the overlay, and never redraws the drawing's tiles.
+       * @param conversion The conversion, or null to draw colors as they are.
+       */
+      void set_conversion(std::shared_ptr<const DisplayConversion> conversion);
+
       void initialize(QRhi& rhi, QRhiRenderPassDescriptor& descriptor,
         int sample_count) override;
       void release() override;
@@ -124,6 +137,7 @@ namespace Rellu {
       PathRenderer m_paths;
       TileCache m_tiles;
       OverlayRenderer m_overlays;
+      DisplayConverter m_converter;
       CanvasOverlay m_overlay;
       std::shared_ptr<const DrawList> m_list;
       std::shared_ptr<const Drawing> m_drawing;
