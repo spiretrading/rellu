@@ -1013,6 +1013,17 @@ namespace {
     }
     if(is_scrolled && bounds) {
       return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
+    } else if(group && group->m_repeat_grid && bounds) {
+      auto& size = group->m_repeat_grid->m_size;
+      auto clip = matrix.map(Rect(0, 0, size.m_width, size.m_height));
+      auto left = std::max(bounds->get_left(), clip.get_left());
+      auto top = std::max(bounds->get_top(), clip.get_top());
+      auto right = std::min(bounds->get_right(), clip.get_right());
+      auto bottom = std::min(bounds->get_bottom(), clip.get_bottom());
+      if(right < left || bottom < top) {
+        return std::nullopt;
+      }
+      return Rect(left, top, right - left, bottom - top);
     }
     return bounds;
   }

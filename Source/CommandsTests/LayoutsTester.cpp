@@ -1476,6 +1476,41 @@ TEST_SUITE("Layouts") {
     REQUIRE(get_style(1).m_effects == shape.m_style.m_effects);
   }
 
+  TEST_CASE("clipped_grid_in_stack") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(100, 100)), group);
+    auto below = transaction.append(stack,
+      make_header("Below", make_translation(0, 111)),
+      make_rectangle_shape(100, 10));
+    auto grid = Group();
+    grid.m_repeat_grid = RepeatGrid(Size(100, 26), 0, 0, 1, 4, Size(100, 103));
+    auto grid_id = transaction.append(stack, make_header("Grid"), grid);
+    auto texts = std::vector<NodeId>();
+    for(auto i = 0; i != 4; ++i) {
+      auto cell = transaction.append(grid_id,
+        make_header("", make_translation(0, 26 * i)), Group());
+      auto text = make_text(u"Label");
+      text.m_frame = AreaFrame(Size(100, 26));
+      texts.push_back(
+        transaction.append(cell, make_header("Text"), std::move(text)));
+    }
+    auto payload = *document.get(stack).get_group();
+    payload.m_stack->m_spacing.emplace(grid_id, 8);
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto color = TextStyleEdit();
+    color.m_color = make_color(0, 0, 255);
+    history.execute(std::make_unique<SetTextStyleCommand>(
+      std::vector{texts.front()}, color));
+    REQUIRE(get_transform(document, below) == make_translation(0, 111));
+  }
+
   TEST_CASE("cell_group") {
     auto document = Document();
     auto scene = build_grid(document);
