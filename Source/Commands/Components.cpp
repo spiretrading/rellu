@@ -5489,7 +5489,8 @@ namespace {
         if(!values || contains(get_overridden(context, id), "transform") ||
             is_resized(context, id) || has_own_bounds(context) &&
               has_own_layout(context, id, *values) ||
-            is_padding_background(id)) {
+            is_padding_background(id) &&
+              is_in_other_frame(context, id, source)) {
           return false;
         }
         auto reference = *node.get_reference();
@@ -5954,6 +5955,15 @@ namespace {
               (get_instance_role(*placed) || are_shown_as_placed(
                 m_document->get(id).m_children, layout, depth + 1));
           });
+      }
+
+      bool is_in_other_frame(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto& parent = m_document->get(id).m_parent;
+        auto& source_parent = m_document->get(source).m_parent;
+        return parent != context.m_root && !parent.is_nil() &&
+          !source_parent.is_nil() && get_transform(*m_document, parent) !=
+            get_transform(*m_document, source_parent);
       }
 
       bool is_padding_background(const NodeId& id) const {
