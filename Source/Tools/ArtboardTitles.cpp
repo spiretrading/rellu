@@ -129,15 +129,14 @@ void ArtboardTitles::draw(CanvasOverlay& overlay, double scale,
       auto height = static_cast<int>(std::ceil(HEIGHT * scale));
       auto raster = std::make_shared<QImage>(std::max(width, 1),
         std::max(height, 1), QImage::Format_RGBA8888_Premultiplied);
+      raster->setDevicePixelRatio(scale);
       raster->fill(Qt::transparent);
       auto painter = QPainter(raster.get());
       auto font = m_font;
       font.setBold(title.m_is_bold);
-      font.setPixelSize(std::max(1, static_cast<int>(
-        std::lround(FONT_SIZE * scale))));
       painter.setFont(font);
       painter.setPen(is_highlighted ? HIGHLIGHT_COLOR : TEXT_COLOR);
-      painter.drawText(QRectF(0, 0, raster->width(), raster->height()),
+      painter.drawText(QRectF(QPointF(0, 0), raster->deviceIndependentSize()),
         Qt::AlignLeft | Qt::AlignBottom | Qt::TextSingleLine, title.m_text);
       painter.end();
       image.m_image = std::move(raster);
