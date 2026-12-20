@@ -763,41 +763,29 @@ namespace {
     }
   }
 
-  void remap(NodeId& id, const std::unordered_map<NodeId, NodeId>& mapping) {
-    if(auto entry = mapping.find(id); entry != mapping.end()) {
-      id = entry->second;
+  struct Layer {
+    NodeHeader m_header;
+    Payload m_payload;
+    std::vector<Layer> m_children;
+  };
+
+  std::vector<Layer> take_children(
+      const Document& document, const NodeId& id) {
+    auto layers = std::vector<Layer>();
+    for(auto& child : document.get(id).m_children) {
+      auto& node = document.get(child);
+      layers.push_back(Layer(node.m_header, node.m_payload,
+        take_children(document, child)));
     }
+    return layers;
   }
 
-  template<typename V>
-  void remap_keys(std::map<NodeId, V>& map,
-      const std::unordered_map<NodeId, NodeId>& mapping) {
-    auto remapped = std::map<NodeId, V>();
-    for(auto& entry : map) {
-      auto key = entry.first;
-      remap(key, mapping);
-      remapped.emplace(key, std::move(entry.second));
-    }
-    map = std::move(remapped);
-  }
-
-  void remap_record(std::map<NodeId, NodeId>& sync_map, Overrides& overrides,
-      Group& group, const std::unordered_map<NodeId, NodeId>& mapping) {
-    remap_keys(sync_map, mapping);
-    remap_keys(overrides.m_properties, mapping);
-    for(auto& added : overrides.m_added) {
-      remap(added, mapping);
-    }
-    remap_keys(overrides.m_reordered, mapping);
-    for(auto& entry : overrides.m_reordered) {
-      remap(entry.second, mapping);
-    }
-    remap_keys(overrides.m_owners, mapping);
-    for(auto& entry : overrides.m_owners) {
-      remap(entry.second, mapping);
-    }
-    if(group.m_stack) {
-      remap_keys(group.m_stack->m_spacing, mapping);
+  void put_layer(Transaction& transaction, const NodeId& parent,
+      std::size_t index, Layer layer) {
+    auto id = transaction.insert(parent, index, std::move(layer.m_header),
+      std::move(layer.m_payload));
+    for(auto i = std::size_t(0); i != layer.m_children.size(); ++i) {
+      put_layer(transaction, id, i, std::move(layer.m_children[i]));
     }
   }
 
@@ -836,38 +824,33 @@ namespace {
         interactions.push_back(interaction);
       }
     }
-    auto active = document.get(id).m_children;
-    auto shown = document.get(record.m_tree).m_children;
-    auto mapping = std::unordered_map<NodeId, NodeId>();
+    auto active = take_children(document, id);
+    auto shown = take_children(document, record.m_tree);
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      transaction.remove(child);
+    }
+    for(auto& child :
+        std::vector<NodeId>(document.get(record.m_tree).m_children)) {
+      transaction.remove(child);
+    }
+    for(auto i = std::size_t(0); i != shown.size(); ++i) {
+      put_layer(transaction, id, i, std::move(shown[i]));
+    }
     if(is_kept) {
-      for(auto& child : active) {
-        clone_subtree(document, transaction, child, record.m_tree,
-          document.get(record.m_tree).m_children.size(), mapping);
+      for(auto i = std::size_t(0); i != active.size(); ++i) {
+        put_layer(transaction, record.m_tree, i, std::move(active[i]));
       }
-    }
-    for(auto& child : shown) {
-      clone_subtree(document, transaction, child, id,
-        document.get(id).m_children.size(), mapping);
-    }
-    for(auto& child : active) {
-      transaction.remove(child);
-    }
-    for(auto& child : shown) {
-      transaction.remove(child);
     }
     auto existing = std::unordered_set<InteractionId>();
     for(auto& interaction : document.get_prototype().m_interactions) {
       existing.insert(interaction.m_id);
     }
     for(auto& interaction : interactions) {
-      remap(interaction.m_owner, mapping);
       if(!existing.contains(interaction.m_id) &&
           document.find(interaction.m_owner)) {
         transaction.add_interaction(interaction);
       }
     }
-    remap_record(record.m_sync_map, record.m_overrides, tree_group, mapping);
-    remap_record(role.m_sync_map, role.m_overrides, group, mapping);
     auto current = ComponentState();
     current.m_id = get_shown_state(component, role);
     current.m_name = tree_header.m_name;

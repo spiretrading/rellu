@@ -1256,7 +1256,9 @@ namespace {
         context.m_is_changed = true;
         return false;
       }
-      if(!analysis.m_arrived.contains(front)) {
+      auto front_record = find_original(context, originals, front);
+      if(!analysis.m_arrived.contains(front) &&
+          (!front_record || front_record->m_parent == id)) {
         drop_background(context, id, background);
         return true;
       }
