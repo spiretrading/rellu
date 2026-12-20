@@ -2957,6 +2957,9 @@ namespace {
       std::size_t m_unchanged_count = 0;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
+      mutable std::mutex m_scanned_mutex;
+      mutable std::optional<std::pair<std::uint64_t, std::vector<NodeId>>>
+        m_scanned;
       mutable std::once_flag m_owners_flag;
       mutable std::unordered_map<NodeId, NodeId> m_owners;
       std::unordered_map<NodeId, std::unordered_map<NodeId, NodeId>>
@@ -3142,9 +3145,18 @@ namespace {
         }
       }
 
+      const std::vector<NodeId>& scan_instances() const {
+        auto lock = std::lock_guard(m_scanned_mutex);
+        auto count = m_document->get_modification_count();
+        if(!m_scanned || m_scanned->first != count) {
+          m_scanned.emplace(count, collect_instances(*m_document));
+        }
+        return m_scanned->second;
+      }
+
       NodeId find_owner(const NodeId& tree) const {
         std::call_once(m_owners_flag, [&] {
-          for(auto& id : collect_instances(*m_document)) {
+          for(auto& id : scan_instances()) {
             auto role = get_instance_role(m_document->get(id));
             for(auto& state : role->m_states) {
               m_owners.emplace(state.m_tree, id);
@@ -4796,7 +4808,7 @@ namespace {
       const std::vector<NodeId>& get_instances(const ComponentId& component) {
         if(!m_instances) {
           m_instances.emplace();
-          for(auto& id : collect_instances(*m_document)) {
+          for(auto& id : scan_instances()) {
             auto role = get_instance_role(m_document->get(id));
             (*m_instances)[role->m_component].push_back(id);
           }
