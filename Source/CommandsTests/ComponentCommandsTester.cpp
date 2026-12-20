@@ -2117,7 +2117,13 @@ TEST_SUITE("ComponentCommands") {
       "Rectangle", copy, make_header("Extra"), make_rectangle_shape(27, 10)));
     auto extra = static_cast<const InsertNodeCommand&>(*command).get_node();
     auto place = get_transform(document, extra);
+    auto shifted = find_copy(document, instance,
+      get_master_node(document, parts.m_group, items.front()));
+    edit(history, shifted, std::make_unique<TranslateCommand>(
+      std::vector{shifted}, Point(0, 3)));
     history.execute(std::make_unique<UngroupCommand>(std::vector{rows}));
+    REQUIRE(get_transform(document, shifted) ==
+      get_transform(document, items.front()));
     copy = find_copy(document, instance,
       get_master_node(document, parts.m_group, row));
     REQUIRE(document.get(extra).m_parent == copy);

@@ -6642,9 +6642,9 @@ namespace {
         auto values =
           source.is_nil() ? std::nullopt : resolve(*m_document, source);
         auto overridden = values ? get_overridden(context, id) : Names();
-        auto is_placed = contains(overridden, "transform") ||
+        auto is_placed = !is_inside && (contains(overridden, "transform") ||
           contains(overridden, "rotation") ||
-          values && !is_inside && has_own_layout(context, id, *values);
+          values && has_own_layout(context, id, *values));
         if(id == moved && is_placed) {
           m_kept_places.insert(id);
         }
