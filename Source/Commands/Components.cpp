@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <execution>
 #include <functional>
 #include <map>
@@ -2497,16 +2498,7 @@ namespace {
             continue;
           }
           is_followed = true;
-          prepare_materialized_copies(dependents);
-          for(auto& dependent : dependents) {
-            for(auto& id : placed) {
-              for(auto& copy : get_materialized_copies(dependent, id)) {
-                if(!is_placed_alike(copy, id)) {
-                  sync_copy(dependent, copy, id, ChangeMask::TRANSFORM);
-                }
-              }
-            }
-          }
+          follow(dependents, placed);
         }
         if(!is_followed) {
           return;
@@ -2517,6 +2509,61 @@ namespace {
           propagate(event);
         }
         write_sync_maps();
+      }
+
+      void follow(const std::vector<Context>& dependents,
+          const std::vector<NodeId>& placed) {
+        struct Job {
+          const Context* m_context;
+          std::vector<std::pair<NodeId, Node>> m_targets;
+          std::exception_ptr m_error;
+        };
+        auto indices = std::unordered_map<NodeId, std::size_t>();
+        for(auto& id : placed) {
+          indices.try_emplace(id, indices.size());
+        }
+        index_originals();
+        auto jobs = std::vector<Job>();
+        for(auto& dependent : dependents) {
+          jobs.push_back(Job(&dependent));
+        }
+        std::for_each(std::execution::par, jobs.begin(), jobs.end(),
+          [&] (auto& job) {
+            try {
+              auto copies = find_placed_copies(*job.m_context, indices);
+              for(auto& id : placed) {
+                for(auto& copy : copies[indices.at(id)]) {
+                  if(is_placed_alike(copy, id)) {
+                    continue;
+                  }
+                  if(auto target = make_placed(*job.m_context, copy, id)) {
+                    job.m_targets.emplace_back(copy, std::move(*target));
+                  }
+                }
+              }
+            } catch(...) {
+              job.m_error = std::current_exception();
+            }
+          });
+        for(auto& job : jobs) {
+          if(job.m_error) {
+            std::rethrow_exception(job.m_error);
+          }
+        }
+        for(auto& job : jobs) {
+          for(auto& [id, target] : job.m_targets) {
+            auto& current = m_document->get(id);
+            if(current.m_header == target.m_header &&
+                current.m_payload == target.m_payload) {
+              continue;
+            }
+            note_previous(id, ChangeMask::TRANSFORM);
+            write(*m_document, *m_transaction, id, target);
+            if(job.m_context->m_kind == ContextKind::STATE) {
+              m_sources.push_back(Event(id, ChangeMask::TRANSFORM));
+            }
+          }
+        }
       }
 
       void run(const ChangeSet& changes) {
@@ -4051,13 +4098,17 @@ namespace {
         return nullptr;
       }
 
-      const Node* find_original(const NodeId& id) {
+      void index_originals() {
         if(!m_originals) {
           m_originals.emplace();
           for(auto& entry : m_document->get_original_records()) {
             m_originals->emplace(entry.first, entry.second.get());
           }
         }
+      }
+
+      const Node* find_original(const NodeId& id) {
+        index_originals();
         if(auto entry = m_originals->find(id); entry != m_originals->end()) {
           return entry->second;
         }
@@ -5468,6 +5519,35 @@ namespace {
         return find_copies(entry->second, source);
       }
 
+      std::vector<std::vector<NodeId>> find_placed_copies(
+          const Context& context,
+          const std::unordered_map<NodeId, std::size_t>& indices) const {
+        auto copies = std::vector<std::vector<NodeId>>(indices.size());
+        auto inverse = static_cast<const Inverse*>(nullptr);
+        if(auto entry = m_inverses.find(context.m_root);
+            entry != m_inverses.end()) {
+          inverse = &entry->second;
+        } else if(auto entry = m_materialized_inverses.find(context.m_root);
+            entry != m_materialized_inverses.end()) {
+          inverse = &entry->second;
+        }
+        if(inverse) {
+          for(auto& [source, index] : indices) {
+            copies[index] = find_copies(*inverse, source);
+          }
+          return copies;
+        }
+        auto nodes = std::vector<NodeId>();
+        collect_synced(*m_document, context.m_root, nodes);
+        auto sources = get_sources(context, nodes);
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          if(auto index = indices.find(sources[i]); index != indices.end()) {
+            copies[index->second].push_back(nodes[i]);
+          }
+        }
+        return copies;
+      }
+
       void prepare_materialized_copies(const std::vector<Context>& contexts) {
         struct Job {
           const Context* m_context;
@@ -5579,8 +5659,8 @@ namespace {
         return find_original(id);
       }
 
-      bool follow_transform(const Context& context, const NodeId& id,
-          const NodeId& source, ChangeMask mask) {
+      std::optional<Node> make_followed(const Context& context,
+          const NodeId& id, const NodeId& source) const {
         auto& node = m_document->get(id);
         auto values = resolve(*m_document, source);
         if(!values || contains(get_overridden(context, id), "transform") ||
@@ -5588,12 +5668,12 @@ namespace {
               has_own_layout(context, id, *values) ||
             is_padding_background(id) &&
               is_in_other_frame(context, id, source)) {
-          return false;
+          return std::nullopt;
         }
         auto reference = *node.get_reference();
         auto transform = keep_stacked(id, values->m_header.m_transform);
         if(reference.m_transform == transform) {
-          return false;
+          return std::nullopt;
         }
         if(transform == values->m_header.m_transform) {
           reference.m_transform = std::nullopt;
@@ -5602,9 +5682,80 @@ namespace {
         }
         auto target = node;
         target.m_payload = reference;
+        return target;
+      }
+
+      bool follow_transform(const Context& context, const NodeId& id,
+          const NodeId& source, ChangeMask mask) {
+        auto target = make_followed(context, id, source);
+        if(!target) {
+          return false;
+        }
         note_previous(id, mask);
-        write(*m_document, *m_transaction, id, target);
+        write(*m_document, *m_transaction, id, *target);
         return true;
+      }
+
+      std::optional<Node> make_synced(const Context& context,
+          const NodeId& id, const NodeId& source, ChangeMask mask) {
+        auto& node = m_document->get(id);
+        auto values = resolve(*m_document, source);
+        auto target = node;
+        auto kept = get_overridden(context, id);
+        auto is_moved = false;
+        auto is_laid_out = false;
+        if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
+            values && has_own_layout(context, id, *values)) {
+          for(auto& name : LAYOUT_PROPERTIES) {
+            add_name(kept, name);
+          }
+          is_laid_out = true;
+        } else if(is_set(mask, LAYOUT_CHANGES) && is_resized(context, id)) {
+          auto own = find_own_layout(id, source, mask);
+          is_moved = !contains(kept, "transform") &&
+            contains(own, "transform") && follow_parent(target, source);
+          for(auto& name : own) {
+            add_name(kept, name);
+          }
+          is_laid_out = true;
+        }
+        auto is_assigned = values && assign(target, *values,
+          mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+        if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
+            copy_mask(target, *values, find_unchanged(source),
+              get_overrides(context))) {
+          is_assigned = true;
+        }
+        if(!is_assigned && !is_moved) {
+          return std::nullopt;
+        }
+        keep_margins(context, node, target);
+        if(std::any_of(node.m_children.begin(), node.m_children.end(),
+            [&] (const auto& child) {
+              return !can_contain(target.m_payload,
+                m_document->get(child).get_kind());
+            })) {
+          target.m_payload = node.m_payload;
+        }
+        if(target.m_header == node.m_header &&
+            target.m_payload == node.m_payload) {
+          return std::nullopt;
+        }
+        return target;
+      }
+
+      std::optional<Node> make_placed(const Context& context,
+          const NodeId& id, const NodeId& source) {
+        auto node = m_document->find(id);
+        if(!node || !m_document->find(source)) {
+          return std::nullopt;
+        } else if(auto reference = node->get_reference()) {
+          if(!reference->m_transform) {
+            return std::nullopt;
+          }
+          return make_followed(context, id, source);
+        }
+        return make_synced(context, id, source, ChangeMask::TRANSFORM);
       }
 
       void sync_copy(const Context& context, const NodeId& id,
@@ -5626,49 +5777,10 @@ namespace {
             is_changed;
         }
         if(is_set(mask, PROPERTY_CHANGES) && !node->get_reference()) {
-          auto values = resolve(*m_document, source);
-          auto target = *node;
-          auto kept = get_overridden(context, id);
-          auto is_moved = false;
-          auto is_laid_out = false;
-          if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
-              values && has_own_layout(context, id, *values)) {
-            for(auto& name : LAYOUT_PROPERTIES) {
-              add_name(kept, name);
-            }
-            is_laid_out = true;
-          } else if(is_set(mask, LAYOUT_CHANGES) &&
-              is_resized(context, id)) {
-            auto own = find_own_layout(id, source, mask);
-            is_moved = !contains(kept, "transform") &&
-              contains(own, "transform") && follow_parent(target, source);
-            for(auto& name : own) {
-              add_name(kept, name);
-            }
-            is_laid_out = true;
-          }
-          auto is_assigned = values && assign(target, *values,
-            mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
-          if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
-              copy_mask(target, *values, find_unchanged(source),
-                get_overrides(context))) {
-            is_assigned = true;
-          }
-          if(is_assigned || is_moved) {
-            keep_margins(context, *node, target);
-            if(std::any_of(node->m_children.begin(), node->m_children.end(),
-                [&] (const auto& child) {
-                  return !can_contain(target.m_payload,
-                    m_document->get(child).get_kind());
-                })) {
-              target.m_payload = node->m_payload;
-            }
-            if(target.m_header != node->m_header ||
-                target.m_payload != node->m_payload) {
-              note_previous(id, mask);
-              write(*m_document, *m_transaction, id, target);
-              is_changed = true;
-            }
+          if(auto target = make_synced(context, id, source, mask)) {
+            note_previous(id, mask);
+            write(*m_document, *m_transaction, id, *target);
+            is_changed = true;
           }
         }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
