@@ -515,15 +515,6 @@ bool History::refresh() {
   auto guard = Guard(m_is_applying);
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
-  auto layout = m_layout;
-  layout.m_edited.emplace(changes.m_moved.begin(), changes.m_moved.end());
-  for(auto& change : changes.m_modified) {
-    if(is_set(change.m_mask, ChangeMask::TRANSFORM)) {
-      layout.m_edited->insert(change.m_id);
-    }
-  }
-  auto layout_memo =
-    BoundsMemo(*m_document, m_bounds_cache, layout.m_measurer);
   refresh_components(*m_document, changes);
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
@@ -532,7 +523,7 @@ bool History::refresh() {
   if(is_reverted()) {
     return false;
   }
-  if(refresh_layouts(*m_document, changes, layout)) {
+  if(refresh_layouts(*m_document, changes, m_layout)) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;
