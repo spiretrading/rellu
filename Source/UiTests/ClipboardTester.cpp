@@ -177,6 +177,31 @@ TEST_SUITE("Clipboard") {
     REQUIRE(other.get_resources().m_components.empty());
   }
 
+  TEST_CASE("instance_pasted_after_master_change") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto shape = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = document.get(ids.m_master_shape).m_payload;
+      transaction.remove(ids.m_master_shape);
+      shape = transaction.append(ids.m_master, make_header("Back"), payload);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_nodes().front();
+    auto& children = document.get(pasted).m_children;
+    REQUIRE(children.size() == 1);
+    auto reference = document.get(children.front()).get_reference();
+    REQUIRE(reference);
+    REQUIRE(reference->m_source == shape);
+    auto& role = *get_instance_role(document.get(pasted));
+    REQUIRE(role.m_sync_map.at(children.front()) == shape);
+  }
+
   TEST_CASE("foreign_instance_content") {
     auto document = Document();
     auto ids = build_test_document(document);

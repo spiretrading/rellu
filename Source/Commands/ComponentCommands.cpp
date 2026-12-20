@@ -1379,6 +1379,12 @@ void Rellu::follow_instance_state(const Document& document,
   rebuild.run(state, true, canonical);
 }
 
+void Rellu::resync_instance(
+    const Document& document, Transaction& transaction, const NodeId& id) {
+  rebuild(document, transaction, id,
+    get_instance_role(document.get(id))->m_state, true);
+}
+
 SwapComponentCommand::SwapComponentCommand(std::vector<NodeId> nodes,
   const ComponentId& component, TextMeasurer measurer) noexcept
   : m_nodes(std::move(nodes)),

@@ -31,6 +31,7 @@
 #include <QUuid>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/ArtboardPlacement.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
@@ -1602,6 +1603,7 @@ class Clipboard::PasteCommand : public Command {
 
     void apply(const Document& document, Transaction& transaction) override {
       m_copies.clear();
+      m_pasted_masters.clear();
       m_localization.clear();
       if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
           m_content->m_sources.end(), [&] (const auto& source) {
@@ -1624,13 +1626,52 @@ class Clipboard::PasteCommand : public Command {
       auto& trees = m_content->m_trees;
       if(std::any_of(trees.begin(), trees.end(), &Content::is_artboard)) {
         paste_artboards(document, transaction);
-        return;
-      }
-      for(auto& artboard : find_targets(document)) {
-        paste_artwork(document, transaction, artboard);
-        if(m_is_import) {
-          break;
+      } else {
+        for(auto& artboard : find_targets(document)) {
+          paste_artwork(document, transaction, artboard);
+          if(m_is_import) {
+            break;
+          }
         }
+      }
+      resync_dangling(document, transaction);
+    }
+
+    static bool has_dangling(const Document& document, const NodeId& id) {
+      auto& node = document.get(id);
+      if(auto reference = node.get_reference();
+          reference && !document.find(reference->m_source)) {
+        return true;
+      }
+      return std::ranges::any_of(node.m_children, [&] (const auto& child) {
+        return has_dangling(document, child);
+      });
+    }
+
+    void resync_dangling(const Document& document, Transaction& transaction) {
+      auto pending = m_copies;
+      pending.insert(
+        pending.end(), m_pasted_masters.begin(), m_pasted_masters.end());
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        auto node = document.find(id);
+        if(!node || !has_dangling(document, id)) {
+          continue;
+        }
+        if(node->get_reference() &&
+            !document.find(node->get_reference()->m_source)) {
+          transaction.remove(id);
+          continue;
+        }
+        if(auto role = get_instance_role(*node); role && !role->m_is_main &&
+            document.get_resources().m_components.contains(
+              role->m_component)) {
+          resync_instance(document, transaction, id);
+          continue;
+        }
+        pending.insert(
+          pending.end(), node->m_children.begin(), node->m_children.end());
       }
     }
 
@@ -1653,6 +1694,7 @@ class Clipboard::PasteCommand : public Command {
     PasteTarget m_target;
     bool m_is_import;
     std::vector<NodeId> m_copies;
+    std::vector<NodeId> m_pasted_masters;
     Mapping m_localization;
 
     bool is_same_document() const {
@@ -2005,6 +2047,7 @@ class Clipboard::PasteCommand : public Command {
           auto payload = entry.m_payload;
           remap(payload, mapping);
           if(&entry == &tree.front()) {
+            m_pasted_masters.push_back(header.m_id);
             transaction.insert_root(std::move(header), std::move(payload));
           } else {
             auto parent = entry.m_parent;

@@ -506,6 +506,16 @@ namespace Rellu {
   bool has_instance_overrides(const Document& document, const NodeId& id);
 
   /**
+   * Builds an instance again from its component's current master, keeping
+   * the overrides that still apply.
+   * @param document The document holding the instance.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param id The instance's id.
+   */
+  void resync_instance(
+    const Document& document, Transaction& transaction, const NodeId& id);
+
+  /**
    * Shows a copy of an instance in the state the instance it mirrors shows.
    * @param document The document holding the copy.
    * @param transaction The open transaction on the <i>document</i>.
