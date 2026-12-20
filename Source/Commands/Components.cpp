@@ -3041,6 +3041,7 @@ namespace {
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
+      std::unordered_set<NodeId> m_created;
 
       NodeId find_removed_source(const NodeId& id) const {
         auto node = m_document->find(id);
@@ -6615,7 +6616,25 @@ namespace {
         return false;
       }
 
-      void resync(const Context& context, const NodeId& id, bool is_moved) {
+      Matrix find_main_place(
+          const Context& context, const NodeId& source, const Node& values) {
+        auto tree = get_tree(context);
+        for(auto& instance : get_instances(context.m_component)) {
+          auto role = get_instance_role(m_document->get(instance));
+          if(!role || !role->m_is_main ||
+              get_source_tree(*m_document, *role) != tree) {
+            continue;
+          }
+          auto& copies = get_copies(Context(ContextKind::MAIN, instance,
+            role->m_component, role->m_state), source);
+          if(copies.size() == 1) {
+            return get_transform(*m_document, copies.front());
+          }
+        }
+        return values.m_header.m_transform;
+      }
+
+      void resync(const Context& context, const NodeId& id) {
         if(context.m_kind != ContextKind::INSTANCE &&
             context.m_kind != ContextKind::COPY) {
           return;
@@ -6629,7 +6648,13 @@ namespace {
           top = parent;
         }
         m_recloned.insert(id);
-        resync(context, top, is_moved ? id : NodeId(), false, 0);
+        auto extent = get_extent(context);
+        auto original = get_tree_extent(get_tree(context));
+        if(extent && original && !has_same_layout(*extent, *original)) {
+          resync(context, id, id, false, 0);
+          return;
+        }
+        resync(context, top, id, false, 0);
       }
 
       void resync(const Context& context, const NodeId& id,
@@ -6649,15 +6674,20 @@ namespace {
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {
+          auto place = find_main_place(context, source, *values);
           if(auto reference = node.get_reference()) {
-            if(reference->m_transform) {
-              auto target = *reference;
+            auto target = *reference;
+            if(place == values->m_header.m_transform) {
               target.m_transform = std::nullopt;
+            } else {
+              target.m_transform = place;
+            }
+            if(target != *reference) {
               m_transaction->replace_payload(id, std::move(target));
             }
           } else {
             auto target = node;
-            target.m_header.m_transform = values->m_header.m_transform;
+            target.m_header.m_transform = place;
             if(!has_own_layout(context, id, *values)) {
               target.m_payload = place_content(node, *values, Point(0, 0));
             }
@@ -6708,6 +6738,7 @@ namespace {
         auto payload = node.m_payload;
         auto copy = m_transaction->insert(
           id, index, std::move(header), std::move(payload));
+        m_created.insert(copy);
         map_copies(context, {{copy, source}});
         sync_structure(context, copy, source);
         auto mapping = std::unordered_map<NodeId, NodeId>();
@@ -6875,7 +6906,10 @@ namespace {
             }
             inserted.emplace(copy, child);
           }
-          resync(context, copy, is_moved);
+          if(is_moved && !m_created.contains(id) &&
+              !m_created.contains(copy)) {
+            resync(context, copy);
+          }
           previous = copy;
           is_changed = true;
         }
@@ -6897,7 +6931,9 @@ namespace {
           if(!host.is_nil() && host != id && host != child &&
               !is_ancestor(*m_document, child, host)) {
             adopt(context, host, child, child_source);
-            resync(context, child, true);
+            if(!m_created.contains(host)) {
+              resync(context, child);
+            }
             invalidate(context);
           } else {
             remove_copy(context, child);

@@ -2205,6 +2205,58 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_transform(document, kept) == Matrix());
   }
 
+  TEST_CASE("duplicate_beside_main_placed_apart") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(parts.m_label);
+      transaction.remove(parts.m_rectangle);
+      auto cell = transaction.append(parts.m_group, make_header("Cell"),
+        Group());
+      transaction.append(
+        cell, make_header("Background"), make_rectangle_shape(80, 30));
+      transaction.append(cell, make_header("Icon", make_translation(10, 5)),
+        make_rectangle_shape(10, 10));
+      auto wrap = transaction.append(cell, make_header("Wrap"), Group());
+      transaction.append(
+        wrap, make_header("Dot", make_translation(40, 5)),
+        make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto cell = document.get(parts.m_group).m_children.front();
+    auto background = document.get(cell).m_children[0];
+    auto icon = document.get(cell).m_children[1];
+    auto wrap = document.get(cell).m_children[2];
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    auto source = get_master_node(document, parts.m_group, icon);
+    auto copy = find_copy(document, instance, source);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(source).m_header;
+      header.m_transform = make_translation(-90, -40);
+      transaction.replace_header(header);
+      for(auto& id : {copy, icon}) {
+        if(auto reference = document.get(id).get_reference()) {
+          auto placed = *reference;
+          placed.m_transform = make_translation(10, 5);
+          transaction.replace_payload(id, placed);
+        }
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    REQUIRE(get_transform(document, icon) == make_translation(10, 5));
+    REQUIRE(get_transform(document, copy) == make_translation(10, 5));
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{background}));
+    REQUIRE(get_transform(document, copy) == make_translation(10, 5));
+    history.execute(std::make_unique<UngroupCommand>(std::vector{wrap}));
+    REQUIRE(get_transform(document, copy) == make_translation(10, 5));
+  }
+
   TEST_CASE("aligned_stack_items_of_main") {
     auto document = Document();
     auto parts = build_parts(document);

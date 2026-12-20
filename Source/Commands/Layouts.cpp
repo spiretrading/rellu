@@ -3123,10 +3123,11 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     }
     for(auto& group : groups) {
       auto& id = group.second;
-      if(is_recloned(document, options.m_recloned, id)) {
+      auto& entry = analysis.m_entries.at(id);
+      if(entry.m_reshaped.empty() &&
+          is_recloned(document, options.m_recloned, id)) {
         continue;
       }
-      auto& entry = analysis.m_entries.at(id);
       auto is_dropped = refresh_background(
         context, analysis, originals, id, entry.m_is_changed);
       auto node = document.find(id);
