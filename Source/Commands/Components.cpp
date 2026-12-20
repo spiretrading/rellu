@@ -2448,6 +2448,10 @@ namespace {
         }
       }
 
+      const std::unordered_set<NodeId>& get_recloned() const {
+        return m_recloned;
+      }
+
       bool has_own_layers(const NodeId& root) const {
         auto pending = std::vector<NodeId>(m_document->get(root).m_children);
         while(!pending.empty()) {
@@ -3035,6 +3039,7 @@ namespace {
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
       std::unordered_set<NodeId> m_removed;
       std::unordered_map<NodeId, Node> m_previous;
+      std::unordered_set<NodeId> m_recloned;
 
       NodeId find_removed_source(const NodeId& id) const {
         auto node = m_document->find(id);
@@ -6605,6 +6610,67 @@ namespace {
         return false;
       }
 
+      void resync(const Context& context, const NodeId& id, bool is_moved) {
+        if(context.m_kind != ContextKind::INSTANCE &&
+            context.m_kind != ContextKind::COPY) {
+          return;
+        }
+        auto top = id;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto& parent = m_document->get(top).m_parent;
+          if(parent.is_nil() || parent == context.m_root) {
+            break;
+          }
+          top = parent;
+        }
+        m_recloned.insert(id);
+        resync(context, top, is_moved ? id : NodeId(), false, 0);
+      }
+
+      void resync(const Context& context, const NodeId& id,
+          const NodeId& moved, bool is_inside, int depth) {
+        if(depth == MAXIMUM_DEPTH) {
+          return;
+        }
+        auto& node = m_document->get(id);
+        auto source = get_source(context, id);
+        auto values =
+          source.is_nil() ? std::nullopt : resolve(*m_document, source);
+        auto overridden = values ? get_overridden(context, id) : Names();
+        auto is_placed = contains(overridden, "transform") ||
+          contains(overridden, "rotation") ||
+          values && !is_inside && has_own_layout(context, id, *values);
+        if(values && !is_placed) {
+          if(auto reference = node.get_reference()) {
+            if(reference->m_transform) {
+              auto target = *reference;
+              target.m_transform = std::nullopt;
+              m_transaction->replace_payload(id, std::move(target));
+            }
+          } else {
+            auto target = node;
+            target.m_header.m_transform = values->m_header.m_transform;
+            if(!has_own_layout(context, id, *values)) {
+              target.m_payload = place_content(node, *values, Point(0, 0));
+            }
+            if(target.m_header != node.m_header ||
+                target.m_payload != node.m_payload) {
+              write(*m_document, *m_transaction, id, target);
+            }
+          }
+        }
+        auto& current = m_document->get(id);
+        auto reference = current.get_reference();
+        is_inside = is_inside || id == moved;
+        if(get_instance_role(current) && id != moved ||
+            reference && !reference->m_has_children) {
+          return;
+        }
+        for(auto& child : std::vector<NodeId>(current.m_children)) {
+          resync(context, child, moved, is_inside, depth + 1);
+        }
+      }
+
       NodeId relocate(const Context& context, const NodeId& id,
           const NodeId& source, std::size_t index) {
         auto copies = get_copies(context, source);
@@ -6782,6 +6848,7 @@ namespace {
               children.begin()) + 1;
           }
           clear_removed(context, id, child);
+          auto is_moved = get_copies(context, child).size() == 1;
           auto copy = relocate(context, id, child, index);
           if(copy.is_nil()) {
             if(can_contain(
@@ -6800,6 +6867,7 @@ namespace {
             }
             inserted.emplace(copy, child);
           }
+          resync(context, copy, is_moved);
           previous = copy;
           is_changed = true;
         }
@@ -6821,6 +6889,7 @@ namespace {
           if(!host.is_nil() && host != id && host != child &&
               !is_ancestor(*m_document, child, host)) {
             adopt(context, host, child, child_source);
+            resync(context, child, true);
             invalidate(context);
           } else {
             remove_copy(context, child);
@@ -7430,7 +7499,8 @@ InteractionId Rellu::derive_inherited_id(
     make_inheritance_seed(source), to_string(owner));
 }
 
-bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
+bool Rellu::refresh_components(Document& document, ChangeSet& changes,
+    std::unordered_set<NodeId>& recloned) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
         changes.m_interactions.empty() && changes.m_moved.empty()) {
@@ -7450,7 +7520,10 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes) {
     return is_changed;
   }
   is_changed |= append(changes, amend(document, [&] (auto& transaction) {
-    Refresh(document, &transaction).run(changes);
+    auto refresh = Refresh(document, &transaction);
+    refresh.run(changes);
+    recloned.insert(
+      refresh.get_recloned().begin(), refresh.get_recloned().end());
   }));
   return append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).conform(changes);

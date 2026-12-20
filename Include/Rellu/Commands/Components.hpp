@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Command.hpp"
@@ -331,9 +332,12 @@ namespace Rellu {
    * @param document The document changed.
    * @param changes The changes the most recent revision made, to which the
    *        changes made here are appended.
+   * @param recloned The layers of instances cloned again from a main's
+   *        layers that arrived in another parent, to which they are added.
    * @return <code>true</code> iff anything changed.
    */
-  bool refresh_components(Document& document, ChangeSet& changes);
+  bool refresh_components(Document& document, ChangeSet& changes,
+    std::unordered_set<NodeId>& recloned);
 
   /**
    * Propagates the changes laying out the repeat grids and stacks of

@@ -2609,6 +2609,21 @@ namespace {
       });
   }
 
+  bool is_recloned(const Document& document,
+      const std::unordered_set<NodeId>& recloned, const NodeId& id) {
+    if(recloned.empty()) {
+      return false;
+    }
+    auto node = document.find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      if(recloned.contains(node->get_id())) {
+        return true;
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
+  }
+
   Analysis analyze(const Document& document, const ChangeSet& changes) {
     auto analysis = Analysis();
     for(auto& change : changes.m_modified) {
@@ -3108,6 +3123,9 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     }
     for(auto& group : groups) {
       auto& id = group.second;
+      if(is_recloned(document, options.m_recloned, id)) {
+        continue;
+      }
       auto& entry = analysis.m_entries.at(id);
       auto is_dropped = refresh_background(
         context, analysis, originals, id, entry.m_is_changed);

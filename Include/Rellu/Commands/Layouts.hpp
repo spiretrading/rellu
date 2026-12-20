@@ -1,6 +1,7 @@
 #ifndef RELLU_COMMANDS_LAYOUTS_HPP
 #define RELLU_COMMANDS_LAYOUTS_HPP
 #include <optional>
+#include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Model/ChangeSet.hpp"
@@ -35,6 +36,13 @@ namespace Rellu {
      * stacks without regard to the gaps around where they were dragged.
      */
     bool m_is_released = false;
+
+    /**
+     * The layers of instances cloned again from a main's layers, whose
+     * stacks and paddings, and those of the layers inside them, keep their
+     * layouts as Adobe XD keeps those of a clone.
+     */
+    std::unordered_set<NodeId> m_recloned;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

@@ -2087,6 +2087,56 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(move() == expected);
   }
 
+  TEST_CASE("dissolved_group_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto rows = transaction.append(
+        parts.m_group, make_header("Rows", make_translation(0, 40)), Group());
+      row = transaction.append(rows, make_header("Row"), Group());
+      for(auto x : {50, 25, 0}) {
+        transaction.append(row, make_header("Item", make_translation(x, 0)),
+          make_rectangle_shape(20, 10));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    auto rows = document.get(parts.m_group).m_children.back();
+    row = document.get(rows).m_children.front();
+    auto items = document.get(row).m_children;
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy = find_copy(document, instance,
+      get_master_node(document, parts.m_group, row));
+    auto command = history.execute(std::make_unique<InsertNodeCommand>(
+      "Rectangle", copy, make_header("Extra"), make_rectangle_shape(27, 10)));
+    auto extra = static_cast<const InsertNodeCommand&>(*command).get_node();
+    auto place = get_transform(document, extra);
+    history.execute(std::make_unique<UngroupCommand>(std::vector{rows}));
+    copy = find_copy(document, instance,
+      get_master_node(document, parts.m_group, row));
+    REQUIRE(document.get(extra).m_parent == copy);
+    REQUIRE(get_transform(document, extra) == place);
+    auto expected = std::vector<double>();
+    for(auto& item : items) {
+      expected.push_back(get_transform(document, item).m_tx);
+    }
+    auto placed = std::vector<double>();
+    for(auto& child : document.get(copy).m_children) {
+      if(child != extra) {
+        placed.push_back(get_transform(document, child).m_tx);
+      }
+    }
+    std::ranges::sort(expected);
+    std::ranges::sort(placed);
+    REQUIRE(placed == expected);
+  }
+
   TEST_CASE("aligned_stack_items_of_main") {
     auto document = Document();
     auto parts = build_parts(document);

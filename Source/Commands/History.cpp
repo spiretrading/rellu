@@ -515,15 +515,19 @@ bool History::refresh() {
   auto guard = Guard(m_is_applying);
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
-  refresh_components(*m_document, changes);
+  m_layout.m_recloned.clear();
+  refresh_components(*m_document, changes, m_layout.m_recloned);
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   if(is_reverted()) {
+    m_layout.m_recloned.clear();
     return false;
   }
-  if(refresh_layouts(*m_document, changes, m_layout)) {
+  auto is_laid_out = refresh_layouts(*m_document, changes, m_layout);
+  m_layout.m_recloned.clear();
+  if(is_laid_out) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;
