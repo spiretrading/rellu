@@ -3159,7 +3159,8 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
             }
           }
           for(auto& item : entry.m_translated) {
-            if(!entry.m_reshaped.contains(item)) {
+            if(!entry.m_reshaped.contains(item) &&
+                (!options.m_edited || options.m_edited->contains(item))) {
               plan.m_moved.insert(item);
             }
           }

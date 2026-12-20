@@ -2522,7 +2522,7 @@ namespace {
         for(auto& id : placed) {
           indices.try_emplace(id, indices.size());
         }
-        index_originals();
+        index_unchanged();
         auto jobs = std::vector<Job>();
         for(auto& dependent : dependents) {
           jobs.push_back(Job(&dependent));
@@ -5645,18 +5645,32 @@ namespace {
         }
       }
 
-      const Node* find_unchanged(const NodeId& id) {
+      void index_unchanged() {
+        index_originals();
         if(m_transaction) {
           auto& records = m_transaction->get_original_records();
           for(; m_unchanged_count != records.size(); ++m_unchanged_count) {
             m_unchanged.emplace(records[m_unchanged_count].first,
               records[m_unchanged_count].second.get());
           }
-          if(auto entry = m_unchanged.find(id); entry != m_unchanged.end()) {
+        }
+      }
+
+      const Node* lookup_unchanged(const NodeId& id) const {
+        if(auto entry = m_unchanged.find(id); entry != m_unchanged.end()) {
+          return entry->second;
+        }
+        if(m_originals) {
+          if(auto entry = m_originals->find(id); entry != m_originals->end()) {
             return entry->second;
           }
         }
-        return find_original(id);
+        return nullptr;
+      }
+
+      const Node* find_unchanged(const NodeId& id) {
+        index_unchanged();
+        return lookup_unchanged(id);
       }
 
       std::optional<Node> make_followed(const Context& context,
@@ -5671,7 +5685,8 @@ namespace {
           return std::nullopt;
         }
         auto reference = *node.get_reference();
-        auto transform = keep_stacked(id, values->m_header.m_transform);
+        auto transform =
+          follow_stacked(id, source, values->m_header.m_transform);
         if(reference.m_transform == transform) {
           return std::nullopt;
         }
@@ -5687,6 +5702,7 @@ namespace {
 
       bool follow_transform(const Context& context, const NodeId& id,
           const NodeId& source, ChangeMask mask) {
+        index_unchanged();
         auto target = make_followed(context, id, source);
         if(!target) {
           return false;
@@ -6185,17 +6201,48 @@ namespace {
           parent->m_children.front() == id;
       }
 
-      Matrix keep_stacked(const NodeId& id, Matrix transform) const {
+      std::optional<Orientation> find_stack_axis(const NodeId& id) const {
         auto parent = m_document->find(m_document->get(id).m_parent);
         auto resolved =
           parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
         auto group = resolved ? resolved->get_group() : nullptr;
         if(!group || !group->m_stack || group->m_stack->m_has_background &&
             parent->m_children.front() == id) {
+          return std::nullopt;
+        }
+        return group->m_stack->m_orientation;
+      }
+
+      Matrix follow_stacked(
+          const NodeId& id, const NodeId& source, Matrix transform) const {
+        auto axis = find_stack_axis(id);
+        if(!axis) {
+          return transform;
+        }
+        auto previous = lookup_unchanged(source);
+        auto copy = lookup_unchanged(id);
+        auto reference = copy ? copy->get_reference() : nullptr;
+        if(!previous || previous->get_reference() || !reference ||
+            !reference->m_transform) {
+          return keep_stacked(id, transform);
+        }
+        auto& moved = previous->m_header.m_transform;
+        auto& kept = *reference->m_transform;
+        if(*axis == Orientation::HORIZONTAL) {
+          transform.m_tx = kept.m_tx + transform.m_tx - moved.m_tx;
+        } else {
+          transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
+        }
+        return transform;
+      }
+
+      Matrix keep_stacked(const NodeId& id, Matrix transform) const {
+        auto axis = find_stack_axis(id);
+        if(!axis) {
           return transform;
         }
         auto current = get_transform(*m_document, id);
-        if(group->m_stack->m_orientation == Orientation::HORIZONTAL) {
+        if(*axis == Orientation::HORIZONTAL) {
           transform.m_tx = current.m_tx;
         } else {
           transform.m_ty = current.m_ty;

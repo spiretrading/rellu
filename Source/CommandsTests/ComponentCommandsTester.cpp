@@ -2087,6 +2087,49 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(move() == expected);
   }
 
+  TEST_CASE("rotated_stack_item_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      list = transaction.append(
+        parts.m_group, make_header("List", make_translation(0, 50)), Group());
+      for(auto x : {120, 60, 0}) {
+        auto item = transaction.append(
+          list, make_header("Item", make_translation(x, 0)), Group());
+        transaction.append(item, make_header("Mark", make_translation(0, 400)),
+          make_rectangle_shape(40, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    list = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copies = document.get(document.get(instance).m_children.back()).
+      m_children;
+    auto first = document.get(list).m_children.back();
+    auto copy = copies.back();
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(copy).get_reference();
+      reference.m_transform = get_transform(document, copy);
+      transaction.replace_payload(copy, reference);
+      transaction.commit();
+    }
+    auto bounds = *get_world_bounds(document, first);
+    history.execute(
+      make_rotate_command(std::vector{first}, -0.4, bounds.get_center()));
+    REQUIRE(document.get(document.get(instance).m_children.back()).
+      m_children == copies);
+    REQUIRE(std::abs(get_transform(document, copy).m_tx -
+      get_transform(document, first).m_tx) < 1e-6);
+  }
+
   TEST_CASE("layouts_shown_by_references") {
     for(auto is_stack : {false, true}) {
       auto document = Document();

@@ -1,6 +1,7 @@
 #ifndef RELLU_COMMANDS_LAYOUTS_HPP
 #define RELLU_COMMANDS_LAYOUTS_HPP
 #include <optional>
+#include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Model/ChangeSet.hpp"
@@ -35,6 +36,12 @@ namespace Rellu {
      * stacks without regard to the gaps around where they were dragged.
      */
     bool m_is_released = false;
+
+    /**
+     * The layers the edit itself moved, or none to take every moved layer
+     * as moved by the edit.
+     */
+    std::optional<std::unordered_set<NodeId>> m_edited;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */
