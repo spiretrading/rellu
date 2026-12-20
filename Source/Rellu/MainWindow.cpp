@@ -290,6 +290,11 @@ MainWindow::MainWindow(DocumentWindows& windows, QWidget* parent)
   add_header_commands(m_commands, m_measurer);
   add_asset_commands(m_commands);
   m_view->get_renderer().set_background(PASTEBOARD);
+  m_view->set_conversion_handler([this] {
+    auto& conversion = m_view->get_renderer().get_conversion();
+    m_inspector->set_display_conversion(conversion);
+    m_assets->set_display_conversion(conversion);
+  });
   m_view->installEventFilter(this);
   auto highlight = new HighlightOverlay(m_view);
   highlight->m_outlines = [this] {

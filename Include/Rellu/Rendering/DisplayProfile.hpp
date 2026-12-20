@@ -6,6 +6,7 @@
 #include <QByteArrayView>
 #include <QColor>
 #include <QFloat16>
+#include <QImage>
 
 namespace Rellu {
 
@@ -137,11 +138,23 @@ namespace Rellu {
        */
       QColor convert(const QColor& color) const;
 
+      /**
+       * Converts the colors of an image in place, as convert converts each
+       * pixel.
+       * @param image The sRGB image, converted to the premultiplied ARGB32
+       *        format unless it is in that format or the RGB32 format.
+       */
+      void convert(QImage& image) const;
+
     private:
       DisplayProfile m_profile;
       std::array<float, 9> m_matrix;
       std::vector<qfloat16> m_table;
+      std::array<float, 256> m_intensities;
       bool m_is_identity;
+
+      std::array<float, 3> encode(
+        const std::array<float, 3>& intensities) const;
   };
 }
 

@@ -220,6 +220,22 @@ namespace Rellu {
       ColorPicker& get_color_picker();
 
       /**
+       * Returns the conversion of the colors the swatches show to a
+       * display's colors, or null.
+       */
+      const std::shared_ptr<const DisplayConversion>&
+        get_display_conversion() const;
+
+      /**
+       * Sets the conversion of the colors the swatches and the color picker
+       * show to a display's colors, leaving the values shown as they are.
+       * @param conversion The conversion, or null to show colors as they
+       *        are.
+       */
+      void set_display_conversion(
+        std::shared_ptr<const DisplayConversion> conversion);
+
+      /**
        * Returns the path of the property the color picker edits, or empty
        * if it is closed.
        */
@@ -333,6 +349,7 @@ namespace Rellu {
       QWidget* m_content;
       QVBoxLayout* m_layout;
       ColorPicker* m_picker;
+      std::shared_ptr<const DisplayConversion> m_conversion;
       QWidget* m_footer;
       bool m_is_footer_exclusive;
 

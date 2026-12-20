@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
+#include <memory>
 #include <vector>
 #include <doctest/doctest.h>
 #include <QColor>
@@ -15,6 +18,7 @@
 #include <QSizeF>
 #include <QToolButton>
 #include "Rellu/Ui/ColorPicker.hpp"
+#include "Rellu/Ui/DisplayColors.hpp"
 
 using namespace Rellu;
 
@@ -56,6 +60,24 @@ namespace {
     widget.render(&pixmap);
     return pixmap.toImage();
   }
+
+  std::shared_ptr<const DisplayConversion> make_adobe_rgb() {
+    auto profile = DisplayProfile();
+    profile.m_primaries = std::array<std::array<double, 3>, 3>({
+      std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0632019}),
+      std::array<double, 3>({0.0194702, 0.0608673, 0.7445679})});
+    auto curve = ToneCurve(563 / 256.0);
+    profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
+    return std::make_shared<const DisplayConversion>(profile);
+  }
+
+  bool is_near(QColor color, QColor expected) {
+    return std::abs(color.red() - expected.red()) <= 1 &&
+      std::abs(color.green() - expected.green()) <= 1 &&
+      std::abs(color.blue() - expected.blue()) <= 1;
+  }
+
 
   QRect find_ink(const QImage& image, const QColor& color) {
     auto ink = QRect();
@@ -341,5 +363,47 @@ TEST_SUITE("ColorPicker") {
     is_handle = false;
     press();
     REQUIRE(!picker.isVisible());
+  }
+
+  TEST_CASE("display_conversion") {
+    auto picker = ColorPicker();
+    auto red = make_color(255, 0, 0);
+    picker.set_fill(GradientFill(LinearGradient(Point(0.5, 0), Point(0.5, 1)),
+      {GradientStop(0, red), GradientStop(1, red)}));
+    picker.set_swatches({make_color(0, 0, 255)});
+    picker.adjustSize();
+    auto conversion = make_adobe_rgb();
+    REQUIRE(!picker.get_display_conversion());
+    auto& square = *picker.findChild<QWidget*>("saturation_square");
+    auto& hue = *picker.findChild<QWidget*>("hue_slider");
+    auto& alpha = *picker.findChild<QWidget*>("alpha_slider");
+    auto& bar = *picker.findChild<QWidget*>("gradient_bar");
+    auto& swatch = get_button(picker, "#0000FF");
+    auto square_before = render(square, 1);
+    auto hue_before = render(hue, 1);
+    auto alpha_before = render(alpha, 1);
+    auto bar_before = render(bar, 1);
+    auto swatch_before = render(swatch, 1);
+    picker.set_display_conversion(conversion);
+    REQUIRE(picker.get_display_conversion() == conversion);
+    auto& converted_swatch = get_button(picker, "#0000FF");
+    auto check = [&] (QWidget& widget, const QImage& before, QPoint point) {
+      auto after = render(widget, 1).pixelColor(point);
+      return is_near(after, to_display(before.pixelColor(point),
+        conversion.get())) && after != before.pixelColor(point);
+    };
+    REQUIRE(check(square, square_before, QPoint(4, square.height() / 2)));
+    REQUIRE(check(hue, hue_before, QPoint(hue.width() / 2, 2)));
+    auto middle = QPoint(alpha.width() / 2, alpha.height() / 2);
+    auto translucent = render(alpha, 1).pixelColor(middle);
+    REQUIRE(translucent.red() < alpha_before.pixelColor(middle).red());
+    REQUIRE(check(bar, bar_before, QPoint(bar.width() / 2, 12)));
+    REQUIRE(check(converted_swatch, swatch_before,
+      QPoint(swatch.width() / 2, swatch.height() / 2)));
+    REQUIRE(get_field(picker, "Hex").text() == "#FF0000");
+    REQUIRE(picker.get_color() == red);
+    picker.set_display_conversion(nullptr);
+    REQUIRE(render(square, 1) == square_before);
+    REQUIRE(render(bar, 1) == bar_before);
   }
 }

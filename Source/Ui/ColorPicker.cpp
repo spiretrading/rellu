@@ -20,6 +20,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include "Rellu/Ui/ColorPicker.hpp"
+#include "Rellu/Ui/DisplayColors.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "Colors.hpp"
 #include "Icons.hpp"
@@ -281,8 +282,10 @@ namespace {
 
   class SwatchButton : public QToolButton {
     public:
-      explicit SwatchButton(Color color)
-        : m_color(color) {}
+      SwatchButton(
+          Color color, std::shared_ptr<const DisplayConversion> conversion)
+        : m_color(color),
+          m_conversion(std::move(conversion)) {}
 
     protected:
       void paintEvent(QPaintEvent*) override {
@@ -290,7 +293,8 @@ namespace {
         auto box = snap(painter, QRectF(rect()));
         auto bounds = to_logical(painter, box);
         paint_checker(painter, bounds);
-        painter.fillRect(bounds, to_qcolor(m_color));
+        painter.fillRect(
+          bounds, to_display(to_qcolor(m_color), m_conversion.get()));
         if(is_light(m_color)) {
           paint_frame(painter, box, get_border_weight(painter), ADD_BORDER);
         }
@@ -298,6 +302,7 @@ namespace {
 
     private:
       Color m_color;
+      std::shared_ptr<const DisplayConversion> m_conversion;
   };
 
   class ScreenOverlay : public QWidget {    public:
@@ -389,16 +394,21 @@ class ColorPicker::SaturationSquare : public QWidget {
       auto painter = QPainter(this);
       painter.setRenderHint(QPainter::Antialiasing);
       auto bounds = QRectF(rect());
-      painter.fillRect(bounds, QColor::fromHsvF(
-        static_cast<float>(m_picker->m_hue / 360), 1, 1));
-      auto horizontal = QLinearGradient(bounds.topLeft(), bounds.topRight());
-      horizontal.setColorAt(0, WHITE);
-      horizontal.setColorAt(1, QColor(255, 255, 255, 0));
-      painter.fillRect(bounds, horizontal);
-      auto vertical = QLinearGradient(bounds.topLeft(), bounds.bottomLeft());
-      vertical.setColorAt(0, QColor(0, 0, 0, 0));
-      vertical.setColorAt(1, QColor(0, 0, 0));
-      painter.fillRect(bounds, vertical);
+      paint_for_display(painter, bounds, m_picker->m_conversion.get(),
+        [&] (QPainter& painter) {
+          painter.fillRect(bounds, QColor::fromHsvF(
+            static_cast<float>(m_picker->m_hue / 360), 1, 1));
+          auto horizontal =
+            QLinearGradient(bounds.topLeft(), bounds.topRight());
+          horizontal.setColorAt(0, WHITE);
+          horizontal.setColorAt(1, QColor(255, 255, 255, 0));
+          painter.fillRect(bounds, horizontal);
+          auto vertical =
+            QLinearGradient(bounds.topLeft(), bounds.bottomLeft());
+          vertical.setColorAt(0, QColor(0, 0, 0, 0));
+          vertical.setColorAt(1, QColor(0, 0, 0));
+          painter.fillRect(bounds, vertical);
+        });
       paint_handle(painter, QPointF(m_picker->m_saturation * width(),
         (1 - m_picker->m_value) * height()), 6);
     }
@@ -454,7 +464,10 @@ class ColorPicker::ChannelSlider : public QWidget {
         color.setAlpha(0);
         gradient.setColorAt(1, color);
       }
-      painter.fillRect(bounds, gradient);
+      paint_for_display(painter, bounds, m_picker->m_conversion.get(),
+        [&] (QPainter& painter) {
+          painter.fillRect(bounds, gradient);
+        });
       auto fraction = m_is_hue ? 1 - m_picker->m_hue / 360 :
         1 - m_picker->m_alpha;
       paint_handle(painter, QPointF(width() / 2.0,
@@ -513,7 +526,10 @@ class ColorPicker::GradientBar : public QWidget {
         paint.setColorAt(
           std::clamp(stop.m_offset, 0.0, 1.0), to_qcolor(stop.m_color));
       }
-      painter.fillRect(bar, paint);
+      paint_for_display(painter, bar, m_picker->m_conversion.get(),
+        [&] (QPainter& painter) {
+          painter.fillRect(bar, paint);
+        });
       painter.setPen(QPen(Colors::BORDER, 1));
       painter.setBrush(Qt::NoBrush);
       painter.drawRect(bar);
@@ -524,7 +540,8 @@ class ColorPicker::GradientBar : public QWidget {
         auto& stop = gradient->m_stops[i];
         auto handle = get_handle(stop.m_offset);
         paint_checker(painter, handle);
-        painter.fillRect(handle, to_qcolor(stop.m_color));
+        painter.fillRect(handle,
+          to_display(to_qcolor(stop.m_color), m_picker->m_conversion.get()));
         auto is_selected = i == m_picker->m_stop;
         painter.setPen(QPen(is_selected ? Colors::SELECTION : WHITE,
           is_selected ? 2.0 : 1.5));
@@ -853,6 +870,24 @@ void ColorPicker::set_model_handler(ModelHandler handler) {
   m_model_handler = std::move(handler);
 }
 
+const std::shared_ptr<const DisplayConversion>&
+    ColorPicker::get_display_conversion() const {
+  return m_conversion;
+}
+
+void ColorPicker::set_display_conversion(
+    std::shared_ptr<const DisplayConversion> conversion) {
+  if(conversion == m_conversion) {
+    return;
+  }
+  m_conversion = std::move(conversion);
+  rebuild_swatches();
+  m_square->update();
+  m_hue_slider->update();
+  m_alpha_slider->update();
+  m_bar->update();
+}
+
 void ColorPicker::set_swatches(std::vector<Color> swatches) {
   m_swatches = std::move(swatches);
   rebuild_swatches();
@@ -1099,7 +1134,7 @@ void ColorPicker::rebuild_swatches() {
   m_add = add;
   auto index = 1;
   for(auto& color : m_swatches) {
-    auto button = new SwatchButton(color);
+    auto button = new SwatchButton(color, m_conversion);
     button->setObjectName("swatch");
     button->setFocusPolicy(Qt::NoFocus);
     button->setFixedSize(SWATCH_SIZE, SWATCH_SIZE);

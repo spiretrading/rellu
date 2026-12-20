@@ -48,6 +48,7 @@
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Ui/AssetMoveDialog.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
+#include "Rellu/Ui/DisplayColors.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
 #include "Rellu/Ui/Translation.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
@@ -335,26 +336,35 @@ namespace {
     return std::abs(brightness - PANEL_BRIGHTNESS) <= CONTRAST_THRESHOLD;
   }
 
-  QPixmap make_swatch_thumbnail(const ColorSwatch& swatch) {
-    return make_thumbnail([&] (QPainter& painter, const QRectF& bounds) {
-      if(swatch.m_gradient.empty()) {
-        painter.setBrush(to_qcolor(swatch.m_color));
-      } else if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
-        auto gradient = QRadialGradient(bounds.center(), bounds.width() / 2);
-        for(auto& stop : swatch.m_gradient) {
-          gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
-            to_qcolor(stop.m_color));
-        }
-        painter.setBrush(gradient);
-      } else {
-        auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
-        for(auto& stop : swatch.m_gradient) {
-          gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
-            to_qcolor(stop.m_color));
-        }
-        painter.setBrush(gradient);
+  void paint_swatch(
+      QPainter& painter, const ColorSwatch& swatch, const QRectF& bounds) {
+    painter.setPen(Qt::NoPen);
+    if(swatch.m_gradient.empty()) {
+      painter.setBrush(to_qcolor(swatch.m_color));
+    } else if(swatch.m_gradient_kind == SwatchGradient::RADIAL) {
+      auto gradient = QRadialGradient(bounds.center(), bounds.width() / 2);
+      for(auto& stop : swatch.m_gradient) {
+        gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
+          to_qcolor(stop.m_color));
       }
-      painter.drawRect(bounds);
+      painter.setBrush(gradient);
+    } else {
+      auto gradient = QLinearGradient(bounds.topLeft(), bounds.topRight());
+      for(auto& stop : swatch.m_gradient) {
+        gradient.setColorAt(std::clamp(stop.m_offset, 0.0, 1.0),
+          to_qcolor(stop.m_color));
+      }
+      painter.setBrush(gradient);
+    }
+    painter.drawRect(bounds);
+  }
+
+  QPixmap make_swatch_thumbnail(
+      const ColorSwatch& swatch, const DisplayConversion* conversion) {
+    return make_thumbnail([&] (QPainter& painter, const QRectF& bounds) {
+      paint_for_display(painter, bounds, conversion, [&] (QPainter& painter) {
+        paint_swatch(painter, swatch, bounds);
+      });
     }, is_low_contrast(swatch.m_color));
   }
 
@@ -1983,6 +1993,13 @@ class AssetsPanel::StyleEditor : public QFrame {
       return *m_picker;
     }
 
+    void set_display_conversion(
+        std::shared_ptr<const DisplayConversion> conversion) {
+      m_conversion = std::move(conversion);
+      m_picker->set_display_conversion(m_conversion);
+      m_color->setIcon(QIcon(make_color_icon(m_style.m_style.m_color)));
+    }
+
   protected:
     void hideEvent(QHideEvent* event) override {
       QFrame::hideEvent(event);
@@ -2016,6 +2033,7 @@ class AssetsPanel::StyleEditor : public QFrame {
     QToolButton* m_strikethrough;
     QToolButton* m_color;
     ColorPicker* m_picker;
+    std::shared_ptr<const DisplayConversion> m_conversion;
 
     QToolButton* make_toggle(Glyph glyph, const QString& name) {
       auto button = new QToolButton();
@@ -2063,7 +2081,8 @@ class AssetsPanel::StyleEditor : public QFrame {
       pixmap.fill(Qt::transparent);
       auto painter = QPainter(&pixmap);
       auto bounds = QRectF(0.5, 0.5, 29, 17);
-      painter.fillRect(bounds, to_qcolor(color));
+      painter.fillRect(
+        bounds, to_display(to_qcolor(color), m_conversion.get()));
       painter.setPen(QPen(Colors::BORDER, 1));
       painter.drawRect(bounds);
       return pixmap;
@@ -2867,12 +2886,14 @@ void AssetsPanel::make_grid_cell(
         continue;
       }
       row.setProperty("asset_name", get_swatch_label(swatch));
-      painter = [swatch] (QPainter& painter, const QRectF& bounds) {
+      painter = [swatch, conversion = m_conversion] (
+          QPainter& painter, const QRectF& bounds) {
         if(!swatch.m_gradient.empty() || swatch.m_color.m_alpha < 1) {
           paint_checker(painter, bounds);
         }
         if(swatch.m_gradient.empty()) {
-          painter.fillRect(bounds, to_qcolor(swatch.m_color));
+          painter.fillRect(
+            bounds, to_display(to_qcolor(swatch.m_color), conversion.get()));
           return;
         }
         auto brush = QBrush();
@@ -2893,7 +2914,10 @@ void AssetsPanel::make_grid_cell(
           }
           brush = QBrush(gradient);
         }
-        painter.fillRect(bounds, brush);
+        paint_for_display(painter, bounds, conversion.get(),
+          [&] (QPainter& painter) {
+            painter.fillRect(bounds, brush);
+          });
       };
     }
   } else if(section == AssetSection::CHARACTER_STYLES) {
@@ -4331,6 +4355,23 @@ ColorPicker& AssetsPanel::get_color_picker() {
   return *m_picker;
 }
 
+const std::shared_ptr<const DisplayConversion>&
+    AssetsPanel::get_display_conversion() const {
+  return m_conversion;
+}
+
+void AssetsPanel::set_display_conversion(
+    std::shared_ptr<const DisplayConversion> conversion) {
+  if(conversion == m_conversion) {
+    return;
+  }
+  m_conversion = std::move(conversion);
+  m_picker->set_display_conversion(m_conversion);
+  if(m_style_editor) {
+    m_style_editor->set_display_conversion(m_conversion);
+  }
+  rebuild();
+}
 bool AssetsPanel::add_colors() {
   if(!m_editor) {
     return false;
@@ -4518,6 +4559,7 @@ void AssetsPanel::edit_character_style(const CharacterStyleId& style) {
         m_editor->get_history().seal();
       }
     }, this);
+  editor->set_display_conversion(m_conversion);
   editor->get_color_picker().set_model(m_picker->get_model());
   editor->get_color_picker().set_model_handler([this] (ColorModel model) {
     m_picker->apply_model(model);
@@ -4669,7 +4711,7 @@ void AssetsPanel::reveal_assets(const std::vector<NodeId>& assets) {
 
 QWidget* AssetsPanel::make_swatch_row(const ColorSwatch& swatch) {
   auto row = new AssetRow();
-  fill_row(*row, make_swatch_thumbnail(swatch), QString(),
+  fill_row(*row, make_swatch_thumbnail(swatch, m_conversion.get()), QString(),
     get_swatch_label(swatch));
   row->layout()->setSpacing(COLOR_LABEL_GAP);
   auto id = swatch.m_id;

@@ -550,6 +550,24 @@ namespace Rellu {
       ColorPicker& get_color_picker();
 
       /**
+       * Returns the conversion of the colors the color swatches show to a
+       * display's colors, or null.
+       */
+      const std::shared_ptr<const DisplayConversion>&
+        get_display_conversion() const;
+
+      /**
+       * Sets the conversion of the colors the color swatches and the color
+       * pickers show to a display's colors, leaving character styles' colors
+       * as they are, as Adobe XD's Assets panel converts only colors and
+       * gradients.
+       * @param conversion The conversion, or null to show colors as they
+       *        are.
+       */
+      void set_display_conversion(
+        std::shared_ptr<const DisplayConversion> conversion);
+
+      /**
        * Sets the function listing the font styles of a family offered when
        * editing a character style.
        * @param styles The function returning the style names of a family.
@@ -820,6 +838,7 @@ namespace Rellu {
       bool m_is_group_deletion_confirmed;
       std::size_t m_removal_limit;
       ColorPicker* m_picker;
+      std::shared_ptr<const DisplayConversion> m_conversion;
       SwatchId m_edited_swatch;
       std::optional<std::uint64_t> m_edit_version;
       QPointer<StyleEditor> m_style_editor;

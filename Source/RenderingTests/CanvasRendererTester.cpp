@@ -18,8 +18,8 @@ namespace {
     auto profile = DisplayProfile();
     profile.m_primaries = std::array<std::array<double, 3>, 3>({
       std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
-      std::array<double, 3>({0.3111267, 0.6256714, 0.0608673}),
-      std::array<double, 3>({0.0194702, 0.0632019, 0.7445679})});
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0632019}),
+      std::array<double, 3>({0.0194702, 0.0608673, 0.7445679})});
     auto curve = ToneCurve(563 / 256.0);
     profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
     return std::make_shared<const DisplayConversion>(profile);

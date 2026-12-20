@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 #include <doctest/doctest.h>
@@ -20,11 +22,13 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
+#include "Rellu/Ui/DisplayColors.hpp"
 #include "TestDocument.hpp"
 
 using namespace Rellu;
@@ -32,6 +36,51 @@ using namespace Rellu::Tests;
 
 namespace {
   const auto EM_DASH = QString(QChar(0x2014));
+
+  std::shared_ptr<const DisplayConversion> make_adobe_rgb() {
+    auto profile = DisplayProfile();
+    profile.m_primaries = std::array<std::array<double, 3>, 3>({
+      std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0632019}),
+      std::array<double, 3>({0.0194702, 0.0608673, 0.7445679})});
+    auto curve = ToneCurve(563 / 256.0);
+    profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
+    return std::make_shared<const DisplayConversion>(profile);
+  }
+
+  bool is_near(QColor color, QColor expected) {
+    return std::abs(color.red() - expected.red()) <= 1 &&
+      std::abs(color.green() - expected.green()) <= 1 &&
+      std::abs(color.blue() - expected.blue()) <= 1;
+  }
+
+  QImage render(QWidget& widget) {
+    auto pixmap = QPixmap(widget.size());
+    pixmap.fill(Qt::black);
+    widget.render(&pixmap);
+    return pixmap.toImage();
+  }
+
+  QColor sample_thumbnail(AssetsPanel& panel) {
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    for(auto label : panel.findChildren<QLabel*>("asset_thumbnail")) {
+      if(!label->pixmap().isNull()) {
+        auto image = label->pixmap().toImage();
+        return image.pixelColor(image.width() / 2, image.height() / 2);
+      }
+    }
+    return QColor();
+  }
+
+  QWidget* find_cell(AssetsPanel& panel, const QString& name) {
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    for(auto cell : panel.findChildren<QWidget*>("asset_row")) {
+      if(cell->property("asset_name").toString() == name) {
+        return cell;
+      }
+    }
+    return nullptr;
+  }
 }
 
 TEST_SUITE("AssetsPanel") {
@@ -805,6 +854,58 @@ TEST_SUITE("AssetsPanel") {
     panel.set_grid_view(false);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     REQUIRE(panel.findChildren<QWidget*>("asset_grid").empty());
+  }
+
+  TEST_CASE("display_conversion") {
+    auto document = Document();
+    build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<AddSwatchCommand>(
+      ColorSwatch(SwatchId(), "Red", make_color(255, 0, 0)))));
+    auto style = CharacterStyle();
+    style.m_name = "Blue";
+    style.m_style.m_font = Font("Roboto", "Regular", "Roboto-Regular", 12);
+    style.m_style.m_color = make_color(0, 0, 255);
+    {
+      auto transaction = Transaction(document);
+      transaction.add_character_style(style);
+      transaction.commit();
+    }
+    REQUIRE(sample_thumbnail(panel) == QColor(255, 0, 0));
+    auto conversion = make_adobe_rgb();
+    panel.set_display_conversion(conversion);
+    REQUIRE(panel.get_display_conversion() == conversion);
+    REQUIRE(panel.get_color_picker().get_display_conversion() == conversion);
+    REQUIRE(is_near(sample_thumbnail(panel), QColor(219, 0, 0)));
+    panel.set_display_conversion(nullptr);
+    panel.set_grid_view(true);
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto swatch = find_cell(panel, "Red");
+    auto text = find_cell(panel, "Blue");
+    REQUIRE(swatch);
+    REQUIRE(text);
+    auto center = QPoint(swatch->width() / 2, swatch->height() / 2);
+    REQUIRE(render(*swatch).pixelColor(center) == QColor(255, 0, 0));
+    auto unconverted_text = render(*text);
+    panel.set_display_conversion(conversion);
+    QCoreApplication::processEvents();
+    swatch = find_cell(panel, "Red");
+    text = find_cell(panel, "Blue");
+    REQUIRE(is_near(render(*swatch).pixelColor(center), QColor(219, 0, 0)));
+    REQUIRE(render(*text) == unconverted_text);
+    panel.edit_character_style(document.get_resources().
+      m_character_styles.front().m_id);
+    auto style_editor = panel.findChild<QFrame*>("character_style_editor");
+    REQUIRE(style_editor);
+    auto color = style_editor->findChild<QToolButton*>("swatch");
+    REQUIRE(color);
+    auto icon = color->icon().pixmap(QSize(30, 18), 1.0).toImage();
+    REQUIRE(is_near(icon.pixelColor(15, 9), QColor(0, 3, 250)));
+    style_editor->close();
   }
 
   TEST_CASE("asset_groups") {

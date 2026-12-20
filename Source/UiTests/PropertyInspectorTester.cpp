@@ -1,3 +1,5 @@
+#include <array>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +47,23 @@ using namespace Rellu::Tests;
 
 namespace {
   using Sections = std::vector<std::string>;
+
+  std::shared_ptr<const DisplayConversion> make_adobe_rgb() {
+    auto profile = DisplayProfile();
+    profile.m_primaries = std::array<std::array<double, 3>, 3>({
+      std::array<double, 3>({0.6097412, 0.2052765, 0.1492310}),
+      std::array<double, 3>({0.3111267, 0.6256714, 0.0632019}),
+      std::array<double, 3>({0.0194702, 0.0608673, 0.7445679})});
+    auto curve = ToneCurve(563 / 256.0);
+    profile.m_curves = std::array<ToneCurve, 3>({curve, curve, curve});
+    return std::make_shared<const DisplayConversion>(profile);
+  }
+
+  bool is_near(QColor color, QColor expected) {
+    return std::abs(color.red() - expected.red()) <= 1 &&
+      std::abs(color.green() - expected.green()) <= 1 &&
+      std::abs(color.blue() - expected.blue()) <= 1;
+  }
 
   QString get_text(const PropertyInspector& inspector, const char* path) {
     auto property = find_property(inspector.get_properties(), path);
@@ -870,6 +889,44 @@ TEST_SUITE("PropertyInspector") {
       REQUIRE(sample(path, 15, 9) == QColor(0xC2, 0xC2, 0xC2));
       REQUIRE(sample(path, 6, 9) == QColor(0xFB, 0xF7, 0xF3));
     }
+  }
+
+  TEST_CASE("display_conversion") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto red = *document.get(ids.m_background).get_shape();
+      red.m_style.m_stroke = Stroke(make_color(0, 0, 255), 2);
+      transaction.replace_payload(ids.m_background, red);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    auto sample = [&] (const char* path) {
+      auto swatch = qobject_cast<QToolButton*>(inspector.find_field(path));
+      REQUIRE(swatch);
+      return swatch->icon().pixmap(QSize(30, 18), 1.0).toImage().pixelColor(
+        15, 9);
+    };
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(sample("fill.paint") == QColor(255, 0, 0));
+    REQUIRE(sample("stroke.color") == QColor(0, 0, 255));
+    auto conversion = make_adobe_rgb();
+    inspector.set_display_conversion(conversion);
+    REQUIRE(inspector.get_display_conversion() == conversion);
+    REQUIRE(inspector.get_color_picker().get_display_conversion() ==
+      conversion);
+    REQUIRE(is_near(sample("fill.paint"), QColor(219, 0, 0)));
+    REQUIRE(is_near(sample("stroke.color"), QColor(0, 3, 250)));
+    REQUIRE(std::get<Color>(find_property(inspector.get_properties(),
+      "stroke.color")->m_value) == make_color(0, 0, 255));
+    editor.get_selection().clear();
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(is_near(sample("fill.paint"), QColor(219, 0, 0)));
+    inspector.set_display_conversion(nullptr);
+    REQUIRE(sample("fill.paint") == QColor(255, 0, 0));
   }
 
   TEST_CASE("corner_modes") {

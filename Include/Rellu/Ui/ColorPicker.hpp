@@ -1,6 +1,7 @@
 #ifndef RELLU_UI_COLOR_PICKER_HPP
 #define RELLU_UI_COLOR_PICKER_HPP
 #include <functional>
+#include <memory>
 #include <vector>
 #include <QComboBox>
 #include <QCursor>
@@ -13,6 +14,7 @@
 #include "Rellu/Geometry/Color.hpp"
 #include "Rellu/Model/Resources.hpp"
 #include "Rellu/Model/Style.hpp"
+#include "Rellu/Rendering/DisplayProfile.hpp"
 
 namespace Rellu {
 
@@ -211,6 +213,23 @@ namespace Rellu {
       void set_swatches(std::vector<Color> swatches);
 
       /**
+       * Returns the conversion of the colors shown to a display's colors, or
+       * null.
+       */
+      const std::shared_ptr<const DisplayConversion>&
+        get_display_conversion() const;
+
+      /**
+       * Sets the conversion of the colors shown to a display's colors, which
+       * converts the square, the sliders, the gradient bar and the swatches
+       * but not the values.
+       * @param conversion The conversion, or null to show colors as they
+       *        are.
+       */
+      void set_display_conversion(
+        std::shared_ptr<const DisplayConversion> conversion);
+
+      /**
        * Sets the function called as the user changes the fill.
        * @param handler The function.
        */
@@ -263,6 +282,7 @@ namespace Rellu {
       bool m_is_canvas_dragging;
       ColorModel m_model;
       std::vector<Color> m_swatches;
+      std::shared_ptr<const DisplayConversion> m_conversion;
       ChangeHandler m_change_handler;
       AddHandler m_add_handler;
       CloseHandler m_close_handler;

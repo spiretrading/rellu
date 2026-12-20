@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include "Rellu/Rendering/DisplayProfile.hpp"
 
@@ -314,6 +315,9 @@ DisplayConversion::DisplayConversion(DisplayProfile profile)
     }
     m_table[4 * i + 3] = qfloat16(1);
   }
+  for(auto value = 0; value != 256; ++value) {
+    m_intensities[value] = static_cast<float>(decode_srgb(value / 255.0));
+  }
   m_is_identity = is_diagonal;
   for(auto value = 0; value != 256 && m_is_identity; ++value) {
     for(auto color : {QColor(value, 0, 0), QColor(0, value, 0),
@@ -354,6 +358,48 @@ QColor DisplayConversion::convert(const QColor& color) const {
     intensities[i] = static_cast<float>(
       decode_srgb(std::clamp(components[i] / alpha, 0.0f, 1.0f)));
   }
+  auto result = encode(intensities);
+  return QColor::fromRgbF(result[0] * alpha, result[1] * alpha,
+    result[2] * alpha, alpha);
+}
+
+void DisplayConversion::convert(QImage& image) const {
+  if(image.format() != QImage::Format_ARGB32_Premultiplied &&
+      image.format() != QImage::Format_RGB32) {
+    image.convertTo(QImage::Format_ARGB32_Premultiplied);
+  }
+  auto last = std::optional<std::pair<QRgb, QRgb>>();
+  for(auto y = 0; y != image.height(); ++y) {
+    auto line = reinterpret_cast<QRgb*>(image.scanLine(y));
+    for(auto x = 0; x != image.width(); ++x) {
+      auto pixel = line[x];
+      if(last && last->first == pixel) {
+        line[x] = last->second;
+        continue;
+      }
+      auto alpha = qAlpha(pixel);
+      auto converted = pixel;
+      if(alpha == 255) {
+        auto result = encode({m_intensities[qRed(pixel)],
+          m_intensities[qGreen(pixel)], m_intensities[qBlue(pixel)]});
+        auto to_byte = [] (float value) {
+          return static_cast<int>(std::lround(255 * value));
+        };
+        converted = qRgba(to_byte(result[0]), to_byte(result[1]),
+          to_byte(result[2]), 255);
+      } else if(alpha != 0) {
+        auto color = convert(
+          QColor(qRed(pixel), qGreen(pixel), qBlue(pixel), alpha));
+        converted = qRgba(color.red(), color.green(), color.blue(), alpha);
+      }
+      last.emplace(pixel, converted);
+      line[x] = converted;
+    }
+  }
+}
+
+std::array<float, 3> DisplayConversion::encode(
+    const std::array<float, 3>& intensities) const {
   auto result = std::array<float, 3>();
   for(auto channel = 0; channel != 3; ++channel) {
     auto intensity = std::clamp(
@@ -365,7 +411,7 @@ QColor DisplayConversion::convert(const QColor& color) const {
     auto fraction = static_cast<float>(position - index);
     auto low = static_cast<float>(m_table[4 * index + channel]);
     auto high = static_cast<float>(m_table[4 * (index + 1) + channel]);
-    result[channel] = (low + fraction * (high - low)) * alpha;
+    result[channel] = low + fraction * (high - low);
   }
-  return QColor::fromRgbF(result[0], result[1], result[2], alpha);
+  return result;
 }

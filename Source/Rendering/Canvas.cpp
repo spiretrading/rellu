@@ -54,6 +54,10 @@ void Canvas::set_profile_reader(ScreenProfileReader reader) {
   update_conversion();
 }
 
+void Canvas::set_conversion_handler(std::function<void ()> handler) {
+  m_conversion_handler = std::move(handler);
+}
+
 bool Canvas::event(QEvent* event) {
   auto type = event->type();
   if(type == QEvent::Show || type == QEvent::ScreenChangeInternal ||
@@ -140,5 +144,8 @@ void Canvas::update_conversion() {
   if(conversion || m_renderer.get_conversion()) {
     m_renderer.set_conversion(std::move(conversion));
     update();
+    if(m_conversion_handler) {
+      m_conversion_handler();
+    }
   }
 }

@@ -1,5 +1,6 @@
 #ifndef RELLU_RENDERING_CANVAS_HPP
 #define RELLU_RENDERING_CANVAS_HPP
+#include <functional>
 #include <optional>
 #include <QRhiWidget>
 #include <QTimer>
@@ -69,6 +70,13 @@ namespace Rellu {
        */
       void set_profile_reader(ScreenProfileReader reader);
 
+      /**
+       * Sets the function called when the conversion of the colors drawn
+       * changes, the renderer then holding the new conversion.
+       * @param handler The function.
+       */
+      void set_conversion_handler(std::function<void ()> handler);
+
     protected:
       bool event(QEvent* event) override;
       void initialize(QRhiCommandBuffer* buffer) override;
@@ -84,6 +92,7 @@ namespace Rellu {
       std::optional<Rect> m_view_region;
       bool m_is_color_managed;
       ScreenProfileReader m_profile_reader;
+      std::function<void ()> m_conversion_handler;
       std::optional<DisplayProfile> m_profile;
 
       void update_conversion();

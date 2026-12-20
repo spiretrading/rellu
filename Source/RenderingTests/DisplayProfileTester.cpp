@@ -258,6 +258,32 @@ TEST_SUITE("DisplayProfile") {
       convert(conversion, QColor(255, 255, 255)) == QColor(255, 255, 255));
   }
 
+  TEST_CASE("convert_image") {
+    auto conversion = make_adobe();
+    auto image = QImage(4, 1, QImage::Format_RGBA8888);
+    image.setPixelColor(0, 0, QColor(255, 0, 0));
+    image.setPixelColor(1, 0, QColor(255, 0, 0));
+    image.setPixelColor(2, 0, QColor(89, 131, 103));
+    image.setPixelColor(3, 0, QColor(255, 0, 0, 0));
+    conversion.convert(image);
+    REQUIRE(image.format() == QImage::Format_ARGB32_Premultiplied);
+    REQUIRE(image.pixelColor(0, 0) == QColor(219, 0, 0));
+    REQUIRE(image.pixelColor(1, 0) == QColor(219, 0, 0));
+    REQUIRE(image.pixelColor(2, 0) == QColor(103, 130, 104));
+    REQUIRE(image.pixelColor(3, 0).alpha() == 0);
+    auto translucent = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
+    translucent.setPixel(0, 0, qRgba(153, 0, 0, 153));
+    conversion.convert(translucent);
+    auto expected = conversion.convert(QColor(153, 0, 0, 153));
+    REQUIRE(translucent.pixel(0, 0) == qRgba(expected.red(), expected.green(),
+      expected.blue(), 153));
+    auto opaque = QImage(1, 1, QImage::Format_RGB32);
+    opaque.fill(QColor(228, 228, 228));
+    conversion.convert(opaque);
+    REQUIRE(opaque.format() == QImage::Format_RGB32);
+    REQUIRE(opaque.pixelColor(0, 0) == QColor(227, 227, 227));
+  }
+
   TEST_CASE("srgb_identity") {
     REQUIRE(DisplayConversion(get_srgb_profile()).is_identity());
     auto samples = std::vector<std::uint16_t>();

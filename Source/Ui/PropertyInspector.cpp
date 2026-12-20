@@ -43,6 +43,7 @@
 #include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
+#include "Rellu/Ui/DisplayColors.hpp"
 #include "Rellu/Ui/FeatureCards.hpp"
 #include "Rellu/Ui/NumberFields.hpp"
 #include "Rellu/Ui/PropertyInspector.hpp"
@@ -460,6 +461,7 @@ namespace {
     std::function<void (const std::string&, QWidget*, bool, Updater)>
       m_register;
     std::function<void (QWidget&, const std::string&)> m_pick;
+    std::function<const DisplayConversion* ()> m_conversion;
     std::function<QStringList ()> m_font_families;
     std::function<QStringList (const QString&)> m_font_styles;
     ActionRegistry* m_actions;
@@ -1136,7 +1138,8 @@ namespace {
     return container;
   }
 
-  void paint_swatch(QToolButton& button, const PropertyDescriptor* property) {
+  void paint_swatch(QToolButton& button, const PropertyDescriptor* property,
+      const DisplayConversion* conversion) {
     auto ratio = button.devicePixelRatioF();
     auto pixmap = QPixmap(static_cast<int>(SWATCH_WIDTH * ratio),
       static_cast<int>(SWATCH_HEIGHT * ratio));
@@ -1179,7 +1182,7 @@ namespace {
       }
     }
     if(auto solid = std::get_if<SolidFill>(&fill)) {
-      painter.setBrush(to_qcolor(solid->m_color));
+      painter.setBrush(to_display(to_qcolor(solid->m_color), conversion));
       painter.drawRoundedRect(bounds, 2, 2);
     } else if(auto gradient = std::get_if<GradientFill>(&fill)) {
       auto set_stops = [&] (QGradient& paint) {
@@ -1205,7 +1208,13 @@ namespace {
         set_stops(paint);
         painter.setBrush(paint);
       }
-      painter.drawRoundedRect(bounds, 2, 2);
+      auto brush = painter.brush();
+      paint_for_display(painter, bounds.adjusted(-1, -1, 1, 1), conversion,
+        [&] (QPainter& painter) {
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(brush);
+          painter.drawRoundedRect(bounds, 2, 2);
+        });
     } else if(std::holds_alternative<ImageFill>(fill)) {
       painter.setBrush(QColor(0x9A, 0xB8, 0xD6));
       painter.drawRoundedRect(bounds, 2, 2);
@@ -1243,11 +1252,12 @@ namespace {
     }
     if(property) {
       binding.m_register(path, button, static_cast<bool>(editor),
-        [=] (const PropertyDescriptor& property) {
-          paint_swatch(*button, &property);
+        [=, conversion = binding.m_conversion] (
+            const PropertyDescriptor& property) {
+          paint_swatch(*button, &property, conversion());
         });
     } else {
-      paint_swatch(*button, nullptr);
+      paint_swatch(*button, nullptr, nullptr);
     }
     return button;
   }
@@ -2846,6 +2856,9 @@ void PropertyInspector::build(int scroll) {
       open_picker(QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size()),
         path);
     };
+    binding.m_conversion = [this] {
+      return m_conversion.get();
+    };
     binding.m_font_families = m_font_families;
     binding.m_font_styles = m_font_styles;
     binding.m_actions = m_actions;
@@ -2939,6 +2952,28 @@ void PropertyInspector::update_fields() {
 
 ColorPicker& PropertyInspector::get_color_picker() {
   return *m_picker;
+}
+
+const std::shared_ptr<const DisplayConversion>&
+    PropertyInspector::get_display_conversion() const {
+  return m_conversion;
+}
+
+void PropertyInspector::set_display_conversion(
+    std::shared_ptr<const DisplayConversion> conversion) {
+  if(conversion == m_conversion) {
+    return;
+  }
+  m_conversion = std::move(conversion);
+  m_picker->set_display_conversion(m_conversion);
+  for(auto& field : m_fields) {
+    if(field->m_input->objectName() != "swatch") {
+      continue;
+    }
+    if(auto property = find_property(m_properties, field->m_path)) {
+      field->m_update(*property);
+    }
+  }
 }
 
 const std::string& PropertyInspector::get_picked_path() const {
