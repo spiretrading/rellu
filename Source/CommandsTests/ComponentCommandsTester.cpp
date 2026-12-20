@@ -2137,6 +2137,68 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(placed == expected);
   }
 
+  TEST_CASE("dissolved_group_of_stored_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    {
+      auto transaction = Transaction(document);
+      auto rows = transaction.append(
+        parts.m_group, make_header("Rows", make_translation(0, 40)), Group());
+      auto row = transaction.append(rows, make_header("Row"), Group());
+      transaction.append(
+        row, make_header("Item"), make_rectangle_shape(20, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto rows = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto state_rows = document.get(tree).m_children.back();
+    REQUIRE(!document.get(state_rows).m_children.empty());
+    auto state_row = document.get(state_rows).m_children.front();
+    auto kept = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto own = transaction.insert_root(make_header("Button"), Group());
+      auto group = *document.get(instance).get_group();
+      auto record = ComponentState();
+      record.m_id = state;
+      record.m_name = "Button";
+      record.m_tree = own;
+      for(auto& child : document.get(tree).m_children) {
+        if(child != state_rows) {
+          record.m_sync_map.emplace(
+            transaction.append(own, make_header(""), Reference(child)), child);
+        }
+      }
+      auto own_rows = transaction.append(own,
+        make_header("Rows", make_translation(0, 40)), Group());
+      record.m_sync_map.emplace(own_rows, state_rows);
+      kept = transaction.append(own_rows, make_header("Row"), Group());
+      record.m_sync_map.emplace(kept, state_row);
+      for(auto& child : document.get(state_row).m_children) {
+        record.m_sync_map.emplace(
+          transaction.append(kept, make_header(""), Reference(child)), child);
+      }
+      record.m_overrides.m_properties.emplace(
+        kept, std::vector<std::string>{"constraintTop"});
+      record.m_size = get_role(document, instance).m_size;
+      group.m_component_instance->m_states.push_back(record);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+    }
+    history.execute(std::make_unique<UngroupCommand>(std::vector{rows}));
+    auto& record = get_role(document, instance).m_states.front();
+    REQUIRE(document.get(kept).m_parent == record.m_tree);
+    REQUIRE(get_transform(document, kept) == Matrix());
+  }
+
   TEST_CASE("aligned_stack_items_of_main") {
     auto document = Document();
     auto parts = build_parts(document);

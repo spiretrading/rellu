@@ -3040,6 +3040,7 @@ namespace {
       std::unordered_set<NodeId> m_removed;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
+      std::unordered_set<NodeId> m_kept_places;
 
       NodeId find_removed_source(const NodeId& id) const {
         auto node = m_document->find(id);
@@ -5875,6 +5876,10 @@ namespace {
         if(!node || !m_document->find(source)) {
           return;
         }
+        if(m_kept_places.contains(id)) {
+          mask = mask & static_cast<ChangeMask>(
+            ~static_cast<std::uint32_t>(ChangeMask::TRANSFORM));
+        }
         auto is_changed = false;
         auto is_emptied = is_set(mask, ChangeMask::CHILDREN) &&
           m_document->get(source).m_children.empty();
@@ -6640,6 +6645,9 @@ namespace {
         auto is_placed = contains(overridden, "transform") ||
           contains(overridden, "rotation") ||
           values && !is_inside && has_own_layout(context, id, *values);
+        if(id == moved && is_placed) {
+          m_kept_places.insert(id);
+        }
         if(values && !is_placed) {
           if(auto reference = node.get_reference()) {
             if(reference->m_transform) {
