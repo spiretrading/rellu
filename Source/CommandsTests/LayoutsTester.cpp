@@ -1046,6 +1046,59 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("padding_contents_hidden_in_nested_stack") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto make_stack = [&] (const NodeId& parent, std::string name,
+        Orientation orientation, const Matrix& transform) {
+      auto group = Group();
+      group.m_stack = Stack(orientation);
+      return transaction.append(
+        parent, make_header(std::move(name), transform), group);
+    };
+    auto outer = make_stack(NodeId(), "Outer", Orientation::VERTICAL,
+      make_translation(100, 100));
+    auto palette = make_stack(
+      outer, "Palette", Orientation::HORIZONTAL, Matrix());
+    auto labels = std::vector<NodeId>();
+    auto swatches = std::vector<std::vector<NodeId>>();
+    for(auto column = 0; column != 2; ++column) {
+      auto stack = make_stack(palette, "Column", Orientation::VERTICAL,
+        make_translation(30 * column, 0));
+      swatches.emplace_back();
+      for(auto row = 1; row >= 0; --row) {
+        auto group = Group();
+        group.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+        auto swatch = transaction.append(stack,
+          make_header("Swatch", make_translation(0, 20 * row - 100)), group);
+        transaction.append(swatch,
+          make_header("Box", make_translation(0, 100)),
+          make_rectangle_shape(20, 10));
+        labels.push_back(transaction.append(swatch,
+          make_header("Label", make_translation(2, 102)),
+          make_rectangle_shape(16, 6)));
+        swatches.back().push_back(swatch);
+      }
+      auto payload = *document.get(stack).get_group();
+      payload.m_stack->m_spacing.emplace(swatches.back().back(), 10);
+      transaction.replace_payload(stack, payload);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{labels[1]}, false));
+    REQUIRE(get_transform(document, swatches[0][0]) ==
+      make_translation(0, -180));
+    REQUIRE(get_transform(document, swatches[0][1]) ==
+      make_translation(0, -200));
+    REQUIRE(get_transform(document, swatches[1][0]) ==
+      make_translation(0, -80));
+    REQUIRE(get_transform(document, swatches[1][1]) ==
+      make_translation(0, -100));
+    REQUIRE(get_transform(document, palette) == Matrix());
+  }
+
   TEST_CASE("padding_child_leaves") {
     auto document = Document();
     auto transaction = Transaction(document);

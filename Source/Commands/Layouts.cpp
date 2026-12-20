@@ -157,6 +157,7 @@ namespace {
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
     NodeId m_kept;
+    std::unordered_set<NodeId> m_frozen;
   };
 
   struct Entry {
@@ -555,6 +556,16 @@ namespace {
           bounds.emplace(entry, expand_by_padding(
             rendered ? rendered->get_group() : nullptr, *rect,
             stack.m_orientation));
+        }
+      }
+    }
+    if(plan.m_baseline) {
+      for(auto& item : plan.m_frozen) {
+        auto before = plan.m_baseline->m_bounds.find(item);
+        auto current = bounds.find(item);
+        if(before != plan.m_baseline->m_bounds.end() &&
+            current != bounds.end()) {
+          current->second = before->second;
         }
       }
     }
@@ -3066,6 +3077,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       }
     }
     auto baselines = std::unordered_map<NodeId, Baseline>();
+    auto shifted = std::vector<NodeId>();
     auto cells = std::unordered_map<NodeId, OriginalCell>();
     for(auto& group : groups) {
       auto& id = group.second;
@@ -3134,6 +3146,16 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           plan.m_shift = get_emptied_shift(
             context, originals, id, payload.m_stack->m_orientation);
           plan.m_kept = find_vacated_item(context, originals, id);
+          for(auto& shifted_stack : shifted) {
+            auto holder = document.find(shifted_stack);
+            for(auto depth = 0; holder && holder->m_parent != id &&
+                depth != MAXIMUM_DEPTH; ++depth) {
+              holder = document.find(holder->m_parent);
+            }
+            if(holder) {
+              plan.m_frozen.insert(holder->get_id());
+            }
+          }
           for(auto& item : entry.m_translated) {
             if(!entry.m_reshaped.contains(item)) {
               plan.m_moved.insert(item);
@@ -3153,6 +3175,9 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           }
         }
         arrange_stack(context, id, plan);
+        if(plan.m_shift != 0) {
+          shifted.push_back(id);
+        }
       } else if(payload.m_padding && entry.m_is_changed) {
         arrange_padding(context, id,
           baseline != baselines.end() ? &baseline->second : nullptr);
