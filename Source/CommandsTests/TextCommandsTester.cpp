@@ -97,6 +97,22 @@ TEST_SUITE("TextCommands") {
     REQUIRE(get_typing_run(edited, 0).m_style == make_style(10));
   }
 
+  TEST_CASE("deleting_everything_fill") {
+    auto first = make_style(10);
+    first.m_color = make_color(0, 0, 0);
+    auto second = make_style(10);
+    second.m_color = make_color(75, 35, 160);
+    auto text = make_runs(u"ab", {TextRun(1, first), TextRun(1, second)});
+    text.m_base_style = second;
+    text.m_style.m_fill = SolidFill(second.m_color);
+    auto edited = replace_text(text, TextRange(0, 2), u"");
+    REQUIRE(edited.m_base_style == first);
+    REQUIRE(edited.m_style.m_fill == Fill(SolidFill(first.m_color)));
+    auto typed = replace_text(edited, TextRange(0, 0), u"5");
+    REQUIRE(typed.m_runs.empty());
+    REQUIRE(typed.m_style.m_fill == Fill(SolidFill(first.m_color)));
+  }
+
   TEST_CASE("typing_run") {
     auto text = make_runs(u"abcd", {TextRun(2, make_style(10)),
       TextRun(2, make_style(20))});

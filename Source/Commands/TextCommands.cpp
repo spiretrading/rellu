@@ -383,6 +383,9 @@ Text Rellu::replace_text(
   if(edited.empty()) {
     result.m_base_style = runs[chosen].m_style;
     result.m_runs.clear();
+    if(std::holds_alternative<SolidFill>(result.m_style.m_fill)) {
+      result.m_style.m_fill = SolidFill(result.m_base_style.m_color);
+    }
   } else if(!text.m_runs.empty() || runs.size() != 1) {
     result.m_runs = normalize(std::move(runs));
   }
