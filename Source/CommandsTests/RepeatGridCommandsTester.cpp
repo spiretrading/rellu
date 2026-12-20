@@ -158,6 +158,30 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(document.get(board.m_rectangle).m_header.m_is_visible);
   }
 
+  TEST_CASE("make_from_layout_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto stack = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      stack = transaction.append(board.m_artboard,
+        make_header("Rows", make_translation(200, 200)), group);
+      transaction.append(stack, make_header("Row"),
+        make_rectangle_shape(30, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{stack}))).get_grid();
+    REQUIRE(document.get(grid).m_children == std::vector{stack});
+    REQUIRE(get_transform(document, grid) == make_translation(200, 200));
+    REQUIRE(get_transform(document, stack) == Matrix());
+    REQUIRE(document.get(stack).get_group()->m_stack);
+  }
+
   TEST_CASE("resize") {
     auto document = Document();
     auto board = build_board(document);

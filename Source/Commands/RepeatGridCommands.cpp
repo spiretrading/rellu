@@ -26,8 +26,7 @@ namespace {
   bool is_plain_group(const Node& node) {
     auto group = node.get_group();
     return group && !group->m_mask && !group->m_repeat_grid &&
-      !group->m_scroll_group && !group->m_stack && !group->m_padding &&
-      !group->m_component_instance;
+      !group->m_scroll_group && !group->m_component_instance;
   }
 
   bool has_visual_styles(const NodeHeader& header) {
