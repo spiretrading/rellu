@@ -522,6 +522,8 @@ bool History::refresh() {
       layout.m_edited->insert(change.m_id);
     }
   }
+  auto layout_memo =
+    BoundsMemo(*m_document, m_bounds_cache, layout.m_measurer);
   refresh_components(*m_document, changes);
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
