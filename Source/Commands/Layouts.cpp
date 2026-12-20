@@ -1657,8 +1657,8 @@ namespace {
     auto header = target.m_header;
     auto& from = source.m_header;
     auto is_copied = is_nested || is_inserted(originals, source_id);
-    if(is_set(mask, ChangeMask::NAME) && (is_copied ||
-        !(source.get_text() && is_set(mask, ChangeMask::TEXT)))) {
+    if(is_set(mask, ChangeMask::NAME) && (is_copied || !(source.get_text() &&
+        (is_set(mask, ChangeMask::TEXT) || !from.m_has_custom_name)))) {
       header.m_name = from.m_name;
       header.m_has_custom_name = from.m_has_custom_name;
       header.m_has_external_name = from.m_has_external_name;

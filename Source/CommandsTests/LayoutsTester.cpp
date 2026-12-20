@@ -72,6 +72,28 @@ namespace {
     return scene;
   }
 
+  class AutoNameCommand : public Command {
+    public:
+      AutoNameCommand(const NodeId& id, std::string name)
+        : m_id(id),
+          m_name(std::move(name)) {}
+
+      std::string get_label() const override {
+        return "Rename";
+      }
+
+      void apply(const Document& document, Transaction& transaction) override {
+        auto header = document.get(m_id).m_header;
+        header.m_name = m_name;
+        header.m_has_custom_name = false;
+        transaction.replace_header(std::move(header));
+      }
+
+    private:
+      NodeId m_id;
+      std::string m_name;
+  };
+
   class InsertStackCommand : public Command {
     public:
       std::string get_label() const override {
@@ -1585,6 +1607,29 @@ TEST_SUITE("Layouts") {
       SolidFill(make_color(0, 0, 255))));
     REQUIRE(std::holds_alternative<SolidFill>(
       document.get(scene.m_rectangles[0]).get_shape()->m_style.m_fill));
+  }
+
+  TEST_CASE("cell_auto_name") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto names = std::vector<std::string>({"One", "Two", "Three"});
+    {
+      auto transaction = Transaction(document);
+      for(auto i = std::size_t(0); i != scene.m_texts.size(); ++i) {
+        auto header = document.get(scene.m_texts[i]).m_header;
+        header.m_name = names[i];
+        header.m_has_custom_name = false;
+        transaction.replace_header(std::move(header));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(
+      std::make_unique<AutoNameCommand>(scene.m_texts[0], "Uno"));
+    REQUIRE(document.get(scene.m_texts[0]).m_header.m_name == "Uno");
+    REQUIRE(document.get(scene.m_texts[1]).m_header.m_name == "Two");
+    REQUIRE(document.get(scene.m_texts[2]).m_header.m_name == "Three");
   }
 
   TEST_CASE("cell_style") {
