@@ -3834,6 +3834,69 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_transform(document, copy) == make_translation(60, 0));
   }
 
+  TEST_CASE("stack_copy_with_extra_item") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      transaction.append(list, make_header("A"), make_rectangle_shape(20, 20));
+      auto button = transaction.append(list,
+        make_header("B", make_translation(30, 0)), Group());
+      transaction.append(button, make_header("Wide"),
+        make_rectangle_shape(30, 20));
+      transaction.append(button, make_header("Icon"),
+        make_rectangle_shape(20, 20));
+      transaction.append(list, make_header("C", make_translation(70, 0)),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{card}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(500, 0)));
+    auto main =
+      static_cast<const RestoreMainComponentCommand&>(*command).get_main();
+    auto find = [&] (const NodeId& parent, const std::string& name) {
+      for(auto& child : document.get(parent).m_children) {
+        if(resolve_node(document, child).m_header.m_name == name) {
+          return child;
+        }
+      }
+      return NodeId();
+    };
+    auto copy = find(find(instance, "List"), "C");
+    edit(history, copy, std::make_unique<SetStackSpacingCommand>(
+      instance, copy, 10, estimate_text_bounds));
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+      find(instance, "List"), make_header("Extra"),
+      make_rectangle_shape(20, 20)));
+    auto item = find(find(main, "List"), "C");
+    copy = find(find(instance, "List"), "C");
+    REQUIRE(!document.get(copy).get_reference());
+    auto offset = get_transform(document, copy).m_tx -
+      get_transform(document, item).m_tx;
+    REQUIRE(offset != 0);
+    auto wide = find(find(find(main, "List"), "B"), "Wide");
+    history.execute(std::make_unique<DeleteCommand>(std::vector{wide}));
+    REQUIRE(get_transform(document, item) == make_translation(60, 0));
+    REQUIRE(get_transform(document, copy) ==
+      make_translation(60 + offset, 0));
+  }
+
   TEST_CASE("editable_stack") {
     auto document = Document();
     auto artboard = NodeId();

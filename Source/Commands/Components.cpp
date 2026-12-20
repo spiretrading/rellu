@@ -2467,7 +2467,45 @@ namespace {
         auto& placed = m_document->get(source);
         auto& node = m_document->get(copy);
         return !placed.get_reference() && !node.get_reference() &&
-          node.m_header.m_transform == placed.m_header.m_transform;
+          node.m_header.m_transform ==
+            place_along_stack(copy, source, placed.m_header.m_transform);
+      }
+
+      bool is_stacked_alike(const Context& context, const NodeId& copy,
+          const NodeId& source) const {
+        auto& children = m_document->get(copy).m_children;
+        auto& sources = m_document->get(source).m_children;
+        if(children.size() != sources.size()) {
+          return false;
+        }
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          if(get_source(context, children[i]) != sources[i]) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      Matrix place_along_stack(
+          const NodeId& id, const NodeId& source, Matrix transform) const {
+        auto axis = find_stack_axis(id);
+        auto previous = lookup_unchanged(source);
+        auto copy = lookup_unchanged(id);
+        if(!copy) {
+          copy = &m_document->get(id);
+        }
+        if(!axis || !previous || previous->get_reference() ||
+            copy->get_reference()) {
+          return transform;
+        }
+        auto& moved = previous->m_header.m_transform;
+        auto& kept = copy->m_header.m_transform;
+        if(*axis == Orientation::HORIZONTAL) {
+          transform.m_tx = kept.m_tx + transform.m_tx - moved.m_tx;
+        } else {
+          transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
+        }
+        return transform;
       }
 
       void follow_placements(const std::vector<NodeId>& ids) {
@@ -2490,11 +2528,16 @@ namespace {
         auto is_followed = false;
         for(auto& [tree, placed] : trees) {
           auto dependents = get_dependents(tree);
+          for(auto& dependent : dependents) {
+            if(dependent.m_kind == ContextKind::MAIN) {
+              keep_shown_placements(dependent, placed);
+            }
+          }
           std::erase_if(dependents, [&] (const auto& dependent) {
             return dependent.m_kind == ContextKind::MAIN ||
               !has_own_layers(dependent.m_root);
           });
-          if(dependents.empty()) {
+          if(dependents.empty() || placed.empty()) {
             continue;
           }
           is_followed = true;
@@ -2509,6 +2552,22 @@ namespace {
           propagate(event);
         }
         write_sync_maps();
+      }
+
+      void keep_shown_placements(
+          const Context& main, std::vector<NodeId>& placed) {
+        auto indices = std::unordered_map<NodeId, std::size_t>();
+        for(auto& id : placed) {
+          indices.try_emplace(id, indices.size());
+        }
+        auto copies = find_placed_copies(main, indices);
+        std::erase_if(placed, [&] (const auto& id) {
+          auto& transform = m_document->get(id).m_header.m_transform;
+          return std::ranges::any_of(copies[indices.at(id)],
+            [&] (const auto& copy) {
+              return get_transform(*m_document, copy) != transform;
+            });
+        });
       }
 
       void follow(const std::vector<Context>& dependents,
@@ -2531,9 +2590,17 @@ namespace {
           [&] (auto& job) {
             try {
               auto copies = find_placed_copies(*job.m_context, indices);
+              auto stacks = std::unordered_map<NodeId, bool>();
               for(auto& id : placed) {
                 for(auto& copy : copies[indices.at(id)]) {
-                  if(is_placed_alike(copy, id)) {
+                  auto parent = m_document->get(copy).m_parent;
+                  auto stack = stacks.find(parent);
+                  if(stack == stacks.end()) {
+                    stack = stacks.emplace(parent, is_stacked_alike(
+                      *job.m_context, parent, m_document->get(id).m_parent)).
+                        first;
+                  }
+                  if(!stack->second || is_placed_alike(copy, id)) {
                     continue;
                   }
                   if(auto target = make_placed(*job.m_context, copy, id)) {
@@ -5783,7 +5850,18 @@ namespace {
           }
           return make_followed(context, id, source);
         }
-        return make_synced(context, id, source, ChangeMask::TRANSFORM);
+        auto target = make_synced(context, id, source, ChangeMask::TRANSFORM);
+        auto& placed = m_document->get(source).m_header.m_transform;
+        if(!target || target->m_header.m_transform != placed ||
+            target->m_header.m_transform == node->m_header.m_transform) {
+          return target;
+        }
+        target->m_header.m_transform = place_along_stack(id, source, placed);
+        if(target->m_header == node->m_header &&
+            target->m_payload == node->m_payload) {
+          return std::nullopt;
+        }
+        return target;
       }
 
       void sync_copy(const Context& context, const NodeId& id,
