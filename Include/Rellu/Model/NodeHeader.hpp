@@ -102,7 +102,8 @@ namespace Rellu {
   double derive_rotation(const Matrix& transform);
 
   /**
-   * Tests whether a rotation turns the x axis as a transform does.
+   * Tests whether a rotation turns the x axis as a transform does, which
+   * any rotation does when the transform collapses the x axis to a point.
    * @param rotation The rotation in degrees.
    * @param transform The transform.
    */
@@ -245,6 +246,9 @@ namespace Rellu {
 
   inline bool is_congruent(double rotation, const Matrix& transform) {
     constexpr auto TOLERANCE = 1e-3;
+    if(transform.m_a == 0 && transform.m_b == 0) {
+      return true;
+    }
     auto difference = std::fmod(rotation - get_rotation(transform), 360);
     if(difference > 180) {
       difference -= 360;

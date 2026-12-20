@@ -1360,6 +1360,27 @@ TEST_SUITE("XdWriter") {
     REQUIRE(join(filter(find_differences(document, imported))) == "");
   }
 
+  TEST_CASE("collapsed_rotation") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 375, 812);
+    auto artboard_id =
+      transaction.append(NodeId(), make_header("Home"), artboard);
+    auto header = make_header("Rectangle 1");
+    header.m_transform = Matrix(-0.0, -0.0, -0.0, -0.0, 40, -39);
+    header.m_rotation = -180;
+    auto shape = transaction.append(
+      artboard_id, header, make_rectangle_shape(5, 5));
+    transaction.commit();
+    REQUIRE(document.get(shape).m_header.m_rotation == -180);
+    auto bytes = write_xd(document);
+    auto imported = Document();
+    import_package(bytes, imported);
+    REQUIRE(imported.get(shape).m_header.m_rotation == -180);
+    REQUIRE(join(filter(find_differences(document, imported))) == "");
+  }
+
   TEST_CASE("rotation_3d") {
     auto rows = std::array<std::array<double, 4>, 4>({
       std::array<double, 4>(
