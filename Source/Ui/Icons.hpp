@@ -142,7 +142,9 @@ namespace Rellu {
     TRIGGER_KEYS,
     EXPORT_MARK,
     CLOSE,
-    PENCIL
+    PENCIL,
+    STACK_VERTICAL,
+    STACK_HORIZONTAL
   };
 
   /**

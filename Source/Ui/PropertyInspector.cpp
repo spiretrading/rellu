@@ -108,6 +108,9 @@ namespace {
   constexpr auto STATE_BUTTON_SIZE = 24;
   constexpr auto PENCIL_ICON_SIZE = 13;
   constexpr auto STATE_PLUS_ICON_SIZE = 16;
+  constexpr auto CONTENT_BLOCK_TOP = 6;
+  constexpr auto CONTENT_LABEL_SPACING = 7;
+  constexpr auto CONTENT_ROW_SPACING = 16;
   constexpr auto LINE_EDIT_MARGIN = 2;
   const auto INACTIVE_ICON_COLOR = QColor(0xC4, 0xC4, 0xC4);
   constexpr auto SEGMENT_SIZE = 32;
@@ -2112,30 +2115,60 @@ namespace {
     }
     frame.m_layout->addWidget(row);
     build_constraints(binding, frame);
-    for(auto [path, label] : {std::pair("layout.padding", "Padding"),
-        std::pair("layout.stack", "Stack")}) {
-      if(!binding.m_find(path)) {
+    auto responsive_property = binding.m_find("layout.responsive");
+    auto is_responsive = responsive_property &&
+      !responsive_property->m_is_read_only &&
+      std::get_if<bool>(&responsive_property->m_value) &&
+      std::get<bool>(responsive_property->m_value);
+    for(auto [path, label] : {std::pair("layout.stack", "Stack"),
+        std::pair("layout.padding", "Padding")}) {
+      if(!is_responsive || !binding.m_find(path)) {
         continue;
       }
-      auto toggle_row = make_row(layout);
-      auto text = make_label(label, "row_label");
-      layout->addWidget(text, 1);
-      auto toggle = make_switch(binding, path);
-      text->setEnabled(toggle->isEnabled());
-      toggle->setToolTip(translate("inspector",
-        std::string_view(path) == "layout.stack" ? "Enable/Disable Stack" :
-          "Enable/Disable Padding"));
-      layout->addWidget(toggle);
-      frame.m_layout->addWidget(toggle_row);
-      if(std::string_view(path) == "layout.padding" &&
-          binding.m_find("layout.padding.top")) {
+      auto is_stack = std::string_view(path) == "layout.stack";
+      auto block = new QWidget();
+      block->setObjectName(is_stack ? "stack_block" : "padding_block");
+      auto block_layout = new QVBoxLayout(block);
+      block_layout->setContentsMargins(0, CONTENT_BLOCK_TOP, 0, 0);
+      block_layout->setSpacing(CONTENT_LABEL_SPACING);
+      block_layout->addWidget(make_label(label));
+      auto toggle_row = make_row(layout, CONTENT_ROW_SPACING);
+      auto check = make_check(binding, path);
+      check->setToolTip(translate("inspector", is_stack ?
+        "Enable/Disable Stack" : "Enable/Disable Padding"));
+      layout->addWidget(check);
+      auto segments = is_stack ? std::vector<Segment>({
+          Segment(1, Glyph::STACK_VERTICAL, "Vertical Stack"),
+          Segment(0, Glyph::STACK_HORIZONTAL, "Horizontal Stack")}) :
+        std::vector<Segment>({Segment(0, Glyph::PADDING_SAME, "Padding"),
+          Segment(1, Glyph::PADDING_SIDES, "All Padding Values")});
+      auto choice_path =
+        is_stack ? "layout.stack.orientation" : "layout.padding.mode";
+      if(auto group = make_segments(binding, choice_path, segments)) {
+        layout->addWidget(group);
+      } else {
+        auto placeholder = static_cast<QHBoxLayout*>(nullptr);
+        auto disabled = make_row(placeholder, 0);
+        for(auto& segment : segments) {
+          auto button =
+            make_icon_button(segment.m_glyph, segment.m_tip, "segment");
+          button->setFixedSize(SEGMENT_SIZE, SEGMENT_SIZE);
+          button->setEnabled(false);
+          placeholder->addWidget(button);
+        }
+        layout->addWidget(disabled);
+      }
+      if(is_stack && binding.m_find("layout.stack.spacing")) {
+        layout->addWidget(
+          make_number(binding, "layout.stack.spacing", "Spacing"), 1);
+      } else {
+        layout->addStretch(1);
+      }
+      block_layout->addWidget(toggle_row);
+      frame.m_layout->addWidget(block);
+      if(!is_stack && binding.m_find("layout.padding.top")) {
         auto sides = make_row(layout, 10);
         auto mode = binding.m_find("layout.padding.mode");
-        if(mode) {
-          layout->addWidget(make_segments(binding, "layout.padding.mode", {
-            Segment(0, Glyph::PADDING_SAME, "Padding"),
-            Segment(1, Glyph::PADDING_SIDES, "All Padding Values")}));
-        }
         auto choice = mode ? std::get_if<Choice>(&mode->m_value) : nullptr;
         if(choice && choice->m_index == 0 && !mode->m_is_mixed) {
           layout->addWidget(make_number(binding, "layout.padding.all"), 1);
@@ -2148,15 +2181,6 @@ namespace {
           }
         }
         frame.m_layout->addWidget(sides);
-      } else if(std::string_view(path) == "layout.stack" &&
-          binding.m_find("layout.stack.orientation")) {
-        auto stack = make_row(layout, 14);
-        layout->addWidget(make_segments(binding, "layout.stack.orientation", {
-          Segment(1, Glyph::DISTRIBUTE_VERTICALLY, "Vertical Stack"),
-          Segment(0, Glyph::DISTRIBUTE_HORIZONTALLY, "Horizontal Stack")}));
-        layout->addWidget(
-          make_number(binding, "layout.stack.spacing", "Spacing"), 1);
-        frame.m_layout->addWidget(stack);
       }
     }
     if(binding.m_find("layout.spacing_before") ||

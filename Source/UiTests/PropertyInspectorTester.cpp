@@ -421,6 +421,55 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(disabled != 0);
   }
 
+  TEST_CASE("content_blocks") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto set_responsive = [&] (bool is_enabled) {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_card).m_header;
+      header.m_constraints.m_is_enabled = is_enabled;
+      transaction.replace_header(header);
+      transaction.commit();
+    };
+    set_responsive(true);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    editor.get_selection().select(ids.m_card);
+    QCoreApplication::processEvents();
+    auto section = inspector.find_section("layout");
+    REQUIRE(section);
+    auto stack = section->findChild<QWidget*>("stack_block");
+    auto padding = section->findChild<QWidget*>("padding_block");
+    REQUIRE(stack);
+    REQUIRE(padding);
+    REQUIRE(stack->y() < padding->y());
+    for(auto [block, text] :
+        {std::pair(stack, "Stack"), std::pair(padding, "Padding")}) {
+      REQUIRE(block->findChild<QLabel*>("field_label")->text() == text);
+      auto check = block->findChild<QCheckBox*>();
+      REQUIRE(check);
+      REQUIRE(check->width() == 16);
+      auto left = check->mapTo(block, QPoint(check->width(), 0)).x() + 16;
+      auto segments = 0;
+      for(auto button : block->findChildren<QToolButton*>("segment")) {
+        REQUIRE(button->size() == QSize(32, 32));
+        REQUIRE(button->mapTo(block, QPoint(0, 0)).x() ==
+          left + 32 * segments);
+        ++segments;
+      }
+      REQUIRE(segments == 2);
+    }
+    set_responsive(false);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    section = inspector.find_section("layout");
+    REQUIRE(!section->findChild<QWidget*>("stack_block"));
+    REQUIRE(!section->findChild<QWidget*>("padding_block"));
+  }
+
   TEST_CASE("choice_chevron") {
     auto theme = ThemeScope();
     auto document = Document();

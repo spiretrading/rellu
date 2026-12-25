@@ -1045,6 +1045,20 @@ namespace {
         painter.restore();
         break;
       }
+      case Glyph::STACK_VERTICAL:
+        stroke_rect(painter, color, QRectF(5.5, 4.5, 6, 6));
+        stroke_rect(painter, color, QRectF(5.5, 13.5, 6, 6));
+        line(painter, color, QPointF(16.5, 4.5), QPointF(16.5, 19));
+        painter.drawPolyline(make_polygon({QPointF(13.5, 16),
+          QPointF(16.5, 19), QPointF(19.5, 16)}));
+        break;
+      case Glyph::STACK_HORIZONTAL:
+        stroke_rect(painter, color, QRectF(4.5, 13, 6, 6));
+        stroke_rect(painter, color, QRectF(13.5, 13, 6, 6));
+        line(painter, color, QPointF(4.5, 7.5), QPointF(19, 7.5));
+        painter.drawPolyline(make_polygon({QPointF(16, 4.5),
+          QPointF(19, 7.5), QPointF(16, 10.5)}));
+        break;
     }
   }
 
