@@ -1329,6 +1329,37 @@ namespace {
     return false;
   }
 
+  bool is_following_main(const Document& document,
+      const LayoutOptions& options, const NodeId& id) {
+    auto source = find_shown_source(document, id);
+    return std::ranges::any_of(options.m_edited, [&] (const auto& edited) {
+      if(edited == id || !document.find(edited)) {
+        return false;
+      }
+      auto owner = find_instance(document, document.get(edited).m_parent);
+      if(owner.is_nil() ||
+          !get_instance_role(document.get(owner))->m_is_main) {
+        return false;
+      }
+      return find_shown_source(document, edited) == source;
+    });
+  }
+
+  bool is_following_in_frame(const Document& document,
+      const LayoutOptions& options, const NodeId& id) {
+    auto& node = document.get(id);
+    if(node.get_reference() || node.m_children.size() < 2 ||
+        !is_following_main(document, options, node.m_children.front())) {
+      return false;
+    }
+    return std::all_of(node.m_children.begin() + 1, node.m_children.end(),
+      [&] (const auto& child) {
+        auto source = find_shown_source(document, child);
+        return source == child || !document.find(source) ||
+          get_transform(document, child) == get_transform(document, source);
+      });
+  }
+
   bool is_background_edited(const Context& context,
       const Originals& originals, const LayoutOptions& options,
       const NodeId& id) {
@@ -1341,17 +1372,18 @@ namespace {
       return false;
     }
     auto& background = node.m_children.front();
+    auto transform = get_transform(document, background);
+    if(transform.m_b != 0 || transform.m_c != 0) {
+      return false;
+    } else if(is_nested_copy(document, id)) {
+      return is_following_main(document, options, background);
+    }
     auto record = find_original(context, originals, id);
     if(!record || record->m_children.empty() ||
         record->m_children.front() != background) {
       return false;
     }
-    if(is_nested_copy(document, id)) {
-      return false;
-    }
-    auto transform = get_transform(document, background);
-    return options.m_edited.contains(background) &&
-      transform.m_b == 0 && transform.m_c == 0;
+    return options.m_edited.contains(background);
   }
 
   void derive_padding(Context& context, const NodeId& id) {
@@ -3361,7 +3393,8 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           shifted.push_back(id);
         }
       } else if(payload.m_padding && entry.m_is_changed) {
-        if(is_background_edited(context, originals, options, id)) {
+        if(is_background_edited(context, originals, options, id) ||
+            is_following_in_frame(document, options, id)) {
           derive_padding(context, id);
         } else {
           arrange_padding(context, id,

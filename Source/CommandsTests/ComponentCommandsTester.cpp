@@ -6112,6 +6112,132 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!document.get(back).get_reference());
   }
 
+  TEST_CASE("nested_copy_background_follows_moved_main_background") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      list = transaction.append(parts.m_artboard,
+        make_header("List", make_translation(20, 200)), Group());
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto item = make_component(history, card);
+    add_instance(history, item, list, 0, 0);
+    auto outer = make_component(history, list);
+    auto shown = get_instance_role(document.get(list))->m_state;
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      outer, "Hover", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{list}, shown));
+    auto tree = NodeId();
+    for(auto& entry :
+        document.get_resources().m_components.at(outer).m_states) {
+      if(entry.m_id == state) {
+        tree = entry.m_tree;
+      }
+    }
+    auto copy = find_nested(document, tree, item);
+    auto copy_background = document.get(copy).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copy);
+      transaction.commit();
+    }
+    copy_background = document.get(copy).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copy_background);
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      auto dot = document.get(copy).m_children.back();
+      materialize_reference(document, transaction, dot);
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      transaction.replace_payload(
+        document.get(copy).m_children.back(), make_rectangle_shape(30, 20));
+      transaction.replace_payload(
+        copy_background, make_rectangle_shape(50, 30));
+      auto group = *document.get(copy).get_group();
+      group.m_component_instance->m_size = Size(50, 30);
+      transaction.replace_payload(copy, group);
+      transaction.commit();
+    }
+    REQUIRE(!document.get(copy).get_reference());
+    REQUIRE(!document.get(copy_background).get_reference());
+    auto background = document.get(card).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(3, 2)));
+    auto& main = *document.get(card).get_group()->m_padding;
+    REQUIRE(get_transform(document, background) == make_translation(3, 2));
+    REQUIRE(get_transform(document, copy_background) ==
+      make_translation(3, 2));
+    REQUIRE(document.get(copy).get_group()->m_padding->m_padding ==
+      main.m_padding);
+  }
+
+  TEST_CASE("followed_background_with_previous_padding") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto copy = document.get(instance).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copy);
+      transaction.commit();
+    }
+    auto background = document.get(card).m_children.front();
+    auto changes = ChangeSet();
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : {background, copy}) {
+        auto header = document.get(id).m_header;
+        header.m_transform = make_translation(3, 2);
+        transaction.replace_header(header);
+        changes.m_modified.push_back(NodeChange(id, ChangeMask::TRANSFORM));
+      }
+      transaction.commit();
+    }
+    auto options = LayoutOptions();
+    options.m_edited.insert(background);
+    refresh_layouts(document, changes, options);
+    REQUIRE(get_transform(document, copy) == make_translation(3, 2));
+    REQUIRE(document.get(instance).get_group()->m_padding->m_padding ==
+      Margins(3, 13, 7, 7));
+  }
+
   TEST_CASE("padded_background_switch_and_restore") {
     auto document = Document();
     auto parts = build_parts(document);
