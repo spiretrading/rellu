@@ -74,6 +74,8 @@ namespace {
   constexpr auto RULE_WIDTH = 2;
   constexpr auto HEADER_HEIGHT = 19;
   constexpr auto INFO_ICON_SIZE = 17;
+  constexpr auto HEADING_SPACING = 5;
+  const auto INFO_ICON_COLOR = QColor(0x8E, 0x8E, 0x8E);
   constexpr auto SECTION_SPACING = 12;
   constexpr auto STYLE_ROW_HEIGHT = 36;
   constexpr auto STYLE_ROW_LEAD = 9;
@@ -841,7 +843,7 @@ namespace {
     layout->setSpacing(metrics.m_spacing);
     auto header = static_cast<QHBoxLayout*>(nullptr);
     if(!title.isEmpty()) {
-      auto row = make_row(header, 6);
+      auto row = make_row(header, HEADING_SPACING);
       auto extra = std::max(0, metrics.m_gap - metrics.m_spacing);
       header->setContentsMargins(0, 0, 0, extra);
       auto heading = translate("inspector.section", title);
@@ -849,7 +851,7 @@ namespace {
       if(feature) {
         auto info = new QLabel();
         info->setFixedSize(INFO_ICON_SIZE, INFO_ICON_SIZE);
-        info->setPixmap(get_icon(Glyph::INFO).pixmap(
+        info->setPixmap(make_icon(Glyph::INFO, INFO_ICON_COLOR).pixmap(
           QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)));
         info->setToolTip(heading);
         set_feature(*info, *feature);

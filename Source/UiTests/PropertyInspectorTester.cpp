@@ -421,6 +421,18 @@ TEST_SUITE("PropertyInspector") {
     for(auto label : find("transform")->findChildren<QLabel*>()) {
       if(label->toolTip() == "TRANSFORM" || label->toolTip() == "Transform") {
         REQUIRE(label->size() == QSize(17, 17));
+        auto image = label->pixmap().toImage();
+        auto ink = QColor(Qt::transparent);
+        for(auto y = 0; y != image.height(); ++y) {
+          for(auto x = 0; x != image.width(); ++x) {
+            if(image.pixelColor(x, y).alpha() > ink.alpha()) {
+              ink = image.pixelColor(x, y);
+            }
+          }
+        }
+        REQUIRE(is_near(ink, QColor(0x8E, 0x8E, 0x8E)));
+        REQUIRE(static_cast<QHBoxLayout*>(
+          label->parentWidget()->layout())->spacing() == 5);
         ++icons;
       }
     }
