@@ -3845,6 +3845,44 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(moved.m_y == doctest::Approx(mark.m_y));
   }
 
+  TEST_CASE("moved_layer_in_own_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto row = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      row = transaction.append(card, make_header("Row"), Group());
+      item = transaction.append(row, make_header("Item"),
+        make_rectangle_shape(20, 10));
+      transaction.append(row, make_header("Other", make_translation(30, 0)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy_row = document.get(instance).m_children.front();
+    auto copy = document.get(copy_row).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      auto outer = *document.get(copy_row).get_reference();
+      outer.m_transform = make_translation(0, 10);
+      transaction.replace_payload(copy_row, outer);
+      auto reference = *document.get(copy).get_reference();
+      reference.m_transform = make_translation(0, -10);
+      transaction.replace_payload(copy, reference);
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<TranslateCommand>(std::vector{item}, Point(5, 3)));
+    REQUIRE(get_transform(document, copy) == make_translation(5, 3));
+  }
+
   TEST_CASE("derived_padding_in_instance") {
     auto document = Document();
     auto parts = build_parts(document);

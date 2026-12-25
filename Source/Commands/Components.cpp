@@ -5870,7 +5870,8 @@ namespace {
           return std::nullopt;
         }
         auto reference = *node.get_reference();
-        auto followed = is_in_other_frame(context, id, source) ?
+        auto followed = is_in_other_frame(context, id, source) &&
+            is_in_padding(id) ?
           follow_framed(id, source, values->m_header.m_transform) :
           follow_stacked(id, source, values->m_header.m_transform);
         if(!followed) {
@@ -6429,6 +6430,15 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      bool is_in_padding(const NodeId& id) const {
+        auto parent = m_document->find(m_document->get(id).m_parent);
+        auto resolved =
+          parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
+        auto group = resolved ? resolved->get_group() : nullptr;
+        return group && group->m_padding &&
+          group->m_padding->m_is_content_aware;
       }
 
       std::optional<Matrix> follow_framed(const NodeId& id,
