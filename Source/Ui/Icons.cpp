@@ -1045,6 +1045,9 @@ namespace {
         painter.restore();
         break;
       }
+      case Glyph::MAIN_STATE:
+        fill(painter, color, make_diamond(7.7));
+        break;
       case Glyph::STACK_VERTICAL:
         stroke_rect(painter, color, QRectF(5.5, 4.5, 6, 6));
         stroke_rect(painter, color, QRectF(5.5, 13.5, 6, 6));

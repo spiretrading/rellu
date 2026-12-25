@@ -1561,6 +1561,11 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(rows[1]->findChild<QLabel*>("state_label")->toolTip() ==
       "Pressed");
     REQUIRE(rows[0]->findChild<QToolButton*>()->toolTip() == "Add State");
+    auto icon = rows[0]->findChild<QLabel*>("state_icon")->pixmap().toImage();
+    REQUIRE(is_near(icon.pixelColor(icon.width() / 2, icon.height() / 2),
+      QColor(0xC4, 0xC4, 0xC4)));
+    REQUIRE(icon.pixelColor(icon.width() / 2, icon.height() / 2).alpha() ==
+      255);
     auto press = QMouseEvent(QEvent::MouseButtonPress, QPointF(100, 16),
       rows[0]->mapToGlobal(QPointF(100, 16)), Qt::LeftButton, Qt::LeftButton,
       Qt::NoModifier);

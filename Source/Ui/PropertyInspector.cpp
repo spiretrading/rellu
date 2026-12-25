@@ -1793,7 +1793,7 @@ namespace {
         row->style()->unpolish(row);
         row->style()->polish(row);
         row->findChild<QLabel*>("state_icon")->setPixmap(
-          make_icon(is_main ? Glyph::LAYER_MAIN_COMPONENT :
+          make_icon(is_main ? Glyph::MAIN_STATE :
             Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
               INACTIVE_ICON_COLOR).pixmap(
               QSize(STATE_ICON_SIZE, STATE_ICON_SIZE)));
