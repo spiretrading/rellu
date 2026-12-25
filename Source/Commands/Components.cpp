@@ -2568,6 +2568,25 @@ namespace {
         write_sync_maps();
       }
 
+      std::unordered_set<NodeId> find_insertion_holders() {
+        index_originals();
+        auto holders = std::unordered_set<NodeId>();
+        for(auto& [id, record] : *m_originals) {
+          if(record) {
+            continue;
+          }
+          auto node = m_document->find(id);
+          for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+            if(node->m_parent.is_nil() ||
+                !holders.insert(node->m_parent).second) {
+              break;
+            }
+            node = m_document->find(node->m_parent);
+          }
+        }
+        return holders;
+      }
+
       void keep_shown_placements(
           const Context& main, std::vector<NodeId>& placed) {
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2575,11 +2594,15 @@ namespace {
           indices.try_emplace(id, indices.size());
         }
         auto copies = find_placed_copies(main, indices);
+        auto holders = find_insertion_holders();
         std::erase_if(placed, [&] (const auto& id) {
-          auto& transform = m_document->get(id).m_header.m_transform;
+          auto& node = m_document->get(id);
+          auto is_filled = holders.contains(node.m_parent);
           return std::ranges::any_of(copies[indices.at(id)],
             [&] (const auto& copy) {
-              return !is_near(get_transform(*m_document, copy), transform);
+              auto shown = get_transform(*m_document, copy);
+              return is_filled ? !is_near(shown, node.m_header.m_transform) :
+                shown != node.m_header.m_transform;
             });
         });
       }
