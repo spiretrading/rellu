@@ -337,6 +337,38 @@ QLineEdit#number_field:disabled, QLineEdit#text_field:disabled {
 QLineEdit#number_field[mixed="true"] {
   color: #3F3F3F;
 }
+QLineEdit#component_name {
+  background: transparent;
+  border: none;
+  color: #3F3F3F;
+  font-size: 12px;
+  padding: 0px;
+  selection-background-color: #2680EB;
+}
+QLineEdit#component_name:hover {
+  background: #EEF9FF;
+}
+QLineEdit#component_name:disabled {
+  color: #B8B8B8;
+}
+QWidget#state_row {
+  background: transparent;
+}
+QWidget#state_row[selected="true"] {
+  background: #E0F0FA;
+}
+QLabel#state_label {
+  color: #3F3F3F;
+  font-size: 12px;
+}
+QLabel#state_label:disabled {
+  color: #B8B8B8;
+}
+QToolButton#state_action {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+}
 QComboBox#choice_field {
   background: #FAFAFA;
   border: 1px solid #DDDDDD;

@@ -1026,6 +1026,25 @@ namespace {
         line(painter, color, QPointF(7, 7), QPointF(17, 17), 1.4);
         line(painter, color, QPointF(17, 7), QPointF(7, 17), 1.4);
         break;
+      case Glyph::PENCIL:
+      {
+        painter.save();
+        painter.translate(12, 12);
+        painter.rotate(-45);
+        auto body = QPainterPath();
+        body.moveTo(-11, 0);
+        body.lineTo(-7, -2.8);
+        body.lineTo(5.5, -2.8);
+        body.lineTo(5.5, 2.8);
+        body.lineTo(-7, 2.8);
+        body.closeSubpath();
+        fill(painter, color, body);
+        auto cap = QPainterPath();
+        cap.addRoundedRect(QRectF(7, -2.8, 4, 5.6), 1.2, 1.2);
+        fill(painter, color, cap);
+        painter.restore();
+        break;
+      }
     }
   }
 

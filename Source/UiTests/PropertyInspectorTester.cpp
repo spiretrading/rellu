@@ -31,6 +31,7 @@
 #include <QWidget>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
@@ -1358,14 +1359,15 @@ TEST_SUITE("PropertyInspector") {
     editor.get_selection().select(ids.m_instance);
     auto section = inspector.find_section("component");
     REQUIRE(section);
+    REQUIRE(!section->findChild<QComboBox*>());
     auto edit_main = static_cast<QToolButton*>(nullptr);
     for(auto button : section->findChildren<QToolButton*>()) {
-      if(button->text() == "Edit Main Component") {
+      if(button->accessibleName() == "Edit Main Component") {
         edit_main = button;
       }
     }
     REQUIRE(edit_main);
-    REQUIRE(edit_main->isEnabled());
+    REQUIRE(edit_main->text().isEmpty());
     edit_main->click();
     auto main = find_main_component(document, ids.m_component);
     REQUIRE(editor.get_selection().get_primary() == main);
@@ -1394,6 +1396,76 @@ TEST_SUITE("PropertyInspector") {
     Q_EMIT combo->activated(0);
     REQUIRE(get_instance_role(document.get(main))->m_state.is_nil());
     REQUIRE(!find_property(inspector.get_properties(), "component.state_name"));
+  }
+
+  TEST_CASE("instance_component_section") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    auto editors = make_standard_property_editors(estimate_text_bounds);
+    add_component_property_editors(editors);
+    inspector.set_property_editors(std::move(editors));
+    inspector.set_editor(&editor);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    editor.get_selection().select(ids.m_instance);
+    QCoreApplication::processEvents();
+    auto section = inspector.find_section("component");
+    REQUIRE(section);
+    auto name = section->findChild<QLineEdit*>("component_name");
+    REQUIRE(name);
+    REQUIRE(name->text() == "Button");
+    REQUIRE(name->isReadOnly());
+    REQUIRE(name->height() == 24);
+    auto click = QMouseEvent(QEvent::MouseButtonDblClick, QPointF(20, 12),
+      name->mapToGlobal(QPointF(20, 12)), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier);
+    QApplication::sendEvent(name, &click);
+    REQUIRE(!name->isReadOnly());
+    Q_EMIT name->editingFinished();
+    REQUIRE(name->isReadOnly());
+    auto rows = section->findChildren<QWidget*>("state_row");
+    REQUIRE(rows.size() == 1);
+    REQUIRE(rows[0]->height() == 32);
+    REQUIRE(rows[0]->width() == section->width());
+    REQUIRE(rows[0]->property("selected").toBool());
+    REQUIRE(rows[0]->findChild<QLabel*>("state_label")->text() ==
+      "Default State");
+    auto state = editor.get_history().execute(std::make_unique<AddStateCommand>(
+      ids.m_component, "Pressed", StateKind::NEW));
+    REQUIRE(state);
+    auto added = static_cast<const AddStateCommand&>(*state).get_state();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    section = inspector.find_section("component");
+    rows.clear();
+    for(auto row : section->findChildren<QWidget*>("state_row")) {
+      if(row->isVisibleTo(section)) {
+        rows.push_back(row);
+      }
+    }
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows[1]->findChild<QLabel*>("state_label")->text() == "Pressed");
+    REQUIRE(rows[1]->layout()->contentsMargins().left() ==
+      rows[0]->layout()->contentsMargins().left() + 18);
+    REQUIRE(!rows[1]->findChild<QToolButton*>());
+    auto press = QMouseEvent(QEvent::MouseButtonPress, QPointF(100, 16),
+      rows[1]->mapToGlobal(QPointF(100, 16)), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier);
+    QApplication::sendEvent(rows[1], &press);
+    QCoreApplication::processEvents();
+    REQUIRE(get_instance_role(document.get(ids.m_instance))->m_state == added);
+    section = inspector.find_section("component");
+    rows.clear();
+    for(auto row : section->findChildren<QWidget*>("state_row")) {
+      if(row->isVisibleTo(section)) {
+        rows.push_back(row);
+      }
+    }
+    REQUIRE(rows.size() == 2);
+    REQUIRE(!rows[0]->property("selected").toBool());
+    REQUIRE(rows[1]->property("selected").toBool());
   }
 
   TEST_CASE("effect_edits") {

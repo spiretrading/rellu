@@ -34,6 +34,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyle>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QTimer>
@@ -92,6 +93,19 @@ namespace {
   constexpr auto PLUS_ICON_SIZE = 15;
   constexpr auto CUBE_BUTTON_WIDTH = 21;
   constexpr auto CUBE_ICON_SIZE = 22;
+  constexpr auto COMPONENT_NAME_GAP = 10;
+  constexpr auto COMPONENT_NAME_HEIGHT = 24;
+  constexpr auto STATE_LIST_GAP = 6;
+  constexpr auto STATE_LIST_BOTTOM = 20;
+  constexpr auto STATE_ROW_HEIGHT = 32;
+  constexpr auto STATE_ROW_LEFT = 13;
+  constexpr auto STATE_ROW_INDENT = 18;
+  constexpr auto STATE_ICON_SIZE = 18;
+  constexpr auto STATE_ICON_SPACING = 4;
+  constexpr auto STATE_BUTTON_SIZE = 24;
+  constexpr auto PENCIL_ICON_SIZE = 13;
+  constexpr auto LINE_EDIT_MARGIN = 2;
+  const auto INACTIVE_ICON_COLOR = QColor(0xC4, 0xC4, 0xC4);
   constexpr auto SEGMENT_SIZE = 32;
   constexpr auto STROKE_SEGMENT_WIDTH = 34;
   constexpr auto SWATCH_WIDTH = 32;
@@ -749,6 +763,40 @@ namespace {
       void resizeEvent(QResizeEvent* event) override {
         QToolButton::resizeEvent(event);
         setToolTip(sizeHint().width() > width() ? text() : QString());
+      }
+  };
+
+  class StateRow : public QWidget {
+    public:
+      std::function<void ()> m_select;
+
+    protected:
+      void mousePressEvent(QMouseEvent* event) override {
+        if(event->button() == Qt::LeftButton && m_select) {
+          m_select();
+          event->accept();
+          return;
+        }
+        QWidget::mousePressEvent(event);
+      }
+  };
+
+  class RenameFilter : public QObject {
+    public:
+      using QObject::QObject;
+
+    protected:
+      bool eventFilter(QObject* watched, QEvent* event) override {
+        if(event->type() == QEvent::MouseButtonDblClick) {
+          auto line = static_cast<QLineEdit*>(watched);
+          if(line->isReadOnly() && line->isEnabled()) {
+            line->setReadOnly(false);
+            line->setFocus(Qt::MouseFocusReason);
+            line->selectAll();
+            return true;
+          }
+        }
+        return QObject::eventFilter(watched, event);
       }
   };
 
@@ -1595,6 +1643,149 @@ namespace {
     layout.addWidget(row);
   }
 
+  QWidget* make_state_row(const Binding& binding, int index) {
+    auto row = new StateRow();
+    row->setObjectName("state_row");
+    row->setAttribute(Qt::WA_StyledBackground);
+    row->setFixedHeight(STATE_ROW_HEIGHT);
+    auto layout = new QHBoxLayout(row);
+    layout->setContentsMargins(STATE_ROW_LEFT +
+      (index == 0 ? 0 : STATE_ROW_INDENT), 0, SIDE_MARGIN, 0);
+    layout->setSpacing(STATE_ICON_SPACING);
+    auto icon = new QLabel();
+    icon->setObjectName("state_icon");
+    icon->setFixedSize(STATE_ICON_SIZE, STATE_ICON_SIZE);
+    layout->addWidget(icon);
+    auto label = new QLabel();
+    label->setObjectName("state_label");
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addWidget(label, 1);
+    if(index != 0) {
+      return row;
+    }
+    auto edit = new QToolButton();
+    edit->setObjectName("state_action");
+    edit->setAutoRaise(true);
+    edit->setFocusPolicy(Qt::NoFocus);
+    edit->setFixedSize(STATE_BUTTON_SIZE, STATE_BUTTON_SIZE);
+    edit->setIconSize(QSize(PENCIL_ICON_SIZE, PENCIL_ICON_SIZE));
+    auto tip = translate("inspector", "Edit Main Component");
+    edit->setToolTip(tip);
+    edit->setAccessibleName(tip);
+    auto action = binding.m_actions && binding.m_is_enabled ?
+      binding.m_actions->find("object.edit_main_component") : nullptr;
+    auto update = [=] {
+      edit->setIcon(make_icon(Glyph::PENCIL, action && action->isEnabled() ?
+        Colors::ICON : INACTIVE_ICON_COLOR));
+    };
+    update();
+    if(action) {
+      QObject::connect(action, &QAction::changed, edit, update);
+      QObject::connect(edit, &QToolButton::clicked, action, [=] {
+        if(action->isEnabled()) {
+          action->trigger();
+        }
+      });
+    }
+    layout->addWidget(edit);
+    return row;
+  }
+
+  QWidget* make_state_list(const Binding& binding) {
+    auto path = std::string("component.state");
+    auto property = binding.m_find(path);
+    if(!property || !std::holds_alternative<Choice>(property->m_value)) {
+      return nullptr;
+    }
+    auto editor = binding.m_editor(*property);
+    auto list = new QWidget();
+    auto layout = new QVBoxLayout(list);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto rows = std::make_shared<std::vector<StateRow*>>();
+    auto options = std::make_shared<QStringList>();
+    auto populate = [=] (const QStringList& names) {
+      for(auto row : *rows) {
+        row->hide();
+        row->deleteLater();
+      }
+      rows->clear();
+      *options = names;
+      for(auto i = 0; i != names.size(); ++i) {
+        auto row = static_cast<StateRow*>(make_state_row(binding, i));
+        row->findChild<QLabel*>("state_label")->setText(names[i]);
+        row->setEnabled(binding.m_is_enabled);
+        if(editor && binding.m_is_enabled) {
+          row->m_select = [=, commit = binding.m_commit,
+              finish = binding.m_finish] {
+            commit(path, Choice(i, *options));
+            finish(path);
+          };
+        }
+        layout->addWidget(row);
+        rows->push_back(row);
+      }
+    };
+    auto select = [=] (int index) {
+      for(auto i = 0; i != static_cast<int>(rows->size()); ++i) {
+        auto row = (*rows)[i];
+        auto is_selected = i == index;
+        row->setProperty("selected", is_selected);
+        row->style()->unpolish(row);
+        row->style()->polish(row);
+        row->findChild<QLabel*>("state_icon")->setPixmap(
+          make_icon(Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
+            INACTIVE_ICON_COLOR).pixmap(
+              QSize(STATE_ICON_SIZE, STATE_ICON_SIZE)));
+      }
+    };
+    auto& choice = std::get<Choice>(property->m_value);
+    populate(choice.m_options);
+    select(property->m_is_mixed ? -1 : choice.m_index);
+    binding.m_register(path, list, static_cast<bool>(editor),
+      [=] (const PropertyDescriptor& property) {
+        auto choice = std::get_if<Choice>(&property.m_value);
+        if(!choice) {
+          return;
+        }
+        if(choice->m_options != *options) {
+          populate(choice->m_options);
+        }
+        select(property.m_is_mixed ? -1 : choice->m_index);
+      });
+    return list;
+  }
+
+  void build_instance(const Binding& binding, SectionFrame& frame) {
+    auto margins = frame.m_layout->contentsMargins();
+    frame.m_layout->setContentsMargins(0, margins.top(), 0, STATE_LIST_BOTTOM);
+    frame.m_layout->setSpacing(0);
+    auto header = frame.m_header->contentsMargins();
+    frame.m_header->setContentsMargins(
+      margins.left(), header.top(), margins.right(), header.bottom());
+    if(auto field = make_text_field(binding, "component.name", QString())) {
+      auto name = static_cast<QLineEdit*>(field);
+      name->setObjectName("component_name");
+      name->setFixedHeight(COMPONENT_NAME_HEIGHT);
+      name->setTextMargins(margins.left() - LINE_EDIT_MARGIN, 0,
+        margins.right() - LINE_EDIT_MARGIN, 0);
+      if(!name->isReadOnly()) {
+        name->setReadOnly(true);
+        name->installEventFilter(new RenameFilter(name));
+        QObject::connect(name, &QLineEdit::editingFinished, name, [=] {
+          name->deselect();
+          name->setReadOnly(true);
+        });
+      }
+      frame.m_layout->addSpacing(COMPONENT_NAME_GAP);
+      frame.m_layout->addWidget(name);
+    }
+    if(auto list = make_state_list(binding)) {
+      frame.m_layout->addSpacing(STATE_LIST_GAP);
+      frame.m_layout->addWidget(list);
+    }
+  }
+
   void build_component(const Binding& binding, SectionFrame& frame) {
     if(!binding.m_find("component.name")) {
       frame.m_header->addWidget(fit_header(make_action_button(
@@ -1602,24 +1793,25 @@ namespace {
         PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
       return;
     }
-    auto is_main = static_cast<bool>(binding.m_find("component.main"));
-    if(is_main) {
-      auto add = make_icon_button(Glyph::PLUS, "Add State");
-      auto menu = new QMenu(add);
-      for(auto name : {"component.add_state", "component.add_hover_state",
-          "component.add_toggle_state"}) {
-        if(auto action =
-            binding.m_actions ? binding.m_actions->find(name) : nullptr) {
-          menu->addAction(action);
-        }
-      }
-      add->setMenu(menu);
-      add->setPopupMode(QToolButton::InstantPopup);
-      add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
-        !binding.m_find("component.linked"));
-      frame.m_header->addWidget(
-        fit_header(add, PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
+    if(!binding.m_find("component.main")) {
+      build_instance(binding, frame);
+      return;
     }
+    auto add = make_icon_button(Glyph::PLUS, "Add State");
+    auto menu = new QMenu(add);
+    for(auto name : {"component.add_state", "component.add_hover_state",
+        "component.add_toggle_state"}) {
+      if(auto action =
+          binding.m_actions ? binding.m_actions->find(name) : nullptr) {
+        menu->addAction(action);
+      }
+    }
+    add->setMenu(menu);
+    add->setPopupMode(QToolButton::InstantPopup);
+    add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
+      !binding.m_find("component.linked"));
+    frame.m_header->addWidget(
+      fit_header(add, PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
     if(auto name = make_text_field(binding, "component.name", QString())) {
       frame.m_layout->addWidget(name);
     }
@@ -1635,13 +1827,8 @@ namespace {
       frame.m_layout->addWidget(make_text_button(
         binding, "Delete State", "component.delete_state"));
     }
-    if(!is_main) {
-      auto edit_button = make_text_button(binding, "Edit Main Component",
-        "object.edit_main_component", std::nullopt, new ElidedToolButton());
-      edit_button->setMinimumWidth(TEXT_BUTTON_MINIMUM_WIDTH);
-      frame.m_layout->addWidget(edit_button);
-    }
   }
+
 
   void build_transform(const Binding& binding, SectionFrame& frame) {
     auto is_artboard =
