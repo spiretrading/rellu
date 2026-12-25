@@ -10,6 +10,7 @@
 #include <vector>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDoubleValidator>
 #include <QHBoxLayout>
@@ -17,7 +18,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMoveEvent>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QStandardItemModel>
 #include <QTimer>
@@ -42,6 +45,33 @@ using namespace Rellu;
 
 namespace {
   constexpr auto SIDE_MARGIN = 16;
+  constexpr auto RULE_WIDTH = 2;
+  constexpr auto HEADER_HEIGHT = 19;
+  constexpr auto HEADING_SPACING = 5;
+  constexpr auto INFO_ICON_SIZE = 17;
+  const auto INFO_ICON_COLOR = QColor(0x8E, 0x8E, 0x8E);
+  constexpr auto PLUS_BUTTON_WIDTH = 11;
+  constexpr auto PLUS_ICON_SIZE = 15;
+  constexpr auto INTERACTION_TOP = 13;
+  constexpr auto INTERACTION_SPACING = 11;
+  constexpr auto INTERACTION_BOTTOM = 32;
+  constexpr auto INTERACTION_HEADER_LEFT = 5;
+  constexpr auto INTERACTION_HEADER_RIGHT = 3;
+  constexpr auto INTERACTION_HEADER_GAP = 12;
+  constexpr auto ACTION_HEADER_GAP = 15;
+  constexpr auto ACTION_RULE_TOP = 21;
+  constexpr auto ACTION_RULE_BOTTOM = 5;
+  constexpr auto FIELD_TOP = 4;
+  constexpr auto FIELD_LABEL_SPACING = 4;
+  constexpr auto PRESERVE_INDENT = 16;
+  constexpr auto PRESERVE_TOP = 5;
+  constexpr auto INLINE_ROW_TOP = 5;
+  constexpr auto INLINE_ROW_HEIGHT = 32;
+  constexpr auto INLINE_INDENT = 16;
+  constexpr auto INLINE_LABEL_WIDTH = 58;
+  constexpr auto INLINE_RIGHT = 12;
+  constexpr auto DURATION_WIDTH = 57;
+  constexpr auto LINE_CHOICE_LENGTH = 4;
   constexpr auto MAXIMUM_DURATION = 5.0;
   constexpr auto MAXIMUM_DELAY = 30.0;
   constexpr auto DURATIONS = std::to_array({0.2, 0.4, 0.6, 0.8, 1.0});
@@ -186,25 +216,80 @@ namespace {
     }
   }
 
+  QLabel* make_info_icon() {
+    auto info = new QLabel();
+    info->setFixedSize(INFO_ICON_SIZE, INFO_ICON_SIZE);
+    info->setPixmap(make_icon(Glyph::INFO, INFO_ICON_COLOR).pixmap(
+      QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)));
+    return info;
+  }
+
   QWidget* make_action_heading() {
     auto row = new QWidget();
     auto layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
+    layout->setContentsMargins(0, 0, 0, ACTION_HEADER_GAP);
+    layout->setSpacing(HEADING_SPACING);
     layout->addWidget(make_label("ACTION", "section_heading"));
-    auto info = new QLabel();
-    info->setPixmap(get_icon(Glyph::INFO).pixmap(QSize(14, 14)));
+    auto info = make_info_icon();
     set_feature(*info, Feature::INTERACTION_ACTION_TYPE);
     layout->addWidget(info);
     layout->addStretch(1);
+    row->setFixedHeight(HEADER_HEIGHT + ACTION_HEADER_GAP);
     return row;
   }
 
   QFrame* make_rule() {
     auto rule = new QFrame();
     rule->setObjectName("section_rule");
-    rule->setFixedHeight(1);
+    rule->setFixedHeight(RULE_WIDTH);
     return rule;
+  }
+
+  class SpanRule : public QWidget {
+    public:
+      explicit SpanRule(QWidget& section)
+          : m_rule(make_rule()) {
+        m_rule->setParent(&section);
+        setFixedHeight(ACTION_RULE_TOP + RULE_WIDTH + ACTION_RULE_BOTTOM);
+      }
+
+    protected:
+      void moveEvent(QMoveEvent* event) override {
+        QWidget::moveEvent(event);
+        place();
+      }
+
+      void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        place();
+      }
+
+    private:
+      QFrame* m_rule;
+
+      void place() {
+        m_rule->setGeometry(0, y() + ACTION_RULE_TOP,
+          m_rule->parentWidget()->width(), RULE_WIDTH);
+      }
+  };
+
+  Section make_interaction_section() {
+    auto section = make_section("Interaction", Feature::INTERACTION);
+    section.m_layout->setContentsMargins(
+      SIDE_MARGIN, INTERACTION_TOP, SIDE_MARGIN, INTERACTION_BOTTOM);
+    section.m_layout->setSpacing(INTERACTION_SPACING);
+    section.m_header->setContentsMargins(INTERACTION_HEADER_LEFT, 0,
+      INTERACTION_HEADER_RIGHT, INTERACTION_HEADER_GAP);
+    section.m_header->setSpacing(HEADING_SPACING);
+    section.m_header->parentWidget()->setFixedHeight(
+      HEADER_HEIGHT + INTERACTION_HEADER_GAP);
+    if(auto info = qobject_cast<QLabel*>(
+        section.m_header->itemAt(1)->widget())) {
+      info->setFixedSize(INFO_ICON_SIZE, INFO_ICON_SIZE);
+      info->setPixmap(make_icon(Glyph::INFO, INFO_ICON_COLOR).pixmap(
+        QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)));
+    }
+    return section;
   }
 
   QComboBox* make_combo(const std::vector<Option>& options, int current,
@@ -246,6 +331,63 @@ namespace {
     layout->addWidget(make_label(label));
     layout->addWidget(input);
     return widget;
+  }
+
+  void add_input(QVBoxLayout& layout, const std::string& name,
+      const QString& label, QWidget* input, bool is_interaction) {
+    if(is_interaction && name == "preserve_scroll") {
+      auto row = new QWidget();
+      row->setObjectName("preserve_row");
+      auto row_layout = new QHBoxLayout(row);
+      row_layout->setContentsMargins(PRESERVE_INDENT, PRESERVE_TOP, 0, 0);
+      row_layout->addWidget(input);
+      layout.addWidget(row);
+      return;
+    }
+    if(is_interaction && (name == "easing" || name == "duration")) {
+      auto row = new QWidget();
+      row->setFixedHeight(INLINE_ROW_TOP + INLINE_ROW_HEIGHT);
+      auto row_layout = new QHBoxLayout(row);
+      row_layout->setContentsMargins(
+        INLINE_INDENT, INLINE_ROW_TOP, INLINE_RIGHT, 0);
+      row_layout->setSpacing(0);
+      auto text = make_label(label);
+      text->setMinimumWidth(INLINE_LABEL_WIDTH);
+      row_layout->addWidget(text);
+      input->setObjectName("line_choice");
+      if(auto box = qobject_cast<QComboBox*>(input)) {
+        box->setSizeAdjustPolicy(
+          QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(LINE_CHOICE_LENGTH);
+      }
+      if(name == "duration") {
+        row_layout->addStretch(1);
+        input->setFixedWidth(DURATION_WIDTH);
+        row_layout->addWidget(input);
+      } else {
+        row_layout->addWidget(input, 1);
+      }
+      layout.addWidget(row);
+      return;
+    }
+    if(label.isEmpty()) {
+      layout.addWidget(input);
+      return;
+    }
+    auto field = make_field(label, input);
+    if(is_interaction) {
+      auto top = FIELD_TOP;
+      if(auto count = layout.count(); count != 0) {
+        if(auto previous = layout.itemAt(count - 1)->widget();
+            previous && previous->objectName() == "preserve_row") {
+          top = 0;
+        }
+      }
+      auto field_layout = static_cast<QVBoxLayout*>(field->layout());
+      field_layout->setContentsMargins(0, top, 0, 0);
+      field_layout->setSpacing(FIELD_LABEL_SPACING);
+    }
+    layout.addWidget(field);
   }
 
   class KeyField : public QLineEdit {
@@ -942,22 +1084,21 @@ void PrototypeInspector::rebuild() {
   auto current =
     selected.size() == 1 ? selected.front() : static_cast<const Interaction*>(
       nullptr);
+  auto interaction = static_cast<QVBoxLayout*>(nullptr);
   auto add_field = [&] (QVBoxLayout& layout, const std::string& name,
       const QString& label, QWidget* input) {
     set_field_tip(name, label, *input);
     m_fields.emplace_back(name, input);
-    if(label.isEmpty()) {
-      layout.addWidget(input);
-    } else {
-      layout.addWidget(make_field(label, input));
-    }
+    add_input(layout, name, label, input, &layout == interaction);
   };
-  auto section = make_section("Interaction", Feature::INTERACTION);
+  auto section = make_interaction_section();
+  interaction = section.m_layout;
   auto add = new QToolButton();
   add->setObjectName("icon_toggle");
   add->setAutoRaise(true);
   add->setIcon(get_icon(Glyph::PLUS));
-  add->setIconSize(QSize(20, 20));
+  add->setFixedSize(PLUS_BUTTON_WIDTH, HEADER_HEIGHT);
+  add->setIconSize(QSize(PLUS_ICON_SIZE, PLUS_ICON_SIZE));
   add->setToolTip(translate("prototype", "Add Interaction"));
   add->setAccessibleName(add->toolTip());
   add->setEnabled(!m_node.is_nil());
@@ -1108,7 +1249,7 @@ void PrototypeInspector::rebuild() {
         });
       add_field(*section.m_layout, "device", "Device", device);
     }
-    section.m_layout->addWidget(make_rule());
+    section.m_layout->addWidget(new SpanRule(*section.m_widget));
     section.m_layout->addWidget(make_action_heading());
     auto type_index = get_type_index(base.m_action);
     auto type_kinds = get_types(type_index, is_video(owner));
@@ -1372,7 +1513,7 @@ void PrototypeInspector::rebuild() {
     if(std::holds_alternative<TapTrigger>(base.m_trigger) &&
         !std::holds_alternative<Hyperlink>(action) &&
         !std::holds_alternative<VideoPlayback>(action)) {
-      section.m_layout->addWidget(make_rule());
+      section.m_layout->addWidget(new SpanRule(*section.m_widget));
       auto row = new QWidget();
       auto row_layout = new QHBoxLayout(row);
       row_layout->setContentsMargins(0, 0, 0, 0);
@@ -1514,18 +1655,14 @@ void PrototypeInspector::build_placeholder(QVBoxLayout& layout) {
     input->setEnabled(false);
     set_field_tip(name, label, *input);
     m_fields.emplace_back(name, input);
-    if(label.isEmpty()) {
-      layout.addWidget(input);
-    } else {
-      layout.addWidget(make_field(label, input));
-    }
+    add_input(layout, name, label, input, true);
   };
   auto placeholder = [&] (const std::string& name, const QString& label,
       const QString& value) {
     add(name, label, make_combo({Option(value, true)}, 0, "prototype." + name));
   };
   placeholder("trigger", "Trigger", "Tap");
-  layout.addWidget(make_rule());
+  layout.addWidget(new SpanRule(*layout.parentWidget()));
   layout.addWidget(make_action_heading());
   placeholder("type", "Type", "Transition");
   add("preserve_scroll", QString(),
@@ -1550,11 +1687,7 @@ void PrototypeInspector::build_mixed(
       QWidget* input) {
     set_field_tip(name, label, *input);
     m_fields.emplace_back(name, input);
-    if(label.isEmpty()) {
-      layout.addWidget(input);
-    } else {
-      layout.addWidget(make_field(label, input));
-    }
+    add_input(layout, name, label, input, true);
   };
   auto is_all = [&] (const auto& predicate) {
     return std::ranges::all_of(selected, [&] (auto interaction) {
@@ -1659,7 +1792,7 @@ void PrototypeInspector::build_mixed(
       delay->lineEdit(), &QLineEdit::editingFinished, this, commit);
     add("delay", "Delay", delay);
   }
-  layout.addWidget(make_rule());
+  layout.addWidget(new SpanRule(*layout.parentWidget()));
   layout.addWidget(make_action_heading());
   auto type_index = get_type_index(base.m_action);
   auto is_one_type = is_same([] (const Interaction& interaction) {

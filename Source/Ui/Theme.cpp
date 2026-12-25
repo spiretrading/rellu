@@ -382,13 +382,13 @@ QComboBox#choice_field:disabled {
   color: #B8B8B8;
 }
 QComboBox#choice_field::drop-down, QComboBox#plain_choice::drop-down,
-QComboBox#underlined_choice::drop-down {
+QComboBox#underlined_choice::drop-down, QComboBox#line_choice::drop-down {
   border: none;
   width: 26px;
 }
 QComboBox#choice_field::down-arrow,
 QComboBox#plain_choice::down-arrow,
-QComboBox#underlined_choice::down-arrow {
+QComboBox#underlined_choice::down-arrow, QComboBox#line_choice::down-arrow {
   image: none;
 }
 QComboBox#plain_choice {
@@ -400,6 +400,21 @@ QComboBox#plain_choice {
   min-height: 22px;
 }
 QComboBox#plain_choice:disabled {
+  color: #B8B8B8;
+}
+QComboBox#line_choice {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #E4E4E4;
+  color: #3F3F3F;
+  font-size: 12px;
+  padding: 2px 0px 7px 0px;
+}
+QComboBox#line_choice QLineEdit {
+  background: transparent;
+}
+QComboBox#line_choice:disabled,
+QComboBox#line_choice QLineEdit:disabled {
   color: #B8B8B8;
 }
 QComboBox#underlined_choice {

@@ -1,11 +1,15 @@
 #include <algorithm>
 #include <string>
+#include <vector>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QFrame>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPoint>
 #include <QStandardItemModel>
 #include <QToolButton>
 #include <QWheelEvent>
@@ -16,6 +20,7 @@
 #include "Rellu/Ui/PrototypeInspector.hpp"
 #include "../PrototypeTests/Stage.hpp"
 #include "FocusWindow.hpp"
+#include "LayoutChecks.hpp"
 
 using namespace Rellu;
 using namespace Rellu::Tests;
@@ -137,6 +142,72 @@ namespace {
 }
 
 TEST_SUITE("PrototypeInspector") {
+  TEST_CASE("translated_layout") {
+    auto theme = ThemeScope();
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    add_interaction(document, scene.m_button, TapTrigger(),
+      ArtboardTransition(scene.m_second, make_default_animation()));
+    auto editor = Editor(document);
+    auto failures = std::vector<std::string>();
+    for(auto language : LANGUAGES) {
+      set_language(language);
+      auto inspector = PrototypeInspector();
+      inspector.set_editor(&editor);
+      inspector.resize(288, 1200);
+      inspector.show();
+      for(auto id : {NodeId(), scene.m_home, scene.m_button}) {
+        if(id.is_nil()) {
+          editor.get_selection().clear();
+        } else {
+          editor.get_selection().select(id);
+        }
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        for(auto& overflow : find_overflows(inspector)) {
+          failures.push_back(std::string(get_code(language)) + ": " +
+            overflow);
+        }
+      }
+    }
+    set_language(Language::ENGLISH);
+    for(auto& failure : failures) {
+      MESSAGE(failure);
+    }
+    REQUIRE(failures.empty());
+  }
+
+  TEST_CASE("interaction_spacing") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    inspector.resize(288, 1200);
+    inspector.show();
+    editor.get_selection().select(scene.m_home);
+    QApplication::processEvents();
+    auto& easing = get<QComboBox>(inspector, "easing");
+    auto& duration = get<QComboBox>(inspector, "duration");
+    auto& animation = get<QComboBox>(inspector, "animation");
+    REQUIRE(easing.objectName() == "line_choice");
+    REQUIRE(duration.width() == 57);
+    REQUIRE(easing.mapTo(&inspector, QPoint(0, 0)).y() ==
+      duration.mapTo(&inspector, QPoint(0, 0)).y() - 48);
+    REQUIRE(animation.mapTo(&inspector, QPoint(0, 0)).x() == 16);
+    REQUIRE(easing.mapTo(&inspector, QPoint(easing.width(), 0)).x() == 260);
+    auto& preserve = get<QCheckBox>(inspector, "preserve_scroll");
+    REQUIRE(preserve.mapTo(&inspector, QPoint(0, 0)).x() == 32);
+    auto rules = 0;
+    for(auto rule : inspector.findChildren<QFrame*>("section_rule")) {
+      if(rule->isVisibleTo(&inspector)) {
+        REQUIRE(rule->height() == 2);
+        REQUIRE(rule->mapTo(&inspector, QPoint(0, 0)).x() == 0);
+        ++rules;
+      }
+    }
+    REQUIRE(rules >= 2);
+  }
   TEST_CASE("previews_after_amendment") {
     auto document = Document();
     auto scene = build_scroll_scene(document);
