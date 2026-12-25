@@ -2,7 +2,13 @@
 #include <cctype>
 #include <memory>
 #include <doctest/doctest.h>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QStringList>
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/History.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPackage.hpp"
 #include "Rellu/Io/XdWriter.hpp"
@@ -146,6 +152,100 @@ TEST_SUITE("RoundTrip") {
     REQUIRE(get_sorted(reloaded) == get_sorted(document));
     REQUIRE(XdPackage(write_xd(reloaded)).read(XdPackage::INTERACTIONS) ==
       raw);
+  }
+
+  TEST_CASE("instance_layer_interaction") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto history = History(document);
+    auto make =
+      std::make_unique<MakeComponentCommand>(std::vector{scene.m_box});
+    auto& made = *make;
+    REQUIRE(history.execute(std::move(make)));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto first = NodeId();
+    auto second = NodeId();
+    {
+      auto transaction = Transaction(document);
+      first = insert_instance(document, transaction, component, scene.m_home,
+        0, make_translation(0, 150));
+      second = insert_instance(document, transaction, component,
+        scene.m_home, 0, make_translation(100, 150));
+      transaction.commit();
+    }
+    auto layer = document.get(first).m_children.front();
+    REQUIRE(document.get(layer).get_reference());
+    auto edit = [&] (const NodeId& target, std::unique_ptr<Command> command) {
+      REQUIRE(history.execute(
+        make_instance_edit(document, std::vector{target}, std::move(command))));
+    };
+    auto add = std::make_unique<AddInteractionCommand>(
+      make_default_interaction(layer, scene.m_second));
+    auto id = add->get_interaction().m_id;
+    edit(layer, std::move(add));
+    REQUIRE(document.get(layer).get_reference());
+    auto require_saved = [&] (bool is_present) {
+      auto reloaded = Document();
+      reload(document, reloaded);
+      REQUIRE(get_sorted(reloaded) == get_sorted(document));
+      REQUIRE(reloaded.get(layer).get_reference());
+      auto owned = get_interactions(reloaded, layer);
+      REQUIRE(owned.size() == (is_present ? 1 : 0));
+      if(!is_present) {
+        return;
+      }
+      REQUIRE(owned.front()->m_id == id);
+      for(auto& root : {main, second}) {
+        auto nodes = std::vector<NodeId>({root});
+        for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+          for(auto interaction : get_interactions(reloaded, nodes[i])) {
+            REQUIRE(interaction->m_action != owned.front()->m_action);
+          }
+          auto& children = reloaded.get(nodes[i]).m_children;
+          nodes.insert(nodes.end(), children.begin(), children.end());
+        }
+      }
+    };
+    require_saved(true);
+    auto written = XdPackage(write_xd(document)).read_interactions().value(
+      "interactions").toObject().value(
+        QString::fromStdString(to_string(layer))).toArray();
+    REQUIRE(written.size() == 1);
+    auto entry = written.first().toObject();
+    REQUIRE(entry.value("action") == "artboard-transition");
+    REQUIRE(entry.value("triggerEvent") == "tap");
+    REQUIRE(entry.value("properties").toObject().keys() ==
+      QStringList({"destination", "duration", "easing",
+        "preserveScrollPosition", "transition", "voiceLocale"}));
+    edit(document.get(main).m_children.front(),
+      std::make_unique<SetOpacityCommand>(
+        std::vector{document.get(main).m_children.front()}, 0.5));
+    REQUIRE(document.get(layer).get_reference());
+    REQUIRE(find_rendered_header(document, layer)->m_opacity == 0.5);
+    require_saved(true);
+    auto state = std::make_unique<AddStateCommand>(
+      component, "Hover", StateKind::HOVER);
+    auto& added = *state;
+    REQUIRE(history.execute(std::move(state)));
+    edit(first, std::make_unique<SetInstanceStateCommand>(
+      std::vector{first}, added.get_state()));
+    edit(first,
+      std::make_unique<SetInstanceStateCommand>(std::vector{first}, StateId()));
+    REQUIRE(document.get(first).m_children == std::vector{layer});
+    require_saved(true);
+    auto interaction = *get_interactions(document, layer).front();
+    interaction.m_action =
+      ArtboardTransition(scene.m_long, make_default_animation());
+    edit(layer, std::make_unique<SetInteractionCommand>(interaction));
+    require_saved(true);
+    interaction.m_action = ScrollTransition(
+      scene.m_button, 0, make_default_animation());
+    edit(layer, std::make_unique<SetInteractionCommand>(interaction));
+    edit(layer, std::make_unique<SetScrollOffsetCommand>(id, -20));
+    require_saved(true);
+    edit(layer, std::make_unique<RemoveInteractionCommand>(id));
+    require_saved(false);
   }
 
   TEST_CASE("removal") {
