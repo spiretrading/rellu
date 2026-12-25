@@ -3026,6 +3026,10 @@ void PropertyInspector::build(int scroll) {
           has_header(path) ? section.m_label : QString(),
           get_info_feature(path), get_section_metrics(path)));
         current = &frames.back();
+        if(auto heading =
+            current->m_widget->findChild<QLabel*>("section_heading")) {
+          heading->setProperty("empty", is_empty);
+        }
         current->m_widget->setEnabled(!is_empty && !m_is_locked);
         m_layout->addWidget(current->m_widget);
       }

@@ -311,6 +311,9 @@ QLabel#row_label:disabled, QLabel#field_label:disabled,
 QLabel#section_heading:disabled {
   color: #C8C8C8;
 }
+QLabel#section_heading[empty="true"]:disabled {
+  color: #8E8E8E;
+}
 QLineEdit#number_field, QLineEdit#text_field {
   background: transparent;
   border: none;

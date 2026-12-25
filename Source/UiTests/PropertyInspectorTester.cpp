@@ -388,6 +388,32 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(type->sizePolicy().horizontalStretch() == 0);
   }
 
+  TEST_CASE("empty_headings") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    auto headings = [&] {
+      auto result = std::vector<bool>();
+      for(auto label : inspector.findChildren<QLabel*>("section_heading")) {
+        if(label->isVisibleTo(&inspector)) {
+          result.push_back(label->property("empty").toBool());
+        }
+      }
+      return result;
+    };
+    inspector.set_document(&document);
+    auto empty = headings();
+    REQUIRE(!empty.empty());
+    REQUIRE(std::all_of(empty.begin(), empty.end(), [] (auto is_empty) {
+      return is_empty;
+    }));
+    inspector.set_current(ids.m_ellipse);
+    auto filled = headings();
+    REQUIRE(std::none_of(filled.begin(), filled.end(), [] (auto is_empty) {
+      return is_empty;
+    }));
+  }
+
   TEST_CASE("width") {
     auto document = Document();
     auto ids = build_test_document(document);
