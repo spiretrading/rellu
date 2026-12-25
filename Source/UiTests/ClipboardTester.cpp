@@ -367,6 +367,7 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(pasted).m_parent == group);
     REQUIRE(document.get(group).get_reference());
     REQUIRE(document.get(dot).get_reference());
+    REQUIRE(command->get_kept_interiors().empty());
     transaction.commit();
   }
 
