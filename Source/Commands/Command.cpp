@@ -13,3 +13,7 @@ std::optional<std::vector<NodeId>> Command::get_selection() const {
 bool Command::is_selection_edit() const {
   return true;
 }
+
+std::vector<NodeId> Command::get_kept_interiors() const {
+  return {};
+}

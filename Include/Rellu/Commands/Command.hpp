@@ -49,6 +49,13 @@ namespace Rellu {
 
       /** Returns whether the command edits the selected layers. */
       virtual bool is_selection_edit() const;
+
+      /**
+       * Returns the nodes the command inserted as copies whose contents are
+       * kept exactly as copied, as Adobe XD keeps those of a paste, leaving
+       * only where they are placed to follow from the layouts around them.
+       */
+      virtual std::vector<NodeId> get_kept_interiors() const;
   };
 }
 

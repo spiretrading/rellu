@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -50,6 +52,80 @@ namespace {
       addition.m_moved.end());
     changes.m_modified.insert(changes.m_modified.end(),
       addition.m_modified.begin(), addition.m_modified.end());
+  }
+
+  std::vector<NodeId> remove_interiors(const Document& document,
+      const std::vector<NodeId>& roots, ChangeSet& changes) {
+    auto interior = std::unordered_set<NodeId>();
+    auto pending = std::vector<NodeId>();
+    for(auto& root : roots) {
+      if(auto node = document.find(root)) {
+        pending.insert(
+          pending.end(), node->m_children.begin(), node->m_children.end());
+      }
+    }
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      auto node = document.find(id);
+      if(!node || !interior.insert(id).second) {
+        continue;
+      }
+      pending.insert(
+        pending.end(), node->m_children.begin(), node->m_children.end());
+    }
+    auto removed = std::vector<NodeId>();
+    auto inserted = std::vector<NodeId>();
+    for(auto& id : changes.m_inserted) {
+      if(interior.contains(id)) {
+        removed.push_back(id);
+      } else {
+        inserted.push_back(id);
+      }
+    }
+    changes.m_inserted = std::move(inserted);
+    std::erase_if(changes.m_moved, [&] (const auto& id) {
+      return interior.contains(id);
+    });
+    std::erase_if(changes.m_modified, [&] (const auto& change) {
+      return interior.contains(change.m_id);
+    });
+    return removed;
+  }
+
+  void without_roots(ChangeSet& changes,
+      const std::unordered_set<NodeId>& roots, auto refresh) {
+    if(roots.empty()) {
+      refresh(changes);
+      return;
+    }
+    auto inserted = std::vector<std::pair<std::size_t, NodeId>>();
+    for(auto i = std::size_t(0); i != changes.m_inserted.size(); ++i) {
+      if(roots.contains(changes.m_inserted[i])) {
+        inserted.emplace_back(i, changes.m_inserted[i]);
+      }
+    }
+    auto modified = std::vector<std::pair<std::size_t, NodeChange>>();
+    for(auto i = std::size_t(0); i != changes.m_modified.size(); ++i) {
+      if(roots.contains(changes.m_modified[i].m_id)) {
+        modified.emplace_back(i, changes.m_modified[i]);
+      }
+    }
+    std::erase_if(changes.m_inserted, [&] (const auto& id) {
+      return roots.contains(id);
+    });
+    std::erase_if(changes.m_modified, [&] (const auto& change) {
+      return roots.contains(change.m_id);
+    });
+    refresh(changes);
+    for(auto& entry : inserted) {
+      changes.m_inserted.insert(
+        changes.m_inserted.begin() + entry.first, entry.second);
+    }
+    for(auto& entry : modified) {
+      changes.m_modified.insert(
+        changes.m_modified.begin() + entry.first, entry.second);
+    }
   }
 }
 
@@ -219,6 +295,7 @@ const Command* History::execute(std::unique_ptr<Command> command) {
     synchronize();
     return nullptr;
   }
+  m_kept = command->get_kept_interiors();
   auto is_settled = refresh();
   if(m_document->get_undo_count() <= get_depth()) {
     synchronize();
@@ -517,6 +594,10 @@ bool History::refresh() {
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   m_layout.m_recloned.clear();
   refresh_components(*m_document, changes, m_layout.m_recloned);
+  auto kept = std::exchange(m_kept, std::vector<NodeId>());
+  auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
+  auto interior = remove_interiors(*m_document, kept, changes);
+  m_layout.m_recloned.insert(kept.begin(), kept.end());
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
@@ -565,19 +646,28 @@ bool History::refresh() {
       return false;
     }
   }
-  refresh_mask_ids(*m_document, changes);
+  if(interior.empty()) {
+    refresh_mask_ids(*m_document, changes);
+  } else {
+    auto masked = changes;
+    masked.m_inserted.insert(
+      masked.m_inserted.end(), interior.begin(), interior.end());
+    refresh_mask_ids(*m_document, masked);
+  }
   m_changes = ChangeSet();
   if(is_reverted()) {
     return false;
   }
-  if(m_settle_hold) {
-    hold_sizes(changes);
-  } else {
-    refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
-    m_changes = ChangeSet();
-    if(is_reverted()) {
-      return false;
+  without_roots(changes, roots, [&] (auto& changes) {
+    if(m_settle_hold) {
+      hold_sizes(changes);
+    } else {
+      refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
+      m_changes = ChangeSet();
     }
+  });
+  if(!m_settle_hold && is_reverted()) {
+    return false;
   }
   auto layouts = get_changed_layouts(*m_document, changes);
   auto nodes = get_settled_nodes(*m_document, changes);

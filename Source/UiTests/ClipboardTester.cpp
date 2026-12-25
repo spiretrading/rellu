@@ -27,7 +27,9 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
+#include "Rellu/Geometry/Shapes.hpp"
 #include "Rellu/Io/XdGenerator.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPackage.hpp"
@@ -72,6 +74,48 @@ namespace {
     target.m_view = view;
     return target;
   }
+
+  NodeId add_badge(Document& document, const NodeId& parent) {
+    auto transaction = Transaction(document);
+    auto badge = transaction.append(parent, make_header("Badge"), Group());
+    auto compound = Shape();
+    compound.m_geometry = CompoundShape(
+      CompoundOperation::UNION, Shared(make_rectangle(Rect(0, 0, 1, 1))));
+    auto shape = transaction.append(badge, make_header("Union"), compound);
+    transaction.append(
+      shape, make_header("Left"), make_rectangle_shape(20, 20));
+    auto right = make_header("Right");
+    right.m_transform = make_translation(10, 0);
+    transaction.append(shape, right, make_rectangle_shape(20, 20));
+    transaction.commit();
+    return badge;
+  }
+
+  const Path& get_union(const Document& document, const NodeId& badge) {
+    auto& shape = document.get(document.get(badge).m_children.front());
+    return *std::get<CompoundShape>(shape.get_shape()->m_geometry).m_path;
+  }
+
+  class ReplaceCommand : public Command {
+    public:
+      ReplaceCommand(NodeId id, NodeId parent)
+        : m_id(id),
+          m_parent(parent) {}
+
+      std::string get_label() const override {
+        return "Replace";
+      }
+
+      void apply(const Document& document, Transaction& transaction) override {
+        auto payload = document.get(m_id).m_payload;
+        transaction.remove(m_id);
+        transaction.append(m_parent, make_header("Back"), std::move(payload));
+      }
+
+    private:
+      NodeId m_id;
+      NodeId m_parent;
+  };
 }
 
 TEST_SUITE("Clipboard") {
@@ -552,6 +596,132 @@ TEST_SUITE("Clipboard") {
     REQUIRE(editor.execute(clipboard.make_paste_command()));
     REQUIRE(editor.get_selection().get_primary() != copy);
     REQUIRE(document.get_children(ids.m_artboard).size() == 4);
+  }
+
+  TEST_CASE("kept_interior") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto stored = get_union(document, badge);
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {badge}));
+    auto paste = editor.execute(clipboard.make_paste_command());
+    REQUIRE(paste);
+    REQUIRE(paste->get_kept_interiors() ==
+      editor.get_selection().get_nodes());
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_union(document, copy) == stored);
+    REQUIRE(editor.execute(std::make_unique<TranslateCommand>(
+      std::vector{copy}, Point(0, 1))));
+    REQUIRE(editor.execute(std::make_unique<TranslateCommand>(
+      std::vector{ids.m_ellipse}, Point(1, 0))));
+    REQUIRE(get_union(document, copy) == stored);
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(editor.undo());
+    }
+    for(auto i = 0; i != 3; ++i) {
+      REQUIRE(editor.redo());
+    }
+    REQUIRE(get_union(document, copy) == stored);
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto target = Editor(other);
+    auto foreign = target.execute(clipboard.make_paste_command());
+    REQUIRE(foreign);
+    REQUIRE(foreign->get_kept_interiors().empty());
+    REQUIRE(
+      get_union(other, target.get_selection().get_primary()) != stored);
+  }
+
+  TEST_CASE("kept_interior_guards") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {badge}));
+    auto left = document.get(document.get(badge).m_children.front()).
+      m_children.front();
+    REQUIRE(editor.execute(std::make_unique<TranslateCommand>(
+      std::vector{left}, Point(5, 0))));
+    auto edited = editor.execute(clipboard.make_paste_command());
+    REQUIRE(edited);
+    REQUIRE(edited->get_kept_interiors().empty());
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto unchanged = editor.execute(clipboard.make_paste_command());
+    REQUIRE(unchanged);
+    REQUIRE(!unchanged->get_kept_interiors().empty());
+    REQUIRE(editor.execute(
+      std::make_unique<ReplaceCommand>(ids.m_master_shape, ids.m_master)));
+    auto changed = editor.execute(clipboard.make_paste_command());
+    REQUIRE(changed);
+    REQUIRE(changed->get_kept_interiors().empty());
+    auto target = PasteTarget();
+    target.m_container = ids.m_card;
+    REQUIRE(clipboard.copy(document, {ids.m_background}));
+    auto grouped = editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(grouped);
+    REQUIRE(!grouped->get_kept_interiors().empty());
+    REQUIRE(clipboard.copy(document, {ids.m_ellipse}));
+    target.m_container = ids.m_instance;
+    auto instance = editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(instance);
+    REQUIRE(instance->get_kept_interiors().empty());
+  }
+
+  TEST_CASE("kept_instance_follows_main") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto command = std::make_unique<AddStateCommand>(
+      ids.m_component, "Hover", StateKind::HOVER);
+    auto& added = *command;
+    REQUIRE(editor.execute(std::move(command)));
+    auto hover = added.get_state();
+    auto hover_tree = document.get_resources().m_components.at(
+      ids.m_component).m_states.front().m_tree;
+    auto hover_shape = document.get(hover_tree).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      auto tree = transaction.insert_root(make_header("Hover"), Group());
+      auto reference =
+        transaction.append(tree, make_header(""), Reference(hover_shape));
+      auto group = *document.get(ids.m_instance).get_group();
+      auto state = ComponentState();
+      state.m_id = hover;
+      state.m_name = "Hover";
+      state.m_tree = tree;
+      state.m_sync_map.emplace(reference, hover_shape);
+      group.m_component_instance->m_states.push_back(state);
+      transaction.replace_payload(ids.m_instance, group);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto paste = editor.execute(clipboard.make_paste_command());
+    REQUIRE(paste);
+    REQUIRE(paste->get_kept_interiors().size() == 2);
+    auto pasted = editor.get_selection().get_primary();
+    auto get_source = [&] (const NodeId& instance) {
+      auto& children = document.get(instance).m_children;
+      REQUIRE(children.size() == 1);
+      auto reference = document.get(children.front()).get_reference();
+      REQUIRE(reference);
+      return reference->m_source;
+    };
+    REQUIRE(editor.execute(
+      std::make_unique<ReplaceCommand>(ids.m_master_shape, ids.m_master)));
+    auto back = document.get(ids.m_master).m_children.back();
+    REQUIRE(get_source(ids.m_instance) == back);
+    REQUIRE(get_source(pasted) == back);
+    REQUIRE(editor.execute(std::make_unique<ReplaceCommand>(
+      document.get(hover_tree).m_children.front(), hover_tree)));
+    auto hover_back = document.get(hover_tree).m_children.back();
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{ids.m_instance, pasted}, hover)));
+    REQUIRE(get_source(ids.m_instance) == hover_back);
+    REQUIRE(get_source(pasted) == hover_back);
   }
 
   TEST_CASE("placement") {

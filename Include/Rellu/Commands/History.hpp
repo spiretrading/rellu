@@ -289,6 +289,7 @@ namespace Rellu {
       std::unordered_map<std::size_t, std::vector<std::pair<Text, Rect>>>
         m_measured;
       LayoutOptions m_layout;
+      std::vector<NodeId> m_kept;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
       std::optional<Point> m_pointer;

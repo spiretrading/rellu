@@ -1605,12 +1605,16 @@ class Clipboard::PasteCommand : public Command {
       m_copies.clear();
       m_pasted_masters.clear();
       m_localization.clear();
+      m_roots.clear();
+      m_kept.clear();
       if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
           m_content->m_sources.end(), [&] (const auto& source) {
             return !document.find(source);
           })) {
         m_content = m_content->m_detached;
       }
+      auto is_intact = is_same_document() && m_content->m_anchored.empty() &&
+        is_unchanged_since_copy(document);
       if(!m_content->m_source.empty() && !m_target.m_document.empty() &&
           m_content->m_source != m_target.m_document) {
         for(auto& component : m_content->m_components) {
@@ -1640,7 +1644,18 @@ class Clipboard::PasteCommand : public Command {
           }
         }
       }
+      if(is_intact && m_localization.empty() && m_pasted_masters.empty() &&
+          std::ranges::none_of(m_roots, [&] (const auto& root) {
+            return has_dangling(document, root) ||
+              is_in_instance_or_grid(document, document.get(root).m_parent);
+          })) {
+        m_kept = find_kept_interiors(document);
+      }
       resync_dangling(document, transaction);
+    }
+
+    std::vector<NodeId> get_kept_interiors() const override {
+      return m_kept;
     }
 
     static bool has_dangling(const Document& document, const NodeId& id) {
@@ -1783,12 +1798,86 @@ class Clipboard::PasteCommand : public Command {
     std::vector<NodeId> m_copies;
     std::vector<NodeId> m_pasted_masters;
     Mapping m_localization;
+    std::vector<NodeId> m_roots;
+    std::vector<NodeId> m_kept;
 
     bool is_same_document() const {
       if(m_content->m_source.empty() || m_target.m_document.empty()) {
         return !m_content->m_is_foreign;
       }
       return m_content->m_source == m_target.m_document;
+    }
+
+    static bool is_unchanged(
+        const Document& document, const std::vector<Content::Entry>& entries) {
+      auto children = std::unordered_map<NodeId, std::size_t>();
+      for(auto& entry : entries) {
+        auto node = document.find(entry.m_header.m_id);
+        if(!node || node->m_header != entry.m_header ||
+            node->m_payload != entry.m_payload ||
+            (&entry != &entries.front() && node->m_parent != entry.m_parent)) {
+          return false;
+        }
+        ++children[entry.m_parent];
+      }
+      return std::ranges::all_of(entries, [&] (const auto& entry) {
+        auto count = children.find(entry.m_header.m_id);
+        return document.get(entry.m_header.m_id).m_children.size() ==
+          (count == children.end() ? 0 : count->second);
+      });
+    }
+
+    bool is_unchanged_since_copy(const Document& document) const {
+      auto& components = document.get_resources().m_components;
+      return std::ranges::all_of(m_content->m_trees, [&] (const auto& tree) {
+          return is_unchanged(document, tree.m_nodes);
+        }) &&
+        std::ranges::all_of(m_content->m_states, [&] (const auto& tree) {
+          return is_unchanged(document, tree);
+        }) &&
+        std::ranges::all_of(m_content->m_masters, [&] (const auto& tree) {
+          return is_unchanged(document, tree);
+        }) &&
+        std::ranges::all_of(m_content->m_components,
+          [&] (const auto& component) {
+            auto entry = components.find(component.m_id);
+            return entry != components.end() && entry->second == component;
+          });
+    }
+
+    static bool is_in_instance_or_grid(
+        const Document& document, const NodeId& id) {
+      for(auto node = document.find(id); node;
+          node = document.find(node->m_parent)) {
+        if(auto group = node->get_group(); group &&
+            (group->m_component_instance || group->m_repeat_grid)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    std::vector<NodeId> find_kept_interiors(const Document& document) const {
+      auto kept = m_roots;
+      auto pending = m_roots;
+      auto visited = std::unordered_set<NodeId>();
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        auto& node = document.get(id);
+        if(auto role = get_instance_role(node)) {
+          for(auto& state : role->m_states) {
+            if(document.find(state.m_tree) &&
+                visited.insert(state.m_tree).second) {
+              kept.push_back(state.m_tree);
+              pending.push_back(state.m_tree);
+            }
+          }
+        }
+        pending.insert(
+          pending.end(), node.m_children.begin(), node.m_children.end());
+      }
+      return kept;
     }
 
     static bool is_mapped(const Mapping& mapping, const NodeId& id) {
@@ -1982,6 +2071,7 @@ class Clipboard::PasteCommand : public Command {
         }
         name_copy(document, transaction, id, is_kept);
         copies.push_back(id);
+        m_roots.push_back(id);
       }
       insert_states(transaction, mapping);
       add_interactions(document, transaction, mapping);
@@ -2053,6 +2143,7 @@ class Clipboard::PasteCommand : public Command {
         insert_descendants(transaction, tree.m_nodes, mapping);
         name_copy(document, transaction, id, false);
         m_copies.push_back(id);
+        m_roots.push_back(id);
       }
       insert_states(transaction, mapping);
       add_interactions(document, transaction, mapping);
