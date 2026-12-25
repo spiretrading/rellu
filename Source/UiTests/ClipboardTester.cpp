@@ -296,6 +296,51 @@ TEST_SUITE("Clipboard") {
     REQUIRE(reference->m_source == back);
   }
 
+  TEST_CASE("instance_state_owners_pasted") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto command = std::make_unique<AddStateCommand>(
+      ids.m_component, "Hover", StateKind::HOVER);
+    auto& added = *command;
+    REQUIRE(editor.execute(std::move(command)));
+    auto hover = added.get_state();
+    auto hover_tree = document.get_resources().m_components.at(
+      ids.m_component).m_states.front().m_tree;
+    auto hover_shape = document.get(hover_tree).m_children.front();
+    auto holder = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto tree = transaction.insert_root(make_header("Hover"), Group());
+      holder = transaction.append(tree, make_header("Holder"), Group());
+      auto group = *document.get(ids.m_instance).get_group();
+      auto state = ComponentState();
+      state.m_id = hover;
+      state.m_name = "Hover";
+      state.m_tree = tree;
+      state.m_sync_map.emplace(holder, hover_shape);
+      state.m_overrides.m_removed.push_back(hover_shape);
+      state.m_overrides.m_owners.emplace(hover_shape, holder);
+      group.m_component_instance->m_states.push_back(state);
+      transaction.replace_payload(ids.m_instance, group);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_nodes().front();
+    auto& states = get_instance_role(document.get(pasted))->m_states;
+    REQUIRE(states.size() == 1);
+    auto& state = states.front();
+    REQUIRE(state.m_tree != document.get(holder).m_parent);
+    auto& owners = state.m_overrides.m_owners;
+    REQUIRE(owners.size() == 1);
+    auto owner = owners.at(hover_shape);
+    REQUIRE(owner != holder);
+    REQUIRE(document.find(owner));
+    REQUIRE(document.get(owner).m_parent == state.m_tree);
+  }
+
   TEST_CASE("paste_of_instance_layers_in_main") {
     auto document = Document();
     auto ids = build_test_document(document);
