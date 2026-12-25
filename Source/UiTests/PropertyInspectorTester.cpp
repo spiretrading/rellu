@@ -373,6 +373,32 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(line.mapTo(section, QPoint(0, 0)).x() - segments == 16);
   }
 
+  TEST_CASE("switch_labels") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    auto disabled = 0;
+    for(auto id : {ids.m_background, ids.m_instance}) {
+      editor.get_selection().select(id);
+      auto section = inspector.find_section("layout");
+      REQUIRE(section);
+      for(auto label : section->findChildren<QLabel*>("row_label")) {
+        auto toggle = static_cast<QAbstractButton*>(nullptr);
+        for(auto button :
+            label->parentWidget()->findChildren<QAbstractButton*>()) {
+          toggle = button;
+        }
+        if(toggle) {
+          REQUIRE(label->isEnabled() == toggle->isEnabled());
+          disabled += !toggle->isEnabled();
+        }
+      }
+    }
+    REQUIRE(disabled != 0);
+  }
+
   TEST_CASE("choice_chevron") {
     auto theme = ThemeScope();
     auto document = Document();

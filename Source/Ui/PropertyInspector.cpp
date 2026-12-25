@@ -2089,10 +2089,12 @@ namespace {
   void build_layout(const Binding& binding, SectionFrame& frame) {
     auto layout = static_cast<QHBoxLayout*>(nullptr);
     auto row = make_row(layout);
-    layout->addWidget(make_label("Responsive Resize", "row_label"), 1);
+    auto responsive = make_label("Responsive Resize", "row_label");
+    layout->addWidget(responsive, 1);
     if(auto toggle = make_switch(binding, "layout.responsive")) {
       toggle->setToolTip(
         translate("inspector", "Enable/Disable Constraints"));
+      responsive->setEnabled(toggle->isEnabled());
       layout->addWidget(toggle);
     }
     frame.m_layout->addWidget(row);
@@ -2103,8 +2105,10 @@ namespace {
         continue;
       }
       auto toggle_row = make_row(layout);
-      layout->addWidget(make_label(label, "row_label"), 1);
+      auto text = make_label(label, "row_label");
+      layout->addWidget(text, 1);
       auto toggle = make_switch(binding, path);
+      text->setEnabled(toggle->isEnabled());
       toggle->setToolTip(translate("inspector",
         std::string_view(path) == "layout.stack" ? "Enable/Disable Stack" :
           "Enable/Disable Padding"));
