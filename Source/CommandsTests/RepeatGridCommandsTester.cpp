@@ -695,6 +695,67 @@ TEST_SUITE("RepeatGridCommands") {
     }
   }
 
+  TEST_CASE("nested_cell_text_name") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto measurer = [] (const Text& text) {
+      return Rect(0, 0, 12 * text.m_content->size(),
+        text.m_base_style.m_font.m_size + 8);
+    };
+    history.set_text_measurer(measurer);
+    auto letter = NodeId();
+    {
+      auto text = make_text(u"a");
+      text.m_frame = PositionedFrame();
+      text.m_base_style.m_font.m_size = 20;
+      text.m_runs.front().m_style = text.m_base_style;
+      auto transaction = Transaction(document);
+      letter = transaction.append(board.m_artboard,
+        make_header("a", make_translation(10, 100)), text);
+      transaction.commit();
+    }
+    auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{letter}, measurer))).
+        get_grid();
+    auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{inner, board.m_rectangle}, measurer))).get_grid();
+    auto cell = get_grid(document, outer).m_cell_size;
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      outer, Size(cell.m_width, 2 * cell.m_height + 20)));
+    REQUIRE(document.get(outer).m_children.size() == 2);
+    auto get_letter = [&] (std::size_t index) {
+      for(auto& child :
+          document.get(document.get(outer).m_children[index]).m_children) {
+        if(is_repeat_grid(document, child)) {
+          return document.get(document.get(child).m_children.front()).
+            m_children.front();
+        }
+      }
+      return NodeId();
+    };
+    auto edited = get_letter(1);
+    auto copy = get_letter(0);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(edited).m_header;
+      header.m_name = "Label";
+      header.m_has_custom_name = true;
+      transaction.replace_header(std::move(header));
+      header = document.get(copy).m_header;
+      header.m_has_custom_name = false;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<EditTextCommand>(edited,
+      replace_text(*document.get(edited).get_text(), TextRange(0, 1), u"C")));
+    REQUIRE(*document.get(copy).get_text()->m_content == u"C");
+    REQUIRE(!document.get(copy).m_header.m_has_custom_name);
+    REQUIRE(document.get(copy).m_header.m_name == "C");
+    REQUIRE(document.get(edited).m_header.m_name == "Label");
+  }
+
   TEST_CASE("measurer") {
     auto document = Document();
     auto board = build_board(document);

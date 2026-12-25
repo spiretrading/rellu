@@ -1885,6 +1885,16 @@ namespace {
           copy.m_runs = restyle(*text, copy.m_content->size());
         }
       }
+      if(*copy.m_content != *current.get_text()->m_content &&
+          !current.m_header.m_has_custom_name &&
+          !current.m_header.m_is_naming_disabled) {
+        auto renamed = current.m_header;
+        renamed.m_name = make_text_name(*copy.m_content);
+        if(renamed.m_name != current.m_header.m_name) {
+          context.m_transaction->replace_header(std::move(renamed));
+          context.m_is_changed = true;
+        }
+      }
       if(!(copy == *current.get_text())) {
         payload = Payload(Box<Text>(std::move(copy)));
       }
