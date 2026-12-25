@@ -373,6 +373,38 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(line.mapTo(section, QPoint(0, 0)).x() - segments == 16);
   }
 
+  TEST_CASE("choice_chevron") {
+    auto theme = ThemeScope();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    QCoreApplication::processEvents();
+    auto box = qobject_cast<QComboBox*>(
+      inspector.find_field("appearance.blend_mode"));
+    REQUIRE(box);
+    auto image = QImage(box->size(), QImage::Format_ARGB32);
+    image.fill(QColor(0xF5, 0xF5, 0xF5));
+    box->render(&image);
+    auto left = image.width();
+    auto right = -1;
+    for(auto y = 0; y != image.height(); ++y) {
+      for(auto x = image.width() - 40; x != image.width(); ++x) {
+        if(qGray(image.pixel(x, y)) < 0xB0) {
+          left = std::min(left, x);
+          right = std::max(right, x);
+        }
+      }
+    }
+    REQUIRE(left >= image.width() - 21);
+    REQUIRE(right <= image.width() - 12);
+    REQUIRE(right - left <= 8);
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);

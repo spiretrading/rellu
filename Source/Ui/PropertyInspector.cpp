@@ -89,6 +89,8 @@ namespace {
   constexpr auto MODE_ROW_MARGIN = 3;
   constexpr auto ICON_BUTTON_SIZE = 30;
   constexpr auto ICON_SIZE = 20;
+  constexpr auto CHEVRON_INSET = 16;
+  const auto CHEVRON_SIZE = QSizeF(3.25, 1.7);
   constexpr auto PLUS_BUTTON_WIDTH = 11;
   constexpr auto PLUS_ICON_SIZE = 15;
   constexpr auto CUBE_BUTTON_WIDTH = 21;
@@ -370,13 +372,16 @@ namespace {
         auto painter = QPainter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         auto color = isEnabled() ? Colors::ICON : Colors::DISABLED_TEXT;
-        auto center = QPointF(width() - 14, height() / 2.0);
+        auto is_field = objectName() == "choice_field";
+        auto center = QPointF(width() - (is_field ? CHEVRON_INSET : 14),
+          height() / 2.0);
+        auto half = is_field ? CHEVRON_SIZE : QSizeF(4, 2);
         auto pen = QPen(color, 1.3);
         painter.setPen(pen);
         painter.drawPolyline(QList<QPointF>({
-          QPointF(center.x() - 4, center.y() - 2),
-          QPointF(center.x(), center.y() + 2),
-          QPointF(center.x() + 4, center.y() - 2)}));
+          QPointF(center.x() - half.width(), center.y() - half.height()),
+          QPointF(center.x(), center.y() + half.height()),
+          QPointF(center.x() + half.width(), center.y() - half.height())}));
       }
   };
 

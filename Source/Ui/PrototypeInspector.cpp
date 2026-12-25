@@ -17,11 +17,16 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QLocale>
 #include <QMoveEvent>
+#include <QPainter>
+#include <QPen>
+#include <QPointF>
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSizeF>
 #include <QStandardItemModel>
 #include <QTimer>
 #include <QToolButton>
@@ -37,6 +42,7 @@
 #include "Rellu/Ui/NumberFields.hpp"
 #include "Rellu/Ui/PrototypeInspector.hpp"
 #include "Rellu/Ui/Translation.hpp"
+#include "Colors.hpp"
 #include "FieldKeys.hpp"
 #include "HyperlinkStatus.hpp"
 #include "Icons.hpp"
@@ -72,6 +78,9 @@ namespace {
   constexpr auto INLINE_RIGHT = 12;
   constexpr auto DURATION_WIDTH = 57;
   constexpr auto LINE_CHOICE_LENGTH = 4;
+  constexpr auto CHEVRON_INSET = 16;
+  constexpr auto LINE_CHEVRON_INSET = 4;
+  const auto CHEVRON_SIZE = QSizeF(3.25, 1.7);
   constexpr auto MAXIMUM_DURATION = 5.0;
   constexpr auto MAXIMUM_DELAY = 30.0;
   constexpr auto DURATIONS = std::to_array({0.2, 0.4, 0.6, 0.8, 1.0});
@@ -89,6 +98,22 @@ namespace {
         } else {
           event->ignore();
         }
+      }
+
+      void paintEvent(QPaintEvent* event) override {
+        QComboBox::paintEvent(event);
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(
+          isEnabled() ? Colors::ICON : Colors::DISABLED_TEXT, 1.3));
+        auto center = QPointF(width() - (objectName() == "line_choice" ?
+          LINE_CHEVRON_INSET : CHEVRON_INSET), height() / 2.0);
+        painter.drawPolyline(QList<QPointF>({
+          QPointF(center.x() - CHEVRON_SIZE.width(),
+            center.y() - CHEVRON_SIZE.height()),
+          QPointF(center.x(), center.y() + CHEVRON_SIZE.height()),
+          QPointF(center.x() + CHEVRON_SIZE.width(),
+            center.y() - CHEVRON_SIZE.height())}));
       }
   };
 
