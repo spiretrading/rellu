@@ -2074,6 +2074,16 @@ TEST_SUITE("PropertyInspector") {
     };
     REQUIRE(!inspector.open_eyedropper());
     editor.get_selection().select(ids.m_background);
+    auto dropper = static_cast<QToolButton*>(nullptr);
+    for(auto button : inspector.findChildren<QToolButton*>()) {
+      if(button->accessibleName() == "Pick color from screen") {
+        dropper = button;
+      }
+    }
+    REQUIRE(dropper);
+    auto glyph = dropper->icon().pixmap(QSize(48, 48), 1.0).toImage();
+    REQUIRE(qAlpha(glyph.pixel(18, 30)) == 0);
+    REQUIRE(qAlpha(glyph.pixel(33, 15)) == 255);
     REQUIRE(inspector.open_eyedropper());
     REQUIRE(close_overlays() > 0);
     REQUIRE(close_overlays() == 0);

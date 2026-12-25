@@ -567,14 +567,20 @@ namespace {
         break;
       }
       case Glyph::EYEDROPPER:
-        line(painter, color, QPointF(5, 19), QPointF(13.5, 10.5), 1.4,
-          Qt::RoundCap);
-        line(painter, color, QPointF(11.5, 12.5), QPointF(16, 8), 3.4,
-          Qt::RoundCap);
+      {
+        painter.save();
+        painter.translate(12, 12);
+        painter.rotate(-45);
+        painter.setPen(make_pen(color, 1.4));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(-9.5, -2.1, 10.5, 4.2), 2.1, 2.1);
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
-        painter.drawEllipse(QPointF(17.3, 6.7), 2.6, 2.6);
+        painter.drawRoundedRect(QRectF(1, -4.6, 2.8, 9.2), 1, 1);
+        painter.drawRoundedRect(QRectF(3, -2.9, 6.6, 5.8), 2.9, 2.9);
+        painter.restore();
         break;
+      }
       case Glyph::STROKE_INNER:
         paint_stroke_alignment(painter, color, 2.5);
         break;
