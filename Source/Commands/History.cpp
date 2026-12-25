@@ -56,6 +56,9 @@ namespace {
 
   std::vector<NodeId> remove_interiors(const Document& document,
       const std::vector<NodeId>& roots, ChangeSet& changes) {
+    if(roots.empty()) {
+      return {};
+    }
     auto interior = std::unordered_set<NodeId>();
     auto pending = std::vector<NodeId>();
     for(auto& root : roots) {
