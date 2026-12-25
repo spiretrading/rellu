@@ -3795,6 +3795,56 @@ TEST_SUITE("ComponentCommands") {
       == make_translation(5, 0));
   }
 
+  TEST_CASE("moved_background_in_resized_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(key, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto component = make_component(history, key);
+    auto wide = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto bounds = *get_world_bounds(document, wide);
+    edit(history, wide, std::make_unique<TransformCommand>(std::vector{wide},
+      make_rect_mapping(bounds,
+        Rect(bounds.m_x, bounds.m_y, 150, bounds.m_height)),
+      "Resize", TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+      estimate_text_bounds));
+    auto outer = make_component(history, wide);
+    auto copy = add_instance(history, outer, parts.m_artboard, 400, 0);
+    auto find_mark = [&] {
+      auto found = NodeId();
+      auto walk = [&] (const NodeId& id, auto& self) -> void {
+        for(auto& child : document.get(id).m_children) {
+          auto name = find_rendered_header(document, child)->m_name;
+          if(name == "Mark") {
+            found = child;
+          }
+          self(child, self);
+        }
+      };
+      walk(copy, walk);
+      return found;
+    };
+    auto mark = *get_world_bounds(document, find_mark());
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{document.get(key).m_children.front()}, Point(5, 0)));
+    auto moved = *get_world_bounds(document, find_mark());
+    REQUIRE(moved.m_x == doctest::Approx(mark.m_x));
+    REQUIRE(moved.m_y == doctest::Approx(mark.m_y));
+  }
+
   TEST_CASE("derived_padding_in_instance") {
     auto document = Document();
     auto parts = build_parts(document);

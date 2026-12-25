@@ -2737,8 +2737,22 @@ namespace {
         sync_interactions(changes);
       }
 
-      void lay_out(const ChangeSet& changes, const TextMeasurer& measurer) {
+      void lay_out(const ChangeSet& changes, const TextMeasurer& measurer,
+          std::unordered_set<NodeId> edited) {
         m_baseline.emplace(*m_document, *m_transaction, measurer);
+        for(auto& id : std::vector<NodeId>(edited.begin(), edited.end())) {
+          auto current = id;
+          for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+            auto context = find_context(current);
+            if(!context) {
+              break;
+            }
+            current = get_source(*context, current);
+            if(current.is_nil() || !edited.insert(current).second) {
+              break;
+            }
+          }
+        }
         for(auto& id : changes.m_inserted) {
           note_placement(id);
         }
@@ -2746,7 +2760,8 @@ namespace {
           note_placement(id);
         }
         for(auto& change : changes.m_modified) {
-          if(is_set(change.m_mask, PLACEMENT_CHANGES)) {
+          if(is_set(change.m_mask, PLACEMENT_CHANGES) &&
+              !is_fitted_background(change.m_id, edited)) {
             note_placement(change.m_id);
           }
         }
@@ -2763,6 +2778,43 @@ namespace {
           }
         }
         write_sync_maps();
+      }
+
+      bool is_edited(
+          NodeId id, const std::unordered_set<NodeId>& edited) const {
+        for(auto depth = 0; !id.is_nil() && depth != MAXIMUM_DEPTH; ++depth) {
+          if(edited.contains(id)) {
+            return true;
+          }
+          auto context = find_context(id);
+          if(!context) {
+            return false;
+          }
+          id = get_source(*context, id);
+        }
+        return false;
+      }
+
+      bool is_fitted_background(
+          const NodeId& id, const std::unordered_set<NodeId>& edited) const {
+        auto node = m_document->find(id);
+        if(!node) {
+          return false;
+        }
+        auto is_fitted = [&] (const Node& holder) {
+          auto group = holder.get_group();
+          return group && group->m_padding &&
+            group->m_padding->m_has_background &&
+            group->m_padding->m_is_content_aware &&
+            holder.m_children.size() > 1 &&
+            is_edited(holder.m_children.front(), edited);
+        };
+        if(is_fitted(*node)) {
+          return true;
+        }
+        auto parent = m_document->find(node->m_parent);
+        return parent && parent->m_children.front() == id &&
+          is_fitted(*parent);
       }
 
       void renew_masks(const std::vector<NodeId>& changed) {
@@ -7753,14 +7805,14 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   return true;
 }
 
-bool Rellu::refresh_resized_instances(Document& document,
-    ChangeSet& changes, const TextMeasurer& measurer) {
+bool Rellu::refresh_resized_instances(Document& document, ChangeSet& changes,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited) {
   auto& components = document.get_resources().m_components;
   if(components.empty()) {
     return false;
   }
   return append(changes, amend(document, [&] (auto& transaction) {
-    Refresh(document, &transaction).lay_out(changes, measurer);
+    Refresh(document, &transaction).lay_out(changes, measurer, edited);
   }));
 }
 

@@ -646,7 +646,8 @@ bool History::refresh() {
   if(is_reverted()) {
     return false;
   }
-  if(refresh_resized_instances(*m_document, changes, m_layout.m_measurer)) {
+  if(refresh_resized_instances(
+      *m_document, changes, m_layout.m_measurer, m_layout.m_edited)) {
     auto placed = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;

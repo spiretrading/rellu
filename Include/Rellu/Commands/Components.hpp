@@ -363,10 +363,12 @@ namespace Rellu {
    * @param changes The changes the most recent revision made, to which the
    *        changes made here are appended.
    * @param measurer The function measuring text.
+   * @param edited The layers the edit set, of which the backgrounds of
+   *        padded groups leave the copies to fit theirs to their content.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_resized_instances(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer);
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited);
 
   /**
    * Gives the shapes of the masks that the most recent revision added or
