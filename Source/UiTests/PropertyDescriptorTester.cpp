@@ -253,7 +253,7 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_text(properties, "transform.y") == "26");
     REQUIRE(get_text(properties, "transform.width") == "100");
     REQUIRE(get_text(properties, "transform.rotation") == "28.65");
-    REQUIRE(get_text(properties, "transform.fixed_position") == "No");
+    REQUIRE(!find_property(properties, "transform.fixed_position"));
     REQUIRE(get_text(properties, "appearance.opacity") == "0.5");
     REQUIRE(get_text(properties, "appearance.blend_mode") == "Multiply");
     REQUIRE(get_text(properties, "geometry.radii") ==
@@ -682,8 +682,7 @@ TEST_SUITE("PropertyDescriptor") {
     auto properties = extract_properties(document, ids.m_background);
     REQUIRE(get_text(properties, "transform.lock_aspect") == "Yes");
     REQUIRE(!is_read_only(properties, "transform.lock_aspect"));
-    REQUIRE(get_text(properties, "transform.fixed_position") == "Yes");
-    REQUIRE(!is_read_only(properties, "transform.fixed_position"));
+    REQUIRE(!find_property(properties, "transform.fixed_position"));
     REQUIRE(get_text(properties, "layout.responsive.mode") == "Manual");
     REQUIRE(get_text(properties, "layout.responsive.left") == "Yes");
     REQUIRE(get_text(properties, "layout.responsive.right") == "No");

@@ -46,7 +46,6 @@ namespace {
     std::pair("stroke.join", "Stroke Join"),
     std::pair("stroke.dash", "Dash"),
     std::pair("stroke.gap", "Gap"),
-    std::pair("transform.fixed_position", "Fixed Position"),
     std::pair("layout.responsive", "Enable/Disable Constraints"),
     std::pair("layout.responsive.top", "Fix Top"),
     std::pair("layout.responsive.right", "Fix Right"),
@@ -986,10 +985,6 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
   editors.add("transform.lock_aspect", make_editor(make_bool_setter(
     [=] (const Document&, const std::vector<NodeId>& nodes, bool flag) {
       return std::make_unique<SetAspectLockCommand>(nodes, flag, measurer);
-    })));
-  editors.add("transform.fixed_position", make_editor(make_bool_setter(
-    [] (const Document&, const std::vector<NodeId>& nodes, bool flag) {
-      return std::make_unique<SetFixedPositionCommand>(nodes, flag);
     })));
   editors.add("layout.responsive",
     make_editor(

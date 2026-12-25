@@ -1641,10 +1641,7 @@ namespace {
         });
       frame.m_layout->addWidget(row);
     }
-    if(auto box = make_check(binding, "transform.fixed_position",
-        "Fix Position When Scrolling")) {
-      frame.m_layout->addWidget(box);
-    }
+
   }
 
   class PinDiagram : public QWidget {
