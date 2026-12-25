@@ -8,6 +8,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto MAXIMUM_WIDTHS = std::size_t(1 << 14);
+  constexpr auto INK_MARGIN = 2.0;
   const auto SUFFIX = QStringLiteral("...");
 
   QString truncate(
@@ -125,25 +126,33 @@ void ArtboardTitles::draw(CanvasOverlay& overlay, double scale,
       is_highlighted).arg(scale).arg(title.m_is_bold);
     auto& image = m_images[key];
     if(!image.m_image) {
+      auto font = m_font;
+      font.setBold(title.m_is_bold);
+      auto ink = QFontMetricsF(font).boundingRect(title.m_text);
+      auto left = static_cast<int>(std::ceil(
+        (std::max(0.0, -ink.left()) + INK_MARGIN) * scale));
+      auto right = static_cast<int>(std::ceil((std::max(
+        0.0, ink.right() - title.m_bounds.m_width) + INK_MARGIN) * scale));
       auto width = static_cast<int>(std::ceil(title.m_bounds.m_width * scale));
       auto height = static_cast<int>(std::ceil(HEIGHT * scale));
-      auto raster = std::make_shared<QImage>(std::max(width, 1),
+      auto raster = std::make_shared<QImage>(std::max(width, 1) + left + right,
         std::max(height, 1), QImage::Format_RGBA8888_Premultiplied);
       raster->setDevicePixelRatio(scale);
       raster->fill(Qt::transparent);
       auto painter = QPainter(raster.get());
-      auto font = m_font;
-      font.setBold(title.m_is_bold);
       painter.setFont(font);
       painter.setPen(is_highlighted ? HIGHLIGHT_COLOR : TEXT_COLOR);
-      painter.drawText(QRectF(QPointF(0, 0), raster->deviceIndependentSize()),
-        Qt::AlignLeft | Qt::AlignBottom | Qt::TextSingleLine, title.m_text);
+      painter.drawText(QRectF(left / scale, 0, width / scale, height / scale),
+        Qt::AlignLeft | Qt::AlignBottom | Qt::TextSingleLine |
+          Qt::TextDontClip, title.m_text);
       painter.end();
       image.m_image = std::move(raster);
+      image.m_offset = left / scale;
     }
     image.m_generation = m_generation;
-    overlay.m_images.push_back(
-      OverlayImage(image.m_image, title.m_bounds.get_top_left()));
+    auto position = title.m_bounds.get_top_left();
+    position.m_x -= image.m_offset;
+    overlay.m_images.push_back(OverlayImage(image.m_image, position));
   }
   std::erase_if(m_images, [&] (const auto& entry) {
     return entry.second.m_generation != m_generation;

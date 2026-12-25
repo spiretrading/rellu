@@ -1437,8 +1437,11 @@ TEST_SUITE("SelectTool") {
     auto overlay = tools.draw();
     REQUIRE(overlay.m_shapes.empty());
     REQUIRE(overlay.m_images.size() == 1);
-    require_near(overlay.m_images.front().m_position,
-      Point(100, 100 - ArtboardTitles::GAP - ArtboardTitles::HEIGHT));
+    auto top = 100 - ArtboardTitles::GAP - ArtboardTitles::HEIGHT;
+    require_near(tools.get_context().get_titles().get_titles().front().
+      m_bounds.get_top_left(), Point(100, top));
+    REQUIRE(overlay.m_images.front().m_position.m_x < 100);
+    REQUIRE(overlay.m_images.front().m_position.m_y == doctest::Approx(top));
     editor.get_selection().select(board.m_rectangle);
     overlay = tools.draw();
     auto centers = get_handle_centers(overlay);
@@ -1457,8 +1460,10 @@ TEST_SUITE("SelectTool") {
     require_near(centers[0], Point(810.5, 300.5));
     require_near(centers[4], Point(1009.5, 399.5));
     require_near(centers[8], Point(823.5, 313.5));
-    require_near(overlay.m_images.front().m_position,
+    require_near(tools.get_context().get_titles().get_titles().front().
+      m_bounds.get_top_left(),
       Point(210, 200 - ArtboardTitles::GAP - ArtboardTitles::HEIGHT));
+    REQUIRE(overlay.m_images.front().m_position.m_x < 210);
     REQUIRE(overlay.m_images.front().m_image->height() ==
       2 * ArtboardTitles::HEIGHT);
     require_sizes(overlay);

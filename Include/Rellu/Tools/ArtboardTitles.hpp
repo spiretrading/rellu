@@ -111,7 +111,8 @@ namespace Rellu {
     private:
       struct Image {
         std::shared_ptr<const QImage> m_image;
-        std::uint64_t m_generation;
+        double m_offset = 0;
+        std::uint64_t m_generation = 0;
       };
       QFont m_font;
       NodeId m_hidden;
