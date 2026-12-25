@@ -5404,6 +5404,62 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_item_margin(document, find(master_bar, "B")) == 8);
   }
 
+  TEST_CASE("padded_stack_item_placed_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto cells = std::vector<NodeId>();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(
+        parts.m_group, make_header("Row", make_translation(0, 50)), Group());
+      for(auto x : {60, 0}) {
+        auto payload = Group();
+        payload.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+        auto cell = transaction.append(
+          row, make_header("Cell", make_translation(x, 0)), payload);
+        transaction.append(
+          cell, make_header("Back"), make_rectangle_shape(30, 20));
+        transaction.append(cell, make_header("Dot", make_translation(5, 5)),
+          make_rectangle_shape(20, 10));
+        cells.push_back(cell);
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    row = document.get(parts.m_group).m_children.back();
+    cells = document.get(row).m_children;
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy_row = document.get(instance).m_children.back();
+    auto copy = document.get(copy_row).m_children.back();
+    REQUIRE(document.get(copy).get_reference());
+    REQUIRE(document.get(copy).m_children.size() == 2);
+    auto own = get_transform(document, copy) * make_translation(30, 0);
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(copy).get_reference();
+      reference.m_transform = own;
+      transaction.replace_payload(copy, reference);
+      auto dot = document.get(copy).m_children.back();
+      auto moved = *document.get(dot).get_reference();
+      moved.m_transform = get_transform(document, dot) * make_translation(1, 0);
+      transaction.replace_payload(dot, moved);
+      transaction.commit();
+    }
+    auto main = cells.back();
+    auto before = get_transform(document, main);
+    history.execute(std::make_unique<InsertNodeCommand>("Paste", main,
+      make_header("Back"), make_rectangle_shape(30, 20)));
+    auto moved = get_transform(document, main);
+    REQUIRE(moved != before);
+    auto placed = get_transform(document, copy);
+    REQUIRE(placed.m_tx == own.m_tx + moved.m_tx - before.m_tx);
+  }
+
   TEST_CASE("padded_background_switch_and_restore") {
     auto document = Document();
     auto parts = build_parts(document);

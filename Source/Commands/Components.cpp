@@ -2503,12 +2503,17 @@ namespace {
         if(!copy) {
           copy = &m_document->get(id);
         }
-        if(!axis || !previous || previous->get_reference() ||
-            copy->get_reference()) {
+        if(!axis || !previous || previous->get_reference()) {
           return transform;
         }
+        auto kept = copy->m_header.m_transform;
+        if(auto reference = copy->get_reference()) {
+          if(!reference->m_transform) {
+            return transform;
+          }
+          kept = *reference->m_transform;
+        }
         auto& moved = previous->m_header.m_transform;
-        auto& kept = copy->m_header.m_transform;
         if(*axis == Orientation::HORIZONTAL) {
           transform.m_tx = kept.m_tx + transform.m_tx - moved.m_tx;
         } else {
