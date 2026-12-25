@@ -516,6 +516,17 @@ namespace Rellu {
     const Document& document, Transaction& transaction, const NodeId& id);
 
   /**
+   * Builds an instance's stored state again from its component's current
+   * master, keeping the overrides that still apply.
+   * @param document The document holding the instance.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param id The instance's id.
+   * @param state The stored state's id.
+   */
+  void resync_instance_state(const Document& document,
+    Transaction& transaction, const NodeId& id, const StateId& state);
+
+  /**
    * Shows a copy of an instance in the state the instance it mirrors shows.
    * @param document The document holding the copy.
    * @param transaction The open transaction on the <i>document</i>.

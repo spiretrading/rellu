@@ -1603,7 +1603,7 @@ class Clipboard::PasteCommand : public Command {
 
     void apply(const Document& document, Transaction& transaction) override {
       m_copies.clear();
-      m_pasted_roots.clear();
+      m_pasted_masters.clear();
       m_localization.clear();
       if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
           m_content->m_sources.end(), [&] (const auto& source) {
@@ -1643,15 +1643,35 @@ class Clipboard::PasteCommand : public Command {
           reference && !document.find(reference->m_source)) {
         return true;
       }
+      if(auto role = get_instance_role(node);
+          role && std::ranges::any_of(role->m_states, [&] (const auto& state) {
+            return is_dangling_state(document, state);
+          })) {
+        return true;
+      }
       return std::ranges::any_of(node.m_children, [&] (const auto& child) {
         return has_dangling(document, child);
       });
     }
 
+    static bool is_dangling_state(
+        const Document& document, const ComponentState& state) {
+      return document.find(state.m_tree) &&
+        has_dangling(document, state.m_tree);
+    }
+
+    static bool has_dangling_children(
+        const Document& document, const NodeId& id) {
+      return std::ranges::any_of(document.get(id).m_children,
+        [&] (const auto& child) {
+          return has_dangling(document, child);
+        });
+    }
+
     void resync_dangling(const Document& document, Transaction& transaction) {
       auto pending = m_copies;
       pending.insert(
-        pending.end(), m_pasted_roots.begin(), m_pasted_roots.end());
+        pending.end(), m_pasted_masters.begin(), m_pasted_masters.end());
       auto removed = std::unordered_set<NodeId>();
       while(!pending.empty()) {
         auto id = pending.back();
@@ -1666,11 +1686,30 @@ class Clipboard::PasteCommand : public Command {
           removed.insert(id);
           continue;
         }
-        if(auto role = get_instance_role(*node); role && !role->m_is_main &&
+        auto role = get_instance_role(*node);
+        if(role && !role->m_is_main &&
             document.get_resources().m_components.contains(
               role->m_component)) {
-          resync_instance(document, transaction, id);
+          auto states = std::vector<StateId>();
+          for(auto& state : role->m_states) {
+            if(is_dangling_state(document, state)) {
+              states.push_back(state.m_id);
+            }
+          }
+          for(auto& state : states) {
+            resync_instance_state(document, transaction, id, state);
+          }
+          if(has_dangling_children(document, id)) {
+            resync_instance(document, transaction, id);
+          }
           continue;
+        }
+        if(role) {
+          for(auto& state : role->m_states) {
+            if(document.find(state.m_tree)) {
+              pending.push_back(state.m_tree);
+            }
+          }
         }
         pending.insert(
           pending.end(), node->m_children.begin(), node->m_children.end());
@@ -1684,7 +1723,7 @@ class Clipboard::PasteCommand : public Command {
         Transaction& transaction, const std::unordered_set<NodeId>& removed) {
       auto pending = m_copies;
       pending.insert(
-        pending.end(), m_pasted_roots.begin(), m_pasted_roots.end());
+        pending.end(), m_pasted_masters.begin(), m_pasted_masters.end());
       while(!pending.empty()) {
         auto id = pending.back();
         pending.pop_back();
@@ -1732,7 +1771,7 @@ class Clipboard::PasteCommand : public Command {
     PasteTarget m_target;
     bool m_is_import;
     std::vector<NodeId> m_copies;
-    std::vector<NodeId> m_pasted_roots;
+    std::vector<NodeId> m_pasted_masters;
     Mapping m_localization;
 
     bool is_same_document() const {
@@ -2027,8 +2066,7 @@ class Clipboard::PasteCommand : public Command {
     void insert_states(Transaction& transaction, const Mapping& mapping) {
       for(auto& tree : m_content->m_states) {
         auto copy = make_copy(tree.front(), mapping);
-        m_pasted_roots.push_back(transaction.insert_root(
-          std::move(copy.first), std::move(copy.second)));
+        transaction.insert_root(std::move(copy.first), std::move(copy.second));
         insert_descendants(transaction, tree, mapping);
       }
     }
@@ -2086,7 +2124,7 @@ class Clipboard::PasteCommand : public Command {
           auto payload = entry.m_payload;
           remap(payload, mapping);
           if(&entry == &tree.front()) {
-            m_pasted_roots.push_back(header.m_id);
+            m_pasted_masters.push_back(header.m_id);
             transaction.insert_root(std::move(header), std::move(payload));
           } else {
             auto parent = entry.m_parent;

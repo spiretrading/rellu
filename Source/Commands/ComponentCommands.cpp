@@ -1385,6 +1385,22 @@ void Rellu::resync_instance(
     get_instance_role(document.get(id))->m_state, true);
 }
 
+void Rellu::resync_instance_state(const Document& document,
+    Transaction& transaction, const NodeId& id, const StateId& state) {
+  auto transform = document.get(id).m_header.m_transform;
+  auto shown = get_instance_role(document.get(id))->m_state;
+  if(!restore_state(document, transaction, id, state)) {
+    return;
+  }
+  rebuild(document, transaction, id, state, true);
+  if(!restore_state(document, transaction, id, shown)) {
+    rebuild(document, transaction, id, shown, true);
+  }
+  auto header = document.get(id).m_header;
+  header.m_transform = transform;
+  transaction.replace_header(std::move(header));
+}
+
 SwapComponentCommand::SwapComponentCommand(std::vector<NodeId> nodes,
   const ComponentId& component, TextMeasurer measurer) noexcept
   : m_nodes(std::move(nodes)),

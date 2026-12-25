@@ -205,38 +205,49 @@ TEST_SUITE("Clipboard") {
   TEST_CASE("instance_state_pasted_after_master_change") {
     auto document = Document();
     auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto command = std::make_unique<AddStateCommand>(
+      ids.m_component, "Hover", StateKind::HOVER);
+    auto& added = *command;
+    REQUIRE(editor.execute(std::move(command)));
+    auto hover = added.get_state();
+    auto hover_tree = document.get_resources().m_components.at(
+      ids.m_component).m_states.front().m_tree;
+    auto hover_shape = document.get(hover_tree).m_children.front();
     {
       auto transaction = Transaction(document);
       auto tree = transaction.insert_root(make_header("Hover"), Group());
-      auto reference = transaction.append(
-        tree, make_header(""), Reference(ids.m_master_shape));
+      auto reference =
+        transaction.append(tree, make_header(""), Reference(hover_shape));
       auto group = *document.get(ids.m_instance).get_group();
       auto state = ComponentState();
-      state.m_id = generate_node_id();
+      state.m_id = hover;
       state.m_name = "Hover";
       state.m_tree = tree;
-      state.m_sync_map.emplace(reference, ids.m_master_shape);
+      state.m_sync_map.emplace(reference, hover_shape);
       group.m_component_instance->m_states.push_back(state);
       transaction.replace_payload(ids.m_instance, group);
       transaction.commit();
     }
     auto clipboard = Clipboard();
     REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto back = NodeId();
     {
       auto transaction = Transaction(document);
-      auto payload = document.get(ids.m_master_shape).m_payload;
-      transaction.remove(ids.m_master_shape);
-      transaction.append(ids.m_master, make_header("Back"), payload);
+      auto payload = document.get(hover_shape).m_payload;
+      transaction.remove(hover_shape);
+      back = transaction.append(hover_tree, make_header("Back"), payload);
       transaction.commit();
     }
-    auto editor = Editor(document);
     REQUIRE(editor.execute(clipboard.make_paste_command()));
     auto pasted = editor.get_selection().get_nodes().front();
-    auto& role = *get_instance_role(document.get(pasted));
-    REQUIRE(role.m_states.size() == 1);
-    auto& state = role.m_states.front();
-    REQUIRE(document.get(state.m_tree).m_children.empty());
-    REQUIRE(state.m_sync_map.empty());
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{pasted}, hover)));
+    auto& children = document.get(pasted).m_children;
+    REQUIRE(children.size() == 1);
+    auto reference = document.get(children.front()).get_reference();
+    REQUIRE(reference);
+    REQUIRE(reference->m_source == back);
   }
 
   TEST_CASE("foreign_instance_content") {
