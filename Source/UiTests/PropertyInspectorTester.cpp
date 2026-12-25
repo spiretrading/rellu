@@ -1479,6 +1479,8 @@ TEST_SUITE("PropertyInspector") {
     }
     REQUIRE(rows.size() == 2);
     REQUIRE(rows[1]->property("selected").toBool());
+    REQUIRE(rows[1]->findChild<QLabel*>("state_label")->toolTip() ==
+      "Pressed");
     REQUIRE(rows[0]->findChild<QToolButton*>()->toolTip() == "Add State");
     auto press = QMouseEvent(QEvent::MouseButtonPress, QPointF(100, 16),
       rows[0]->mapToGlobal(QPointF(100, 16)), Qt::LeftButton, Qt::LeftButton,

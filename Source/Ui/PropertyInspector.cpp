@@ -1749,6 +1749,7 @@ namespace {
           static_cast<StateRow*>(make_state_row(binding, i, is_main));
         auto label = row->findChild<QLabel*>("state_label");
         label->setText(names[i]);
+        label->setToolTip(names[i]);
         row->setEnabled(binding.m_is_enabled);
         if(editor && binding.m_is_enabled) {
           row->m_select = [=, commit = binding.m_commit,
