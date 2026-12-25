@@ -4019,6 +4019,50 @@ TEST_SUITE("ComponentCommands") {
       Rect(mark.m_x - 1, mark.m_y - 2, 50, 28));
   }
 
+  TEST_CASE("moved_background_in_resized_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 100)), Group());
+      cell = transaction.append(row, make_header("Cell"), Group());
+      transaction.append(cell, make_header("Background",
+        make_translation(0, 1)), make_rectangle_shape(50, 28));
+      transaction.append(cell, make_header("Label", make_translation(8, 8)),
+        make_rectangle_shape(34, 14));
+      transaction.append(row, make_header("Next", make_translation(60, 0)),
+        make_rectangle_shape(20, 30));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{cell}, true, estimate_text_bounds));
+    auto component = make_component(history, row);
+    cell = document.get(row).m_children.front();
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 0);
+    history.execute(make_bounds_command(
+      document, copy, Rect(200, 0, 120, 30), estimate_text_bounds));
+    auto copy_background =
+      document.get(document.get(copy).m_children.front()).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(copy_background).get_reference();
+      reference.m_transform = Matrix();
+      transaction.replace_payload(copy_background, reference);
+      transaction.commit();
+    }
+    auto background = document.get(cell).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(7, 3)));
+    auto transform = get_transform(document, copy_background);
+    REQUIRE(transform.m_tx == doctest::Approx(7));
+    REQUIRE(transform.m_ty == doctest::Approx(4));
+  }
+
   TEST_CASE("state_takes_derived_padding") {
     auto document = Document();
     auto parts = build_parts(document);

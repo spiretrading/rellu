@@ -5864,12 +5864,23 @@ namespace {
           const NodeId& id, const NodeId& source) const {
         auto& node = m_document->get(id);
         auto values = resolve(*m_document, source);
-        if(!values || contains(get_overridden(context, id), "transform") ||
-            is_resized(context, id) || has_own_bounds(context) &&
-              has_own_layout(context, id, *values)) {
+        if(!values || contains(get_overridden(context, id), "transform")) {
           return std::nullopt;
         }
         auto reference = *node.get_reference();
+        if(is_background(source) && reference.m_transform) {
+          if(*reference.m_transform == values->m_header.m_transform) {
+            return std::nullopt;
+          }
+          reference.m_transform = std::nullopt;
+          auto target = node;
+          target.m_payload = reference;
+          return target;
+        }
+        if(is_resized(context, id) || has_own_bounds(context) &&
+            has_own_layout(context, id, *values)) {
+          return std::nullopt;
+        }
         auto followed = is_in_other_frame(context, id, source) &&
             is_in_padding(id) ?
           follow_framed(id, source, values->m_header.m_transform) :
@@ -6430,6 +6441,17 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      bool is_background(const NodeId& id) const {
+        auto parent = m_document->find(m_document->get(id).m_parent);
+        auto resolved =
+          parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
+        auto group = resolved ? resolved->get_group() : nullptr;
+        return group && group->m_padding &&
+          group->m_padding->m_is_content_aware &&
+          group->m_padding->m_has_background &&
+          parent->m_children.size() > 1 && parent->m_children.front() == id;
       }
 
       bool is_in_padding(const NodeId& id) const {
