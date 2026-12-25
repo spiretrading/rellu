@@ -353,6 +353,11 @@ const Command* History::merge(std::unique_ptr<Command> command) {
   } else {
     m_undo.pop_back();
     m_is_open = false;
+    if(m_settle_hold && get_depth() <= *m_settle_hold) {
+      m_pending_inserts.clear();
+      m_pending_sizes.clear();
+      m_pending_moves.clear();
+    }
   }
   m_signal();
   synchronize();

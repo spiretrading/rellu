@@ -471,6 +471,43 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_sizes() == sizes);
   }
 
+  TEST_CASE("undone_gesture_sizes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto instance = NodeId();
+    {
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    }
+    auto loose = NodeId();
+    {
+      auto transaction = Transaction(document);
+      loose = transaction.append(parts.m_artboard, make_header("Loose"),
+        make_rectangle_shape(10, 10));
+      auto group = *document.get(instance).get_group();
+      group.m_component_instance->m_size = Size(0, 0);
+      transaction.replace_payload(instance, group);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{loose}, Point(0, 1)));
+    history.seal();
+    REQUIRE(get_role(document, instance).m_size == Size(0, 0));
+    history.hold_settling();
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{instance}, Point(-100, 0)));
+    REQUIRE(history.get_undo_count() == 2);
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{instance}, Point(100, 0)));
+    REQUIRE(history.get_undo_count() == 1);
+    history.release_settling();
+    REQUIRE(history.get_undo_count() == 1);
+    REQUIRE(get_role(document, instance).m_size == Size(0, 0));
+  }
+
   TEST_CASE("held_sizes") {
     auto document = Document();
     auto parts = build_parts(document);
