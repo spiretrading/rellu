@@ -2532,7 +2532,27 @@ namespace {
               (context->m_kind == ContextKind::INSTANCE ||
                 context->m_kind == ContextKind::COPY);
               context = find_outer_context(*context)) {
-            record_override(*context, id, ChangeMask::ROLES);
+            auto source = get_source(*context, id);
+            auto resolved = resolve(*m_document, id);
+            auto resolved_source =
+              source.is_nil() ? std::nullopt : resolve(*m_document, source);
+            auto group = resolved ? resolved->get_group() : nullptr;
+            auto source_group =
+              resolved_source ? resolved_source->get_group() : nullptr;
+            if(!group || !source_group ||
+                get_padding(*group) == get_padding(*source_group)) {
+              continue;
+            }
+            auto record = [&] (auto& overrides) {
+              add_name(overrides.m_properties[id], "contentPadding");
+            };
+            edit_overrides(*context, record);
+            if(id != context->m_root &&
+                get_instance_role(m_document->get(id))) {
+              edit_role(*m_document, *m_transaction, id, [&] (auto& role) {
+                record(role.m_overrides);
+              });
+            }
           }
         }
       }
@@ -7508,14 +7528,15 @@ namespace {
       is_definition(document, find_root(document, change.m_id));
   }
 
-  bool is_own_padding_change(
-      const Document& document, const NodeChange& change) {
+  bool is_own_padding_change(const Document& document,
+      const NodeChange& change, const std::unordered_set<NodeId>& edited) {
     if(!is_set(change.m_mask, ChangeMask::ROLES)) {
       return false;
     }
     auto node = document.find(change.m_id);
     auto group = node ? node->get_group() : nullptr;
-    return group && group->m_padding &&
+    return group && group->m_padding && !node->m_children.empty() &&
+      edited.contains(node->m_children.front()) &&
       !find_instance(document, change.m_id).is_nil();
   }
 
@@ -7671,8 +7692,8 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
   })) || is_changed;
 }
 
-bool Rellu::refresh_component_layouts(
-    Document& document, ChangeSet& changes) {
+bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
+    const std::unordered_set<NodeId>& edited) {
   if(document.get_resources().m_components.empty()) {
     return false;
   }
@@ -7699,7 +7720,7 @@ bool Rellu::refresh_component_layouts(
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);
-    } else if(is_own_padding_change(document, change)) {
+    } else if(is_own_padding_change(document, change, edited)) {
       paddings.push_back(change.m_id);
     }
   }

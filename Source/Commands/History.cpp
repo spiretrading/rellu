@@ -583,7 +583,7 @@ void History::synchronize() {
 
 void History::follow_component_layouts(ChangeSet& laid_out) {
   m_changes = ChangeSet();
-  if(!refresh_component_layouts(*m_document, laid_out)) {
+  if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_edited)) {
     return;
   }
   auto pushed = ChangeSet();
@@ -766,7 +766,7 @@ void History::finish(const std::vector<NodeId>& layouts) {
   if(refresh_layouts(*m_document, changes, m_layout)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
-  refresh_component_layouts(*m_document, changes);
+  refresh_component_layouts(*m_document, changes, m_layout.m_edited);
   m_changes = ChangeSet();
 }
 
