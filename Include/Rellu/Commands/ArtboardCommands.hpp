@@ -176,6 +176,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
       /**
        * Takes the properties set by a SetGridCommand changing the same
@@ -203,6 +204,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       NodeId m_artboard;
@@ -229,6 +231,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
       /**
        * Takes the viewport of a SetViewportCommand changing the same

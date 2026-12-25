@@ -46,6 +46,9 @@ namespace Rellu {
        * <code>std::nullopt</code> to keep the selection.
        */
       virtual std::optional<std::vector<NodeId>> get_selection() const;
+
+      /** Returns whether the command edits the selected layers. */
+      virtual bool is_selection_edit() const;
   };
 }
 

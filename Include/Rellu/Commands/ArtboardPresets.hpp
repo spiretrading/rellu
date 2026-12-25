@@ -112,6 +112,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:

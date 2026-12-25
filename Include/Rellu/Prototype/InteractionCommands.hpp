@@ -268,6 +268,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       Interaction m_interaction;
@@ -299,6 +300,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       Interaction m_interaction;
@@ -317,6 +319,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
       bool merge(const Command& command) override;
 
     private:
@@ -336,6 +339,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       InteractionId m_id;
@@ -358,6 +362,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       NodeId m_artboard;
@@ -379,6 +384,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       NodeId m_artboard;
@@ -397,6 +403,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       NodeId m_artboard;
@@ -415,6 +422,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       NodeId m_artboard;

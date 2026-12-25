@@ -105,6 +105,10 @@ void CreateArtboardCommand::apply(
     position);
 }
 
+bool CreateArtboardCommand::is_selection_edit() const {
+  return false;
+}
+
 NodeId Rellu::insert_preset_artboard(const Document& document,
     Transaction& transaction, const ArtboardPreset& preset, Point position) {
   auto& size = preset.m_size;

@@ -6,9 +6,13 @@
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/ArtboardPresets.hpp"
+#include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/GuideCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -444,6 +448,72 @@ TEST_SUITE("Components") {
       std::make_unique<SetOpacityCommand>(std::vector{reference}, 0.25))));
     REQUIRE(history.get_undo_count() == 1);
     REQUIRE(document.get(reference).m_header.m_opacity == 0.25);
+    REQUIRE(history.undo());
+    REQUIRE(document.get(reference).get_reference());
+  }
+
+  TEST_CASE("commands_outside_selection") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto targets = std::vector{nested.m_instance};
+    auto require_unwrapped = [&] (std::unique_ptr<Command> command) {
+      auto address = command.get();
+      REQUIRE(!command->is_selection_edit());
+      REQUIRE(make_instance_edit(
+        document, targets, std::move(command)).get() == address);
+    };
+    auto swatch = ColorSwatch();
+    swatch.m_id = generate_node_id();
+    swatch.m_color = make_color(0, 0, 255);
+    auto style = CharacterStyle();
+    style.m_id = generate_node_id();
+    require_unwrapped(std::make_unique<SetGuidesCommand>(
+      "Add Guide", NodeId(), std::vector<Guide>()));
+    require_unwrapped(
+      std::make_unique<ClearGuidesCommand>(std::vector<NodeId>()));
+    require_unwrapped(std::make_unique<PasteGuidesCommand>(
+      std::vector<NodeId>(), std::vector<Guide>(), [] {
+        return std::string();
+      }));
+    require_unwrapped(std::make_unique<AddSwatchCommand>(swatch));
+    require_unwrapped(std::make_unique<ReplaceSwatchCommand>(swatch));
+    require_unwrapped(std::make_unique<RemoveSwatchCommand>(swatch.m_id));
+    require_unwrapped(
+      std::make_unique<RenameSwatchCommand>(swatch.m_id, "Blue"));
+    require_unwrapped(std::make_unique<SetPickerSwatchesCommand>(
+      std::vector{swatch.m_color}));
+    require_unwrapped(std::make_unique<AddCharacterStyleCommand>(style));
+    require_unwrapped(std::make_unique<ReplaceCharacterStyleCommand>(style));
+    require_unwrapped(
+      std::make_unique<RemoveCharacterStyleCommand>(style.m_id));
+    require_unwrapped(
+      std::make_unique<RenameCharacterStyleCommand>(style.m_id, "Body"));
+    require_unwrapped(std::make_unique<AddAssetGroupCommand>(""));
+    require_unwrapped(std::make_unique<RenameAssetGroupCommand>("a", "b"));
+    require_unwrapped(std::make_unique<RemoveAssetGroupCommand>("a", false));
+    require_unwrapped(
+      std::make_unique<GroupAssetsCommand>(std::vector{swatch.m_id}));
+    require_unwrapped(
+      std::make_unique<MoveAssetsCommand>(std::vector{swatch.m_id}, "a"));
+    require_unwrapped(std::make_unique<ReorderAssetsCommand>(
+      std::vector{swatch.m_id}, "", NodeId(), NodeId()));
+    require_unwrapped(
+      std::make_unique<SetGridCommand>(std::vector<NodeId>(), GridEdit()));
+    require_unwrapped(std::make_unique<MakeGridDefaultCommand>(NodeId()));
+    require_unwrapped(std::make_unique<SetViewportCommand>(
+      std::vector<NodeId>(), std::nullopt, false));
+    require_unwrapped(std::make_unique<CreateArtboardCommand>(
+      ArtboardPreset(), Point(0, 0), Rect(0, 0, 100, 100)));
+    require_unwrapped(
+      std::make_unique<SetColorProfileCommand>(ColorProfile::SRGB));
+    require_unwrapped(std::make_unique<DeleteComponentsCommand>(
+      std::vector{nested.m_icon}));
+    require_unwrapped(make_add_colors_command(document, targets));
+    auto history = History(document);
+    auto reference = document.get(nested.m_instance).m_children.front();
+    REQUIRE(history.execute(make_instance_edit(
+      document, targets, std::make_unique<AddSwatchCommand>(swatch))));
+    REQUIRE(document.get(reference).get_reference());
     REQUIRE(history.undo());
     REQUIRE(document.get(reference).get_reference());
   }

@@ -127,6 +127,10 @@ void SetGuidesCommand::apply(
   set_guides(document, transaction, m_artboard, m_guides);
 }
 
+bool SetGuidesCommand::is_selection_edit() const {
+  return false;
+}
+
 ClearGuidesCommand::ClearGuidesCommand(std::vector<NodeId> artboards) noexcept
   : m_artboards(std::move(artboards)) {}
 
@@ -139,6 +143,10 @@ void ClearGuidesCommand::apply(
   for(auto& id : m_artboards) {
     set_guides(document, transaction, id, {});
   }
+}
+
+bool ClearGuidesCommand::is_selection_edit() const {
+  return false;
 }
 
 PasteGuidesCommand::PasteGuidesCommand(std::vector<NodeId> artboards,
@@ -165,4 +173,8 @@ void PasteGuidesCommand::apply(
     set_guides(document, transaction, id, merge_guides(artboard->m_guides,
       pasted, artboard->m_frame.get_size()));
   }
+}
+
+bool PasteGuidesCommand::is_selection_edit() const {
+  return false;
 }

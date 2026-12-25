@@ -68,6 +68,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::string m_label;
@@ -87,6 +88,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<NodeId> m_artboards;
@@ -109,6 +111,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<NodeId> m_artboards;

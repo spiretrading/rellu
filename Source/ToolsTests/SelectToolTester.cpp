@@ -1223,6 +1223,38 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
+  TEST_CASE("copy_drag_instance") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto instance = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Button"), Group());
+      transaction.append(
+        master, make_header("Fill"), make_rectangle_shape(20, 10));
+      auto component = Component();
+      component.m_name = "Button";
+      component.m_master = master;
+      auto id = transaction.add_component(component);
+      instance = insert_instance(document, transaction, id, board.m_artboard,
+        document.get_children(board.m_artboard).size(),
+        make_translation(50, 200));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto reference = document.get(instance).m_children.front();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(instance);
+    drag(tools, Point(160, 305), Point(180, 315), Qt::AltModifier);
+    REQUIRE(editor.get_selection().get_nodes().front() != instance);
+    REQUIRE(document.get(instance).m_children == std::vector{reference});
+    REQUIRE(document.get(reference).get_reference());
+    REQUIRE(editor.undo());
+    REQUIRE(document.get(reference).get_reference());
+  }
+
   TEST_CASE("drag_off_artboard") {
     auto document = Document();
     auto board = build_board(document);

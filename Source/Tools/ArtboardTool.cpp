@@ -46,6 +46,10 @@ namespace {
         return m_insert.get_selection();
       }
 
+      bool is_selection_edit() const override {
+        return false;
+      }
+
     private:
       InsertNodeCommand m_insert;
       bool m_is_capturing;

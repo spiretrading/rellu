@@ -29,6 +29,9 @@ namespace Rellu {
       /** Returns the selection of the last command that has one. */
       std::optional<std::vector<NodeId>> get_selection() const override;
 
+      /** Returns whether any of the commands edits the selected layers. */
+      bool is_selection_edit() const override;
+
     private:
       std::string m_label;
       std::vector<std::unique_ptr<Command>> m_commands;

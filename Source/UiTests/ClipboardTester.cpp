@@ -250,6 +250,52 @@ TEST_SUITE("Clipboard") {
     REQUIRE(reference->m_source == back);
   }
 
+  TEST_CASE("paste_with_source_selected") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    auto editor = Editor(document);
+    editor.get_selection().select(ids.m_instance);
+    REQUIRE(editor.execute(clipboard.make_paste_command(
+      make_target({ids.m_instance}, std::nullopt))));
+    auto require_source = [&] {
+      auto& instance = document.get(ids.m_instance);
+      REQUIRE(instance.m_children == std::vector{ids.m_reference});
+      auto reference = document.get(ids.m_reference).get_reference();
+      REQUIRE(reference);
+      REQUIRE(reference->m_source == ids.m_master_shape);
+      REQUIRE(get_instance_role(instance)->m_overrides == Overrides());
+    };
+    require_source();
+    REQUIRE(editor.undo());
+    require_source();
+  }
+
+  TEST_CASE("paste_into_instance_group") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto box = transaction.append(ids.m_master, make_header("Box"), Group());
+      transaction.append(box, make_header("Dot"), make_rectangle_shape(4, 4));
+      group = transaction.append(ids.m_instance, make_header(""),
+        Reference(box));
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_ellipse}));
+    auto editor = Editor(document);
+    auto target = make_target(std::vector<NodeId>(), std::nullopt);
+    target.m_container = group;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto pasted = editor.get_selection().get_nodes().front();
+    REQUIRE(document.get(pasted).m_parent == group);
+    REQUIRE(document.get(group).m_children.size() == 2);
+    REQUIRE(document.get(ids.m_reference).get_reference());
+  }
+
   TEST_CASE("foreign_instance_content") {
     auto document = Document();
     auto ids = build_test_document(document);

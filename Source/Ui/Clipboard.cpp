@@ -1627,6 +1627,11 @@ class Clipboard::PasteCommand : public Command {
       if(std::any_of(trees.begin(), trees.end(), &Content::is_artboard)) {
         paste_artboards(document, transaction);
       } else {
+        if(auto container = document.find(m_target.m_container);
+            container && container->get_reference() &&
+            !find_instance(document, container->m_parent).is_nil()) {
+          materialize_reference(document, transaction, m_target.m_container);
+        }
         for(auto& artboard : find_targets(document)) {
           paste_artwork(document, transaction, artboard);
           if(m_is_import) {
@@ -1757,6 +1762,10 @@ class Clipboard::PasteCommand : public Command {
         return std::vector{m_copies.front()};
       }
       return m_copies;
+    }
+
+    bool is_selection_edit() const override {
+      return false;
     }
 
   private:

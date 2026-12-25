@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Rellu/Commands/CompositeCommand.hpp"
 
 using namespace Rellu;
@@ -30,4 +31,10 @@ std::optional<std::vector<NodeId>> CompositeCommand::get_selection() const {
     }
   }
   return std::nullopt;
+}
+
+bool CompositeCommand::is_selection_edit() const {
+  return std::ranges::any_of(m_commands, [] (const auto& command) {
+    return command->is_selection_edit();
+  });
 }

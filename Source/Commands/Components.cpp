@@ -1849,7 +1849,8 @@ namespace {
     } else if(auto labeled = dynamic_cast<const LabeledCommand*>(&command)) {
       return handles_references(labeled->get_command());
     }
-    return dynamic_cast<const TranslateCommand*>(&command) ||
+    return !command.is_selection_edit() ||
+      dynamic_cast<const TranslateCommand*>(&command) ||
       dynamic_cast<const TransformCommand*>(&command) ||
       dynamic_cast<const ArrangeCommand*>(&command) ||
       dynamic_cast<const ReparentCommand*>(&command) ||
@@ -1908,6 +1909,10 @@ namespace {
 
       std::optional<std::vector<NodeId>> get_selection() const override {
         return m_command->get_selection();
+      }
+
+      bool is_selection_edit() const override {
+        return m_command->is_selection_edit();
       }
 
       const Command& get_command() const {

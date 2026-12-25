@@ -155,6 +155,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<NodeId> m_assets;
@@ -178,6 +179,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<NodeId> m_assets;
@@ -222,6 +224,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<NodeId> m_assets;
@@ -256,6 +259,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::string m_parent;
@@ -291,6 +295,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
@@ -313,6 +318,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::string m_group;
@@ -337,6 +343,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       ColorSwatch m_swatch;
@@ -354,6 +361,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::vector<Color> m_swatches;
@@ -376,6 +384,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       ColorSwatch m_swatch;
@@ -394,6 +403,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       SwatchId m_id;
@@ -415,6 +425,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       SwatchId m_id;
@@ -439,6 +450,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       CharacterStyle m_style;
@@ -459,6 +471,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
       /**
        * Takes the style of a ReplaceCharacterStyleCommand replacing the same
@@ -484,6 +497,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       CharacterStyleId m_id;
@@ -506,6 +520,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       CharacterStyleId m_id;

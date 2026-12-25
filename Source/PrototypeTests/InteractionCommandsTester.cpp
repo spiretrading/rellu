@@ -486,6 +486,52 @@ TEST_SUITE("InteractionCommands") {
       Transition::AUTO_ANIMATE, Easing::EASE_IN, 0.6))));
   }
 
+  TEST_CASE("instance_layer_interactions") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto second = add_artboard(document, "Second");
+    auto instance = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Button"), Group());
+      transaction.append(
+        master, make_header("Fill"), make_rectangle_shape(20, 10));
+      auto component = Component();
+      component.m_name = "Button";
+      component.m_master = master;
+      auto id = transaction.add_component(component);
+      instance = insert_instance(
+        document, transaction, id, scene.m_artboard, 0, Matrix());
+      transaction.commit();
+      document.clear_history();
+    }
+    auto reference = document.get(instance).m_children.front();
+    auto targets = std::vector{reference};
+    auto history = History(document);
+    auto add = std::make_unique<AddInteractionCommand>(
+      make_default_interaction(reference, second));
+    auto id = add->get_interaction().m_id;
+    REQUIRE(history.execute(
+      make_instance_edit(document, targets, std::move(add))));
+    REQUIRE(document.get(reference).get_reference());
+    REQUIRE(history.undo());
+    REQUIRE(document.get(reference).get_reference());
+    auto require_unwrapped = [&] (std::unique_ptr<Command> command) {
+      auto address = command.get();
+      REQUIRE(make_instance_edit(
+        document, targets, std::move(command)).get() == address);
+    };
+    auto interaction = make_default_interaction(reference, second);
+    interaction.m_id = id;
+    require_unwrapped(std::make_unique<SetInteractionCommand>(interaction));
+    require_unwrapped(std::make_unique<SetScrollOffsetCommand>(id, 5));
+    require_unwrapped(std::make_unique<RemoveInteractionCommand>(id));
+    require_unwrapped(std::make_unique<AddFlowCommand>(second, "Flow"));
+    require_unwrapped(std::make_unique<RenameFlowCommand>(second, "Pay"));
+    require_unwrapped(std::make_unique<RemoveFlowCommand>(second));
+    require_unwrapped(std::make_unique<SetHomeArtboardCommand>(second));
+  }
+
   TEST_CASE("inherited_id") {
     auto source = generate_node_id();
     auto owner = generate_node_id();

@@ -28,3 +28,7 @@ bool LabeledCommand::merge(const Command& command) {
 std::optional<std::vector<NodeId>> LabeledCommand::get_selection() const {
   return m_command->get_selection();
 }
+
+bool LabeledCommand::is_selection_edit() const {
+  return m_command->is_selection_edit();
+}

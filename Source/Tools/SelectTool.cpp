@@ -82,6 +82,10 @@ namespace {
         return m_duplicate.get_selection();
       }
 
+      bool is_selection_edit() const override {
+        return false;
+      }
+
     private:
       DuplicateCommand m_duplicate;
   };

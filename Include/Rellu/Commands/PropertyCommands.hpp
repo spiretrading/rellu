@@ -157,6 +157,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       ColorProfile m_profile;

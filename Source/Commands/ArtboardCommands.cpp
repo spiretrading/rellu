@@ -324,6 +324,10 @@ void SetGridCommand::apply(
   }
 }
 
+bool SetGridCommand::is_selection_edit() const {
+  return false;
+}
+
 bool SetGridCommand::merge(const Command& command) {
   auto grid = dynamic_cast<const SetGridCommand*>(&command);
   if(!grid || grid->m_artboards != m_artboards) {
@@ -387,6 +391,10 @@ void SetViewportCommand::apply(
       transaction.replace_payload(id, std::move(payload));
     }
   }
+}
+
+bool SetViewportCommand::is_selection_edit() const {
+  return false;
 }
 
 bool SetViewportCommand::merge(const Command& command) {
@@ -496,4 +504,8 @@ void MakeGridDefaultCommand::apply(
   if(replacement != defaults) {
     transaction.set_grid_defaults(std::move(replacement));
   }
+}
+
+bool MakeGridDefaultCommand::is_selection_edit() const {
+  return false;
 }

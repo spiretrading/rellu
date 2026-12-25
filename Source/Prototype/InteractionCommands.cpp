@@ -843,6 +843,10 @@ void AddInteractionCommand::apply(
   transaction.add_interaction(m_interaction);
 }
 
+bool AddInteractionCommand::is_selection_edit() const {
+  return false;
+}
+
 SetInteractionCommand::SetInteractionCommand(
   Interaction interaction) noexcept
   : m_interaction(std::move(interaction)) {}
@@ -861,6 +865,10 @@ void SetInteractionCommand::apply(
   if(*current != m_interaction) {
     transaction.replace_interaction(m_interaction);
   }
+}
+
+bool SetInteractionCommand::is_selection_edit() const {
+  return false;
 }
 
 SetScrollOffsetCommand::SetScrollOffsetCommand(
@@ -888,6 +896,10 @@ void SetScrollOffsetCommand::apply(
   transaction.replace_interaction(std::move(changed));
 }
 
+bool SetScrollOffsetCommand::is_selection_edit() const {
+  return false;
+}
+
 bool SetScrollOffsetCommand::merge(const Command& command) {
   auto offset = dynamic_cast<const SetScrollOffsetCommand*>(&command);
   if(!offset || offset->m_id != m_id) {
@@ -911,6 +923,10 @@ void RemoveInteractionCommand::apply(
     throw std::invalid_argument("Unknown interaction.");
   }
   transaction.remove_interaction(m_id);
+}
+
+bool RemoveInteractionCommand::is_selection_edit() const {
+  return false;
 }
 
 AddFlowCommand::AddFlowCommand(
@@ -938,6 +954,10 @@ void AddFlowCommand::apply(
   transaction.set_flows(std::move(flows));
 }
 
+bool AddFlowCommand::is_selection_edit() const {
+  return false;
+}
+
 RemoveFlowCommand::RemoveFlowCommand(const NodeId& artboard) noexcept
   : m_artboard(artboard) {}
 
@@ -958,6 +978,10 @@ void RemoveFlowCommand::apply(
   if(prototype.m_home_artboard == m_artboard) {
     transaction.set_home_artboard(NodeId());
   }
+}
+
+bool RemoveFlowCommand::is_selection_edit() const {
+  return false;
 }
 
 RenameFlowCommand::RenameFlowCommand(
@@ -984,6 +1008,10 @@ void RenameFlowCommand::apply(
   }
 }
 
+bool RenameFlowCommand::is_selection_edit() const {
+  return false;
+}
+
 SetHomeArtboardCommand::SetHomeArtboardCommand(
   const NodeId& artboard) noexcept
   : m_artboard(artboard) {}
@@ -1000,4 +1028,8 @@ void SetHomeArtboardCommand::apply(
   if(document.get_prototype().m_home_artboard != m_artboard) {
     transaction.set_home_artboard(m_artboard);
   }
+}
+
+bool SetHomeArtboardCommand::is_selection_edit() const {
+  return false;
 }

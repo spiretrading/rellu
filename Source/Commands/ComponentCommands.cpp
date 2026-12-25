@@ -2414,6 +2414,10 @@ void DeleteComponentsCommand::apply(
   m_remapped = remap_selection(document, m_selection, replacements);
 }
 
+bool DeleteComponentsCommand::is_selection_edit() const {
+  return false;
+}
+
 std::optional<std::vector<NodeId>>
     DeleteComponentsCommand::get_selection() const {
   return m_remapped;

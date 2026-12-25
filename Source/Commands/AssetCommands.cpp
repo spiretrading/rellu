@@ -34,6 +34,7 @@ namespace {
       }
 
       void apply(const Document& document, Transaction& transaction) override;
+      bool is_selection_edit() const override;
 
     private:
       std::string m_label;
@@ -678,6 +679,10 @@ void AddSwatchCommand::apply(
   order_new_assets(document, transaction, COLOR_SECTION);
 }
 
+bool AddSwatchCommand::is_selection_edit() const {
+  return false;
+}
+
 SetPickerSwatchesCommand::SetPickerSwatchesCommand(
   std::vector<Color> swatches) noexcept
   : m_swatches(std::move(swatches)) {}
@@ -691,6 +696,10 @@ void SetPickerSwatchesCommand::apply(
   if(document.get_resources().m_picker_swatches != m_swatches) {
     transaction.set_picker_swatches(m_swatches);
   }
+}
+
+bool SetPickerSwatchesCommand::is_selection_edit() const {
+  return false;
 }
 
 ReplaceSwatchCommand::ReplaceSwatchCommand(ColorSwatch swatch) noexcept
@@ -731,6 +740,10 @@ void ReplaceSwatchCommand::apply(
   }
 }
 
+bool ReplaceSwatchCommand::is_selection_edit() const {
+  return false;
+}
+
 RenameSwatchCommand::RenameSwatchCommand(
   const SwatchId& id, std::string name) noexcept
   : m_id(id),
@@ -754,6 +767,10 @@ void RenameSwatchCommand::apply(
   transaction.replace_swatch(std::move(swatch));
 }
 
+bool RenameSwatchCommand::is_selection_edit() const {
+  return false;
+}
+
 RemoveSwatchCommand::RemoveSwatchCommand(const SwatchId& id) noexcept
   : m_id(id) {}
 
@@ -769,6 +786,10 @@ void RemoveSwatchCommand::apply(
   unlink_fills(document, transaction, m_id);
   remove_from_groups(document, transaction, {m_id});
   transaction.remove_swatch(m_id);
+}
+
+bool RemoveSwatchCommand::is_selection_edit() const {
+  return false;
 }
 
 AddCharacterStyleCommand::AddCharacterStyleCommand(
@@ -793,6 +814,10 @@ void AddCharacterStyleCommand::apply(
   order_new_assets(document, transaction, CHARACTER_STYLE_SECTION);
 }
 
+bool AddCharacterStyleCommand::is_selection_edit() const {
+  return false;
+}
+
 ReplaceCharacterStyleCommand::ReplaceCharacterStyleCommand(
   CharacterStyle style) noexcept
   : m_style(std::move(style)) {}
@@ -812,6 +837,10 @@ void ReplaceCharacterStyleCommand::apply(
   }
   transaction.replace_character_style(m_style);
   relink_text(document, transaction, m_style.m_id, &m_style);
+}
+
+bool ReplaceCharacterStyleCommand::is_selection_edit() const {
+  return false;
 }
 
 bool ReplaceCharacterStyleCommand::merge(const Command& command) {
@@ -846,6 +875,10 @@ void RenameCharacterStyleCommand::apply(
   transaction.replace_character_style(std::move(style));
 }
 
+bool RenameCharacterStyleCommand::is_selection_edit() const {
+  return false;
+}
+
 RemoveCharacterStyleCommand::RemoveCharacterStyleCommand(
   const CharacterStyleId& id) noexcept
   : m_id(id) {}
@@ -862,6 +895,10 @@ void RemoveCharacterStyleCommand::apply(
   relink_text(document, transaction, m_id, nullptr);
   remove_from_groups(document, transaction, {m_id});
   transaction.remove_character_style(m_id);
+}
+
+bool RemoveCharacterStyleCommand::is_selection_edit() const {
+  return false;
 }
 
 ApplyCharacterStyleCommand::ApplyCharacterStyleCommand(
@@ -1080,6 +1117,10 @@ void AddAssetsCommand::apply(
   if(!m_styles.empty()) {
     order_new_assets(document, transaction, CHARACTER_STYLE_SECTION);
   }
+}
+
+bool AddAssetsCommand::is_selection_edit() const {
+  return false;
 }
 
 void Rellu::place_new_assets(const Document& document,
@@ -1331,6 +1372,10 @@ void GroupAssetsCommand::apply(
   }
 }
 
+bool GroupAssetsCommand::is_selection_edit() const {
+  return false;
+}
+
 MoveAssetsCommand::MoveAssetsCommand(
   std::vector<NodeId> assets, std::string group) noexcept
   : m_assets(std::move(assets)),
@@ -1370,6 +1415,10 @@ void MoveAssetsCommand::apply(
     set_placements(document, transaction, m_assets[i],
       {AssetPlacement(m_group, keys[i])});
   }
+}
+
+bool MoveAssetsCommand::is_selection_edit() const {
+  return false;
 }
 
 ReorderAssetsCommand::ReorderAssetsCommand(std::vector<NodeId> assets,
@@ -1440,6 +1489,10 @@ void ReorderAssetsCommand::apply(
   }
 }
 
+bool ReorderAssetsCommand::is_selection_edit() const {
+  return false;
+}
+
 AddAssetGroupCommand::AddAssetGroupCommand(std::string parent) noexcept
   : AddAssetGroupCommand(std::move(parent), NEW_GROUP_NAME) {}
 
@@ -1478,6 +1531,10 @@ void AddAssetGroupCommand::apply(
   }
   groups.push_back(std::move(group));
   transaction.set_asset_groups(std::move(groups));
+}
+
+bool AddAssetGroupCommand::is_selection_edit() const {
+  return false;
 }
 
 RemoveAssetGroupCommand::RemoveAssetGroupCommand(
@@ -1588,6 +1645,10 @@ void RemoveAssetGroupCommand::apply(
   }
 }
 
+bool RemoveAssetGroupCommand::is_selection_edit() const {
+  return false;
+}
+
 RenameAssetGroupCommand::RenameAssetGroupCommand(
   std::string group, std::string name) noexcept
   : m_group(std::move(group)),
@@ -1612,6 +1673,10 @@ void RenameAssetGroupCommand::apply(
   }
   group->m_name = m_name;
   transaction.set_asset_groups(std::move(groups));
+}
+
+bool RenameAssetGroupCommand::is_selection_edit() const {
+  return false;
 }
 
 void Rellu::add_asset_commands(CommandRegistry& registry) {

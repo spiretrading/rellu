@@ -1418,6 +1418,10 @@ namespace {
         }
       }
 
+      bool is_selection_edit() const override {
+        return false;
+      }
+
     private:
       MissingFont m_font;
       std::string m_family;

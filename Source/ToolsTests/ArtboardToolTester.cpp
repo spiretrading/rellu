@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardPresets.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Tools/ArtboardTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
@@ -68,6 +69,37 @@ TEST_SUITE("ArtboardTool") {
     auto& square = document.get(editor.get_selection().get_primary());
     REQUIRE(square.get_artboard()->m_frame == Rect(600, 600, 50, 50));
     REQUIRE(square.m_header.m_name == "Artboard \xE2\x80\x93 2");
+  }
+
+  TEST_CASE("draw_with_instance_selected") {
+    auto document = Document();
+    auto existing = build_artboard(document);
+    auto instance = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Button"), Group());
+      transaction.append(
+        master, make_header("Fill"), make_rectangle_shape(20, 10));
+      auto component = Component();
+      component.m_name = "Button";
+      component.m_master = master;
+      auto id = transaction.add_component(component);
+      instance = insert_instance(
+        document, transaction, id, existing, 0, make_translation(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto reference = document.get(instance).m_children.front();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(instance);
+    tools.set_tool("artboard");
+    drag(tools, Point(800, 100), Point(500, 400));
+    REQUIRE(editor.get_selection().get_nodes().front() != instance);
+    REQUIRE(document.get(reference).get_reference());
+    REQUIRE(editor.undo());
+    REQUIRE(document.get(reference).get_reference());
   }
 
   TEST_CASE("drawn_grid") {

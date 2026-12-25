@@ -1463,6 +1463,26 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(!panel.findChild<QWidget*>("missing_fonts"));
   }
 
+  TEST_CASE("missing_font_with_instance_selected") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = AssetsPanel();
+    panel.set_missing_font_delay(std::chrono::milliseconds(0));
+    panel.set_font_styles([] (const QString&) {
+      return QStringList({"Regular", "Bold"});
+    });
+    panel.set_editor(&editor);
+    editor.get_selection().select(ids.m_instance);
+    auto missing = MissingFont();
+    missing.m_family = "Roboto";
+    missing.m_style = "Medium";
+    REQUIRE(panel.replace_missing_font(missing, "Roboto", "Bold"));
+    REQUIRE(document.get(ids.m_reference).get_reference());
+    REQUIRE(editor.undo());
+    REQUIRE(document.get(ids.m_reference).get_reference());
+  }
+
   TEST_CASE("filters") {
     auto document = Document();
     build_test_document(document);

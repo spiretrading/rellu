@@ -248,3 +248,7 @@ void SetColorProfileCommand::apply(
     transaction.set_color_profile(m_profile);
   }
 }
+
+bool SetColorProfileCommand::is_selection_edit() const {
+  return false;
+}
