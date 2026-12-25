@@ -2396,11 +2396,13 @@ namespace {
           }
         }
         for(auto& entry : document.get_original_records()) {
-          auto node = document.find(entry.first);
           auto reference =
             entry.second ? entry.second->get_reference() : nullptr;
-          if(node && reference && !reference->m_has_children &&
-              !node->m_children.empty() &&
+          if(!reference || reference->m_has_children) {
+            continue;
+          }
+          auto node = document.find(entry.first);
+          if(node && !node->m_children.empty() &&
               add(entry.first, reference->m_source)) {
             m_expanded.insert(entry.first);
           }
@@ -2631,7 +2633,9 @@ namespace {
     }
     auto originals = std::unordered_map<NodeId, const Node*>();
     for(auto& entry : document.get_original_records()) {
-      originals.emplace(entry.first, entry.second.get());
+      if(entry.second) {
+        originals.emplace(entry.first, entry.second.get());
+      }
     }
     auto expansions = Expansions(document, changes);
     for(auto& [id, mask] : analysis.m_masks) {
