@@ -4443,6 +4443,64 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_overridden(document, instance, copy_b).empty());
   }
 
+  TEST_CASE("nested_instance_margin_overrides") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto chip = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      chip = transaction.append(artboard,
+        make_header("Chip", make_translation(300, 200)), Group());
+      transaction.append(chip, make_header("Body"),
+        make_rectangle_shape(80, 20));
+      list = transaction.append(artboard,
+        make_header("List", make_translation(20, 20)), Group());
+      transaction.append(list, make_header("A"),
+        make_rectangle_shape(80, 20));
+      transaction.append(list, make_header("C", make_translation(0, 60)),
+        make_rectangle_shape(80, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, chip);
+    auto item = add_instance(history, inner, list, 0, 30);
+    history.execute(std::make_unique<ArrangeCommand>(
+      std::vector{item}, Arrangement::SEND_BACKWARD));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    auto outer = make_component(history, list);
+    auto instance = add_instance(history, outer, artboard, 200, 20);
+    auto copy = find_copy(
+      document, instance, get_master_node(document, list, item));
+    edit(history, copy, std::make_unique<SetStackSpacingCommand>(
+      instance, copy, 25, estimate_text_bounds));
+    REQUIRE(get_instance_role(document.get(copy)));
+    REQUIRE(get_overridden(document, instance, copy) ==
+      std::vector<std::string>{"contentStackMarginAfter"});
+    REQUIRE(get_overridden(document, copy, copy) ==
+      std::vector<std::string>{"contentStackMarginAfter"});
+    auto other = add_instance(history, outer, artboard, 200, 150);
+    auto other_copy = find_copy(
+      document, other, get_master_node(document, list, item));
+    for(auto is_overridden : {true, false}) {
+      auto transaction = Transaction(document);
+      REQUIRE(set_property_overridden(document, transaction, other_copy,
+        "contentStackMarginAfter", is_overridden));
+      transaction.commit();
+      auto names = std::vector<std::string>();
+      if(is_overridden) {
+        names.push_back("contentStackMarginAfter");
+      }
+      REQUIRE(get_overridden(document, other, other_copy) == names);
+      REQUIRE(get_overridden(document, other_copy, other_copy) == names);
+    }
+  }
+
   TEST_CASE("hidden_stack_in_main") {
     auto document = Document();
     auto artboard = NodeId();

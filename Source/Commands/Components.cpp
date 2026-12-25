@@ -1777,6 +1777,12 @@ bool Rellu::set_property_overridden(const Document& document,
       }
     }
   };
+  if(auto role = get_instance_role(document.get(id));
+      role && !role->m_is_main) {
+    edit_role(document, transaction, id, [&] (auto& role) {
+      edit(role.m_overrides);
+    });
+  }
   while(!owner.is_nil() && !is_main(owner)) {
     edit_role(document, transaction, owner, [&] (auto& role) {
       edit(role.m_overrides);
@@ -4252,7 +4258,7 @@ namespace {
         return nullptr;
       }
 
-      Names get_overridden(const Context& context, const NodeId& id) const {
+      Names get_recorded(const Context& context, const NodeId& id) const {
         auto overridden = Names();
         if(auto overrides = get_overrides(context)) {
           if(auto names = overrides->m_properties.find(id);
@@ -4264,6 +4270,11 @@ namespace {
           auto found = DirectSources();
           inherit_overridden(id, get_tree(context), 0, overridden, found);
         }
+        return overridden;
+      }
+
+      Names get_overridden(const Context& context, const NodeId& id) const {
+        auto overridden = get_recorded(context, id);
         if(id == context.m_root) {
           return overridden;
         }
@@ -5168,7 +5179,7 @@ namespace {
         for(auto& child : node->m_children) {
           auto source = get_source(context, child);
           if(!source.is_nil() && !contains(
-              get_overridden(context, child), MARGIN_PROPERTY) &&
+              get_recorded(context, child), MARGIN_PROPERTY) &&
               get_item_margin(*m_document, child) !=
                 get_item_margin(*m_document, source)) {
             changed.push_back(child);
@@ -5184,6 +5195,11 @@ namespace {
         });
         for(auto& child : changed) {
           materialize_reference(*m_document, *m_transaction, child);
+          if(get_instance_role(m_document->get(child))) {
+            edit_role(*m_document, *m_transaction, child, [&] (auto& role) {
+              add_name(role.m_overrides.m_properties[child], MARGIN_PROPERTY);
+            });
+          }
         }
         clear_inverses();
       }
