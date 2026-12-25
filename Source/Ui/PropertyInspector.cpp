@@ -84,6 +84,7 @@ namespace {
   constexpr auto STROKE_GROUP_SPACING = 16;
   constexpr auto STROKE_SEGMENT_MARGIN = 4;
   constexpr auto STROKE_BOTTOM_MARGIN = 10;
+  constexpr auto STROKE_LABEL_SPACING = 9;
   constexpr auto BLEND_MODE_SPACING = 4;
   constexpr auto MODE_BUTTON_HEIGHT = 26;
   constexpr auto MODE_ROW_MARGIN = 3;
@@ -2404,6 +2405,7 @@ namespace {
     for(auto [path, label] : {std::pair("stroke.width", "Size"),
         std::pair("stroke.dash", "Dash"), std::pair("stroke.gap", "Gap")}) {
       if(auto field = make_number(binding, path, label)) {
+        field->layout()->setSpacing(STROKE_LABEL_SPACING);
         layout->addWidget(field, 1);
       }
     }

@@ -373,6 +373,28 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(line.mapTo(section, QPoint(0, 0)).x() - segments == 16);
   }
 
+  TEST_CASE("field_labels") {
+    auto theme = ThemeScope();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    editor.get_selection().select(ids.m_background);
+    QCoreApplication::processEvents();
+    auto labels = 0;
+    for(auto label : inspector.findChildren<QLabel*>("field_label")) {
+      REQUIRE(label->font().pixelSize() == 10);
+      if(label->text() == "Opacity" || label->text() == "Blend Mode") {
+        REQUIRE(label->height() == 15);
+        ++labels;
+      }
+    }
+    REQUIRE(labels == 2);
+  }
+
   TEST_CASE("switch_labels") {
     auto document = Document();
     auto ids = build_test_document(document);

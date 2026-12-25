@@ -303,6 +303,10 @@ QLabel#field_label {
   color: #8E8E8E;
   font-size: 11px;
 }
+QWidget#inspector_content QLabel#field_label {
+  font-size: 10px;
+  min-height: 15px;
+}
 QLabel#row_label {
   color: #3F3F3F;
   font-size: 12px;
