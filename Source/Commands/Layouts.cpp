@@ -27,6 +27,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto TOLERANCE = 1e-6;
+  constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto DEFAULT_MARGIN = 10.0;
@@ -215,6 +216,13 @@ namespace {
       is_near(left.m_height, right.m_height);
   }
 
+  bool is_near(const Rect& left, const Rect& right, double tolerance) {
+    return std::abs(left.m_x - right.m_x) <= tolerance &&
+      std::abs(left.m_y - right.m_y) <= tolerance &&
+      std::abs(left.m_width - right.m_width) <= tolerance &&
+      std::abs(left.m_height - right.m_height) <= tolerance;
+  }
+
   bool is_near(const Matrix& left, const Matrix& right) {
     return is_near(left.m_a, right.m_a) && is_near(left.m_b, right.m_b) &&
       is_near(left.m_c, right.m_c) && is_near(left.m_d, right.m_d) &&
@@ -351,6 +359,19 @@ namespace {
       right.get_bottom() > left.get_top();
   }
 
+  bool is_mirrored(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      auto group = node->get_group();
+      if(group && group->m_component_instance &&
+          !group->m_component_instance->m_is_main) {
+        return true;
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
+  }
+
   void fit_background(Context& context, const NodeId& group,
       const NodeId& background, const Rect& content, const Margins& padding,
       const Baseline* baseline) {
@@ -374,6 +395,11 @@ namespace {
     }
     auto current = measure_child(document, background, *context.m_measurer);
     if(!current || is_near(*current, target)) {
+      return;
+    }
+    if(document.get(background).get_reference() &&
+        is_mirrored(document, background) &&
+        is_near(*current, target, LAYOUT_TOLERANCE)) {
       return;
     }
     if(baseline && baseline->m_background_record &&
@@ -1218,19 +1244,6 @@ namespace {
     }
     context.m_transaction->replace_payload(id, std::move(payload));
     context.m_is_changed = true;
-  }
-
-  bool is_mirrored(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
-      auto group = node->get_group();
-      if(group && group->m_component_instance &&
-          !group->m_component_instance->m_is_main) {
-        return true;
-      }
-      node = document.find(node->m_parent);
-    }
-    return false;
   }
 
   bool refresh_background(Context& context, const Analysis& analysis,

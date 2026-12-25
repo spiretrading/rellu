@@ -5603,6 +5603,43 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(placed.m_tx == own.m_tx + moved.m_tx - before.m_tx);
   }
 
+  TEST_CASE("mirrored_background_within_tolerance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+      panel = transaction.append(
+        parts.m_group, make_header("Panel", make_translation(0, 50)), payload);
+      transaction.append(
+        panel, make_header("Back"), make_rectangle_shape(30, 20));
+      transaction.append(panel, make_header("Dot", make_translation(5, 5)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy = document.get(instance).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copy);
+      transaction.commit();
+    }
+    auto back = document.get(copy).m_children.front();
+    auto dot = document.get(copy).m_children.back();
+    REQUIRE(document.get(back).get_reference());
+    edit(history, dot, std::make_unique<TranslateCommand>(
+      std::vector{dot}, Point(0, 0.001)));
+    REQUIRE(document.get(back).get_reference());
+    edit(history, dot, std::make_unique<TranslateCommand>(
+      std::vector{dot}, Point(0, 1)));
+    REQUIRE(!document.get(back).get_reference());
+  }
+
   TEST_CASE("padded_background_switch_and_restore") {
     auto document = Document();
     auto parts = build_parts(document);
