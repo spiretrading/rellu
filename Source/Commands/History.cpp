@@ -601,16 +601,19 @@ bool History::refresh() {
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
   auto interior = remove_interiors(*m_document, kept, changes);
   m_layout.m_recloned.insert(kept.begin(), kept.end());
+  m_layout.m_kept = roots;
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   if(is_reverted()) {
     m_layout.m_recloned.clear();
+    m_layout.m_kept.clear();
     return false;
   }
   auto is_laid_out = refresh_layouts(*m_document, changes, m_layout);
   m_layout.m_recloned.clear();
+  m_layout.m_kept.clear();
   if(is_laid_out) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {

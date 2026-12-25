@@ -635,6 +635,34 @@ TEST_SUITE("Clipboard") {
       get_union(other, target.get_selection().get_primary()) != stored);
   }
 
+  TEST_CASE("kept_interior_margins") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      cell = transaction.append(ids.m_artboard, make_header("Cell"), Group());
+      auto label = make_header("Label");
+      label.m_stack_margin = 0;
+      transaction.append(cell, label, make_rectangle_shape(20, 10));
+      auto frame = make_header("Frame");
+      frame.m_stack_margin = 4;
+      transaction.append(cell, frame, make_rectangle_shape(30, 14));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {cell}));
+    auto paste = editor.execute(clipboard.make_paste_command());
+    REQUIRE(paste);
+    REQUIRE(!paste->get_kept_interiors().empty());
+    auto& children =
+      document.get(editor.get_selection().get_primary()).m_children;
+    REQUIRE(children.size() == 2);
+    REQUIRE(document.get(children[0]).m_header.m_stack_margin == 0);
+    REQUIRE(document.get(children[1]).m_header.m_stack_margin == 4);
+  }
+
   TEST_CASE("kept_interior_guards") {
     auto document = Document();
     auto ids = build_test_document(document);

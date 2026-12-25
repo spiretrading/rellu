@@ -1409,8 +1409,8 @@ namespace {
       plan->m_had_background != group->m_stack->m_has_background;
   }
 
-  std::vector<NodeId> find_cleared_margins(
-      const Document& document, const ChangeSet& changes) {
+  std::vector<NodeId> find_cleared_margins(const Document& document,
+      const ChangeSet& changes, const std::unordered_set<NodeId>& kept) {
     auto inserted = std::unordered_set<NodeId>(
       changes.m_inserted.begin(), changes.m_inserted.end());
     auto arrivals = changes.m_moved;
@@ -1440,7 +1440,8 @@ namespace {
         cleared.push_back(id);
       }
       auto group = node->get_group();
-      if(!node->get_reference() && (!group || !group->m_stack)) {
+      if(!node->get_reference() && (!group || !group->m_stack) &&
+          !kept.contains(id)) {
         for(auto& child : node->m_children) {
           if(document.get(child).m_header.m_stack_margin) {
             cleared.push_back(child);
@@ -3059,7 +3060,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       changes.m_modified.empty()) {
     return false;
   }
-  auto cleared = find_cleared_margins(document, changes);
+  auto cleared = find_cleared_margins(document, changes, options.m_kept);
   auto analysis = analyze(document, changes);
   if(!analysis.m_references.empty()) {
     auto transaction = Transaction(document, TransactionPurpose::AMEND);

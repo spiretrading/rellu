@@ -43,6 +43,12 @@ namespace Rellu {
      * layouts as Adobe XD keeps those of a clone.
      */
     std::unordered_set<NodeId> m_recloned;
+
+    /**
+     * The layers pasted with their contents kept as copied, whose own
+     * layers keep the margins they were copied with as Adobe XD keeps them.
+     */
+    std::unordered_set<NodeId> m_kept;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */
