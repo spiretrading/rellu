@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -292,6 +293,48 @@ TEST_SUITE("Clipboard") {
     auto reference = document.get(children.front()).get_reference();
     REQUIRE(reference);
     REQUIRE(reference->m_source == back);
+  }
+
+  TEST_CASE("paste_of_instance_layers_in_main") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto box = transaction.append(ids.m_master, make_header("Box"), Group());
+      auto icon = transaction.append(box, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto restored = editor.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        ids.m_component, make_translation(200, 200)));
+    REQUIRE(restored);
+    auto main =
+      static_cast<const RestoreMainComponentCommand*>(restored)->get_main();
+    auto box = document.get(main).m_children.back();
+    REQUIRE(document.get(box).get_reference());
+    REQUIRE(document.get(document.get(box).m_children.back()).get_reference());
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {box}));
+    editor.get_selection().select(box);
+    auto target = make_target(std::vector{box}, std::nullopt);
+    target.m_container = main;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto pasted = editor.get_selection().get_nodes().front();
+    auto nodes = std::vector{pasted};
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      auto& node = document.get(nodes[i]);
+      REQUIRE(!node.get_reference());
+      nodes.insert(nodes.end(), node.m_children.begin(), node.m_children.end());
+    }
+    REQUIRE(nodes.size() == 3);
+    auto masters = std::vector<NodeId>();
+    for(auto& entry : get_instance_role(document.get(main))->m_sync_map) {
+      masters.push_back(entry.second);
+    }
+    std::ranges::sort(masters);
+    REQUIRE(std::ranges::adjacent_find(masters) == masters.end());
   }
 
   TEST_CASE("paste_with_source_selected") {

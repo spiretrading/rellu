@@ -765,6 +765,20 @@ namespace {
     }
     return true;
   }
+
+  void materialize_loose_references(
+      const Document& document, Transaction& transaction, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node || get_instance_role(*node)) {
+      return;
+    }
+    if(node->get_reference()) {
+      materialize_reference(document, transaction, id);
+    }
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      materialize_loose_references(document, transaction, child);
+    }
+  }
 }
 
 struct Clipboard::Content {
@@ -1652,6 +1666,12 @@ class Clipboard::PasteCommand : public Command {
         m_kept = find_kept_interiors(document);
       }
       resync_dangling(document, transaction);
+      for(auto& copy : m_copies) {
+        if(auto node = document.find(copy);
+            node && !find_instance(document, node->m_parent).is_nil()) {
+          materialize_loose_references(document, transaction, copy);
+        }
+      }
     }
 
     std::vector<NodeId> get_kept_interiors() const override {
