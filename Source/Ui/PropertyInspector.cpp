@@ -86,6 +86,10 @@ namespace {
   constexpr auto MODE_ROW_MARGIN = 3;
   constexpr auto ICON_BUTTON_SIZE = 30;
   constexpr auto ICON_SIZE = 20;
+  constexpr auto PLUS_BUTTON_WIDTH = 11;
+  constexpr auto PLUS_ICON_SIZE = 15;
+  constexpr auto CUBE_BUTTON_WIDTH = 21;
+  constexpr auto CUBE_ICON_SIZE = 22;
   constexpr auto SEGMENT_SIZE = 32;
   constexpr auto STROKE_SEGMENT_WIDTH = 34;
   constexpr auto SWATCH_WIDTH = 32;
@@ -540,6 +544,12 @@ namespace {
     button->setFixedSize(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE);
     button->setToolTip(translate("inspector", tip));
     button->setAccessibleName(translate("inspector", tip));
+    return button;
+  }
+
+  QToolButton* fit_header(QToolButton* button, int width, int icon) {
+    button->setFixedSize(width, HEADER_HEIGHT);
+    button->setIconSize(QSize(icon, icon));
     return button;
   }
 
@@ -1583,9 +1593,9 @@ namespace {
 
   void build_component(const Binding& binding, SectionFrame& frame) {
     if(!binding.m_find("component.name")) {
-      frame.m_header->addWidget(make_action_button(
-        binding, Glyph::PLUS, "Make Component",
-        "object.make_component"));
+      frame.m_header->addWidget(fit_header(make_action_button(
+        binding, Glyph::PLUS, "Make Component", "object.make_component"),
+        PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
       return;
     }
     auto is_main = static_cast<bool>(binding.m_find("component.main"));
@@ -1603,7 +1613,8 @@ namespace {
       add->setPopupMode(QToolButton::InstantPopup);
       add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
         !binding.m_find("component.linked"));
-      frame.m_header->addWidget(add);
+      frame.m_header->addWidget(
+        fit_header(add, PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
     }
     if(auto name = make_text_field(binding, "component.name", QString())) {
       frame.m_layout->addWidget(name);
@@ -1632,8 +1643,9 @@ namespace {
     auto is_artboard =
       static_cast<bool>(binding.m_find("transform.orientation"));
     if(!is_artboard && binding.m_find("transform.rotation")) {
-      frame.m_header->addWidget(make_action_button(
-        binding, Glyph::CUBE, "3D Transforms", "view.transforms_3d"));
+      frame.m_header->addWidget(fit_header(make_action_button(
+        binding, Glyph::CUBE, "3D Transforms", "view.transforms_3d"),
+        CUBE_BUTTON_WIDTH, CUBE_ICON_SIZE));
     }
     auto grid = new QWidget();
     auto layout = new QGridLayout(grid);
@@ -2967,7 +2979,8 @@ void PropertyInspector::build(int scroll) {
       "Interaction", std::nullopt, get_section_metrics("interaction"));
     auto add = make_icon_button(Glyph::PLUS, "Add Interaction");
     add->setEnabled(false);
-    frame.m_header->addWidget(add);
+    frame.m_header->addWidget(
+      fit_header(add, PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
     frame.m_layout->addWidget(make_static_combo("Trigger", "Tap"));
     frame.m_layout->addWidget(make_static_combo("Type", "Transition"));
     frame.m_layout->addWidget(make_static_combo("Destination", ""));

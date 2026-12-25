@@ -427,6 +427,41 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(icons == 1);
   }
 
+  TEST_CASE("header_buttons") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    QCoreApplication::processEvents();
+    auto check = [&] (const char* path, const QString& name, QSize size,
+        int icon) {
+      auto section = inspector.find_section(path);
+      REQUIRE(section);
+      auto button = static_cast<QToolButton*>(nullptr);
+      for(auto candidate : section->findChildren<QToolButton*>()) {
+        if(candidate->accessibleName() == name) {
+          button = candidate;
+        }
+      }
+      REQUIRE(button);
+      REQUIRE(button->size() == size);
+      REQUIRE(button->iconSize() == QSize(icon, icon));
+      auto heading = section->findChild<QLabel*>("section_heading");
+      REQUIRE(heading);
+      auto center = [&] (QWidget& widget) {
+        return widget.mapTo(section, widget.rect().center()).y();
+      };
+      REQUIRE(center(*button) == center(*heading));
+      REQUIRE(button->mapTo(section, QPoint(button->width(), 0)).x() ==
+        section->width() - 16);
+    };
+    check("component", "Make Component", QSize(11, 19), 15);
+    check("transform", "3D Transforms", QSize(21, 19), 22);
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);
