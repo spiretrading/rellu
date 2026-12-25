@@ -319,6 +319,38 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(image.pixelColor(10, 1).alpha() == 0);
   }
 
+  TEST_CASE("layout_modes") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_background).m_header;
+      header.m_constraints.m_is_enabled = true;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    auto buttons = std::vector<QToolButton*>();
+    for(auto button :
+        inspector.find_section("layout")->findChildren<QToolButton*>()) {
+      if(button->text() == "Auto" || button->text() == "Manual") {
+        buttons.push_back(button);
+      }
+    }
+    REQUIRE(buttons.size() == 2);
+    REQUIRE(buttons[0]->objectName() == "mode_left");
+    REQUIRE(buttons[1]->objectName() == "mode_right");
+    for(auto button : buttons) {
+      REQUIRE(button->height() == 26);
+      REQUIRE(button->sizePolicy().horizontalPolicy() == QSizePolicy::Ignored);
+    }
+    REQUIRE(buttons[0]->parentWidget() == buttons[1]->parentWidget());
+    REQUIRE(buttons[0]->parentWidget()->layout()->contentsMargins().top() ==
+      3);
+  }
+
   TEST_CASE("width") {
     auto document = Document();
     auto ids = build_test_document(document);

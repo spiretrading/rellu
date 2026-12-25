@@ -442,6 +442,28 @@ QToolButton#text_button[repeat_grid="true"] {
 QToolButton#text_button:disabled {
   color: #B8B8B8;
 }
+QToolButton#mode_left, QToolButton#mode_right {
+  background: #FAFAFA;
+  border: 1px solid #DDDDDD;
+  color: #3F3F3F;
+  font-size: 12px;
+  padding: 0px;
+}
+QToolButton#mode_left {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+QToolButton#mode_right {
+  border-left: none;
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+QToolButton#mode_left:checked, QToolButton#mode_right:checked {
+  color: #1492E6;
+}
+QToolButton#mode_left:disabled, QToolButton#mode_right:disabled {
+  color: #B8B8B8;
+}
 QToolButton#joined_left, QToolButton#joined_right {
   background: #FAFAFA;
   border: 1px solid #E4E4E4;

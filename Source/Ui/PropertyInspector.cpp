@@ -78,6 +78,8 @@ namespace {
   constexpr auto STROKE_SEGMENT_MARGIN = 4;
   constexpr auto STROKE_BOTTOM_MARGIN = 10;
   constexpr auto BLEND_MODE_SPACING = 4;
+  constexpr auto MODE_BUTTON_HEIGHT = 26;
+  constexpr auto MODE_ROW_MARGIN = 3;
   constexpr auto ICON_BUTTON_SIZE = 30;
   constexpr auto ICON_SIZE = 20;
   constexpr auto SEGMENT_SIZE = 32;
@@ -247,7 +249,7 @@ namespace {
       Switch() {
         setCheckable(true);
         setFocusPolicy(Qt::NoFocus);
-        setFixedSize(32, 18);
+        setFixedSize(34, 18);
       }
 
     protected:
@@ -256,7 +258,7 @@ namespace {
         painter.setRenderHint(QPainter::Antialiasing);
         auto color = isEnabled() ? QColor(0x4B, 0x4B, 0x4B) :
           QColor(0xC8, 0xC8, 0xC8);
-        auto track = QRectF(1.5, 2.5, width() - 3, height() - 5);
+        auto track = QRectF(3.5, 2.5, 25, height() - 5);
         auto radius = track.height() / 2;
         if(isChecked()) {
           painter.setPen(Qt::NoPen);
@@ -1737,7 +1739,9 @@ namespace {
     auto buttons = std::make_shared<std::vector<QToolButton*>>();
     for(auto [index, text] : {std::pair(0, "Auto"), std::pair(1, "Manual")}) {
       auto button = new QToolButton();
-      button->setObjectName("text_button");
+      button->setObjectName(index == 0 ? "mode_left" : "mode_right");
+      button->setFixedHeight(MODE_BUTTON_HEIGHT);
+      button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
       button->setFocusPolicy(Qt::NoFocus);
       button->setCheckable(true);
       button->setText(translate("inspector.layout.resize", text));
@@ -1762,6 +1766,7 @@ namespace {
             choice->m_index == static_cast<int>(i));
         }
       });
+    layout->setContentsMargins(0, MODE_ROW_MARGIN, 0, 0);
     frame.m_layout->addWidget(modes);
     if(!binding.m_find("layout.responsive.top")) {
       return;
