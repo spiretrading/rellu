@@ -812,6 +812,16 @@ void SceneBuilder::invalidate_transform(const NodeId& id) {
   report(id, true);
 }
 
+void SceneBuilder::invalidate_inserted(const NodeId& id) {
+  if(m_subtrees.empty()) {
+    return;
+  }
+  invalidate_dependents(id);
+  if(m_document->find(id)) {
+    forget(id);
+  }
+}
+
 void SceneBuilder::report(const NodeId& id, bool is_moved) {
   if(m_subtrees.empty()) {
     return;

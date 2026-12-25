@@ -328,6 +328,14 @@ namespace Rellu {
       void invalidate_transform(const NodeId& id);
 
       /**
+       * Reports a node inserted along with its parent, discarding what
+       * build_lists keeps of the node itself and of the conversions that
+       * depend on it, leaving its ancestors to the parent's report.
+       * @param id The id of the node inserted.
+       */
+      void invalidate_inserted(const NodeId& id);
+
+      /**
        * Discards what is cached of a node, as when it is removed.
        * @param id The node's id.
        */

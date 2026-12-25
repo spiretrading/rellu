@@ -548,8 +548,17 @@ void Scene::on_change(const ChangeSet& changes) {
         }))) {
     m_floating_contents.clear();
   }
+  auto inserted = changes.m_inserted;
+  std::sort(inserted.begin(), inserted.end());
   for(auto& id : changes.m_inserted) {
-    mark(id, false);
+    auto node = m_document->find(id);
+    if(node && std::binary_search(
+        inserted.begin(), inserted.end(), node->m_parent)) {
+      m_builder.invalidate_inserted(id);
+      mark_dependents(id);
+    } else {
+      mark(id, false);
+    }
   }
   for(auto& id : changes.m_moved) {
     mark(id, false);
