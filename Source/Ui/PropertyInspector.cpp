@@ -763,7 +763,7 @@ namespace {
     } else if(path == "appearance") {
       return SectionMetrics(SIDE_MARGIN, 14, 24, 23);
     } else if(path == "grid") {
-      return SectionMetrics(SIDE_MARGIN, 14, 15, 31);
+      return SectionMetrics(SIDE_MARGIN, 14, 15, 30);
     }
     return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 16);
   }

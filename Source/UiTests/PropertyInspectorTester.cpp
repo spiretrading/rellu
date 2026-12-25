@@ -279,7 +279,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(find("appearance")->layout()->contentsMargins() ==
       QMargins(16, 14, 16, 23));
     REQUIRE(find("grid")->layout()->contentsMargins() ==
-      QMargins(16, 14, 16, 31));
+      QMargins(16, 14, 16, 30));
     auto rules = 0;
     for(auto rule : inspector.findChildren<QFrame*>("section_rule")) {
       if(rule->minimumHeight() == rule->maximumHeight()) {

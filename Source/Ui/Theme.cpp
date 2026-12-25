@@ -339,9 +339,9 @@ QComboBox#choice_field {
   border: 1px solid #DDDDDD;
   border-radius: 4px;
   color: #3F3F3F;
-  font-size: 13px;
-  padding: 4px 10px;
-  min-height: 20px;
+  font-size: 12px;
+  padding: 4px 10px 4px 15px;
+  min-height: 22px;
 }
 QComboBox#choice_field:disabled {
   color: #B8B8B8;
