@@ -1469,11 +1469,22 @@ TEST_SUITE("PropertyInspector") {
     Q_EMIT state_name.editingFinished();
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
       m_states.front().m_name == "Pressed");
-    auto combo = qobject_cast<QComboBox*>(
-      inspector.find_field("component.state"));
-    REQUIRE(combo);
-    REQUIRE(combo->count() == 2);
-    Q_EMIT combo->activated(0);
+    section = inspector.find_section("component");
+    REQUIRE(!section->findChild<QComboBox*>());
+    auto rows = std::vector<QWidget*>();
+    for(auto row : section->findChildren<QWidget*>("state_row")) {
+      if(row->isVisibleTo(section)) {
+        rows.push_back(row);
+      }
+    }
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows[1]->property("selected").toBool());
+    REQUIRE(rows[0]->findChild<QToolButton*>()->toolTip() == "Add State");
+    auto press = QMouseEvent(QEvent::MouseButtonPress, QPointF(100, 16),
+      rows[0]->mapToGlobal(QPointF(100, 16)), Qt::LeftButton, Qt::LeftButton,
+      Qt::NoModifier);
+    QApplication::sendEvent(rows[0], &press);
+    QCoreApplication::processEvents();
     REQUIRE(get_instance_role(document.get(main))->m_state.is_nil());
     REQUIRE(!find_property(inspector.get_properties(), "component.state_name"));
   }

@@ -375,6 +375,10 @@ QToolButton#state_action {
   border: none;
   border-radius: 4px;
 }
+QToolButton#state_action::menu-indicator {
+  image: none;
+  width: 0px;
+}
 QComboBox#choice_field {
   background: #FAFAFA;
   border: 1px solid #DDDDDD;

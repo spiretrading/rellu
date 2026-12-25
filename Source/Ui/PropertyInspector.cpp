@@ -107,6 +107,7 @@ namespace {
   constexpr auto STATE_ICON_SPACING = 4;
   constexpr auto STATE_BUTTON_SIZE = 24;
   constexpr auto PENCIL_ICON_SIZE = 13;
+  constexpr auto STATE_PLUS_ICON_SIZE = 16;
   constexpr auto LINE_EDIT_MARGIN = 2;
   const auto INACTIVE_ICON_COLOR = QColor(0xC4, 0xC4, 0xC4);
   constexpr auto SEGMENT_SIZE = 32;
@@ -1649,7 +1650,7 @@ namespace {
     layout.addWidget(row);
   }
 
-  QWidget* make_state_row(const Binding& binding, int index) {
+  QWidget* make_state_row(const Binding& binding, int index, bool is_main) {
     auto row = new StateRow();
     row->setObjectName("state_row");
     row->setAttribute(Qt::WA_StyledBackground);
@@ -1667,6 +1668,32 @@ namespace {
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(label, 1);
     if(index != 0) {
+      return row;
+    }
+    if(is_main) {
+      auto add = new QToolButton();
+      add->setObjectName("state_action");
+      add->setAutoRaise(true);
+      add->setFocusPolicy(Qt::NoFocus);
+      add->setFixedSize(STATE_BUTTON_SIZE, STATE_BUTTON_SIZE);
+      add->setIconSize(QSize(STATE_PLUS_ICON_SIZE, STATE_PLUS_ICON_SIZE));
+      add->setIcon(get_icon(Glyph::PLUS));
+      auto tip = translate("inspector", "Add State");
+      add->setToolTip(tip);
+      add->setAccessibleName(tip);
+      auto menu = new QMenu(add);
+      for(auto name : {"component.add_state", "component.add_hover_state",
+          "component.add_toggle_state"}) {
+        if(auto action =
+            binding.m_actions ? binding.m_actions->find(name) : nullptr) {
+          menu->addAction(action);
+        }
+      }
+      add->setMenu(menu);
+      add->setPopupMode(QToolButton::InstantPopup);
+      add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
+        !binding.m_find("component.linked"));
+      layout->addWidget(add);
       return row;
     }
     auto edit = new QToolButton();
@@ -1697,7 +1724,7 @@ namespace {
     return row;
   }
 
-  QWidget* make_state_list(const Binding& binding) {
+  QWidget* make_state_list(const Binding& binding, bool is_main) {
     auto path = std::string("component.state");
     auto property = binding.m_find(path);
     if(!property || !std::holds_alternative<Choice>(property->m_value)) {
@@ -1718,8 +1745,10 @@ namespace {
       rows->clear();
       *options = names;
       for(auto i = 0; i != names.size(); ++i) {
-        auto row = static_cast<StateRow*>(make_state_row(binding, i));
-        row->findChild<QLabel*>("state_label")->setText(names[i]);
+        auto row =
+          static_cast<StateRow*>(make_state_row(binding, i, is_main));
+        auto label = row->findChild<QLabel*>("state_label");
+        label->setText(names[i]);
         row->setEnabled(binding.m_is_enabled);
         if(editor && binding.m_is_enabled) {
           row->m_select = [=, commit = binding.m_commit,
@@ -1740,8 +1769,9 @@ namespace {
         row->style()->unpolish(row);
         row->style()->polish(row);
         row->findChild<QLabel*>("state_icon")->setPixmap(
-          make_icon(Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
-            INACTIVE_ICON_COLOR).pixmap(
+          make_icon(is_main ? Glyph::LAYER_MAIN_COMPONENT :
+            Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
+              INACTIVE_ICON_COLOR).pixmap(
               QSize(STATE_ICON_SIZE, STATE_ICON_SIZE)));
       }
     };
@@ -1762,7 +1792,8 @@ namespace {
     return list;
   }
 
-  void build_instance(const Binding& binding, SectionFrame& frame) {
+  void build_component_list(
+      const Binding& binding, SectionFrame& frame, bool is_main) {
     auto margins = frame.m_layout->contentsMargins();
     frame.m_layout->setContentsMargins(0, margins.top(), 0, STATE_LIST_BOTTOM);
     frame.m_layout->setSpacing(0);
@@ -1786,9 +1817,21 @@ namespace {
       frame.m_layout->addSpacing(COMPONENT_NAME_GAP);
       frame.m_layout->addWidget(name);
     }
-    if(auto list = make_state_list(binding)) {
+    if(auto list = make_state_list(binding, is_main)) {
       frame.m_layout->addSpacing(STATE_LIST_GAP);
       frame.m_layout->addWidget(list);
+    }
+    if(auto state_name =
+        make_text_field(binding, "component.state_name", QString())) {
+      auto edits = new QWidget();
+      auto layout = new QVBoxLayout(edits);
+      layout->setContentsMargins(
+        margins.left(), SECTION_SPACING, margins.right(), 0);
+      layout->setSpacing(SECTION_SPACING);
+      layout->addWidget(state_name);
+      layout->addWidget(make_text_button(
+        binding, "Delete State", "component.delete_state"));
+      frame.m_layout->addWidget(edits);
     }
   }
 
@@ -1799,40 +1842,8 @@ namespace {
         PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
       return;
     }
-    if(!binding.m_find("component.main")) {
-      build_instance(binding, frame);
-      return;
-    }
-    auto add = make_icon_button(Glyph::PLUS, "Add State");
-    auto menu = new QMenu(add);
-    for(auto name : {"component.add_state", "component.add_hover_state",
-        "component.add_toggle_state"}) {
-      if(auto action =
-          binding.m_actions ? binding.m_actions->find(name) : nullptr) {
-        menu->addAction(action);
-      }
-    }
-    add->setMenu(menu);
-    add->setPopupMode(QToolButton::InstantPopup);
-    add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
-      !binding.m_find("component.linked"));
-    frame.m_header->addWidget(
-      fit_header(add, PLUS_BUTTON_WIDTH, PLUS_ICON_SIZE));
-    if(auto name = make_text_field(binding, "component.name", QString())) {
-      frame.m_layout->addWidget(name);
-    }
-    auto layout = static_cast<QHBoxLayout*>(nullptr);
-    auto row = make_row(layout);
-    if(auto state = make_combo(binding, "component.state")) {
-      layout->addWidget(state, 1);
-    }
-    frame.m_layout->addWidget(row);
-    if(auto state_name =
-        make_text_field(binding, "component.state_name", QString())) {
-      frame.m_layout->addWidget(state_name);
-      frame.m_layout->addWidget(make_text_button(
-        binding, "Delete State", "component.delete_state"));
-    }
+    build_component_list(binding, frame,
+      static_cast<bool>(binding.m_find("component.main")));
   }
 
 
