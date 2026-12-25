@@ -486,6 +486,8 @@ TEST_SUITE("PropertyInspector") {
       auto segments = 0;
       for(auto button : block->findChildren<QToolButton*>("segment")) {
         REQUIRE(button->size() == QSize(32, 32));
+        REQUIRE(button->property("edge").toString() ==
+          (segments == 0 ? "left" : "right"));
         REQUIRE(button->mapTo(block, QPoint(0, 0)).x() ==
           left + 32 * segments);
         ++segments;

@@ -1301,6 +1301,14 @@ namespace {
     QString m_tip;
   };
 
+  void set_segment_edges(const std::vector<QToolButton*>& buttons) {
+    for(auto i = std::size_t(0); i != buttons.size(); ++i) {
+      auto edge = buttons.size() == 1 ? "both" : i == 0 ? "left" :
+        i + 1 == buttons.size() ? "right" : "middle";
+      buttons[i]->setProperty("edge", edge);
+    }
+  }
+
   QWidget* make_segments(const Binding& binding, const std::string& path,
       std::vector<Segment> segments, bool is_toggle = false,
       int width = SEGMENT_SIZE, int height = SEGMENT_SIZE) {
@@ -1347,6 +1355,8 @@ namespace {
     }
     if(is_toggle) {
       layout->setSpacing(4);
+    } else {
+      set_segment_edges(*buttons);
     }
     binding.m_register(path, container, static_cast<bool>(editor),
       [=] (const PropertyDescriptor& property) {
@@ -2239,13 +2249,16 @@ namespace {
       } else {
         auto placeholder = static_cast<QHBoxLayout*>(nullptr);
         auto disabled = make_row(placeholder, 0);
+        auto buttons = std::vector<QToolButton*>();
         for(auto& segment : segments) {
           auto button =
             make_icon_button(segment.m_glyph, segment.m_tip, "segment");
           button->setFixedSize(SEGMENT_SIZE, SEGMENT_SIZE);
           button->setEnabled(false);
           placeholder->addWidget(button);
+          buttons.push_back(button);
         }
+        set_segment_edges(buttons);
         layout->addWidget(disabled);
       }
       if(is_stack && binding.m_find("layout.stack.spacing")) {

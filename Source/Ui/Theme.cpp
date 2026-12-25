@@ -504,6 +504,21 @@ QToolButton#segment {
 QToolButton#segment:hover {
   background: #F0F0F0;
 }
+QToolButton#segment[edge="left"] {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+QToolButton#segment[edge="right"] {
+  border-left: none;
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+QToolButton#segment[edge="middle"] {
+  border-left: none;
+}
+QToolButton#segment[edge="both"] {
+  border-radius: 4px;
+}
 QToolButton#text_button {
   background: #FAFAFA;
   border: 1px solid #DDDDDD;
