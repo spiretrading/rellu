@@ -77,6 +77,75 @@ namespace {
     return static_cast<const InsertInstanceCommand*>(command)->get_instance();
   }
 
+  struct Nest {
+    ComponentId m_inner;
+    StateId m_hover;
+    StateId m_pressed;
+    NodeId m_main;
+    NodeId m_master;
+    NodeId m_copy;
+    NodeId m_other;
+  };
+
+  Nest build_nest(Document& document, History& history, int depth) {
+    auto nest = Nest();
+    auto artboard = NodeId();
+    auto group = NodeId();
+    {
+      auto artboard_payload = Artboard();
+      artboard_payload.m_frame = Rect(0, 0, 800, 600);
+      auto transaction = Transaction(document);
+      artboard =
+        transaction.append(NodeId(), make_header("Artboard"), artboard_payload);
+      group = transaction.append(
+        artboard, make_header("Inner", make_translation(10, 10)), Group());
+      transaction.append(group, make_header("Fill"),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+    }
+    nest.m_inner = make_component(history, group);
+    auto add_state = [&] (std::string name, StateKind kind) {
+      auto command = history.execute(std::make_unique<AddStateCommand>(
+        nest.m_inner, std::move(name), kind));
+      return static_cast<const AddStateCommand&>(*command).get_state();
+    };
+    nest.m_hover = add_state("Hover", StateKind::HOVER);
+    nest.m_pressed = add_state("Pressed", StateKind::NEW);
+    auto component = nest.m_inner;
+    for(auto level = 0; level != depth; ++level) {
+      {
+        auto transaction = Transaction(document);
+        group = transaction.append(artboard, make_header("Level",
+          make_translation(10, 100 + 100 * level)), Group());
+        transaction.commit();
+      }
+      add_instance(history, component, group, 5, 5);
+      component = make_component(history, group);
+    }
+    nest.m_main = group;
+    nest.m_master =
+      document.get_resources().m_components.at(component).m_master;
+    nest.m_copy = add_instance(history, component, artboard, 400, 100);
+    nest.m_other = add_instance(history, component, artboard, 400, 300);
+    return nest;
+  }
+
+  NodeId find_nested(
+      const Document& document, const NodeId& root, const ComponentId& id) {
+    auto pending = std::vector{root};
+    while(!pending.empty()) {
+      auto current = pending.back();
+      pending.pop_back();
+      if(auto role = get_instance_role(document.get(current));
+          role && role->m_component == id) {
+        return current;
+      }
+      auto& children = document.get(current).m_children;
+      pending.insert(pending.end(), children.begin(), children.end());
+    }
+    return NodeId();
+  }
+
   NodeId find_copy(const Document& document, const NodeId& instance,
       const NodeId& source) {
     for(auto& entry : get_role(document, instance).m_sync_map) {
@@ -5809,6 +5878,48 @@ TEST_SUITE("ComponentCommands") {
       std::make_unique<DeleteCommand>(std::vector{base}));
     require_grouped(nested);
     require_xd_form(document);
+  }
+
+  TEST_CASE("deep_instance_switched_in_main") {
+    for(auto depth : {2, 3}) {
+      auto document = Document();
+      auto history = History(document);
+      auto nest = build_nest(document, history, depth);
+      auto in_main = find_nested(document, nest.m_main, nest.m_inner);
+      auto in_master = find_nested(document, nest.m_master, nest.m_inner);
+      auto in_copy = find_nested(document, nest.m_copy, nest.m_inner);
+      auto in_other = find_nested(document, nest.m_other, nest.m_inner);
+      REQUIRE(history.execute(make_instance_edit(document,
+        std::vector{in_copy}, std::make_unique<SetInstanceStateCommand>(
+          std::vector{in_copy}, nest.m_pressed))));
+      REQUIRE(history.execute(make_instance_edit(document,
+        std::vector{in_main}, std::make_unique<SetInstanceStateCommand>(
+          std::vector{in_main}, nest.m_hover))));
+      REQUIRE(get_role(document, in_main).m_state == nest.m_hover);
+      REQUIRE(get_role(document, in_master).m_state == nest.m_hover);
+      REQUIRE(get_role(document, in_other).m_state == nest.m_hover);
+      REQUIRE(get_role(document, in_copy).m_state == nest.m_pressed);
+      REQUIRE(history.undo());
+      REQUIRE(get_role(document, in_main).m_state.is_nil());
+      REQUIRE(get_role(document, in_master).m_state.is_nil());
+      REQUIRE(get_role(document, in_other).m_state.is_nil());
+      REQUIRE(get_role(document, in_copy).m_state == nest.m_pressed);
+    }
+  }
+
+  TEST_CASE("deep_instance_switched_in_instance") {
+    auto document = Document();
+    auto history = History(document);
+    auto nest = build_nest(document, history, 2);
+    auto in_copy = find_nested(document, nest.m_copy, nest.m_inner);
+    REQUIRE(history.execute(make_instance_edit(document,
+      std::vector{in_copy}, std::make_unique<SetInstanceStateCommand>(
+        std::vector{in_copy}, nest.m_hover))));
+    REQUIRE(get_role(document, in_copy).m_state == nest.m_hover);
+    for(auto& root : {nest.m_main, nest.m_master, nest.m_other}) {
+      REQUIRE(get_role(
+        document, find_nested(document, root, nest.m_inner)).m_state.is_nil());
+    }
   }
 
   TEST_CASE("nested_instance_switched_in_main") {

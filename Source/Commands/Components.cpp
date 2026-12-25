@@ -3415,6 +3415,18 @@ namespace {
             get_source_tree(*m_document, instance);
       }
 
+      std::optional<Context> find_main_context(const NodeId& id) const {
+        auto context = find_context(id);
+        for(auto depth = 0; depth != MAXIMUM_DEPTH && context &&
+            context->m_kind == ContextKind::INSTANCE; ++depth) {
+          context = find_context(m_document->get(context->m_root).m_parent);
+        }
+        if(context && context->m_kind == ContextKind::MAIN) {
+          return context;
+        }
+        return std::nullopt;
+      }
+
       void follow_states(const ChangeSet& changes) {
         for(auto& change : changes.m_modified) {
           auto node = m_document->find(change.m_id);
@@ -3423,8 +3435,8 @@ namespace {
             continue;
           }
           auto role = *get_instance_role(*node);
-          auto context = find_context(node->m_parent);
-          if(context && context->m_kind == ContextKind::MAIN) {
+          auto context = find_main_context(node->m_parent);
+          if(context) {
             auto source = get_source(*context, change.m_id);
             if(shows_other_state(source, role)) {
               auto is_stored = has_stored_state(source, role.m_state);
