@@ -474,6 +474,28 @@ TEST_SUITE("PropertyInspector") {
     check("transform", "3D Transforms", QSize(21, 19), 22);
   }
 
+  TEST_CASE("corner_radius_field") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    QCoreApplication::processEvents();
+    auto& line = get_line(inspector, "geometry.radii.all");
+    REQUIRE(line.width() == 32);
+    auto section = inspector.find_section("geometry");
+    auto segments = 0;
+    for(auto button : section->findChildren<QToolButton*>()) {
+      if(button->toolTip() == "Different radius for each corner") {
+        segments = button->mapTo(section, QPoint(button->width(), 0)).x();
+      }
+    }
+    REQUIRE(line.mapTo(section, QPoint(0, 0)).x() - segments == 16);
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);

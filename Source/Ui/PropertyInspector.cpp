@@ -126,8 +126,10 @@ namespace {
   constexpr auto FIELD_HEIGHT = 28;
   constexpr auto SLIDER_ROW_HEIGHT = 24;
   constexpr auto SLIDER_FIELD_OFFSET = 6;
-  constexpr auto RADIUS_ROW_TOP = 4;
-  constexpr auto RADIUS_ROW_BOTTOM = 1;
+  constexpr auto RADIUS_ROW_TOP = 6;
+  constexpr auto RADIUS_ROW_BOTTOM = 0;
+  constexpr auto RADIUS_FIELD_WIDTH = 32;
+  constexpr auto RADIUS_FIELD_SPACING = 16;
   constexpr auto LINK_ROW_MARGIN = 3;
   constexpr auto GRID_FIRST_ROW_MARGIN = 17;
   constexpr auto GRID_ROW_MARGIN = 14;
@@ -2161,7 +2163,10 @@ namespace {
           "Different radius for each corner")}));
       auto choice = std::get_if<Choice>(&radii->m_value);
       if(choice && choice->m_index == 0 && !radii->m_is_mixed) {
-        layout->addWidget(make_number(binding, "geometry.radii.all"), 1);
+        layout->addSpacing(RADIUS_FIELD_SPACING - layout->spacing());
+        layout->addWidget(make_number(binding, "geometry.radii.all",
+          QString(), std::nullopt, RADIUS_FIELD_WIDTH));
+        layout->addStretch(1);
       } else {
         for(auto path : {"geometry.radii.top_left", "geometry.radii.top_right",
             "geometry.radii.bottom_right", "geometry.radii.bottom_left"}) {
