@@ -355,6 +355,11 @@ namespace {
       scroll = static_cast<int>(group->m_scroll_group->m_direction) + 1;
     }
     add(section, "scroll", "Scroll", Choice(scroll, SCROLL_DIRECTIONS));
+    if(auto parent = document.find(node.m_parent);
+        parent && parent->get_artboard()) {
+      add(section, "fixed_position", "Fix Position When Scrolling",
+        node.m_header.m_is_fixed_position);
+    }
     return section;
   }
 

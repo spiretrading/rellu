@@ -1285,6 +1285,8 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(get_label("layout.responsive.mode", shape,
       Choice(0, QStringList())) == "Auto Constraints");
     REQUIRE(get_label("layout.responsive.top", shape, true) == "Fix Top");
+    REQUIRE(get_label("transform.fixed_position", ids.m_ellipse, true) ==
+      "Fixed Position");
     REQUIRE(get_label("export.marked", shape, true) == "Mark for Export");
     REQUIRE(get_label("layout.padding", ids.m_card, true) ==
       "Enable/Disable Padding");
@@ -1330,6 +1332,13 @@ TEST_SUITE("PropertyInspector") {
     enter(inspector, "transform.width", "200");
     REQUIRE(get_text(inspector, "transform.height") == "100");
     REQUIRE(!inspector.find_field("transform.fixed_position"));
+    editor.get_selection().select(ids.m_ellipse);
+    auto fixed = qobject_cast<QCheckBox*>(
+      inspector.find_field("transform.fixed_position"));
+    REQUIRE(fixed);
+    fixed->click();
+    REQUIRE(document.get(ids.m_ellipse).m_header.m_is_fixed_position);
+    editor.get_selection().select(ids.m_background);
     auto mark =
       qobject_cast<QCheckBox*>(inspector.find_field("export.marked"));
     REQUIRE(mark);

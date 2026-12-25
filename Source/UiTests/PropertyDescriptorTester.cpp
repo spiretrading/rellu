@@ -683,6 +683,8 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_text(properties, "transform.lock_aspect") == "Yes");
     REQUIRE(!is_read_only(properties, "transform.lock_aspect"));
     REQUIRE(!find_property(properties, "transform.fixed_position"));
+    REQUIRE(get_text(extract_properties(document, ids.m_ellipse),
+      "transform.fixed_position") == "No");
     REQUIRE(get_text(properties, "layout.responsive.mode") == "Manual");
     REQUIRE(get_text(properties, "layout.responsive.left") == "Yes");
     REQUIRE(get_text(properties, "layout.responsive.right") == "No");
