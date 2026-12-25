@@ -6,6 +6,8 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
+#include <QPainter>
 #include <QPushButton>
 #include <QWidget>
 #include <doctest/doctest.h>
@@ -169,6 +171,33 @@ TEST_SUITE("ExportDialog") {
       image = box->grab().toImage();
       REQUIRE(image.pixelColor(3, center - 5).lightness() < 140);
     }
+  }
+
+  TEST_CASE("choice_popup_border") {
+    auto window = QWidget();
+    auto dialog = ExportDialog(ExportOptions(), QString(), false, 1, &window);
+    auto list = dialog.findChild<QListView*>("export_choices");
+    REQUIRE(list);
+    auto& container = *list->parentWidget();
+    container.resize(120, 100);
+    auto render = [&] (double ratio) {
+      auto image = QImage(static_cast<int>(120 * ratio),
+        static_cast<int>(100 * ratio), QImage::Format_ARGB32_Premultiplied);
+      image.setDevicePixelRatio(ratio);
+      image.fill(QColor(0xF5, 0xF5, 0xF5));
+      container.render(&image);
+      return image;
+    };
+    auto scaled = render(1.5);
+    REQUIRE(scaled.pixelColor(0, 75) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(scaled.pixelColor(1, 75) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(scaled.pixelColor(2, 75) == QColor(0xFF, 0xFF, 0xFF));
+    REQUIRE(scaled.pixelColor(90, 0) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(scaled.pixelColor(90, 2) == QColor(0xFF, 0xFF, 0xFF));
+    REQUIRE(scaled.pixelColor(0, 0) == QColor(0xF5, 0xF5, 0xF5));
+    auto plain = render(1);
+    REQUIRE(plain.pixelColor(0, 50) == QColor(0xDD, 0xDD, 0xDD));
+    REQUIRE(plain.pixelColor(1, 50) == QColor(0xFF, 0xFF, 0xFF));
   }
 
   TEST_CASE("progress") {

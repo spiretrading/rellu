@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 #include <QDir>
@@ -60,7 +61,8 @@ namespace {
   const auto HOVER = QColor(0xF5, 0xF5, 0xF5);
   const auto CURRENT_HOVER = QColor(0xE6, 0xE6, 0xE6);
   const auto POPUP_BORDER = QColor(0xDD, 0xDD, 0xDD);
-  constexpr auto POPUP_RADIUS = 3.0;
+  constexpr auto POPUP_RADIUS = 4.0;
+  constexpr auto POPUP_BORDER_WIDTH = 4.0 / 3;
   constexpr auto POPUP_INSET = 2;
   constexpr auto ROW_INSET = 1;
   constexpr auto ACCENT_WIDTH = 2;
@@ -283,10 +285,14 @@ QProgressBar#export_progress::chunk {
         auto& container = static_cast<QWidget&>(*watched);
         auto painter = QPainter(&container);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(POPUP_BORDER, 1));
+        auto ratio = painter.deviceTransform().m11();
+        auto weight =
+          std::max(1.0, std::round(POPUP_BORDER_WIDTH * ratio)) / ratio;
+        painter.setPen(QPen(POPUP_BORDER, weight));
         painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
-        painter.drawRoundedRect(QRectF(container.rect()).adjusted(0.5, 0.5,
-          -0.5, -0.5), POPUP_RADIUS, POPUP_RADIUS);
+        auto inset = weight / 2;
+        painter.drawRoundedRect(QRectF(container.rect()).adjusted(inset, inset,
+          -inset, -inset), POPUP_RADIUS - inset, POPUP_RADIUS - inset);
         return true;
       }
   };
