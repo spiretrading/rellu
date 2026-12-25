@@ -725,7 +725,7 @@ QScrollBar::add-page, QScrollBar::sub-page {
           const QStyleOption& option, QPainter& painter) const {
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
-        auto box = QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5);
+        auto box = QRectF(option.rect).adjusted(0.75, 0.75, -0.75, -0.75);
         auto is_enabled = static_cast<bool>(option.state & State_Enabled);
         auto color = is_enabled ? Colors::CHECK : Colors::DISABLED_TEXT;
         if(option.state & State_On) {

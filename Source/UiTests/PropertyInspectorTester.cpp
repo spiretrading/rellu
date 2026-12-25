@@ -999,18 +999,18 @@ TEST_SUITE("PropertyInspector") {
     auto sample = [&] (const char* path, int x, int y) {
       auto swatch = qobject_cast<QToolButton*>(inspector.find_field(path));
       REQUIRE(swatch);
-      return swatch->icon().pixmap(QSize(30, 18), 1.0).toImage().pixelColor(
+      return swatch->icon().pixmap(QSize(32, 16), 1.0).toImage().pixelColor(
         x, y);
     };
     editor.get_selection().select(ids.m_background);
-    REQUIRE(sample("fill.paint", 15, 9) == QColor(255, 0, 0));
+    REQUIRE(sample("fill.paint", 16, 8) == QColor(255, 0, 0));
     editor.get_selection().select(
       std::vector<NodeId>({ids.m_background, white}));
     REQUIRE(get_text(inspector, "fill.enabled") == "Yes");
     for(auto path : {"fill.paint", "stroke.color"}) {
       REQUIRE(is_mixed(inspector, path));
-      REQUIRE(sample(path, 15, 9) == QColor(0xC2, 0xC2, 0xC2));
-      REQUIRE(sample(path, 6, 9) == QColor(0xFB, 0xF7, 0xF3));
+      REQUIRE(sample(path, 16, 8) == QColor(0xC2, 0xC2, 0xC2));
+      REQUIRE(sample(path, 6, 8) == QColor(0xFB, 0xF7, 0xF3));
     }
   }
 
@@ -1030,8 +1030,8 @@ TEST_SUITE("PropertyInspector") {
     auto sample = [&] (const char* path) {
       auto swatch = qobject_cast<QToolButton*>(inspector.find_field(path));
       REQUIRE(swatch);
-      return swatch->icon().pixmap(QSize(30, 18), 1.0).toImage().pixelColor(
-        15, 9);
+      return swatch->icon().pixmap(QSize(32, 16), 1.0).toImage().pixelColor(
+        16, 8);
     };
     editor.get_selection().select(ids.m_background);
     REQUIRE(sample("fill.paint") == QColor(255, 0, 0));

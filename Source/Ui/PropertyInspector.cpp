@@ -84,8 +84,10 @@ namespace {
   constexpr auto ICON_SIZE = 20;
   constexpr auto SEGMENT_SIZE = 32;
   constexpr auto STROKE_SEGMENT_WIDTH = 34;
-  constexpr auto SWATCH_WIDTH = 30;
-  constexpr auto SWATCH_HEIGHT = 18;
+  constexpr auto SWATCH_WIDTH = 32;
+  constexpr auto SWATCH_HEIGHT = 16;
+  constexpr auto CHECK_SIZE = 16;
+  constexpr auto CHECK_ROW_SPACING = 16;
   constexpr auto LOCK_WIDTH = 24;
   constexpr auto LOCK_HEIGHT = 46;
   constexpr auto LOCK_RISE = 23;
@@ -1009,6 +1011,9 @@ namespace {
     }
     auto editor = binding.m_editor(*property);
     auto box = new QCheckBox(translate("inspector", text));
+    if(text.isEmpty()) {
+      box->setFixedWidth(CHECK_SIZE);
+    }
     box->setFocusPolicy(Qt::NoFocus);
     box->setAccessibleName(translate("inspector", property->m_label));
     box->setEnabled(binding.m_is_enabled && editor);
@@ -2189,7 +2194,7 @@ namespace {
 
   void build_grid(const Binding& binding, SectionFrame& frame) {
     auto layout = static_cast<QHBoxLayout*>(nullptr);
-    auto row = make_row(layout, 14);
+    auto row = make_row(layout, CHECK_ROW_SPACING);
     if(auto box = make_check(binding, "grid.visible")) {
       box->setToolTip(translate("inspector", "Show/Hide Grid"));
       layout->addWidget(box);
@@ -2289,7 +2294,7 @@ namespace {
     }
     if(auto blur = binding.m_find("effects.blur")) {
       auto layout = static_cast<QHBoxLayout*>(nullptr);
-      auto row = make_row(layout, 14);
+      auto row = make_row(layout, CHECK_ROW_SPACING);
       auto lead = is_first ? STYLE_ROW_LEAD : 0;
       layout->setContentsMargins(0, lead, 0, 0);
       row->setFixedHeight(STYLE_ROW_HEIGHT + lead);
