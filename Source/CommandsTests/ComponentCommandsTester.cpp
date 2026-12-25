@@ -508,6 +508,41 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_role(document, instance).m_size == Size(0, 0));
   }
 
+  TEST_CASE("open_step_held_sizes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto command = require_undoable(history,
+      std::make_unique<MakeComponentCommand>(std::vector{parts.m_group}));
+    auto& made = static_cast<const MakeComponentCommand&>(*command);
+    auto main = made.get_main();
+    auto loose = NodeId();
+    {
+      auto transaction = Transaction(document);
+      loose = transaction.append(parts.m_artboard, make_header("Loose"),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    history.seal();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_rectangle}, Point(-1, 0)));
+    auto count = history.get_undo_count();
+    history.hold_settling();
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_rectangle}, Point(-100, 0)));
+    REQUIRE(history.get_undo_count() == count);
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{loose}, Point(0, 5)));
+    REQUIRE(history.get_undo_count() == count + 1);
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{loose}, Point(0, -5)));
+    REQUIRE(history.get_undo_count() == count);
+    history.release_settling();
+    auto bounds = *get_local_bounds(document, main, BoundsType::GEOMETRY);
+    REQUIRE(get_role(document, main).m_size ==
+      Size(bounds.m_width, bounds.m_height));
+  }
+
   TEST_CASE("held_sizes") {
     auto document = Document();
     auto parts = build_parts(document);

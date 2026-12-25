@@ -302,6 +302,9 @@ namespace Rellu {
       std::unordered_set<NodeId> m_pending_inserts;
       std::unordered_map<NodeId, ChangeMask> m_pending_sizes;
       std::unordered_set<NodeId> m_pending_moves;
+      std::unordered_set<NodeId> m_held_inserts;
+      std::unordered_map<NodeId, ChangeMask> m_held_sizes;
+      std::unordered_set<NodeId> m_held_moves;
       ChangeSet m_changes;
       Signal m_signal;
       Subscription m_subscription;

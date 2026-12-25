@@ -195,6 +195,9 @@ void History::hold_settling() {
   m_pending_inserts.clear();
   m_pending_sizes.clear();
   m_pending_moves.clear();
+  m_held_inserts.clear();
+  m_held_sizes.clear();
+  m_held_moves.clear();
 }
 
 void History::release_settling() {
@@ -286,6 +289,11 @@ void History::release_layout() {
 
 const Command* History::execute(std::unique_ptr<Command> command) {
   synchronize();
+  if(m_settle_hold && get_depth() == *m_settle_hold) {
+    m_held_inserts = m_pending_inserts;
+    m_held_sizes = m_pending_sizes;
+    m_held_moves = m_pending_moves;
+  }
   auto is_changed = [&] {
     auto guard = Guard(m_is_applying);
     auto transaction = Transaction(*m_document);
@@ -354,9 +362,9 @@ const Command* History::merge(std::unique_ptr<Command> command) {
     m_undo.pop_back();
     m_is_open = false;
     if(m_settle_hold && get_depth() <= *m_settle_hold) {
-      m_pending_inserts.clear();
-      m_pending_sizes.clear();
-      m_pending_moves.clear();
+      m_pending_inserts = m_held_inserts;
+      m_pending_sizes = m_held_sizes;
+      m_pending_moves = m_held_moves;
     }
   }
   m_signal();
