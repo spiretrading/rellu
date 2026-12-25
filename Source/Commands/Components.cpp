@@ -2579,7 +2579,7 @@ namespace {
           auto& transform = m_document->get(id).m_header.m_transform;
           return std::ranges::any_of(copies[indices.at(id)],
             [&] (const auto& copy) {
-              return get_transform(*m_document, copy) != transform;
+              return !is_near(get_transform(*m_document, copy), transform);
             });
         });
       }

@@ -27,6 +27,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
@@ -335,6 +336,72 @@ TEST_SUITE("Clipboard") {
     }
     std::ranges::sort(masters);
     REQUIRE(std::ranges::adjacent_find(masters) == masters.end());
+  }
+
+  TEST_CASE("paste_into_stack_of_main") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto make_placed = [] (std::string name, double x, double y) {
+      auto header = make_header(std::move(name));
+      header.m_transform = make_translation(x, y);
+      return header;
+    };
+    auto list = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto master = transaction.insert_root(make_header("Dot"), Group());
+      auto dot = transaction.append(
+        master, make_header("Fill"), make_rectangle_shape(10, 10));
+      auto component = Component();
+      component.m_name = "Dot";
+      component.m_master = master;
+      auto inner = transaction.add_component(component);
+      auto card = transaction.append(
+        board, make_placed("Card", 20, 20), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      transaction.append(list, make_header("A"), make_rectangle_shape(20, 20));
+      item = transaction.append(
+        list, make_placed("Item", 30, 0), Group());
+      transaction.append(
+        item, make_header("Box"), make_rectangle_shape(20, 20));
+      auto instance = Group();
+      instance.m_component_instance =
+        ComponentInstance(inner, StateId(), Size(10, 10));
+      auto nested = transaction.append(item, make_header("Dot"), instance);
+      transaction.append(nested, make_header(""), Reference(dot));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{item}, Orientation::HORIZONTAL, estimate_text_bounds)));
+    REQUIRE(editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds)));
+    REQUIRE(editor.execute(std::make_unique<MakeComponentCommand>(
+      std::vector{document.get(list).m_parent})));
+    auto main = editor.get_selection().get_nodes().front();
+    auto outer = get_instance_role(document.get(main))->m_component;
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      outer, board, make_translation(20, 200))));
+    auto copy = editor.get_selection().get_nodes().front();
+    {
+      auto transaction = Transaction(document);
+      auto first = document.get(list).m_children.back();
+      auto header = document.get(first).m_header;
+      header.m_transform = make_translation(0.001, 0);
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {item}));
+    editor.get_selection().select(item);
+    auto target = make_target(std::vector{item}, std::nullopt);
+    target.m_container = list;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto& items =
+      document.get(document.get(copy).m_children.front()).m_children;
+    REQUIRE(items.size() == 3);
+    REQUIRE(get_transform(document, items.back()) == make_translation(0, 0));
   }
 
   TEST_CASE("paste_with_source_selected") {
