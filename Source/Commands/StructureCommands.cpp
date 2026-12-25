@@ -930,6 +930,10 @@ std::optional<std::vector<NodeId>> DeleteCommand::get_selection() const {
   return std::vector<NodeId>();
 }
 
+std::vector<NodeId> DeleteCommand::get_edited() const {
+  return m_nodes;
+}
+
 DuplicateCommand::DuplicateCommand(std::vector<NodeId> nodes)
   : DuplicateCommand(std::move(nodes), Point(0, 0)) {}
 

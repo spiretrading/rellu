@@ -3877,6 +3877,14 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(is_property_overridden(document, copy_box, "contentPadding"));
     REQUIRE(document.get(box).get_group()->m_padding->m_padding ==
       Margins(7, 8, 7, 8));
+    history.undo();
+    copy_box = document.get(instance).m_children.front();
+    copy = document.get(copy_box).m_children.front();
+    edit(history, copy, std::make_unique<DeleteCommand>(std::vector{copy}));
+    copy_box = document.get(instance).m_children.front();
+    REQUIRE(!document.get(copy_box).get_group()->m_padding->m_has_background);
+    REQUIRE(
+      is_property_overridden(document, copy_box, "hasContentBackground"));
   }
 
   TEST_CASE("state_takes_derived_padding") {

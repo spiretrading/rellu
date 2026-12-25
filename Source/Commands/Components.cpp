@@ -2539,12 +2539,23 @@ namespace {
             auto group = resolved ? resolved->get_group() : nullptr;
             auto source_group =
               resolved_source ? resolved_source->get_group() : nullptr;
-            if(!group || !source_group ||
-                get_padding(*group) == get_padding(*source_group)) {
+            if(!group || !source_group) {
+              continue;
+            }
+            auto names = Names();
+            if(get_padding(*group) != get_padding(*source_group)) {
+              add_name(names, "contentPadding");
+            }
+            if(has_background(*group) != has_background(*source_group)) {
+              add_name(names, "hasContentBackground");
+            }
+            if(names.empty()) {
               continue;
             }
             auto record = [&] (auto& overrides) {
-              add_name(overrides.m_properties[id], "contentPadding");
+              for(auto& name : names) {
+                add_name(overrides.m_properties[id], name);
+              }
             };
             edit_overrides(*context, record);
             if(id != context->m_root &&
@@ -7587,9 +7598,22 @@ namespace {
     }
     auto node = document.find(change.m_id);
     auto group = node ? node->get_group() : nullptr;
-    return group && group->m_padding && !node->m_children.empty() &&
-      edited.contains(node->m_children.front()) &&
-      !find_instance(document, change.m_id).is_nil();
+    if(!group || !group->m_padding ||
+        find_instance(document, change.m_id).is_nil()) {
+      return false;
+    } else if(!node->m_children.empty() &&
+        edited.contains(node->m_children.front())) {
+      return true;
+    }
+    auto& records = document.get_original_records();
+    auto record = std::find_if(records.begin(), records.end(),
+      [&] (const auto& entry) {
+        return entry.first == change.m_id;
+      });
+    return record != records.end() && record->second &&
+      !record->second->m_children.empty() &&
+      edited.contains(record->second->m_children.front()) &&
+      !document.find(record->second->m_children.front());
   }
 
   bool is_arranged_placement(

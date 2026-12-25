@@ -285,6 +285,7 @@ namespace Rellu {
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
+      std::vector<NodeId> get_edited() const override;
 
     private:
       std::vector<NodeId> m_nodes;
