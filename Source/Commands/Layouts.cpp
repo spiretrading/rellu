@@ -1251,6 +1251,65 @@ namespace {
     context.m_is_changed = true;
   }
 
+  NodeId find_mirror(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    if(!node) {
+      return NodeId();
+    }
+    auto owner = find_instance(document, node->m_parent);
+    if(!owner.is_nil()) {
+      auto& sync_map = get_instance_role(document.get(owner))->m_sync_map;
+      if(auto entry = sync_map.find(id); entry != sync_map.end()) {
+        return entry->second;
+      }
+    }
+    if(auto reference = node->get_reference()) {
+      return reference->m_source;
+    }
+    return NodeId();
+  }
+
+  NodeId find_shown_source(const Document& document, const NodeId& id) {
+    auto source = id;
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      auto mirror = find_mirror(document, source);
+      if(mirror.is_nil() || mirror == source) {
+        break;
+      }
+      source = mirror;
+    }
+    return source;
+  }
+
+  bool is_following_background(const Document& document,
+      const LayoutOptions& options, const NodeId& id) {
+    auto node = document.find(id);
+    auto rendered = node ? find_rendered_node(document, id) : nullptr;
+    auto group = rendered ? rendered->get_group() : nullptr;
+    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+        !group->m_padding->m_is_content_aware || node->m_children.size() < 2) {
+      return false;
+    }
+    auto& background = node->m_children.front();
+    if(options.m_edited.contains(background)) {
+      return false;
+    }
+    auto source = find_shown_source(document, background);
+    auto stack = find_shown_source(document, node->m_parent);
+    return std::ranges::any_of(options.m_edited, [&] (const auto& edited) {
+      if(find_shown_source(document, edited) != source) {
+        return false;
+      }
+      for(auto holder = document.find(edited); holder;
+          holder = document.find(holder->m_parent)) {
+        if(find_shown_source(document, holder->get_id()) == stack) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
   bool is_nested_copy(const Document& document, const NodeId& id) {
     auto copies = 0;
     for(auto node = document.find(id); node;
@@ -3267,6 +3326,11 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           for(auto& item : entry.m_translated) {
             if(!entry.m_reshaped.contains(item)) {
               plan.m_moved.insert(item);
+            }
+          }
+          for(auto& child : node->m_children) {
+            if(is_following_background(document, options, child)) {
+              plan.m_frozen.insert(child);
             }
           }
           for(auto& child : node->m_children) {

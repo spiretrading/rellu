@@ -3964,6 +3964,61 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(padding(copy) == Margins(7, 8, 7, 8));
   }
 
+  TEST_CASE("followed_background_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(key, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(60, 0)),
+        make_rectangle_shape(20, 28));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto inner = make_component(history, key);
+    add_instance(history, inner, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto outer = make_component(history, bar);
+    auto copy = add_instance(history, outer, parts.m_artboard, 400, 0);
+    auto find = [&] (const NodeId& root, const std::string& name) {
+      auto found = NodeId();
+      auto walk = [&] (const NodeId& id, auto& self) -> void {
+        for(auto& child : document.get(id).m_children) {
+          auto resolution = resolve_reference(document.get_nodes(), child);
+          auto& node = document.get(resolution ? resolution->m_source : child);
+          if(found.is_nil() && node.m_header.m_name == name) {
+            found = child;
+          }
+          self(child, self);
+        }
+      };
+      walk(root, walk);
+      return found;
+    };
+    auto mark = *get_world_bounds(document, find(copy, "Mark"));
+    auto next = *get_world_bounds(document, find(copy, "Next"));
+    auto background = document.get(key).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(7, 5)));
+    REQUIRE(*get_world_bounds(document, find(copy, "Mark")) == mark);
+    REQUIRE(*get_world_bounds(document, find(copy, "Next")) == next);
+    REQUIRE(*get_world_bounds(document, find(copy, "Background")) ==
+      Rect(mark.m_x - 1, mark.m_y - 2, 50, 28));
+  }
+
   TEST_CASE("state_takes_derived_padding") {
     auto document = Document();
     auto parts = build_parts(document);
