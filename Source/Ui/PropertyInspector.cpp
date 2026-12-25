@@ -34,6 +34,8 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
@@ -66,6 +68,8 @@ namespace {
   constexpr auto ALIGN_MARGIN = 10;
   constexpr auto ALIGN_ROW_HEIGHT = 50;
   constexpr auto REPEAT_GRID_HEIGHT = 26;
+  constexpr auto TEXT_BUTTON_MINIMUM_WIDTH = 48;
+  constexpr auto NUMBER_MINIMUM_WIDTH = 20;
   const auto REPEAT_GRID_ICON_SIZE = QSizeF(24, 22);
   constexpr auto RULE_WIDTH = 2;
   constexpr auto HEADER_HEIGHT = 19;
@@ -714,9 +718,27 @@ namespace {
       double m_side;
   };
 
+  class ElidedToolButton : public QToolButton {
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto option = QStyleOptionToolButton();
+        initStyleOption(&option);
+        auto overflow = sizeHint().width() - width();
+        if(overflow > 0) {
+          option.text = fontMetrics().elidedText(option.text, Qt::ElideRight,
+            fontMetrics().horizontalAdvance(option.text) - overflow);
+        }
+        auto painter = QStylePainter(this);
+        painter.drawComplexControl(QStyle::CC_ToolButton, option);
+      }
+  };
+
   QToolButton* make_text_button(const Binding& binding, const QString& text,
-      const char* action, std::optional<Glyph> glyph = std::nullopt) {
-    auto button = new QToolButton();
+      const char* action, std::optional<Glyph> glyph = std::nullopt,
+      QToolButton* button = nullptr) {
+    if(!button) {
+      button = new QToolButton();
+    }
     button->setObjectName("text_button");
     button->setFocusPolicy(Qt::NoFocus);
     button->setText(translate("inspector", text));
@@ -851,6 +873,8 @@ namespace {
     line->setReadOnly(!editor);
     if(width > 0) {
       line->setFixedWidth(width);
+    } else {
+      line->setMinimumWidth(NUMBER_MINIMUM_WIDTH);
     }
     layout->addWidget(line, 1);
     auto is_integer = std::holds_alternative<int>(property->m_value);
@@ -1507,7 +1531,9 @@ namespace {
     auto row = make_row(row_layout, 2);
     auto is_grid = static_cast<bool>(binding.m_find("layout.repeat_grid"));
     auto grid_button = make_text_button(binding, "Repeat Grid",
-      is_grid ? "object.ungroup" : "object.repeat_grid", Glyph::REPEAT_GRID);
+      is_grid ? "object.ungroup" : "object.repeat_grid", Glyph::REPEAT_GRID,
+      new ElidedToolButton());
+    grid_button->setMinimumWidth(TEXT_BUTTON_MINIMUM_WIDTH);
     grid_button->setProperty("repeat_grid", true);
     grid_button->setFixedHeight(REPEAT_GRID_HEIGHT);
     grid_button->setIcon(QIcon(new InsetIconEngine(
@@ -1590,8 +1616,10 @@ namespace {
         binding, "Delete State", "component.delete_state"));
     }
     if(!is_main) {
-      frame.m_layout->addWidget(make_text_button(
-        binding, "Edit Main Component", "object.edit_main_component"));
+      auto edit_button = make_text_button(binding, "Edit Main Component",
+        "object.edit_main_component", std::nullopt, new ElidedToolButton());
+      edit_button->setMinimumWidth(TEXT_BUTTON_MINIMUM_WIDTH);
+      frame.m_layout->addWidget(edit_button);
     }
   }
 
