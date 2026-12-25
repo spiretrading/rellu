@@ -109,6 +109,9 @@ namespace {
   constexpr auto PENCIL_ICON_SIZE = 13;
   constexpr auto STATE_PLUS_ICON_SIZE = 16;
   constexpr auto CONTENT_BLOCK_TOP = 6;
+  constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
+  constexpr auto BOOLEAN_ICON_SIZE = 23;
+  constexpr auto BOOLEAN_RIGHT_MARGIN = 10;
   constexpr auto PIN_BOX_SIZE = 72;
   constexpr auto PIN_BOX_RADIUS = 3.0;
   constexpr auto PIN_INSET = 8.0;
@@ -1648,9 +1651,15 @@ namespace {
           "object.path.exclude")}) {
       auto button = make_action_button(binding, glyph, tip, action);
       button->setCheckable(true);
+      button->setFixedWidth(BOOLEAN_BUTTON_WIDTH);
+      button->setIconSize(QSize(BOOLEAN_ICON_SIZE, BOOLEAN_ICON_SIZE));
       row_layout->addWidget(button);
       buttons->push_back(button);
     }
+    row_layout->setSpacing(0);
+    auto margins = layout.contentsMargins();
+    margins.setRight(BOOLEAN_RIGHT_MARGIN);
+    layout.setContentsMargins(margins);
     if(binding.m_find("boolean.operation")) {
       binding.m_register("boolean.operation", row, false,
         [=] (const PropertyDescriptor& property) {

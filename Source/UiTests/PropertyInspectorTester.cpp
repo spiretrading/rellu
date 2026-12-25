@@ -275,7 +275,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(find("align")->sizeHint().height() == 50);
     REQUIRE(find("component")->sizeHint().height() == 40);
     REQUIRE(find("boolean")->layout()->contentsMargins() ==
-      QMargins(13, 11, 16, 12));
+      QMargins(13, 11, 10, 12));
     REQUIRE(find("transform")->layout()->contentsMargins() ==
       QMargins(13, 11, 16, 17));
     REQUIRE(find("layout")->layout()->contentsMargins() ==
@@ -419,6 +419,36 @@ TEST_SUITE("PropertyInspector") {
       }
     }
     REQUIRE(disabled != 0);
+  }
+
+  TEST_CASE("boolean_buttons") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    QCoreApplication::processEvents();
+    auto section = inspector.find_section("boolean");
+    REQUIRE(section);
+    auto right = section->width() - 10;
+    auto names = std::vector<QString>(
+      {"Exclude Overlap", "Intersect", "Subtract", "Add"});
+    for(auto& name : names) {
+      auto button = static_cast<QToolButton*>(nullptr);
+      for(auto candidate : section->findChildren<QToolButton*>()) {
+        if(candidate->accessibleName() == name) {
+          button = candidate;
+        }
+      }
+      REQUIRE(button);
+      REQUIRE(button->width() == 33);
+      REQUIRE(button->iconSize() == QSize(23, 23));
+      REQUIRE(button->mapTo(section, QPoint(button->width(), 0)).x() ==
+        right);
+      right -= 33;
+    }
   }
 
   TEST_CASE("content_blocks") {
