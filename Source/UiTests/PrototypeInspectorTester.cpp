@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include <QApplication>
@@ -6,6 +7,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFrame>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -175,6 +177,39 @@ TEST_SUITE("PrototypeInspector") {
       MESSAGE(failure);
     }
     REQUIRE(failures.empty());
+  }
+
+  TEST_CASE("placeholder_colors") {
+    auto theme = ThemeScope();
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    inspector.resize(288, 1200);
+    inspector.show();
+    editor.get_selection().select(scene.m_home);
+    QApplication::processEvents();
+    auto darkest = [] (QWidget& widget) {
+      auto image = QImage(widget.size(), QImage::Format_ARGB32);
+      image.fill(QColor(0xF5, 0xF5, 0xF5));
+      widget.render(&image);
+      auto gray = 255;
+      for(auto y = 0; y != image.height(); ++y) {
+        for(auto x = 0; x != image.width(); ++x) {
+          gray = std::min(gray, qGray(image.pixel(x, y)));
+        }
+      }
+      return gray;
+    };
+    auto& trigger = get<QComboBox>(inspector, "trigger");
+    REQUIRE(!trigger.isEnabled());
+    REQUIRE(std::abs(darkest(trigger) - 0x8E) <= 2);
+    REQUIRE(std::abs(darkest(get<QComboBox>(inspector, "easing")) - 0x8E) <=
+      2);
+    auto& preserve = get<QCheckBox>(inspector, "preserve_scroll");
+    REQUIRE(!preserve.isEnabled());
+    REQUIRE(std::abs(darkest(preserve) - 0xA3) <= 2);
   }
 
   TEST_CASE("interaction_spacing") {

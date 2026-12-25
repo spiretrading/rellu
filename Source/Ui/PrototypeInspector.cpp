@@ -21,6 +21,7 @@
 #include <QLocale>
 #include <QMoveEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QPen>
 #include <QPointF>
 #include <QRegularExpression>
@@ -81,6 +82,7 @@ namespace {
   constexpr auto CHEVRON_INSET = 16;
   constexpr auto LINE_CHEVRON_INSET = 4;
   const auto CHEVRON_SIZE = QSizeF(3.25, 1.7);
+  const auto PLACEHOLDER_COLOR = QColor(0x8E, 0x8E, 0x8E);
   constexpr auto MAXIMUM_DURATION = 5.0;
   constexpr auto MAXIMUM_DELAY = 30.0;
   constexpr auto DURATIONS = std::to_array({0.2, 0.4, 0.6, 0.8, 1.0});
@@ -105,7 +107,8 @@ namespace {
         auto painter = QPainter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(
-          isEnabled() ? Colors::ICON : Colors::DISABLED_TEXT, 1.3));
+          isEnabled() ? Colors::ICON : property("placeholder").toBool() ?
+            PLACEHOLDER_COLOR : Colors::DISABLED_TEXT, 1.3));
         auto center = QPointF(width() - (objectName() == "line_choice" ?
           LINE_CHEVRON_INSET : CHEVRON_INSET), height() / 2.0);
         painter.drawPolyline(QList<QPointF>({
@@ -1678,6 +1681,10 @@ void PrototypeInspector::build_placeholder(QVBoxLayout& layout) {
   auto add = [&] (const std::string& name, const QString& label,
       QWidget* input) {
     input->setEnabled(false);
+    input->setProperty("placeholder", true);
+    auto palette = input->palette();
+    palette.setColor(QPalette::PlaceholderText, PLACEHOLDER_COLOR);
+    input->setPalette(palette);
     set_field_tip(name, label, *input);
     m_fields.emplace_back(name, input);
     add_input(layout, name, label, input, true);

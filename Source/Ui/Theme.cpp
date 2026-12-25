@@ -7,6 +7,7 @@
 #include <QProxyStyle>
 #include <QStyleFactory>
 #include <QStyleOptionMenuItem>
+#include <QWidget>
 #include "Rellu/Ui/Theme.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
 #include "Colors.hpp"
@@ -24,6 +25,7 @@ namespace {
   constexpr auto CHECK_BOX_SIZE = 16;
   const auto MENU_BORDER = QColor(0xD0, 0xD0, 0xD0);
   const auto WHITE = QColor(0xFF, 0xFF, 0xFF);
+  const auto PLACEHOLDER_CHECK = QColor(0xAD, 0xAD, 0xAD);
 
   const auto STYLE_SHEET = QString(R"(
 QMainWindow, QWidget#central {
@@ -385,6 +387,10 @@ QComboBox#choice_field {
 QComboBox#choice_field:disabled {
   color: #B8B8B8;
 }
+QComboBox#choice_field[placeholder="true"]:disabled,
+QComboBox#line_choice[placeholder="true"]:disabled {
+  color: #8E8E8E;
+}
 QComboBox#choice_field::drop-down, QComboBox#plain_choice::drop-down,
 QComboBox#underlined_choice::drop-down, QComboBox#line_choice::drop-down {
   border: none;
@@ -568,6 +574,9 @@ QCheckBox {
 QCheckBox:disabled {
   color: #B8B8B8;
 }
+QCheckBox[placeholder="true"]:disabled {
+  color: #A3A3A3;
+}
 QSlider#opacity_slider::groove:horizontal {
   height: 2px;
   background: #6E6E6E;
@@ -740,7 +749,7 @@ QScrollBar::add-page, QScrollBar::sub-page {
           painter->fillRect(option->rect, Colors::MENU_ROW);
           return;
         } else if(element == PE_IndicatorCheckBox) {
-          draw_check_box(*option, *painter);
+          draw_check_box(*option, *painter, widget);
           return;
         } else if(element == PE_IndicatorArrowDown) {
           painter->save();
@@ -788,13 +797,15 @@ QScrollBar::add-page, QScrollBar::sub-page {
       }
 
     private:
-      void draw_check_box(
-          const QStyleOption& option, QPainter& painter) const {
+      void draw_check_box(const QStyleOption& option, QPainter& painter,
+          const QWidget* widget) const {
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
         auto box = QRectF(option.rect).adjusted(0.75, 0.75, -0.75, -0.75);
         auto is_enabled = static_cast<bool>(option.state & State_Enabled);
-        auto color = is_enabled ? Colors::CHECK : Colors::DISABLED_TEXT;
+        auto color = is_enabled ? Colors::CHECK :
+          widget && widget->property("placeholder").toBool() ?
+            PLACEHOLDER_CHECK : Colors::DISABLED_TEXT;
         if(option.state & State_On) {
           painter.setPen(Qt::NoPen);
           painter.setBrush(color);
