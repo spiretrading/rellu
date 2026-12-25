@@ -109,6 +109,17 @@ namespace {
   constexpr auto PENCIL_ICON_SIZE = 13;
   constexpr auto STATE_PLUS_ICON_SIZE = 16;
   constexpr auto CONTENT_BLOCK_TOP = 6;
+  constexpr auto PIN_BOX_SIZE = 72;
+  constexpr auto PIN_BOX_RADIUS = 3.0;
+  constexpr auto PIN_INSET = 8.0;
+  constexpr auto PIN_HALF = 7.5;
+  constexpr auto PIN_LENGTH = 20.0;
+  constexpr auto PIN_WIDTH = 5.0;
+  constexpr auto PIN_FIX_SPACING = 15;
+  constexpr auto PIN_ROW_TOP = 5;
+  constexpr auto FIX_TOGGLE_SIZE = 27;
+  constexpr auto FIX_BAR_HALF = 7.0;
+  constexpr auto FIX_LABEL_SPACING = 16;
   constexpr auto CONTENT_LABEL_SPACING = 7;
   constexpr auto CONTENT_ROW_SPACING = 16;
   constexpr auto LINE_EDIT_MARGIN = 2;
@@ -1958,7 +1969,7 @@ namespace {
 
       PinDiagram() {
         setObjectName("pin_diagram");
-        setFixedSize(64, 64);
+        setFixedSize(PIN_BOX_SIZE, PIN_BOX_SIZE);
         setCursor(Qt::PointingHandCursor);
       }
 
@@ -1966,32 +1977,29 @@ namespace {
       void paintEvent(QPaintEvent*) override {
         auto painter = QPainter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        auto outer = QRectF(1.5, 1.5, width() - 3, height() - 3);
-        auto inner = QRectF(22.5, 22.5, width() - 45, height() - 45);
-        auto ink = isEnabled() ? Colors::ICON : Colors::DISABLED_TEXT;
         painter.setPen(QPen(Colors::BORDER, 1));
         painter.setBrush(Colors::BUTTON);
-        painter.drawRect(outer);
-        painter.setPen(QPen(ink, 1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(inner);
-        auto center = outer.center();
-        auto lines = std::array<QLineF, 4>({
-          QLineF(center.x(), outer.top() + 4, center.x(), inner.top() - 3),
-          QLineF(inner.right() + 3, center.y(), outer.right() - 4, center.y()),
-          QLineF(center.x(), inner.bottom() + 3, center.x(),
-            outer.bottom() - 4),
-          QLineF(outer.left() + 4, center.y(), inner.left() - 3, center.y())});
+        painter.drawRoundedRect(QRectF(0.5, 0.5, width() - 1, height() - 1),
+          PIN_BOX_RADIUS, PIN_BOX_RADIUS);
+        auto center = width() / 2.0;
+        auto low = PIN_INSET;
+        auto high = width() - PIN_INSET;
+        auto pins = std::to_array<QLineF>({
+          QLineF(center - PIN_HALF, low, center + PIN_HALF, low),
+          QLineF(center, low, center, PIN_LENGTH),
+          QLineF(high, center - PIN_HALF, high, center + PIN_HALF),
+          QLineF(high, center, width() - PIN_LENGTH, center),
+          QLineF(center - PIN_HALF, high, center + PIN_HALF, high),
+          QLineF(center, high, center, height() - PIN_LENGTH),
+          QLineF(low, center - PIN_HALF, low, center + PIN_HALF),
+          QLineF(low, center, PIN_LENGTH, center)});
         for(auto i = 0; i != 4; ++i) {
           auto is_enabled = isEnabled() && m_is_editable[i];
-          auto color = m_pins[i] && is_enabled ? Colors::ACTIVE :
-            m_pins[i] ? Colors::SECONDARY_TEXT : Colors::BORDER;
-          auto pen = QPen(color, m_pins[i] ? 2.0 : 1.0);
-          if(!m_pins[i]) {
-            pen.setDashPattern({2, 2});
-          }
-          painter.setPen(pen);
-          painter.drawLine(lines[i]);
+          auto color = !is_enabled ? Colors::DISABLED_TEXT :
+            m_pins[i] ? Colors::ACTIVE : Colors::ICON;
+          painter.setPen(QPen(color, PIN_WIDTH, Qt::SolidLine, Qt::RoundCap));
+          painter.drawLine(pins[2 * i]);
+          painter.drawLine(pins[2 * i + 1]);
         }
       }
 
@@ -2014,6 +2022,74 @@ namespace {
         }
       }
   };
+
+  class FixToggle : public QAbstractButton {
+    public:
+      explicit FixToggle(bool is_vertical)
+          : m_is_vertical(is_vertical) {
+        setObjectName("fix_toggle");
+        setCheckable(true);
+        setFocusPolicy(Qt::NoFocus);
+        setFixedSize(FIX_TOGGLE_SIZE, FIX_TOGGLE_SIZE);
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        auto painter = QPainter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Colors::BORDER, 1));
+        painter.setBrush(Colors::BUTTON);
+        painter.drawRoundedRect(QRectF(0.5, 0.5, width() - 1, height() - 1),
+          PIN_BOX_RADIUS, PIN_BOX_RADIUS);
+        auto color = !isEnabled() ? Colors::DISABLED_TEXT :
+          isChecked() ? Colors::ACTIVE : Colors::ICON;
+        painter.setPen(QPen(color, PIN_WIDTH, Qt::SolidLine, Qt::RoundCap));
+        auto center = width() / 2.0;
+        auto half = FIX_BAR_HALF;
+        if(m_is_vertical) {
+          painter.drawLine(
+            QLineF(center, center - half, center, center + half));
+        } else {
+          painter.drawLine(
+            QLineF(center - half, center, center + half, center));
+        }
+      }
+
+    private:
+      bool m_is_vertical;
+  };
+
+  QWidget* make_fix_row(const Binding& binding, const std::string& path,
+      const QString& text, bool is_vertical) {
+    auto property = binding.m_find(path);
+    if(!property) {
+      return nullptr;
+    }
+    auto editor = binding.m_editor(*property);
+    auto layout = static_cast<QHBoxLayout*>(nullptr);
+    auto row = make_row(layout, FIX_LABEL_SPACING);
+    auto toggle = new FixToggle(is_vertical);
+    toggle->setToolTip(translate("inspector", text));
+    toggle->setAccessibleName(translate("inspector", property->m_label));
+    toggle->setEnabled(binding.m_is_enabled && editor);
+    if(editor) {
+      QObject::connect(toggle, &QAbstractButton::clicked, toggle,
+        [=, commit = binding.m_commit, finish = binding.m_finish] {
+          commit(path, toggle->isChecked());
+          finish(path);
+        });
+    }
+    binding.m_register(path, toggle, static_cast<bool>(editor),
+      [=] (const PropertyDescriptor& property) {
+        auto value = std::get_if<bool>(&property.m_value);
+        toggle->setChecked(value && *value && !property.m_is_mixed);
+      });
+    layout->addWidget(toggle);
+    auto label = make_label(text, "row_label");
+    label->setEnabled(toggle->isEnabled());
+    layout->addWidget(label, 1);
+    return row;
+  }
 
   void build_constraints(const Binding& binding, SectionFrame& frame) {
     auto mode = binding.m_find("layout.responsive.mode");
@@ -2058,7 +2134,8 @@ namespace {
     if(!binding.m_find("layout.responsive.top")) {
       return;
     }
-    auto pins = make_row(layout, 16);
+    auto pins = make_row(layout, PIN_FIX_SPACING);
+    layout->setContentsMargins(0, PIN_ROW_TOP, 0, 0);
     auto diagram = new PinDiagram();
     auto paths = std::array<std::string, 4>({"layout.responsive.top",
       "layout.responsive.right", "layout.responsive.bottom",
@@ -2089,15 +2166,17 @@ namespace {
     auto checks = new QWidget();
     auto checks_layout = new QVBoxLayout(checks);
     checks_layout->setContentsMargins(0, 0, 0, 0);
-    checks_layout->setSpacing(10);
-    if(auto box =
-        make_check(binding, "layout.responsive.width", "Fix Width")) {
-      checks_layout->addWidget(box);
+    checks_layout->setSpacing(0);
+    if(auto fix = make_fix_row(
+        binding, "layout.responsive.width", "Fix Width", false)) {
+      checks_layout->addWidget(fix);
     }
-    if(auto box =
-        make_check(binding, "layout.responsive.height", "Fix Height")) {
-      checks_layout->addWidget(box);
+    checks_layout->addStretch(1);
+    if(auto fix = make_fix_row(
+        binding, "layout.responsive.height", "Fix Height", true)) {
+      checks_layout->addWidget(fix);
     }
+    checks->setFixedHeight(PIN_BOX_SIZE);
     layout->addWidget(checks, 1);
     frame.m_layout->addWidget(pins);
   }

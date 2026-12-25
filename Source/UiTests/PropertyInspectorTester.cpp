@@ -1864,6 +1864,8 @@ TEST_SUITE("PropertyInspector") {
     auto editor = Editor(document);
     auto inspector = PropertyInspector();
     make_editable(inspector, editor);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
     editor.get_selection().select(ids.m_background);
     REQUIRE(get_text(inspector, "layout.responsive.mode") == "Auto");
     auto responsive = qobject_cast<QAbstractButton*>(
@@ -1894,9 +1896,19 @@ TEST_SUITE("PropertyInspector") {
     manual->click();
     QCoreApplication::processEvents();
     REQUIRE(document.get(ids.m_background).m_header.m_constraints.m_is_custom);
-    auto width = qobject_cast<QCheckBox*>(
+    auto width = qobject_cast<QAbstractButton*>(
       inspector.find_field("layout.responsive.width"));
     REQUIRE(width);
+    REQUIRE(width->size() == QSize(27, 27));
+    section = inspector.find_section("layout");
+    auto diagram = section->findChild<QWidget*>("pin_diagram");
+    REQUIRE(diagram);
+    QCoreApplication::processEvents();
+    REQUIRE(diagram->size() == QSize(72, 72));
+    REQUIRE(width->mapTo(section, QPoint(0, 0)).x() ==
+      diagram->mapTo(section, QPoint(diagram->width(), 0)).x() + 15);
+    REQUIRE(width->mapTo(section, QPoint(0, 0)).y() ==
+      diagram->mapTo(section, QPoint(0, 0)).y());
     auto is_fixed =
       document.get(ids.m_background).m_header.m_constraints.m_width;
     width->click();
