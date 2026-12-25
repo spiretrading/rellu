@@ -269,7 +269,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(find("align")->sizeHint().height() == 50);
     REQUIRE(find("component")->sizeHint().height() == 40);
     REQUIRE(find("boolean")->layout()->contentsMargins() ==
-      QMargins(13, 13, 16, 14));
+      QMargins(13, 11, 16, 12));
     REQUIRE(find("transform")->layout()->contentsMargins() ==
       QMargins(13, 11, 16, 26));
     REQUIRE(find("layout")->layout()->contentsMargins() ==
@@ -296,6 +296,27 @@ TEST_SUITE("PropertyInspector") {
       }
     }
     REQUIRE(icons == 1);
+  }
+
+  TEST_CASE("repeat_grid_button") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_background);
+    auto button = static_cast<QToolButton*>(nullptr);
+    for(auto candidate :
+        inspector.find_section("boolean")->findChildren<QToolButton*>()) {
+      if(candidate->text() == "Repeat Grid") {
+        button = candidate;
+      }
+    }
+    REQUIRE(button);
+    REQUIRE(button->height() == 26);
+    REQUIRE(button->iconSize() == QSize(24, 22));
+    auto image = button->icon().pixmap(QSize(24, 22), 1.0).toImage();
+    REQUIRE(image.pixelColor(22, 10).alpha() == 0);
+    REQUIRE(image.pixelColor(10, 1).alpha() == 0);
   }
 
   TEST_CASE("width") {

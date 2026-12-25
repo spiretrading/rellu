@@ -18,6 +18,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QIconEngine>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -64,6 +65,8 @@ namespace {
   constexpr auto SIDE_MARGIN = 16;
   constexpr auto ALIGN_MARGIN = 10;
   constexpr auto ALIGN_ROW_HEIGHT = 50;
+  constexpr auto REPEAT_GRID_HEIGHT = 26;
+  const auto REPEAT_GRID_ICON_SIZE = QSizeF(24, 22);
   constexpr auto RULE_WIDTH = 2;
   constexpr auto HEADER_HEIGHT = 19;
   constexpr auto INFO_ICON_SIZE = 17;
@@ -652,6 +655,48 @@ namespace {
     return button;
   }
 
+  class InsetIconEngine : public QIconEngine {
+    public:
+      InsetIconEngine(QIcon icon, QSizeF size, double side)
+        : m_icon(std::move(icon)),
+          m_size(size),
+          m_side(side) {}
+
+      void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode,
+          QIcon::State state) override {
+        auto scale = rect.width() / m_size.width();
+        auto side = static_cast<int>(std::lround(m_side * scale));
+        m_icon.paint(painter, QRect(rect.left(), rect.bottom() + 1 - side,
+          side, side), Qt::AlignCenter, mode, state);
+      }
+
+      QPixmap pixmap(const QSize& size, QIcon::Mode mode,
+          QIcon::State state) override {
+        return scaledPixmap(size, mode, state, 1);
+      }
+
+      QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode,
+          QIcon::State state, qreal scale) override {
+        auto pixmap = QPixmap(size * scale);
+        pixmap.fill(Qt::transparent);
+        {
+          auto painter = QPainter(&pixmap);
+          paint(&painter, QRect(QPoint(0, 0), size * scale), mode, state);
+        }
+        pixmap.setDevicePixelRatio(scale);
+        return pixmap;
+      }
+
+      QIconEngine* clone() const override {
+        return new InsetIconEngine(m_icon, m_size, m_side);
+      }
+
+    private:
+      QIcon m_icon;
+      QSizeF m_size;
+      double m_side;
+  };
+
   QToolButton* make_text_button(const Binding& binding, const QString& text,
       const char* action, std::optional<Glyph> glyph = std::nullopt) {
     auto button = new QToolButton();
@@ -706,7 +751,7 @@ namespace {
     if(path == "align") {
       return SectionMetrics(ALIGN_MARGIN, 0, 0, 0);
     } else if(path == "boolean") {
-      return SectionMetrics(13, 13, 0, 14);
+      return SectionMetrics(13, 11, 0, 12);
     } else if(path == "component") {
       return SectionMetrics(13, 11, SECTION_SPACING, 10);
     } else if(path == "transform") {
@@ -1431,6 +1476,11 @@ namespace {
     auto is_grid = static_cast<bool>(binding.m_find("layout.repeat_grid"));
     auto grid_button = make_text_button(binding, "Repeat Grid",
       is_grid ? "object.ungroup" : "object.repeat_grid", Glyph::REPEAT_GRID);
+    grid_button->setProperty("repeat_grid", true);
+    grid_button->setFixedHeight(REPEAT_GRID_HEIGHT);
+    grid_button->setIcon(QIcon(new InsetIconEngine(
+      get_icon(Glyph::REPEAT_GRID), REPEAT_GRID_ICON_SIZE, 18)));
+    grid_button->setIconSize(REPEAT_GRID_ICON_SIZE.toSize());
     grid_button->setCheckable(true);
     grid_button->setChecked(is_grid);
     if(!is_grid) {

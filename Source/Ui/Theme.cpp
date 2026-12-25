@@ -435,6 +435,10 @@ QToolButton#text_button {
   font-size: 13px;
   padding: 4px 10px;
 }
+QToolButton#text_button[repeat_grid="true"] {
+  font-size: 12px;
+  padding: 0px 3px 4px 4px;
+}
 QToolButton#text_button:disabled {
   color: #B8B8B8;
 }
