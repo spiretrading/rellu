@@ -192,6 +192,7 @@ TEST_SUITE("PrototypeInspector") {
     auto& animation = get<QComboBox>(inspector, "animation");
     REQUIRE(easing.objectName() == "line_choice");
     REQUIRE(duration.width() == 57);
+    REQUIRE(easing.geometry().bottom() == easing.parentWidget()->height() - 1);
     REQUIRE(easing.mapTo(&inspector, QPoint(0, 0)).y() ==
       duration.mapTo(&inspector, QPoint(0, 0)).y() - 48);
     REQUIRE(animation.mapTo(&inspector, QPoint(0, 0)).x() == 16);

@@ -388,9 +388,9 @@ namespace {
       if(name == "duration") {
         row_layout->addStretch(1);
         input->setFixedWidth(DURATION_WIDTH);
-        row_layout->addWidget(input);
+        row_layout->addWidget(input, 0, Qt::AlignBottom);
       } else {
-        row_layout->addWidget(input, 1);
+        row_layout->addWidget(input, 1, Qt::AlignBottom);
       }
       layout.addWidget(row);
       return;
