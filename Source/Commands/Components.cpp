@@ -2526,48 +2526,6 @@ namespace {
         return transform;
       }
 
-      void record_paddings(const std::vector<NodeId>& ids) {
-        for(auto& id : ids) {
-          for(auto context = find_context(id); context &&
-              (context->m_kind == ContextKind::INSTANCE ||
-                context->m_kind == ContextKind::COPY);
-              context = find_outer_context(*context)) {
-            auto source = get_source(*context, id);
-            auto resolved = resolve(*m_document, id);
-            auto resolved_source =
-              source.is_nil() ? std::nullopt : resolve(*m_document, source);
-            auto group = resolved ? resolved->get_group() : nullptr;
-            auto source_group =
-              resolved_source ? resolved_source->get_group() : nullptr;
-            if(!group || !source_group) {
-              continue;
-            }
-            auto names = Names();
-            if(get_padding(*group) != get_padding(*source_group)) {
-              add_name(names, "contentPadding");
-            }
-            if(has_background(*group) != has_background(*source_group)) {
-              add_name(names, "hasContentBackground");
-            }
-            if(names.empty()) {
-              continue;
-            }
-            auto record = [&] (auto& overrides) {
-              for(auto& name : names) {
-                add_name(overrides.m_properties[id], name);
-              }
-            };
-            edit_overrides(*context, record);
-            if(id != context->m_root &&
-                get_instance_role(m_document->get(id))) {
-              edit_role(*m_document, *m_transaction, id, [&] (auto& role) {
-                record(role.m_overrides);
-              });
-            }
-          }
-        }
-      }
-
       void follow_placements(const std::vector<NodeId>& ids) {
         auto trees = std::vector<std::pair<NodeId, std::vector<NodeId>>>();
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -7783,7 +7741,6 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     std::back_inserter(repeated.m_moved), is_repeated);
   auto followed = std::vector<NodeChange>();
   auto placements = std::vector<NodeId>();
-  auto paddings = std::vector<NodeId>();
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
@@ -7797,13 +7754,8 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);
     } else if(is_own_padding_change(document, change, edited)) {
-      paddings.push_back(change.m_id);
+      followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     }
-  }
-  if(!paddings.empty()) {
-    append(changes, amend(document, [&] (auto& transaction) {
-      Refresh(document, &transaction).record_paddings(paddings);
-    }));
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {

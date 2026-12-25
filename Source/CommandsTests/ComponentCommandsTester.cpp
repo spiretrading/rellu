@@ -3887,6 +3887,45 @@ TEST_SUITE("ComponentCommands") {
       is_property_overridden(document, copy_box, "hasContentBackground"));
   }
 
+  TEST_CASE("background_in_nested_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(key, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto inner = make_component(history, key);
+    auto nested = add_instance(history, inner, parts.m_artboard, 200, 0);
+    auto bar = make_component(history, nested);
+    auto copy = add_instance(history, bar, parts.m_artboard, 400, 0);
+    auto first = [&] (const NodeId& id) {
+      return document.get(document.get(id).m_children.front()).m_children.
+        front();
+    };
+    auto background = first(nested);
+    edit(history, background,
+      std::make_unique<TranslateCommand>(std::vector{background}, Point(5, 0)));
+    REQUIRE(get_transform(document, first(nested)) == Matrix());
+    REQUIRE(get_transform(document, first(copy)) == Matrix());
+    auto padding = [&] (const NodeId& id) {
+      return document.get(document.get(id).m_children.front()).get_group()->
+        m_padding->m_padding;
+    };
+    REQUIRE(padding(nested) == Margins(7, 8, 7, 8));
+    REQUIRE(padding(copy) == Margins(7, 8, 7, 8));
+  }
+
   TEST_CASE("state_takes_derived_padding") {
     auto document = Document();
     auto parts = build_parts(document);
