@@ -17,3 +17,7 @@ bool Command::is_selection_edit() const {
 std::vector<NodeId> Command::get_kept_interiors() const {
   return {};
 }
+
+std::vector<NodeId> Command::get_edited() const {
+  return {};
+}

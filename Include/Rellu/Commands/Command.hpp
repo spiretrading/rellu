@@ -56,6 +56,12 @@ namespace Rellu {
        * only where they are placed to follow from the layouts around them.
        */
       virtual std::vector<NodeId> get_kept_interiors() const;
+
+      /**
+       * Returns the nodes the last application set, whether or not their
+       * values changed, which layouts treat as edited.
+       */
+      virtual std::vector<NodeId> get_edited() const;
   };
 }
 

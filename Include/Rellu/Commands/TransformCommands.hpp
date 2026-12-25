@@ -196,6 +196,8 @@ namespace Rellu {
        */
       bool merge(const Command& command) override;
 
+      std::vector<NodeId> get_edited() const override;
+
     private:
       std::vector<NodeId> m_nodes;
       Point m_delta;
@@ -293,6 +295,8 @@ namespace Rellu {
        * and composing its adjustments.
        */
       bool merge(const Command& command) override;
+
+      std::vector<NodeId> get_edited() const override;
 
     private:
       std::vector<NodeId> m_nodes;

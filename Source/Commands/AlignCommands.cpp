@@ -165,15 +165,21 @@ std::string AlignCommand::get_label() const {
 }
 
 void AlignCommand::apply(const Document& document, Transaction& transaction) {
+  m_edited.clear();
   auto nodes = get_alignable(document, m_nodes);
   auto target = get_alignment_bounds(document, nodes, m_measurer);
   if(!target) {
     return;
   }
+  m_edited = nodes;
   for(auto& placed : place(document, nodes, m_measurer)) {
     auto offset = get_offset(placed.m_bounds, *target, m_alignment);
     translate_node(document, transaction, placed.m_id, offset);
   }
+}
+
+std::vector<NodeId> AlignCommand::get_edited() const {
+  return m_edited;
 }
 
 DistributeCommand::DistributeCommand(std::vector<NodeId> nodes,

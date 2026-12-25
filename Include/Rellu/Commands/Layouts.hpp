@@ -49,6 +49,12 @@ namespace Rellu {
      * layers keep the margins they were copied with as Adobe XD keeps them.
      */
     std::unordered_set<NodeId> m_kept;
+
+    /**
+     * The layers the edit sets, changed or not, which count as edited as
+     * Adobe XD counts every layer an alignment sets.
+     */
+    std::unordered_set<NodeId> m_edited;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

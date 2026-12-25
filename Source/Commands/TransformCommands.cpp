@@ -1009,6 +1009,10 @@ bool TranslateCommand::merge(const Command& command) {
   return true;
 }
 
+std::vector<NodeId> TranslateCommand::get_edited() const {
+  return m_nodes;
+}
+
 TransformCommand::TransformCommand(std::vector<NodeId> nodes,
   const Matrix& mapping, std::string label) noexcept
   : TransformCommand(
@@ -1181,6 +1185,10 @@ bool TransformCommand::merge(const Command& command) {
     }
   }
   return true;
+}
+
+std::vector<NodeId> TransformCommand::get_edited() const {
+  return m_nodes;
 }
 
 RotationDrag::RotationDrag(

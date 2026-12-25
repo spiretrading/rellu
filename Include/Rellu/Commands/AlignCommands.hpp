@@ -87,11 +87,13 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      std::vector<NodeId> get_edited() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       ObjectAlignment m_alignment;
       TextMeasurer m_measurer;
+      std::vector<NodeId> m_edited;
   };
 
   /**

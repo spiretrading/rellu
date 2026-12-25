@@ -1246,6 +1246,46 @@ namespace {
     context.m_is_changed = true;
   }
 
+  bool is_background_edited(const Context& context,
+      const Originals& originals, const LayoutOptions& options,
+      const NodeId& id) {
+    auto& document = *context.m_document;
+    auto& node = document.get(id);
+    auto group = node.get_group();
+    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+        !group->m_padding->m_is_content_aware ||
+        node.m_children.size() < 2) {
+      return false;
+    }
+    auto& background = node.m_children.front();
+    auto record = find_original(context, originals, id);
+    if(!record || record->m_children.empty() ||
+        record->m_children.front() != background) {
+      return false;
+    }
+    return options.m_edited.contains(background);
+  }
+
+  void derive_padding(Context& context, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto padding = measure_padding(context, id, true);
+    if(!padding) {
+      drop_background(context, id, document.get(id).m_children.front());
+      return;
+    }
+    auto payload = *document.get(id).get_group();
+    auto& current = payload.m_padding->m_padding;
+    if(is_near(padding->m_top, current.m_top) &&
+        is_near(padding->m_right, current.m_right) &&
+        is_near(padding->m_bottom, current.m_bottom) &&
+        is_near(padding->m_left, current.m_left)) {
+      return;
+    }
+    current = *padding;
+    context.m_transaction->replace_payload(id, std::move(payload));
+    context.m_is_changed = true;
+  }
+
   bool refresh_background(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& id, bool is_changed) {
     auto& document = *context.m_document;
@@ -3218,8 +3258,12 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           shifted.push_back(id);
         }
       } else if(payload.m_padding && entry.m_is_changed) {
-        arrange_padding(context, id,
-          baseline != baselines.end() ? &baseline->second : nullptr);
+        if(is_background_edited(context, originals, options, id)) {
+          derive_padding(context, id);
+        } else {
+          arrange_padding(context, id,
+            baseline != baselines.end() ? &baseline->second : nullptr);
+        }
       }
     }
   } catch(const std::exception&) {

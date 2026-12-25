@@ -307,7 +307,10 @@ const Command* History::execute(std::unique_ptr<Command> command) {
     return nullptr;
   }
   m_kept = command->get_kept_interiors();
+  auto edited = command->get_edited();
+  m_layout.m_edited.insert(edited.begin(), edited.end());
   auto is_settled = refresh();
+  m_layout.m_edited.clear();
   if(m_document->get_undo_count() <= get_depth()) {
     synchronize();
     return nullptr;
@@ -342,7 +345,10 @@ const Command* History::merge(std::unique_ptr<Command> command) {
   }();
   auto is_settled = false;
   if(is_recorded) {
+    auto edited = command->get_edited();
+    m_layout.m_edited.insert(edited.begin(), edited.end());
     is_settled = refresh();
+    m_layout.m_edited.clear();
     is_recorded = m_document->get_undo_count() == get_depth();
   } else {
     m_changes = ChangeSet();

@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include "Rellu/Commands/AlignCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -862,8 +863,53 @@ TEST_SUITE("Layouts") {
     require_frame(document, background, Rect(120, 140, 110, 60));
     history.execute(
       make_bounds_command(document, background, Rect(0, 0, 400, 400)));
-    require_frame(document, background, Rect(120, 140, 110, 60));
-    REQUIRE(history.get_undo_count() == 2);
+    require_frame(document, background, Rect(120, 140, 400, 400));
+    REQUIRE(document.get(box).get_group()->m_padding->m_padding ==
+      Margins(10, 330, 370, 20));
+    REQUIRE(history.get_undo_count() == 3);
+  }
+
+  TEST_CASE("padding_background_edits") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_padding = Padding(Margins(8, 8, 0, 8), true, true);
+    auto box = transaction.append(
+      NodeId(), make_header("Box", make_translation(-15, 0)), group);
+    auto background = transaction.append(box,
+      make_header("Background", make_translation(15, 0)),
+      make_rectangle_shape(50, 28));
+    auto label = transaction.append(box,
+      make_header("Label", make_translation(23, 8)),
+      make_rectangle_shape(34, 10));
+    auto hover = transaction.append(box,
+      make_header("Hover", make_translation(23, 26)),
+      make_rectangle_shape(34, 2));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto get_padding = [&] {
+      return *document.get(box).get_group()->m_padding;
+    };
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{hover}, Point(0, -13)));
+    require_frame(document, background, Rect(15, 0, 50, 18));
+    REQUIRE(get_padding().m_padding == Margins(8, 8, 0, 8));
+    history.undo();
+    history.execute(std::make_unique<AlignCommand>(
+      std::vector{background, hover}, ObjectAlignment::MIDDLE,
+      estimate_text_bounds));
+    require_frame(document, hover, Rect(23, 13, 34, 2));
+    require_frame(document, background, Rect(15, 0, 50, 28));
+    REQUIRE(get_padding().m_padding == Margins(8, 8, 10, 8));
+    REQUIRE(get_padding().m_has_background);
+    history.undo();
+    history.execute(
+      make_bounds_command(document, background, Rect(0, 0, 50, 21)));
+    require_frame(document, background, Rect(15, 0, 50, 21));
+    require_frame(document, label, Rect(23, 8, 34, 10));
+    REQUIRE(!get_padding().m_has_background);
+    REQUIRE(get_padding().m_padding == Margins());
   }
 
   TEST_CASE("stack_background") {
