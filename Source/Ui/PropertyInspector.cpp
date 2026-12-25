@@ -71,10 +71,17 @@ namespace {
   constexpr auto HEADER_HEIGHT = 19;
   constexpr auto INFO_ICON_SIZE = 17;
   constexpr auto SECTION_SPACING = 12;
+  constexpr auto STYLE_ROW_HEIGHT = 36;
+  constexpr auto STYLE_ROW_LEAD = 9;
+  constexpr auto STROKE_INDENT = 32;
+  constexpr auto STROKE_GROUP_SPACING = 16;
+  constexpr auto STROKE_SEGMENT_MARGIN = 4;
+  constexpr auto STROKE_BOTTOM_MARGIN = 10;
+  constexpr auto BLEND_MODE_SPACING = 4;
   constexpr auto ICON_BUTTON_SIZE = 30;
   constexpr auto ICON_SIZE = 20;
   constexpr auto SEGMENT_SIZE = 32;
-  constexpr auto STROKE_SEGMENT_WIDTH = 35;
+  constexpr auto STROKE_SEGMENT_WIDTH = 34;
   constexpr auto SWATCH_WIDTH = 30;
   constexpr auto SWATCH_HEIGHT = 18;
   constexpr auto LOCK_WIDTH = 24;
@@ -100,7 +107,7 @@ namespace {
   constexpr auto SLIDER_ROW_HEIGHT = 24;
   constexpr auto SLIDER_FIELD_OFFSET = 6;
   constexpr auto RADIUS_ROW_TOP = 4;
-  constexpr auto RADIUS_ROW_BOTTOM = 15;
+  constexpr auto RADIUS_ROW_BOTTOM = 1;
   constexpr auto LINK_ROW_MARGIN = 3;
   constexpr auto GRID_FIRST_ROW_MARGIN = 17;
   constexpr auto GRID_ROW_MARGIN = 14;
@@ -761,7 +768,11 @@ namespace {
     } else if(path == "scrolling") {
       return SectionMetrics(SIDE_MARGIN, 11, SECTION_SPACING, 30);
     } else if(path == "appearance") {
-      return SectionMetrics(SIDE_MARGIN, 14, 24, 23);
+      return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 21);
+    } else if(path == "effects") {
+      return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 21);
+    } else if(path == "export") {
+      return SectionMetrics(SIDE_MARGIN, 12, SECTION_SPACING, 13);
     } else if(path == "grid") {
       return SectionMetrics(SIDE_MARGIN, 14, 15, 30);
     }
@@ -1370,9 +1381,12 @@ namespace {
 
   QWidget* make_style_row(const Binding& binding, const std::string& path,
       const QString& label, const std::string& swatch_path,
-      const std::string& dropper_path) {
+      const std::string& dropper_path, bool is_first) {
     auto layout = static_cast<QHBoxLayout*>(nullptr);
     auto row = make_row(layout, 14);
+    auto lead = is_first ? STYLE_ROW_LEAD : 0;
+    layout->setContentsMargins(0, lead, 0, 0);
+    row->setFixedHeight(STYLE_ROW_HEIGHT + lead);
     if(auto box = make_check(binding, path)) {
       layout->addWidget(box);
     }
@@ -2045,8 +2059,13 @@ namespace {
       frame.m_layout->addWidget(row);
     }
     if(binding.m_find("appearance.blend_mode")) {
-      frame.m_layout->addWidget(make_label("Blend Mode"));
-      frame.m_layout->addWidget(make_combo(binding, "appearance.blend_mode"));
+      auto block = new QWidget();
+      auto layout = new QVBoxLayout(block);
+      layout->setContentsMargins(0, 0, 0, 0);
+      layout->setSpacing(BLEND_MODE_SPACING);
+      layout->addWidget(make_label("Blend Mode"));
+      layout->addWidget(make_combo(binding, "appearance.blend_mode"));
+      frame.m_layout->addWidget(block);
     }
   }
 
@@ -2087,18 +2106,19 @@ namespace {
 
   void build_fill(const Binding& binding, SectionFrame& frame) {
     frame.m_layout->addWidget(make_style_row(
-      binding, "fill.enabled", "Fill", "fill.paint", "fill.color"));
+      binding, "fill.enabled", "Fill", "fill.paint", "fill.color", true));
   }
 
   void build_stroke(const Binding& binding, SectionFrame& frame) {
     frame.m_layout->addWidget(make_style_row(binding, "stroke.enabled",
-      "Border", "stroke.color", "stroke.color"));
+      "Border", "stroke.color", "stroke.color",
+      !binding.m_find("fill.enabled")));
     if(!binding.m_find("stroke.width")) {
       return;
     }
     auto layout = static_cast<QHBoxLayout*>(nullptr);
     auto sizes = make_row(layout, 12);
-    layout->addSpacing(28);
+    layout->setContentsMargins(STROKE_INDENT, 0, 0, 0);
     for(auto [path, label] : {std::pair("stroke.width", "Size"),
         std::pair("stroke.dash", "Dash"), std::pair("stroke.gap", "Gap")}) {
       if(auto field = make_number(binding, path, label)) {
@@ -2106,8 +2126,8 @@ namespace {
       }
     }
     frame.m_layout->addWidget(sizes);
-    auto ends = make_row(layout, 18);
-    layout->addSpacing(28);
+    auto ends = make_row(layout, STROKE_GROUP_SPACING);
+    layout->setContentsMargins(STROKE_INDENT, STROKE_SEGMENT_MARGIN, 0, 0);
     if(auto segments = make_segments(binding, "stroke.alignment", {
         Segment(1, Glyph::STROKE_INNER, "Inner Stroke"),
         Segment(2, Glyph::STROKE_OUTER, "Outer Stroke"),
@@ -2124,8 +2144,9 @@ namespace {
     }
     layout->addStretch(1);
     frame.m_layout->addWidget(ends);
-    auto joins = make_row(layout, 18);
-    layout->addSpacing(28);
+    auto joins = make_row(layout, STROKE_GROUP_SPACING);
+    layout->setContentsMargins(
+      STROKE_INDENT, STROKE_SEGMENT_MARGIN, 0, STROKE_BOTTOM_MARGIN);
     if(auto segments = make_segments(binding, "stroke.join", {
         Segment(0, Glyph::JOIN_MITER, "Miter Join"),
         Segment(1, Glyph::JOIN_ROUND, "Round Join"),
@@ -2215,6 +2236,7 @@ namespace {
   }
 
   void build_effects(const Binding& binding, SectionFrame& frame) {
+    auto is_first = true;
     for(auto [path, label] : {
         std::pair(std::string("effects.inner_shadow"), "Inner Shadow"),
         std::pair(std::string("effects.drop_shadow"), "Drop Shadow")}) {
@@ -2222,12 +2244,13 @@ namespace {
       if(!row) {
         continue;
       }
-      frame.m_layout->addWidget(
-        make_style_row(binding, path, label, path + ".color", ""));
+      frame.m_layout->addWidget(make_style_row(
+        binding, path, label, path + ".color", "", std::exchange(is_first,
+          false)));
       if(std::get<bool>(row->m_value) && binding.m_find(path + ".x")) {
         auto layout = static_cast<QHBoxLayout*>(nullptr);
         auto offsets = make_row(layout, 12);
-        layout->addSpacing(28);
+        layout->setContentsMargins(STROKE_INDENT, 0, 0, 0);
         for(auto [name, text] : {std::pair(".x", "X"), std::pair(".y", "Y"),
             std::pair(".blur", "B")}) {
           layout->addWidget(make_number(binding, path + name, text), 1);
@@ -2238,6 +2261,9 @@ namespace {
     if(auto blur = binding.m_find("effects.blur")) {
       auto layout = static_cast<QHBoxLayout*>(nullptr);
       auto row = make_row(layout, 14);
+      auto lead = is_first ? STYLE_ROW_LEAD : 0;
+      layout->setContentsMargins(0, lead, 0, 0);
+      row->setFixedHeight(STYLE_ROW_HEIGHT + lead);
       if(auto box = make_check(binding, "effects.blur")) {
         layout->addWidget(box);
       }

@@ -277,7 +277,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(find("scrolling")->layout()->contentsMargins() ==
       QMargins(16, 11, 16, 30));
     REQUIRE(find("appearance")->layout()->contentsMargins() ==
-      QMargins(16, 14, 16, 23));
+      QMargins(16, 14, 16, 21));
     REQUIRE(find("grid")->layout()->contentsMargins() ==
       QMargins(16, 14, 16, 30));
     auto rules = 0;
