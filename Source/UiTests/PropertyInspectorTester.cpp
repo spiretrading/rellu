@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <memory>
@@ -373,6 +374,18 @@ TEST_SUITE("PropertyInspector") {
     }
     REQUIRE(portrait);
     REQUIRE(portrait->size() == QSize(30, 24));
+  }
+
+  TEST_CASE("blur_type_choice") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_ellipse);
+    auto type = inspector.find_section("effects")->findChild<QComboBox*>(
+      "plain_choice");
+    REQUIRE(type);
+    REQUIRE(type->sizePolicy().horizontalStretch() == 0);
   }
 
   TEST_CASE("width") {

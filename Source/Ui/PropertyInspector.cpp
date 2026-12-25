@@ -2301,9 +2301,10 @@ namespace {
       if(auto box = make_check(binding, "effects.blur")) {
         layout->addWidget(box);
       }
-      if(auto type = make_combo(binding, "effects.blur.type")) {
-        layout->addWidget(type, 1);
+      if(auto type = make_combo(binding, "effects.blur.type", "plain_choice")) {
+        layout->addWidget(type);
       }
+      layout->addStretch(1);
       frame.m_layout->addWidget(row);
       if(std::get<bool>(blur->m_value)) {
         for(auto [path, label, minimum, maximum] : {
