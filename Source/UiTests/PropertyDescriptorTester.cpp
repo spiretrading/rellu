@@ -163,6 +163,32 @@ TEST_SUITE("PropertyDescriptor") {
     REQUIRE(get_value(properties, "text.size") == 14);
   }
 
+  TEST_CASE("group_default_stroke") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto set_strokes = [&] (bool is_enabled) {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(ids.m_background).get_shape();
+      shape.m_style.m_stroke = Stroke(make_color(0xDB, 0xDB, 0xDB), 1);
+      shape.m_style.m_stroke->m_is_enabled = is_enabled;
+      transaction.replace_payload(ids.m_background, shape);
+      auto text = *document.get(ids.m_label).get_text();
+      text.m_style.m_stroke = Stroke(make_color(0x20, 0x40, 0x60), 1);
+      text.m_style.m_stroke->m_is_enabled = false;
+      transaction.replace_payload(ids.m_label, text);
+      transaction.commit();
+    };
+    set_strokes(false);
+    auto properties = extract_properties(document, ids.m_card);
+    auto color = find_property(properties, "stroke.color");
+    REQUIRE(color);
+    REQUIRE(!color->m_is_mixed);
+    REQUIRE(color->m_value == PropertyValue(make_color(0x70, 0x70, 0x70)));
+    set_strokes(true);
+    properties = extract_properties(document, ids.m_card);
+    REQUIRE(find_property(properties, "stroke.color")->m_is_mixed);
+  }
+
   TEST_CASE("group") {
     auto document = Document();
     auto ids = build_test_document(document);

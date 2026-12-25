@@ -1027,6 +1027,29 @@ namespace {
       left_style.m_stroke == right_style.m_stroke;
   }
 
+  void show_default_stroke(std::vector<PropertyDescriptor>& style) {
+    for(auto& section : style) {
+      if(section.m_path != "stroke") {
+        continue;
+      }
+      auto enabled = std::find_if(section.m_children.begin(),
+        section.m_children.end(), [] (const auto& property) {
+          return property.m_path == "stroke.enabled";
+        });
+      auto color = std::find_if(section.m_children.begin(),
+        section.m_children.end(), [] (const auto& property) {
+          return property.m_path == "stroke.color";
+        });
+      if(enabled == section.m_children.end() ||
+          color == section.m_children.end() || enabled->m_is_mixed ||
+          enabled->m_value != PropertyValue(false) || !color->m_is_mixed) {
+        continue;
+      }
+      color->m_value = DEFAULT_STROKE_COLOR;
+      color->m_is_mixed = false;
+    }
+  }
+
   void add_group_style(const Document& document, const Node& group,
       std::vector<PropertyDescriptor>& sections, GroupStyles* styles) {
     if(styles) {
@@ -1056,6 +1079,7 @@ namespace {
         }
       }
       style = combine_properties(described);
+      show_default_stroke(style);
     }
     for(auto& section : style) {
       if(leaves.empty()) {
