@@ -46,7 +46,7 @@ QWidget#assets_content, QScrollArea#assets_scroll {
 }
 QWidget#inspector_frame {
   background: #F5F5F5;
-  border-left: 1px solid #E4E4E4;
+  border-left: 2px solid #E4E4E4;
 }
 QScrollArea#inspector_scroll, QWidget#inspector_content {
   background: #F5F5F5;

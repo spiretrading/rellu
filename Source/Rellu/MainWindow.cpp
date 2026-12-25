@@ -1160,7 +1160,7 @@ QMenuBar* MainWindow::make_layout() {
   m_inspector_frame->setAttribute(Qt::WA_StyledBackground);
   m_inspector_frame->setFixedWidth(PropertyInspector::WIDTH);
   auto inspector_layout = new QVBoxLayout(m_inspector_frame);
-  inspector_layout->setContentsMargins(1, 0, 0, 0);
+  inspector_layout->setContentsMargins(2, 0, 0, 0);
   inspector_layout->addWidget(m_inspector);
   inspector_layout->addWidget(m_prototype_inspector);
   m_prototype_inspector->hide();
