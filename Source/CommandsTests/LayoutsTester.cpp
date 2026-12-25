@@ -1,3 +1,4 @@
+#include <numbers>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/AlignCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -910,6 +911,12 @@ TEST_SUITE("Layouts") {
     require_frame(document, label, Rect(23, 8, 34, 10));
     REQUIRE(!get_padding().m_has_background);
     REQUIRE(get_padding().m_padding == Margins());
+    history.undo();
+    history.execute(std::make_unique<TransformCommand>(
+      std::vector{background}, make_rotation(std::numbers::pi / 8,
+        Point(25, 14)), "Rotate", TransformMode::DRAG,
+      ResizeRule::RESPONSIVE, estimate_text_bounds));
+    REQUIRE(get_padding().m_padding == Margins(8, 8, 0, 8));
   }
 
   TEST_CASE("stack_background") {

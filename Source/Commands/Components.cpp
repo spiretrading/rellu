@@ -1915,6 +1915,10 @@ namespace {
         return m_command->is_selection_edit();
       }
 
+      std::vector<NodeId> get_edited() const override {
+        return m_command->get_edited();
+      }
+
       const Command& get_command() const {
         return *m_command;
       }
@@ -2520,6 +2524,17 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      void record_paddings(const std::vector<NodeId>& ids) {
+        for(auto& id : ids) {
+          for(auto context = find_context(id); context &&
+              (context->m_kind == ContextKind::INSTANCE ||
+                context->m_kind == ContextKind::COPY);
+              context = find_outer_context(*context)) {
+            record_override(*context, id, ChangeMask::ROLES);
+          }
+        }
       }
 
       void follow_placements(const std::vector<NodeId>& ids) {
@@ -6389,7 +6404,7 @@ namespace {
         if(!inverse) {
           return std::nullopt;
         }
-        return transform * *inverse * *reference->m_transform;
+        return *reference->m_transform * *inverse * transform;
       }
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
@@ -7484,9 +7499,24 @@ namespace {
     }
     auto node = document.find(change.m_id);
     auto group = node ? node->get_group() : nullptr;
-    return group && group->m_padding && !group->m_component_instance &&
-      (is_in_main(document, change.m_id) ||
-        is_definition(document, find_root(document, change.m_id)));
+    if(!group || !group->m_padding) {
+      return false;
+    } else if(group->m_component_instance) {
+      return group->m_component_instance->m_is_main;
+    }
+    return is_in_main(document, change.m_id) ||
+      is_definition(document, find_root(document, change.m_id));
+  }
+
+  bool is_own_padding_change(
+      const Document& document, const NodeChange& change) {
+    if(!is_set(change.m_mask, ChangeMask::ROLES)) {
+      return false;
+    }
+    auto node = document.find(change.m_id);
+    auto group = node ? node->get_group() : nullptr;
+    return group && group->m_padding &&
+      !find_instance(document, change.m_id).is_nil();
   }
 
   bool is_arranged_placement(
@@ -7656,6 +7686,7 @@ bool Rellu::refresh_component_layouts(
     std::back_inserter(repeated.m_moved), is_repeated);
   auto followed = std::vector<NodeChange>();
   auto placements = std::vector<NodeId>();
+  auto paddings = std::vector<NodeId>();
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
@@ -7668,7 +7699,14 @@ bool Rellu::refresh_component_layouts(
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);
+    } else if(is_own_padding_change(document, change)) {
+      paddings.push_back(change.m_id);
     }
+  }
+  if(!paddings.empty()) {
+    append(changes, amend(document, [&] (auto& transaction) {
+      Refresh(document, &transaction).record_paddings(paddings);
+    }));
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {

@@ -1268,7 +1268,9 @@ namespace {
         record->m_children.front() != background) {
       return false;
     }
-    return options.m_edited.contains(background);
+    auto transform = get_transform(document, background);
+    return options.m_edited.contains(background) &&
+      transform.m_b == 0 && transform.m_c == 0;
   }
 
   void derive_padding(Context& context, const NodeId& id) {
