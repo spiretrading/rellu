@@ -351,6 +351,30 @@ TEST_SUITE("PropertyInspector") {
       3);
   }
 
+  TEST_CASE("transform_field_widths") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_ellipse);
+    for(auto path : {"transform.width", "transform.height", "transform.x",
+        "transform.y"}) {
+      REQUIRE(inspector.find_display(path)->width() == 48);
+    }
+    REQUIRE(inspector.find_display("transform.rotation")->width() == 36);
+    inspector.set_current(ids.m_artboard);
+    auto portrait = static_cast<QToolButton*>(nullptr);
+    for(auto button :
+        inspector.find_section("transform")->findChildren<QToolButton*>()) {
+      if(button->accessibleName() == "Portrait" ||
+          button->toolTip().startsWith("Portrait")) {
+        portrait = button;
+      }
+    }
+    REQUIRE(portrait);
+    REQUIRE(portrait->size() == QSize(30, 24));
+  }
+
   TEST_CASE("width") {
     auto document = Document();
     auto ids = build_test_document(document);

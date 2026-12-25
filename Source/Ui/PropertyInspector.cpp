@@ -104,6 +104,8 @@ namespace {
   constexpr auto TRANSFORM_ROW_SPACING = 16;
   constexpr auto TRANSFORM_SPACING = 9;
   constexpr auto ORIENTATION_WIDTH = 30;
+  constexpr auto TRANSFORM_FIELD_WIDTH = 48;
+  constexpr auto ROTATION_FIELD_WIDTH = 36;
   constexpr auto ORIENTATION_HEIGHT = 24;
   constexpr auto TRANSFORM_GRID_BOTTOM = 9;
   constexpr auto TRANSFORM_SCROLL_BOTTOM = 4;
@@ -1605,9 +1607,11 @@ namespace {
         layout->addWidget(widget, row, column);
       }
     };
-    auto width = make_number(binding, "transform.width", "W");
+    auto width = make_number(
+      binding, "transform.width", "W", std::nullopt, TRANSFORM_FIELD_WIDTH);
     place(width, 0, 0);
-    place(make_number(binding, "transform.height", "H"), 1, 0);
+    place(make_number(binding, "transform.height", "H", std::nullopt,
+      TRANSFORM_FIELD_WIDTH), 1, 0);
     auto lock = width ? make_aspect_lock(binding, *width) : nullptr;
     if(lock) {
       auto gap = new QWidget();
@@ -1615,20 +1619,22 @@ namespace {
       layout->addWidget(gap, 0, 1);
       lock->setParent(grid);
     }
-    place(make_number(binding, "transform.x", "X"), 0, 2);
-    place(make_number(binding, "transform.y", "Y"), 1, 2);
+    place(make_number(
+      binding, "transform.x", "X", std::nullopt, TRANSFORM_FIELD_WIDTH), 0, 2);
+    place(make_number(
+      binding, "transform.y", "Y", std::nullopt, TRANSFORM_FIELD_WIDTH), 1, 2);
     if(is_artboard) {
-      place(make_segments(binding, "transform.orientation", {
-        Segment(0, Glyph::PORTRAIT, "Portrait"),
-        Segment(1, Glyph::LANDSCAPE, "Landscape")}, false,
-        ORIENTATION_WIDTH, ORIENTATION_HEIGHT), 0, 3);
+      if(auto segments = make_segments(binding, "transform.orientation", {
+          Segment(0, Glyph::PORTRAIT, "Portrait"),
+          Segment(1, Glyph::LANDSCAPE, "Landscape")}, false,
+          ORIENTATION_WIDTH, ORIENTATION_HEIGHT)) {
+        layout->addWidget(segments, 0, 3, Qt::AlignTop);
+      }
     } else {
       place(make_number(binding, "transform.rotation", QString(),
-        Glyph::ROTATION), 0, 3);
+        Glyph::ROTATION, ROTATION_FIELD_WIDTH), 0, 3);
     }
-    layout->setColumnStretch(0, 3);
-    layout->setColumnStretch(2, 3);
-    layout->setColumnStretch(3, 3);
+    layout->setColumnStretch(4, 1);
     auto has_scroll = static_cast<bool>(binding.m_find("transform.scroll"));
     auto has_fixed =
       static_cast<bool>(binding.m_find("transform.fixed_position"));
