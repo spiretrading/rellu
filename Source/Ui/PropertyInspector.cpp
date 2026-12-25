@@ -104,6 +104,7 @@ namespace {
   constexpr auto STATE_ROW_LEFT = 13;
   constexpr auto STATE_ROW_INDENT = 18;
   constexpr auto STATE_ICON_SIZE = 18;
+  constexpr auto INSTANCE_STATE_ICON_SIZE = 14;
   constexpr auto STATE_ICON_SPACING = 4;
   constexpr auto STATE_BUTTON_SIZE = 24;
   constexpr auto PENCIL_ICON_SIZE = 13;
@@ -1685,6 +1686,7 @@ namespace {
     auto icon = new QLabel();
     icon->setObjectName("state_icon");
     icon->setFixedSize(STATE_ICON_SIZE, STATE_ICON_SIZE);
+    icon->setAlignment(Qt::AlignCenter);
     layout->addWidget(icon);
     auto label = new QLabel();
     label->setObjectName("state_label");
@@ -1792,11 +1794,11 @@ namespace {
         row->setProperty("selected", is_selected);
         row->style()->unpolish(row);
         row->style()->polish(row);
+        auto size = is_main ? STATE_ICON_SIZE : INSTANCE_STATE_ICON_SIZE;
         row->findChild<QLabel*>("state_icon")->setPixmap(
           make_icon(is_main ? Glyph::MAIN_STATE :
             Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
-              INACTIVE_ICON_COLOR).pixmap(
-              QSize(STATE_ICON_SIZE, STATE_ICON_SIZE)));
+              INACTIVE_ICON_COLOR).pixmap(QSize(size, size)));
       }
     };
     auto& choice = std::get<Choice>(property->m_value);

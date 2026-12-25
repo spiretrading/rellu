@@ -1609,6 +1609,8 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(rows[0]->property("selected").toBool());
     REQUIRE(rows[0]->findChild<QLabel*>("state_label")->text() ==
       "Default State");
+    REQUIRE(rows[0]->findChild<QLabel*>("state_icon")->pixmap().
+      deviceIndependentSize().toSize() == QSize(14, 14));
     auto state = editor.get_history().execute(std::make_unique<AddStateCommand>(
       ids.m_component, "Pressed", StateKind::NEW));
     REQUIRE(state);
