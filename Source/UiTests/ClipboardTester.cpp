@@ -296,6 +296,36 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(ids.m_reference).get_reference());
   }
 
+  TEST_CASE("paste_into_instance_group_with_children") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto group = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto box = transaction.append(ids.m_master, make_header("Box"), Group());
+      auto source = transaction.append(
+        box, make_header("Dot"), make_rectangle_shape(4, 4));
+      auto reference = Reference(box);
+      reference.m_has_children = true;
+      group = transaction.append(ids.m_instance, make_header(""), reference);
+      dot = transaction.append(group, make_header(""), Reference(source));
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {dot}));
+    auto target = make_target(std::vector{dot}, std::nullopt);
+    target.m_container = group;
+    auto command = clipboard.make_paste_command(target);
+    auto transaction = Transaction(document);
+    command->apply(document, transaction);
+    auto pasted = command->get_selection()->front();
+    REQUIRE(document.get(pasted).m_parent == group);
+    REQUIRE(document.get(group).get_reference());
+    REQUIRE(document.get(dot).get_reference());
+    transaction.commit();
+  }
+
   TEST_CASE("foreign_instance_content") {
     auto document = Document();
     auto ids = build_test_document(document);

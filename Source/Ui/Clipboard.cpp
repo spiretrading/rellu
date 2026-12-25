@@ -1629,6 +1629,7 @@ class Clipboard::PasteCommand : public Command {
       } else {
         if(auto container = document.find(m_target.m_container);
             container && container->get_reference() &&
+            !container->get_reference()->m_has_children &&
             !find_instance(document, container->m_parent).is_nil()) {
           materialize_reference(document, transaction, m_target.m_container);
         }
