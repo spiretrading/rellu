@@ -3648,7 +3648,7 @@ TEST_SUITE("ComponentCommands") {
     history.execute(std::make_unique<SetPaddingValueCommand>(
       std::vector{box}, PaddingSide::ALL, 13, estimate_text_bounds));
     REQUIRE(get_transform(document, background) == make_translation(-5, -6));
-    REQUIRE(get_transform(document, copy) == make_translation(0, 0));
+    REQUIRE(get_transform(document, copy) == make_translation(-5, -6));
   }
 
   TEST_CASE("padding_background_in_main_frame") {
@@ -3687,6 +3687,107 @@ TEST_SUITE("ComponentCommands") {
     auto moved = get_transform(document, background);
     REQUIRE(moved != make_translation(0, 10));
     REQUIRE(get_transform(document, copy) == moved);
+  }
+
+  TEST_CASE("moved_background_in_own_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    auto box = NodeId();
+    auto background = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tab = transaction.append(parts.m_artboard,
+        make_header("Tab", make_translation(20, 100)), Group());
+      box = transaction.append(tab, make_header("Box"), Group());
+      background = transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      line = transaction.append(box,
+        make_header("Line", make_translation(8, 26)),
+        make_rectangle_shape(34, 2));
+      transaction.append(box, make_header("Label", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto get_padding = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_padding->m_padding;
+    };
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    auto component = make_component(history, tab);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy_box = document.get(instance).m_children.front();
+    auto copies = document.get(copy_box).m_children;
+    {
+      auto transaction = Transaction(document);
+      auto outer = *document.get(copy_box).get_reference();
+      outer.m_transform = make_translation(15, 0);
+      transaction.replace_payload(copy_box, outer);
+      auto places = std::vector{make_translation(-15, 0),
+        make_translation(-7, 26), make_translation(-7, 7)};
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        auto reference = *document.get(copies[i]).get_reference();
+        reference.m_transform = places[i];
+        transaction.replace_payload(copies[i], reference);
+      }
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<TranslateCommand>(std::vector{background}, Point(5, 0)));
+    REQUIRE(get_padding(box) == Margins(7, 13, 0, 3));
+    REQUIRE(get_transform(document, copies[0]).m_tx == doctest::Approx(-10));
+    REQUIRE(get_transform(document, copies[1]) == make_translation(-7, 26));
+    REQUIRE(get_transform(document, copies[2]) == make_translation(-7, 7));
+    history.undo();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background, line}, Point(5, 0)));
+    REQUIRE(get_padding(box) == Margins(7, 8, 0, 3));
+    REQUIRE(get_transform(document, copies[0]).m_tx == doctest::Approx(-10));
+    REQUIRE(get_transform(document, copies[1]) == make_translation(-2, 26));
+    REQUIRE(get_transform(document, copies[2]) == make_translation(-7, 7));
+  }
+
+  TEST_CASE("state_takes_derived_padding") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    auto box = NodeId();
+    auto background = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tab = transaction.append(parts.m_artboard,
+        make_header("Tab", make_translation(20, 100)), Group());
+      box = transaction.append(tab, make_header("Box"), Group());
+      background = transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(box, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto get_padding = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_padding->m_padding;
+    };
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    auto component = make_component(history, tab);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Active State", StateKind::NEW));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{tab}, component));
+    box = document.get(tab).m_children.front();
+    background = document.get(box).m_children.front();
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto state_box = document.get(tree).m_children.front();
+    history.execute(make_bounds_command(
+      document, background, Rect(0, 0, 60, 28), estimate_text_bounds));
+    REQUIRE(get_padding(box) == Margins(7, 18, 7, 8));
+    REQUIRE(get_padding(state_box) == Margins(7, 18, 7, 8));
   }
 
   TEST_CASE("linked_component") {

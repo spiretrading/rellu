@@ -5810,14 +5810,17 @@ namespace {
         auto values = resolve(*m_document, source);
         if(!values || contains(get_overridden(context, id), "transform") ||
             is_resized(context, id) || has_own_bounds(context) &&
-              has_own_layout(context, id, *values) ||
-            is_padding_background(id) &&
-              is_in_other_frame(context, id, source)) {
+              has_own_layout(context, id, *values)) {
           return std::nullopt;
         }
         auto reference = *node.get_reference();
-        auto transform =
+        auto followed = is_in_other_frame(context, id, source) ?
+          follow_framed(id, source, values->m_header.m_transform) :
           follow_stacked(id, source, values->m_header.m_transform);
+        if(!followed) {
+          return std::nullopt;
+        }
+        auto transform = *followed;
         if(reference.m_transform == transform) {
           return std::nullopt;
         }
@@ -6337,16 +6340,6 @@ namespace {
             get_transform(*m_document, source_parent);
       }
 
-      bool is_padding_background(const NodeId& id) const {
-        auto parent = m_document->find(m_document->get(id).m_parent);
-        auto resolved =
-          parent ? resolve(*m_document, parent->get_id()) : std::nullopt;
-        auto group = resolved ? resolved->get_group() : nullptr;
-        return group && group->m_padding &&
-          group->m_padding->m_has_background &&
-          parent->m_children.front() == id;
-      }
-
       std::optional<Orientation> find_stack_axis(const NodeId& id) const {
         auto parent = m_document->find(m_document->get(id).m_parent);
         auto resolved =
@@ -6380,6 +6373,23 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      std::optional<Matrix> follow_framed(const NodeId& id,
+          const NodeId& source, const Matrix& transform) const {
+        auto previous = lookup_unchanged(source);
+        auto copy = lookup_unchanged(id);
+        auto reference = copy ? copy->get_reference() :
+          m_document->get(id).get_reference();
+        if(!previous || previous->get_reference() || !reference ||
+            !reference->m_transform) {
+          return std::nullopt;
+        }
+        auto inverse = Rellu::invert(previous->m_header.m_transform);
+        if(!inverse) {
+          return std::nullopt;
+        }
+        return transform * *inverse * *reference->m_transform;
       }
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
@@ -7467,6 +7477,18 @@ namespace {
     return role && !role->m_is_main && is_in_main(document, change.m_id);
   }
 
+  bool is_main_padding_change(
+      const Document& document, const NodeChange& change) {
+    if(!is_set(change.m_mask, ChangeMask::ROLES)) {
+      return false;
+    }
+    auto node = document.find(change.m_id);
+    auto group = node ? node->get_group() : nullptr;
+    return group && group->m_padding && !group->m_component_instance &&
+      (is_in_main(document, change.m_id) ||
+        is_definition(document, find_root(document, change.m_id)));
+  }
+
   bool is_arranged_placement(
       const Document& document, const NodeChange& change) {
     if(!is_set(change.m_mask, ChangeMask::TRANSFORM)) {
@@ -7641,7 +7663,8 @@ bool Rellu::refresh_component_layouts(
         is_arranged(document, change.m_id)) {
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
-    } else if(is_nested_role_change(document, change)) {
+    } else if(is_nested_role_change(document, change) ||
+        is_main_padding_change(document, change)) {
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);

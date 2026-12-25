@@ -1118,6 +1118,11 @@ namespace {
     if(reference && !reference->m_has_children) {
       return std::nullopt;
     }
+    auto current = context.m_document->get(id).get_group();
+    if(group->m_padding && current && current->m_padding &&
+        current->m_padding->m_padding != group->m_padding->m_padding) {
+      return std::nullopt;
+    }
     auto baseline = Baseline();
     auto children = record->m_children;
     auto background = NodeId();
