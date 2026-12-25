@@ -572,6 +572,14 @@ TEST_SUITE("PropertyInspector") {
           failures.push_back(std::string(get_code(language)) + ": " +
             overflow);
         }
+        for(auto button : inspector.findChildren<QToolButton*>()) {
+          if(button->isVisibleTo(&inspector) && !button->text().isEmpty() &&
+              button->sizeHint().width() > button->width() &&
+              button->toolTip() != button->text()) {
+            failures.push_back(std::string(get_code(language)) + ": " +
+              button->text().toStdString() + " elided without a tooltip");
+          }
+        }
       }
     }
     set_language(Language::ENGLISH);

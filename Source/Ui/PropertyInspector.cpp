@@ -731,6 +731,11 @@ namespace {
         auto painter = QStylePainter(this);
         painter.drawComplexControl(QStyle::CC_ToolButton, option);
       }
+
+      void resizeEvent(QResizeEvent* event) override {
+        QToolButton::resizeEvent(event);
+        setToolTip(sizeHint().width() > width() ? text() : QString());
+      }
   };
 
   QToolButton* make_text_button(const Binding& binding, const QString& text,
