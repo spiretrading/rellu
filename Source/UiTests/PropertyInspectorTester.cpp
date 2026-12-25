@@ -10,10 +10,13 @@
 #include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QFrame>
 #include <QImage>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMargins>
 #include <QMouseEvent>
 #include <QRect>
 #include <QRegion>
@@ -250,6 +253,49 @@ TEST_SUITE("PropertyInspector") {
     inspector.set_current(ids.m_ellipse);
     inspector.set_current(ids.m_background);
     REQUIRE(get_text(inspector, "transform.width") == "150");
+  }
+
+  TEST_CASE("section_metrics") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto inspector = PropertyInspector();
+    inspector.set_document(&document);
+    inspector.set_current(ids.m_artboard);
+    auto find = [&] (const char* path) {
+      auto section = inspector.find_section(path);
+      REQUIRE(section);
+      return section;
+    };
+    REQUIRE(find("align")->sizeHint().height() == 50);
+    REQUIRE(find("component")->sizeHint().height() == 40);
+    REQUIRE(find("boolean")->layout()->contentsMargins() ==
+      QMargins(13, 13, 16, 14));
+    REQUIRE(find("transform")->layout()->contentsMargins() ==
+      QMargins(13, 11, 16, 26));
+    REQUIRE(find("layout")->layout()->contentsMargins() ==
+      QMargins(16, 14, 16, 15));
+    REQUIRE(find("scrolling")->layout()->contentsMargins() ==
+      QMargins(16, 11, 16, 30));
+    REQUIRE(find("appearance")->layout()->contentsMargins() ==
+      QMargins(16, 14, 16, 23));
+    REQUIRE(find("grid")->layout()->contentsMargins() ==
+      QMargins(16, 14, 16, 31));
+    auto rules = 0;
+    for(auto rule : inspector.findChildren<QFrame*>("section_rule")) {
+      if(rule->minimumHeight() == rule->maximumHeight()) {
+        REQUIRE(rule->maximumHeight() == 2);
+        ++rules;
+      }
+    }
+    REQUIRE(rules > 0);
+    auto icons = 0;
+    for(auto label : find("transform")->findChildren<QLabel*>()) {
+      if(label->toolTip() == "TRANSFORM" || label->toolTip() == "Transform") {
+        REQUIRE(label->size() == QSize(17, 17));
+        ++icons;
+      }
+    }
+    REQUIRE(icons == 1);
   }
 
   TEST_CASE("width") {

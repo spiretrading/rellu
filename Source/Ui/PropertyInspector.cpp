@@ -63,6 +63,11 @@ namespace {
   constexpr auto CONTENT_LIMIT = std::size_t(3);
   constexpr auto SIDE_MARGIN = 16;
   constexpr auto ALIGN_MARGIN = 10;
+  constexpr auto ALIGN_ROW_HEIGHT = 50;
+  constexpr auto RULE_WIDTH = 2;
+  constexpr auto HEADER_HEIGHT = 19;
+  constexpr auto INFO_ICON_SIZE = 17;
+  constexpr auto SECTION_SPACING = 12;
   constexpr auto ICON_BUTTON_SIZE = 30;
   constexpr auto ICON_SIZE = 20;
   constexpr auto SEGMENT_SIZE = 32;
@@ -493,7 +498,7 @@ namespace {
     auto rule = new QFrame();
     rule->setObjectName("section_rule");
     if(orientation == Qt::Horizontal) {
-      rule->setFixedHeight(1);
+      rule->setFixedHeight(RULE_WIDTH);
     } else {
       rule->setFixedWidth(1);
     }
@@ -690,27 +695,60 @@ namespace {
     QHBoxLayout* m_header;
   };
 
-  SectionFrame make_section(
-      const QString& title, std::optional<Feature> feature) {
+  struct SectionMetrics {
+    int m_left;
+    int m_top;
+    int m_gap;
+    int m_bottom;
+  };
+
+  SectionMetrics get_section_metrics(std::string_view path) {
+    if(path == "align") {
+      return SectionMetrics(ALIGN_MARGIN, 0, 0, 0);
+    } else if(path == "boolean") {
+      return SectionMetrics(13, 13, 0, 14);
+    } else if(path == "component") {
+      return SectionMetrics(13, 11, SECTION_SPACING, 10);
+    } else if(path == "transform") {
+      return SectionMetrics(13, 11, SECTION_SPACING, 26);
+    } else if(path == "layout") {
+      return SectionMetrics(SIDE_MARGIN, 14, 20, 15);
+    } else if(path == "scrolling") {
+      return SectionMetrics(SIDE_MARGIN, 11, SECTION_SPACING, 30);
+    } else if(path == "appearance") {
+      return SectionMetrics(SIDE_MARGIN, 14, 24, 23);
+    } else if(path == "grid") {
+      return SectionMetrics(SIDE_MARGIN, 14, 15, 31);
+    }
+    return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 16);
+  }
+
+  SectionFrame make_section(const QString& title,
+      std::optional<Feature> feature, const SectionMetrics& metrics) {
     auto widget = new QWidget();
     widget->setObjectName("inspector_section");
     auto layout = new QVBoxLayout(widget);
-    layout->setContentsMargins(SIDE_MARGIN, 14, SIDE_MARGIN, 16);
-    layout->setSpacing(12);
+    layout->setContentsMargins(
+      metrics.m_left, metrics.m_top, SIDE_MARGIN, metrics.m_bottom);
+    layout->setSpacing(SECTION_SPACING);
     auto header = static_cast<QHBoxLayout*>(nullptr);
     if(!title.isEmpty()) {
       auto row = make_row(header, 6);
+      auto extra = std::max(0, metrics.m_gap - SECTION_SPACING);
+      header->setContentsMargins(0, 0, 0, extra);
       auto heading = translate("inspector.section", title);
       header->addWidget(make_label(heading.toUpper(), "section_heading"));
       if(feature) {
         auto info = new QLabel();
-        info->setPixmap(get_icon(Glyph::INFO).pixmap(QSize(14, 14)));
+        info->setFixedSize(INFO_ICON_SIZE, INFO_ICON_SIZE);
+        info->setPixmap(get_icon(Glyph::INFO).pixmap(
+          QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)));
         info->setToolTip(heading);
         set_feature(*info, *feature);
         header->addWidget(info);
       }
       header->addStretch(1);
-      row->setFixedHeight(22);
+      row->setFixedHeight(HEADER_HEIGHT + extra);
       layout->addWidget(row);
     }
     return SectionFrame(widget, layout, header);
@@ -1364,8 +1402,10 @@ namespace {
       ALIGN_MARGIN, margins.top(), ALIGN_MARGIN, margins.bottom());
     auto row_layout = static_cast<QHBoxLayout*>(nullptr);
     auto row = make_row(row_layout, 2);
+    row->setFixedHeight(ALIGN_ROW_HEIGHT);
     auto add = [&] (Glyph glyph, const QString& tip, const char* action) {
-      row_layout->addWidget(make_action_button(binding, glyph, tip, action));
+      row_layout->addWidget(make_action_button(binding, glyph, tip, action),
+        0, Qt::AlignVCenter);
     };
     add(Glyph::ALIGN_TOP, "Align Top", "object.align.top");
     add(Glyph::ALIGN_MIDDLE, "Align Middle (Vertically)",
@@ -1373,7 +1413,7 @@ namespace {
     add(Glyph::ALIGN_BOTTOM, "Align Bottom", "object.align.bottom");
     add(Glyph::DISTRIBUTE_HORIZONTALLY, "Distribute Horizontally",
       "object.distribute.horizontally");
-    row_layout->addSpacing(4);
+    row_layout->addSpacing(5);
     row_layout->addWidget(make_rule(Qt::Vertical));
     row_layout->addSpacing(4);
     add(Glyph::ALIGN_LEFT, "Align Left", "object.align.left");
@@ -2782,7 +2822,8 @@ void PropertyInspector::build(int scroll) {
     m_layout->addWidget(make_rule(Qt::Horizontal));
   };
   if(m_workspace == Workspace::PROTOTYPE) {
-    auto frame = make_section("Interaction", std::nullopt);
+    auto frame = make_section(
+      "Interaction", std::nullopt, get_section_metrics("interaction"));
     auto add = make_icon_button(Glyph::PLUS, "Add Interaction");
     add->setEnabled(false);
     frame.m_header->addWidget(add);
@@ -2795,7 +2836,8 @@ void PropertyInspector::build(int scroll) {
     m_layout->addWidget(frame.m_widget);
     m_sections.emplace_back("interaction", frame.m_widget);
   } else if(m_workspace == Workspace::SHARE) {
-    auto frame = make_section("Link Settings", std::nullopt);
+    auto frame = make_section("Link Settings", std::nullopt,
+      get_section_metrics("link_settings"));
     frame.m_layout->addWidget(make_static_combo("Link", "Untitled"));
     frame.m_layout->addWidget(
       make_static_combo("View Setting", "Design Review"));
@@ -2874,7 +2916,7 @@ void PropertyInspector::build(int scroll) {
         }
         frames.push_back(make_section(
           has_header(path) ? section.m_label : QString(),
-          get_info_feature(path)));
+          get_info_feature(path), get_section_metrics(path)));
         current = &frames.back();
         current->m_widget->setEnabled(!is_empty && !m_is_locked);
         m_layout->addWidget(current->m_widget);

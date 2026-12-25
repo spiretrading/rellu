@@ -292,7 +292,7 @@ QLabel#layers_heading {
 }
 QLabel#section_heading {
   color: #8E8E8E;
-  font-size: 11px;
+  font-size: 10px;
   letter-spacing: 1px;
 }
 QFrame#section_rule {
