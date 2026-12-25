@@ -202,6 +202,43 @@ TEST_SUITE("Clipboard") {
     REQUIRE(role.m_sync_map.at(children.front()) == shape);
   }
 
+  TEST_CASE("instance_state_pasted_after_master_change") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto tree = transaction.insert_root(make_header("Hover"), Group());
+      auto reference = transaction.append(
+        tree, make_header(""), Reference(ids.m_master_shape));
+      auto group = *document.get(ids.m_instance).get_group();
+      auto state = ComponentState();
+      state.m_id = generate_node_id();
+      state.m_name = "Hover";
+      state.m_tree = tree;
+      state.m_sync_map.emplace(reference, ids.m_master_shape);
+      group.m_component_instance->m_states.push_back(state);
+      transaction.replace_payload(ids.m_instance, group);
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}));
+    {
+      auto transaction = Transaction(document);
+      auto payload = document.get(ids.m_master_shape).m_payload;
+      transaction.remove(ids.m_master_shape);
+      transaction.append(ids.m_master, make_header("Back"), payload);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_nodes().front();
+    auto& role = *get_instance_role(document.get(pasted));
+    REQUIRE(role.m_states.size() == 1);
+    auto& state = role.m_states.front();
+    REQUIRE(document.get(state.m_tree).m_children.empty());
+    REQUIRE(state.m_sync_map.empty());
+  }
+
   TEST_CASE("foreign_instance_content") {
     auto document = Document();
     auto ids = build_test_document(document);

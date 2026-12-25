@@ -1603,7 +1603,7 @@ class Clipboard::PasteCommand : public Command {
 
     void apply(const Document& document, Transaction& transaction) override {
       m_copies.clear();
-      m_pasted_masters.clear();
+      m_pasted_roots.clear();
       m_localization.clear();
       if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
           m_content->m_sources.end(), [&] (const auto& source) {
@@ -1651,7 +1651,8 @@ class Clipboard::PasteCommand : public Command {
     void resync_dangling(const Document& document, Transaction& transaction) {
       auto pending = m_copies;
       pending.insert(
-        pending.end(), m_pasted_masters.begin(), m_pasted_masters.end());
+        pending.end(), m_pasted_roots.begin(), m_pasted_roots.end());
+      auto removed = std::unordered_set<NodeId>();
       while(!pending.empty()) {
         auto id = pending.back();
         pending.pop_back();
@@ -1662,6 +1663,7 @@ class Clipboard::PasteCommand : public Command {
         if(node->get_reference() &&
             !document.find(node->get_reference()->m_source)) {
           transaction.remove(id);
+          removed.insert(id);
           continue;
         }
         if(auto role = get_instance_role(*node); role && !role->m_is_main &&
@@ -1669,6 +1671,42 @@ class Clipboard::PasteCommand : public Command {
               role->m_component)) {
           resync_instance(document, transaction, id);
           continue;
+        }
+        pending.insert(
+          pending.end(), node->m_children.begin(), node->m_children.end());
+      }
+      if(!removed.empty()) {
+        drop_removed_states(document, transaction, removed);
+      }
+    }
+
+    void drop_removed_states(const Document& document,
+        Transaction& transaction, const std::unordered_set<NodeId>& removed) {
+      auto pending = m_copies;
+      pending.insert(
+        pending.end(), m_pasted_roots.begin(), m_pasted_roots.end());
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        auto node = document.find(id);
+        if(!node) {
+          continue;
+        }
+        if(auto role = get_instance_role(*node);
+            role && std::ranges::any_of(role->m_states,
+              [&] (const auto& state) {
+                return std::ranges::any_of(state.m_sync_map,
+                  [&] (const auto& entry) {
+                    return removed.contains(entry.first);
+                  });
+              })) {
+          auto group = *node->get_group();
+          for(auto& state : group.m_component_instance->m_states) {
+            std::erase_if(state.m_sync_map, [&] (const auto& entry) {
+              return removed.contains(entry.first);
+            });
+          }
+          transaction.replace_payload(id, std::move(group));
         }
         pending.insert(
           pending.end(), node->m_children.begin(), node->m_children.end());
@@ -1694,7 +1732,7 @@ class Clipboard::PasteCommand : public Command {
     PasteTarget m_target;
     bool m_is_import;
     std::vector<NodeId> m_copies;
-    std::vector<NodeId> m_pasted_masters;
+    std::vector<NodeId> m_pasted_roots;
     Mapping m_localization;
 
     bool is_same_document() const {
@@ -1989,7 +2027,8 @@ class Clipboard::PasteCommand : public Command {
     void insert_states(Transaction& transaction, const Mapping& mapping) {
       for(auto& tree : m_content->m_states) {
         auto copy = make_copy(tree.front(), mapping);
-        transaction.insert_root(std::move(copy.first), std::move(copy.second));
+        m_pasted_roots.push_back(transaction.insert_root(
+          std::move(copy.first), std::move(copy.second)));
         insert_descendants(transaction, tree, mapping);
       }
     }
@@ -2047,7 +2086,7 @@ class Clipboard::PasteCommand : public Command {
           auto payload = entry.m_payload;
           remap(payload, mapping);
           if(&entry == &tree.front()) {
-            m_pasted_masters.push_back(header.m_id);
+            m_pasted_roots.push_back(header.m_id);
             transaction.insert_root(std::move(header), std::move(payload));
           } else {
             auto parent = entry.m_parent;
