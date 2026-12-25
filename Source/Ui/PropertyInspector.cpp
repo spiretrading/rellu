@@ -102,9 +102,13 @@ namespace {
   constexpr auto ALERT_RADIUS = 19.0 / 3;
   constexpr auto LABEL_BASELINE_MARGIN = 9;
   constexpr auto TRANSFORM_ROW_SPACING = 16;
+  constexpr auto TRANSFORM_SPACING = 9;
+  constexpr auto ORIENTATION_WIDTH = 30;
+  constexpr auto ORIENTATION_HEIGHT = 24;
+  constexpr auto TRANSFORM_GRID_BOTTOM = 9;
+  constexpr auto TRANSFORM_SCROLL_BOTTOM = 4;
   constexpr auto TEXT_ROW_SPACING = 16;
   constexpr auto TEXT_FIELD_ROW_MARGIN = 4;
-  constexpr auto TEXT_BOTTOM_MARGIN = 28;
   constexpr auto FIELD_HEIGHT = 28;
   constexpr auto SLIDER_ROW_HEIGHT = 24;
   constexpr auto SLIDER_FIELD_OFFSET = 6;
@@ -753,32 +757,37 @@ namespace {
     int m_left;
     int m_top;
     int m_gap;
+    int m_spacing;
     int m_bottom;
   };
 
   SectionMetrics get_section_metrics(std::string_view path) {
     if(path == "align") {
-      return SectionMetrics(ALIGN_MARGIN, 0, 0, 0);
+      return SectionMetrics(ALIGN_MARGIN, 0, 0, SECTION_SPACING, 0);
     } else if(path == "boolean") {
-      return SectionMetrics(13, 11, 0, 12);
+      return SectionMetrics(13, 11, 0, SECTION_SPACING, 12);
     } else if(path == "component") {
-      return SectionMetrics(13, 11, SECTION_SPACING, 10);
+      return SectionMetrics(13, 11, SECTION_SPACING, SECTION_SPACING, 10);
     } else if(path == "transform") {
-      return SectionMetrics(13, 11, SECTION_SPACING, 26);
+      return SectionMetrics(13, 11, 14, TRANSFORM_SPACING, 17);
     } else if(path == "layout") {
-      return SectionMetrics(SIDE_MARGIN, 14, 20, 15);
+      return SectionMetrics(SIDE_MARGIN, 14, 20, SECTION_SPACING, 15);
     } else if(path == "scrolling") {
-      return SectionMetrics(SIDE_MARGIN, 11, SECTION_SPACING, 30);
-    } else if(path == "appearance") {
-      return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 21);
-    } else if(path == "effects") {
-      return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 21);
+      return SectionMetrics(
+        SIDE_MARGIN, 11, SECTION_SPACING, SECTION_SPACING, 30);
+    } else if(path == "text") {
+      return SectionMetrics(SIDE_MARGIN, 14, 19, TEXT_ROW_SPACING, 26);
+    } else if(path == "appearance" || path == "effects") {
+      return SectionMetrics(
+        SIDE_MARGIN, 14, SECTION_SPACING, SECTION_SPACING, 21);
     } else if(path == "export") {
-      return SectionMetrics(SIDE_MARGIN, 12, SECTION_SPACING, 13);
+      return SectionMetrics(
+        SIDE_MARGIN, 12, SECTION_SPACING, SECTION_SPACING, 13);
     } else if(path == "grid") {
-      return SectionMetrics(SIDE_MARGIN, 14, 15, 30);
+      return SectionMetrics(SIDE_MARGIN, 14, 15, SECTION_SPACING, 30);
     }
-    return SectionMetrics(SIDE_MARGIN, 14, SECTION_SPACING, 16);
+    return SectionMetrics(
+      SIDE_MARGIN, 14, SECTION_SPACING, SECTION_SPACING, 16);
   }
 
   SectionFrame make_section(const QString& title,
@@ -788,11 +797,11 @@ namespace {
     auto layout = new QVBoxLayout(widget);
     layout->setContentsMargins(
       metrics.m_left, metrics.m_top, SIDE_MARGIN, metrics.m_bottom);
-    layout->setSpacing(SECTION_SPACING);
+    layout->setSpacing(metrics.m_spacing);
     auto header = static_cast<QHBoxLayout*>(nullptr);
     if(!title.isEmpty()) {
       auto row = make_row(header, 6);
-      auto extra = std::max(0, metrics.m_gap - SECTION_SPACING);
+      auto extra = std::max(0, metrics.m_gap - metrics.m_spacing);
       header->setContentsMargins(0, 0, 0, extra);
       auto heading = translate("inspector.section", title);
       header->addWidget(make_label(heading.toUpper(), "section_heading"));
@@ -1171,7 +1180,7 @@ namespace {
 
   QWidget* make_segments(const Binding& binding, const std::string& path,
       std::vector<Segment> segments, bool is_toggle = false,
-      int width = SEGMENT_SIZE + 6) {
+      int width = SEGMENT_SIZE, int height = SEGMENT_SIZE) {
     auto property = binding.m_find(path);
     if(!property) {
       return nullptr;
@@ -1191,7 +1200,7 @@ namespace {
         segment.m_glyph, segment.m_tip, is_toggle ? "icon_toggle" : "segment");
       button->setCheckable(true);
       if(!is_toggle) {
-        button->setFixedSize(width, SEGMENT_SIZE);
+        button->setFixedSize(width, height);
       }
       button->setEnabled(binding.m_is_enabled && editor);
       layout->addWidget(button);
@@ -1611,7 +1620,8 @@ namespace {
     if(is_artboard) {
       place(make_segments(binding, "transform.orientation", {
         Segment(0, Glyph::PORTRAIT, "Portrait"),
-        Segment(1, Glyph::LANDSCAPE, "Landscape")}), 0, 3);
+        Segment(1, Glyph::LANDSCAPE, "Landscape")}, false,
+        ORIENTATION_WIDTH, ORIENTATION_HEIGHT), 0, 3);
     } else {
       place(make_number(binding, "transform.rotation", QString(),
         Glyph::ROTATION), 0, 3);
@@ -1619,13 +1629,22 @@ namespace {
     layout->setColumnStretch(0, 3);
     layout->setColumnStretch(2, 3);
     layout->setColumnStretch(3, 3);
+    auto has_scroll = static_cast<bool>(binding.m_find("transform.scroll"));
+    auto has_fixed =
+      static_cast<bool>(binding.m_find("transform.fixed_position"));
+    if(!has_scroll && !has_fixed) {
+      layout->setContentsMargins(0, 0, 0, TRANSFORM_GRID_BOTTOM);
+    }
     if(lock) {
       lock->raise();
     }
     frame.m_layout->addWidget(grid);
-    if(binding.m_find("transform.scroll")) {
+    if(has_scroll) {
       auto row_layout = static_cast<QHBoxLayout*>(nullptr);
       auto row = make_row(row_layout, 2);
+      if(!has_fixed) {
+        row_layout->setContentsMargins(0, 0, 0, TRANSFORM_SCROLL_BOTTOM);
+      }
       row_layout->addWidget(make_action_button(binding,
         Glyph::FLIP_HORIZONTAL, "Flip Horizontal",
         "object.transform.flip_horizontally"));
@@ -1940,10 +1959,6 @@ namespace {
 
   void build_text(const Binding& binding, SectionFrame& frame) {
     add_missing_font_alert(binding, frame);
-    frame.m_layout->setSpacing(TEXT_ROW_SPACING);
-    auto margins = frame.m_layout->contentsMargins();
-    margins.setBottom(TEXT_BOTTOM_MARGIN);
-    frame.m_layout->setContentsMargins(margins);
     if(auto family = make_font_field(binding, "text.family")) {
       family->setFixedHeight(FIELD_HEIGHT);
       if(binding.m_font_families) {
