@@ -267,7 +267,9 @@ namespace {
       }
     });
     for(auto& map : maps) {
+      auto masters = std::set<NodeId>();
       for(auto& entry : map.second) {
+        REQUIRE(masters.insert(entry.second).second);
         if(masks.contains(entry.first)) {
           continue;
         }
