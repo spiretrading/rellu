@@ -1,4 +1,5 @@
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1258,6 +1259,181 @@ namespace {
 }
 )");
 
+  constexpr auto CARD_SYMBOL = std::string_view(R"(
+{
+ "type":"group",
+ "name":"Card",
+ "id":"12345678-0000-4000-8000-000000000300",
+ "meta":{
+  "ux":{
+   "symbolId":"12345678-0000-4000-8000-000000000301",
+   "width":110,
+   "height":50,
+   "stateId":"12345678-0000-4000-8000-000000000301"
+  }
+ },
+ "group":{
+  "children":[
+   {
+    "type":"group",
+    "name":"Pill",
+    "id":"12345678-0000-4000-8000-000000000302",
+    "transform":{
+     "a":1,
+     "b":0,
+     "c":0,
+     "d":1,
+     "tx":8,
+     "ty":2
+    },
+    "meta":{
+     "ux":{
+      "isContentAware":true,
+      "hasContentBackground":true,
+      "contentPadding":{
+       "left":20,
+       "right":20,
+       "top":8,
+       "bottom":8
+      }
+     }
+    },
+    "group":{
+     "children":[
+      {
+       "type":"shape",
+       "name":"Box",
+       "id":"12345678-0000-4000-8000-000000000303",
+       "transform":{
+        "a":1,
+        "b":0,
+        "c":0,
+        "d":1,
+        "tx":2,
+        "ty":8
+       },
+       "shape":{
+        "type":"rect",
+        "x":0,
+        "y":0,
+        "width":100,
+        "height":40
+       }
+      },
+      {
+       "type":"shape",
+       "name":"Label",
+       "id":"12345678-0000-4000-8000-000000000304",
+       "transform":{
+        "a":1,
+        "b":0,
+        "c":0,
+        "d":1,
+        "tx":22,
+        "ty":16
+       },
+       "shape":{
+        "type":"rect",
+        "x":0,
+        "y":0,
+        "width":60,
+        "height":24
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}
+)");
+
+  constexpr auto CARD_INSTANCE = std::string_view(R"(
+{
+ "type":"group",
+ "name":"Card",
+ "id":"12345678-0000-4000-8000-000000000305",
+ "transform":{
+  "a":1,
+  "b":0,
+  "c":0,
+  "d":1,
+  "tx":500,
+  "ty":0
+ },
+ "meta":{
+  "ux":{
+   "symbolId":"12345678-0000-4000-8000-000000000301",
+   "width":110,
+   "height":50,
+   "syncMap":{
+    "12345678-0000-4000-8000-000000000302":
+     "12345678-0000-4000-8000-000000000306",
+    "12345678-0000-4000-8000-000000000303":
+     "12345678-0000-4000-8000-000000000307",
+    "12345678-0000-4000-8000-000000000304":
+     "12345678-0000-4000-8000-000000000308"
+   },
+   "stateId":"12345678-0000-4000-8000-000000000301"
+  }
+ },
+ "group":{
+  "children":[
+   {
+    "type":"syncRef",
+    "syncSourceGuid":"12345678-0000-4000-8000-000000000302",
+    "guid":"12345678-0000-4000-8000-000000000306",
+    "transform":{
+     "a":1,
+     "b":0,
+     "c":0,
+     "d":1,
+     "tx":10,
+     "ty":10
+    },
+    "group":{
+     "children":[
+      {
+       "type":"shape",
+       "name":"Box",
+       "id":"12345678-0000-4000-8000-000000000307",
+       "transform":{
+        "a":1,
+        "b":0,
+        "c":0,
+        "d":1,
+        "tx":0,
+        "ty":0
+       },
+       "shape":{
+        "type":"rect",
+        "x":0,
+        "y":0,
+        "width":100,
+        "height":40
+       }
+      },
+      {
+       "type":"syncRef",
+       "syncSourceGuid":"12345678-0000-4000-8000-000000000304",
+       "guid":"12345678-0000-4000-8000-000000000308",
+       "transform":{
+        "a":1,
+        "b":0,
+        "c":0,
+        "d":1,
+        "tx":20,
+        "ty":8
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}
+)");
+
   std::string join(std::initializer_list<std::string_view> parts) {
     auto text = std::string();
     for(auto& part : parts) {
@@ -1287,6 +1463,64 @@ namespace {
     }
     return current;
   }
+
+  std::string replace(std::string text, std::string_view from,
+      std::string_view to) {
+    auto position = text.find(from);
+    REQUIRE(position != std::string::npos);
+    text.replace(position, from.size(), to);
+    return text;
+  }
+
+  struct Card {
+    Document m_document;
+    std::optional<History> m_history;
+    NodeId m_main;
+    NodeId m_background;
+    NodeId m_content;
+
+    explicit Card(const std::string& instance) {
+      auto package = XdTestPackage();
+      auto symbols = QJsonArray();
+      symbols.append(parse_json(CARD_SYMBOL));
+      package.m_resources.insert("symbols", symbols);
+      package.m_pasteboard.append(parse_json(instance));
+      import_package(package, m_document);
+      m_history.emplace(m_document);
+      auto component =
+        m_document.get_resources().m_components.begin()->first;
+      auto command = m_history->execute(
+        std::make_unique<RestoreMainComponentCommand>(
+          component, make_translation(-900, -900), estimate_text_bounds));
+      m_main = static_cast<const RestoreMainComponentCommand&>(
+        *command).get_main();
+      m_history->seal();
+      m_background = *parse_node_id("12345678-0000-4000-8000-000000000307");
+      m_content = *parse_node_id("12345678-0000-4000-8000-000000000308");
+      REQUIRE(!m_document.get(m_background).get_reference());
+    }
+
+    void move(const std::string& name, Point delta) {
+      auto id = find_named(m_document, m_main, {"Pill", name});
+      REQUIRE(!id.is_nil());
+      m_history->execute(
+        std::make_unique<TranslateCommand>(std::vector{id}, delta));
+    }
+
+    Rect get_bounds(const NodeId& id) const {
+      return *get_world_bounds(m_document, id);
+    }
+
+    const Margins& get_padding() const {
+      auto pill = m_document.get(m_background).m_parent;
+      auto resolution = m_document.get(pill).get_reference() ?
+        resolve_reference(m_document.get_nodes(), pill) : std::nullopt;
+      auto& rendered =
+        resolution ? m_document.get(resolution->m_source) :
+          m_document.get(pill);
+      return rendered.get_group()->m_padding->m_padding;
+    }
+  };
 }
 
 TEST_SUITE("PaddedInstances") {
@@ -1370,5 +1604,70 @@ TEST_SUITE("PaddedInstances") {
     auto& padding = rendered.get_group()->m_padding->m_padding;
     REQUIRE(shown.m_x - padding.m_left == doctest::Approx(placed.m_x));
     REQUIRE(shown.m_y - padding.m_top == doctest::Approx(placed.m_y));
+  }
+
+  TEST_CASE("moved_content_beside_own_background_in_offset_copy") {
+    auto card = Card(std::string(CARD_INSTANCE));
+    auto before = card.get_bounds(card.m_content);
+    card.move("Label", Point(7, 3));
+    auto shown = card.get_bounds(card.m_content);
+    auto placed = card.get_bounds(card.m_background);
+    REQUIRE(shown.m_x == doctest::Approx(before.m_x + 7));
+    REQUIRE(shown.m_x - placed.m_x == doctest::Approx(20));
+    REQUIRE(shown.m_y - placed.m_y == doctest::Approx(8));
+  }
+
+  TEST_CASE("moved_own_background_in_offset_copy") {
+    auto card = Card(std::string(CARD_INSTANCE));
+    auto before = card.get_bounds(card.m_background);
+    auto content = card.get_bounds(card.m_content);
+    card.move("Box", Point(7, 3));
+    auto placed = card.get_bounds(card.m_background);
+    REQUIRE(placed.m_x == doctest::Approx(before.m_x + 7));
+    REQUIRE(placed.m_y == doctest::Approx(before.m_y + 3));
+    REQUIRE(card.get_bounds(card.m_content).m_x ==
+      doctest::Approx(content.m_x));
+    auto& padding = card.get_padding();
+    REQUIRE(padding.m_left == doctest::Approx(content.m_x - placed.m_x));
+    REQUIRE(padding.m_top == doctest::Approx(content.m_y - placed.m_y));
+  }
+
+  TEST_CASE("moved_content_beside_own_background_in_overridden_copy") {
+    auto card = Card(replace(std::string(CARD_INSTANCE),
+      "\"guid\":\"12345678-0000-4000-8000-000000000308\",",
+      "\"guid\":\"12345678-0000-4000-8000-000000000308\",\"meta\":{\"ux\":{"
+      "\"symbolOverrides\":{\"propertyNames\":[\"transform\"]}}},"));
+    auto content = card.get_bounds(card.m_content);
+    auto before = card.get_bounds(card.m_background);
+    card.move("Label", Point(7, 3));
+    REQUIRE(card.get_bounds(card.m_content).m_x ==
+      doctest::Approx(content.m_x));
+    auto placed = card.get_bounds(card.m_background);
+    REQUIRE(placed.m_x == doctest::Approx(before.m_x));
+    REQUIRE(placed.m_y == doctest::Approx(before.m_y));
+  }
+
+  TEST_CASE("moved_content_beside_own_background_in_padded_copy") {
+    auto instance = replace(std::string(CARD_INSTANCE),
+      "\"type\":\"syncRef\",\n"
+      "    \"syncSourceGuid\":\"12345678-0000-4000-8000-000000000302\",\n"
+      "    \"guid\":\"12345678-0000-4000-8000-000000000306\",",
+      "\"type\":\"group\",\"name\":\"Pill\","
+      "\"id\":\"12345678-0000-4000-8000-000000000306\",\"meta\":{\"ux\":{"
+      "\"isContentAware\":true,\"hasContentBackground\":true,"
+      "\"contentPadding\":{\"left\":30,\"right\":20,\"top\":8,"
+      "\"bottom\":8},\"symbolOverrides\":{\"propertyNames\":["
+      "\"contentPadding\"]}}},");
+    instance = replace(instance, "\"tx\":20,", "\"tx\":30,");
+    auto card = Card(instance);
+    REQUIRE(card.get_padding().m_left == doctest::Approx(30));
+    auto before = card.get_bounds(card.m_content);
+    card.move("Label", Point(7, 3));
+    auto shown = card.get_bounds(card.m_content);
+    auto placed = card.get_bounds(card.m_background);
+    REQUIRE(shown.m_x == doctest::Approx(before.m_x + 7));
+    REQUIRE(card.get_padding().m_left == doctest::Approx(30));
+    REQUIRE(shown.m_x - placed.m_x == doctest::Approx(30));
+    REQUIRE(shown.m_y - placed.m_y == doctest::Approx(8));
   }
 }

@@ -6059,7 +6059,13 @@ namespace {
             target->m_header.m_transform == node->m_header.m_transform) {
           return target;
         }
-        target->m_header.m_transform = place_along_stack(id, source, placed);
+        if(is_background(source) && is_in_padding(id) &&
+            is_in_other_frame(context, id, source) &&
+            !has_sources_in_place(id)) {
+          target->m_header.m_transform = node->m_header.m_transform;
+        } else {
+          target->m_header.m_transform = place_along_stack(id, source, placed);
+        }
         if(target->m_header == node->m_header &&
             target->m_payload == node->m_payload) {
           return std::nullopt;
