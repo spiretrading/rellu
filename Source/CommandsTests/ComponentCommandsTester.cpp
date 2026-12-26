@@ -7230,6 +7230,57 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_group_background") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      auto card = transaction.append(row, make_header("Card"), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{row})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(300, 30)));
+    auto get_cards = [&] {
+      auto cards = std::vector<NodeId>();
+      for(auto& cell : document.get(made.get_grid()).m_children) {
+        auto& children = document.get(cell).m_children;
+        REQUIRE(children.size() == 1);
+        cards.push_back(children.front());
+      }
+      return cards;
+    };
+    REQUIRE(get_cards().size() >= 3);
+    auto get_offset = [&] (const NodeId& id) {
+      auto background = document.get(id).m_children.front();
+      auto bounds = *get_bounds(
+        document, background, get_world_transform(document, background));
+      auto frame = get_world_transform(document, id);
+      return Point(bounds.m_x - frame.m_tx, bounds.m_y - frame.m_ty);
+    };
+    auto edited = get_cards()[1];
+    auto background = document.get(edited).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(3, 2)));
+    for(auto& id : get_cards()) {
+      REQUIRE(get_offset(id) == Point(3, 2));
+      REQUIRE(resolve_node(document, id).get_group()->m_padding->m_padding ==
+        Margins(3, 13, 7, 7));
+    }
+  }
+
   TEST_CASE("nested_sync_map") {
     auto document = Document();
     auto parts = build_parts(document);

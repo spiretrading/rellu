@@ -2452,6 +2452,14 @@ namespace {
       const NodeId& source, const NodeId& target) {
     auto& document = *context.m_document;
     auto record = find_original(context, originals, source);
+    if(!originals.m_records.contains(source)) {
+      for(auto& entry : context.m_transaction->get_original_records()) {
+        if(entry.first == source && entry.second) {
+          record = entry.second.get();
+          break;
+        }
+      }
+    }
     auto before = record ? record->get_group() : nullptr;
     auto after = document.get(source).get_group();
     if(!before || !after) {
