@@ -8509,6 +8509,73 @@ TEST_SUITE("ComponentCommands") {
       document.get(copy).get_shape()->m_geometry));
   }
 
+  TEST_CASE("layers_added_to_nested_instance_combined_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto size : {20, 16}) {
+        transaction.append(
+          icon, make_header("Dot"), make_rectangle_shape(size, size));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    auto insert = [&] (const NodeId& parent, std::string name,
+        Payload payload) {
+      return static_cast<const InsertNodeCommand&>(*edit(history, parent,
+        std::make_unique<InsertNodeCommand>("Insert", parent,
+          make_header(std::move(name)), std::move(payload)))).get_node();
+    };
+    auto holder = insert(nested, "Holder", Group());
+    insert(holder, "Line", make_rectangle_shape(30, 1));
+    insert(nested, "Added", make_rectangle_shape(12, 12));
+    insert(nested, "Added", make_rectangle_shape(8, 8));
+    auto outer = make_component(history, parts.m_group);
+    auto main = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, outer, parts.m_artboard, 200, 0);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{document.get(instance).m_children.back()}, "Edit"));
+    auto copy = document.get(instance).m_children.back();
+    auto own = document.get(copy).m_children;
+    edit(history, own[0], make_fill(own[0], make_color(0, 255, 0)));
+    edit(history, own[3], make_fill(own[3], make_color(0, 0, 255)));
+    auto items = document.get(main).m_children;
+    auto pair = std::vector{items[1], items[3]};
+    history.execute(make_instance_edit(
+      document, pair, std::make_unique<GroupCommand>(pair)));
+    history.execute(std::make_unique<UngroupCommand>(
+      std::vector{document.get(items[1]).m_parent}));
+    REQUIRE(document.get(copy).m_children.size() == items.size());
+    require_xd_form(document);
+    auto operands = std::vector{items[0], items[1], items[3], items[4]};
+    history.execute(make_instance_edit(document, operands,
+      std::make_unique<BooleanCommand>(operands, CompoundOperation::EXCLUDE)));
+    auto require_combined = [&] {
+      REQUIRE(document.get(main).m_children.size() == 2);
+      REQUIRE(document.get(copy).m_children.size() == 2);
+      auto& combined = document.get(document.get(copy).m_children[1]);
+      REQUIRE(combined.m_children.size() == operands.size());
+      auto colors = std::vector<Color>();
+      for(auto& child : combined.m_children) {
+        colors.push_back(get_fill(document, child));
+      }
+      REQUIRE(colors == std::vector({make_color(0, 255, 0),
+        make_color(255, 0, 0), make_color(0, 0, 255), make_color(255, 0, 0)}));
+      REQUIRE(document.find(own[3]));
+      require_xd_form(document);
+    };
+    require_combined();
+    REQUIRE(history.undo());
+    REQUIRE(document.get(copy).m_children.size() == items.size());
+    REQUIRE(history.redo());
+    require_combined();
+  }
+
   TEST_CASE("measurer") {
     auto document = Document();
     auto parts = build_parts(document);

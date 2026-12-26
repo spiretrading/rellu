@@ -6992,8 +6992,10 @@ namespace {
           const NodeId& child, const NodeId& source) {
         if(auto reference = m_document->get(host).get_reference();
             reference && !reference->m_has_children) {
+          auto host_source = get_source(context, host);
           materialize_reference(*m_document, *m_transaction, host);
           invalidate(context);
+          keep_source(host, host_source);
         }
         auto children = m_document->get(host).m_children;
         auto index = children.size();
