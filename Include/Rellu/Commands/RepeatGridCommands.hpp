@@ -1,5 +1,6 @@
 #ifndef RELLU_COMMANDS_REPEAT_GRID_COMMANDS_HPP
 #define RELLU_COMMANDS_REPEAT_GRID_COMMANDS_HPP
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,12 +18,34 @@ namespace Rellu {
   /** The space Adobe XD puts between the cells of a new repeat grid. */
   inline constexpr auto DEFAULT_REPEAT_SPACING = 20.0;
 
+  /** The most layers a single edit creates by making repeat grids larger. */
+  inline constexpr auto MAXIMUM_CREATED_LAYERS = std::int64_t(200000);
+
   /**
    * Tests whether a node is a group with the repeat grid role.
    * @param document The document holding the node.
    * @param id The node's id.
    */
   bool is_repeat_grid(const Document& document, const NodeId& id);
+
+  /**
+   * Counts the layers created by adding a cell to a repeat grid, those
+   * created in its copies in other cells and component instances included.
+   * @param document The document holding the grid.
+   * @param grid The repeat grid's id.
+   */
+  std::int64_t count_cell_layers(const Document& document, const NodeId& grid);
+
+  /**
+   * Limits the size a repeat grid is given to the largest size, between its
+   * own and the one asked for, that adds no more than a number of cells.
+   * @param grid The repeat grid before the edit.
+   * @param size The size asked for.
+   * @param rows The number of rows the grid has now.
+   * @param cells The most cells to add.
+   */
+  Size limit_repeat_size(
+    const RepeatGrid& grid, Size size, int rows, std::int64_t cells);
 
   /**
    * Turns nodes into a repeat grid of one cell, labelled Make Repeat Grid,
@@ -91,7 +114,8 @@ namespace Rellu {
    * the rest of the size staying empty. A new cell copies the nearest existing
    * cell in its column, or in its row past the last column, except that, as
    * in Adobe XD, a cell removed earlier in the same merged resize comes back
-   * at its row and column.
+   * at its row and column. The grid stops at the largest size that keeps the
+   * layers created since the first of the merged resizes within a maximum.
    */
   class ResizeRepeatGridCommand : public Command {
     public:
@@ -100,8 +124,13 @@ namespace Rellu {
        * Constructs a ResizeRepeatGridCommand.
        * @param grid The repeat grid.
        * @param size The size shown.
+       * @param maximum The most layers to create.
        */
-      ResizeRepeatGridCommand(const NodeId& grid, Size size) noexcept;
+      ResizeRepeatGridCommand(const NodeId& grid, Size size,
+        std::int64_t maximum = MAXIMUM_CREATED_LAYERS) noexcept;
+
+      /** Returns the number of layers created since the first resize. */
+      std::int64_t get_created_layers() const;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -110,10 +139,11 @@ namespace Rellu {
       bool merge(const Command& command) override;
 
     private:
-      struct RemovedCells;
+      struct Progress;
       NodeId m_grid;
       Size m_size;
-      mutable std::shared_ptr<RemovedCells> m_removed;
+      std::int64_t m_maximum;
+      mutable std::shared_ptr<Progress> m_progress;
   };
 
   /**
@@ -210,6 +240,19 @@ namespace Rellu {
       std::vector<ImageResource> m_images;
       std::string m_name;
   };
+
+  /**
+   * Makes the commands giving repeat grids the same width or height.
+   * @param document The document holding the grids.
+   * @param grids The repeat grids.
+   * @param orientation HORIZONTAL for the width, VERTICAL for the height.
+   * @param extent The width or height.
+   * @param maximum The most layers the commands create together.
+   */
+  std::vector<std::unique_ptr<Command>> make_repeat_grid_resizes(
+    const Document& document, const std::vector<NodeId>& grids,
+    Orientation orientation, double extent,
+    std::int64_t maximum = MAXIMUM_CREATED_LAYERS);
 
   /**
    * Makes the command ungrouping targets that are all repeat grids.

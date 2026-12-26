@@ -659,6 +659,43 @@ TEST_SUITE("ResponsiveResize") {
     require_bounds(document, grid, Rect(0, 0, 600, 40));
   }
 
+  TEST_CASE("repeat_grid_past_layer_limit") {
+    auto document = Document();
+    auto grids = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 2, 1, Size(40, 20));
+      for(auto i = 0; i != 2; ++i) {
+        auto grid = transaction.append(NodeId(),
+          make_header("Grid", make_translation(100, 40 * i)), role);
+        for(auto j = 0; j != 2; ++j) {
+          transaction.append(grid, make_header("", make_translation(20 * j, 0)),
+            make_rectangle_shape(20, 20));
+        }
+        grids.push_back(grid);
+      }
+      transaction.commit();
+    }
+    auto resize = [&] (const std::vector<NodeId>& nodes, const Rect& start,
+        const Rect& end, std::int64_t maximum) {
+      auto transaction = Transaction(document);
+      resize_nodes(document, transaction, nodes, make_rect_mapping(start, end),
+        ResizeRule::RESPONSIVE, false, estimate_text_bounds, maximum);
+      transaction.commit();
+    };
+    resize({grids[0]}, Rect(100, 0, 40, 20), Rect(-900, 0, 1040, 20), 3);
+    require_bounds(document, grids[0], Rect(40, 0, 100, 20));
+    REQUIRE(document.get(grids[0]).m_children.size() == 5);
+    document.undo();
+    resize({grids[0]}, Rect(100, 0, 40, 20), Rect(-380, 0, 1000, 20), 4);
+    require_bounds(document, grids[0], Rect(60, 0, 120, 20));
+    document.undo();
+    resize(grids, Rect(100, 0, 40, 60), Rect(100, 0, 1040, 60), 5);
+    REQUIRE(document.get(grids[0]).m_children.size() +
+      document.get(grids[1]).m_children.size() == 9);
+  }
+
   TEST_CASE("aspect_lock") {
     auto document = Document();
     auto transaction = Transaction(document);

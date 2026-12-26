@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include "Rellu/Commands/Components.hpp"
@@ -18,6 +21,8 @@ using namespace Rellu;
 namespace {
   constexpr auto MINIMUM_CELL = 1.0;
   constexpr auto TOLERANCE = 1e-6;
+  constexpr auto MAXIMUM_MIRROR_DEPTH = 8;
+  constexpr auto SEARCH_STEPS = 64;
 
   bool is_tree_root(const Document& document, const NodeId& id) {
     return document.get(id).m_parent.is_nil() && !document.is_on_canvas(id);
@@ -182,11 +187,224 @@ namespace {
     }
     return *node->get_group()->m_repeat_grid;
   }
+
+  RepeatCounts count_cells(const RepeatGrid& grid, Size size, int rows) {
+    return limit_repeat_cells(RepeatCounts(
+      count_repeat_cells(
+        size.m_width, grid.m_cell_size.m_width, grid.m_column_spacing),
+      count_repeat_cells(
+        size.m_height, grid.m_cell_size.m_height, grid.m_row_spacing)), rows);
+  }
+
+  std::int64_t count_added_cells(
+      const RepeatGrid& grid, const RepeatCounts& counts) {
+    return std::int64_t(counts.m_columns) * counts.m_rows -
+      std::int64_t(std::min(counts.m_columns, grid.m_column_count)) *
+        std::min(counts.m_rows, grid.m_row_count);
+  }
+
+  std::int64_t count_layers(const Document& document, const NodeId& id) {
+    auto count = std::int64_t(0);
+    auto pending = std::vector<NodeId>({id});
+    while(!pending.empty()) {
+      auto& children = document.get(pending.back()).m_children;
+      pending.pop_back();
+      pending.insert(pending.end(), children.begin(), children.end());
+      ++count;
+    }
+    return count;
+  }
+
+  class MirrorFinder {
+    public:
+      explicit MirrorFinder(const Document& document)
+          : m_document(&document) {
+        for(auto& component : document.get_resources().m_components) {
+          add(component.second.m_states);
+        }
+        document.get_nodes().for_each([&] (const Node& node) {
+          if(auto role = get_instance_role(node)) {
+            add(role->m_states);
+          }
+        });
+      }
+
+      std::int64_t count(const NodeId& main, const NodeId& grid) const {
+        auto sources = find_sources(*m_document, main, std::vector{grid});
+        auto entry = sources.find(grid);
+        if(entry == sources.end()) {
+          return 0;
+        }
+        auto count = std::int64_t(0);
+        m_document->get_nodes().for_each([&] (const Node& node) {
+          if(!node.m_children.empty() && node.get_id() != grid &&
+              is_grid(node) && is_mirror(node, entry->second, 0)) {
+            ++count;
+          }
+        });
+        return count;
+      }
+
+    private:
+      const Document* m_document;
+      std::unordered_map<NodeId, const ComponentState*> m_states;
+
+      void add(const std::vector<ComponentState>& states) {
+        for(auto& state : states) {
+          m_states.emplace(state.m_tree, &state);
+        }
+      }
+
+      static bool is_grid(const Node& node) {
+        auto group = node.get_group();
+        return node.get_reference() || group && group->m_repeat_grid;
+      }
+
+      const Node* find_owner(const Node& node) const {
+        auto owner = find_instance(*m_document, node.m_parent);
+        return owner.is_nil() ? nullptr : m_document->find(owner);
+      }
+
+      NodeId find_source(const Node& node, const Node& owner) const {
+        if(auto reference = node.get_reference()) {
+          return reference->m_source;
+        }
+        auto& map = get_instance_role(owner)->m_sync_map;
+        auto entry = map.find(node.get_id());
+        return entry == map.end() ? NodeId() : entry->second;
+      }
+
+      bool is_mirror(const NodeId& id, const NodeId& source, int depth) const {
+        auto node = m_document->find(id);
+        return node && is_mirror(*node, source, depth);
+      }
+
+      bool is_mapped(const std::map<NodeId, NodeId>& map, const NodeId& id,
+          const NodeId& source, int depth) const {
+        auto entry = map.find(id);
+        return entry != map.end() && entry->second != id &&
+          is_mirror(entry->second, source, depth + 1);
+      }
+
+      bool is_counterpart(
+          const Node& node, const NodeId& source, int depth) const {
+        auto source_node = m_document->find(source);
+        auto source_owner =
+          source_node ? find_owner(*source_node) : nullptr;
+        if(!source_owner) {
+          return false;
+        }
+        auto origin = find_source(*source_node, *source_owner);
+        if(auto reference = node.get_reference();
+            origin.is_nil() || reference && reference->m_source != origin) {
+          return false;
+        }
+        auto owner = find_owner(node);
+        return owner && find_source(node, *owner) == origin &&
+          is_mirror(*owner, source_owner->get_id(), depth + 1);
+      }
+
+      bool is_mirror(const Node& node, const NodeId& source, int depth) const {
+        auto id = node.get_id();
+        if(id == source) {
+          return true;
+        } else if(depth == MAXIMUM_MIRROR_DEPTH) {
+          return false;
+        } else if(is_counterpart(node, source, depth)) {
+          return true;
+        } else if(auto reference = node.get_reference()) {
+          return is_mirror(reference->m_source, source, depth + 1);
+        }
+        for(auto parent = m_document->find(node.m_parent); parent;
+            parent = m_document->find(parent->m_parent)) {
+          if(auto role = get_instance_role(*parent);
+              role && is_mapped(role->m_sync_map, id, source, depth)) {
+            return true;
+          } else if(auto state = m_states.find(parent->get_id());
+              state != m_states.end() &&
+              is_mapped(state->second->m_sync_map, id, source, depth)) {
+            return true;
+          }
+        }
+        return false;
+      }
+  };
 }
 
 bool Rellu::is_repeat_grid(const Document& document, const NodeId& id) {
   auto node = document.find(id);
   return node && node->get_group() && node->get_group()->m_repeat_grid;
+}
+
+std::int64_t Rellu::count_cell_layers(
+    const Document& document, const NodeId& grid) {
+  auto& cells = document.get(grid).m_children;
+  if(cells.empty()) {
+    return 0;
+  }
+  constexpr auto LIMIT = std::int64_t(std::numeric_limits<int>::max());
+  auto count = std::min(count_layers(document, cells.front()), LIMIT);
+  auto is_inside = false;
+  auto main = NodeId();
+  auto node = document.find(document.get(grid).m_parent);
+  while(node) {
+    if(auto role = get_instance_role(*node)) {
+      is_inside = true;
+      if(role->m_is_main && main.is_nil()) {
+        main = node->get_id();
+      }
+    } else if(!is_inside && is_repeat_grid(document, node->get_id())) {
+      count = std::min(
+        count * static_cast<std::int64_t>(node->m_children.size()), LIMIT);
+    }
+    node = document.find(node->m_parent);
+  }
+  if(!main.is_nil()) {
+    count = std::min(
+      count * (MirrorFinder(document).count(main, grid) + 1), LIMIT);
+  }
+  return count;
+}
+
+Size Rellu::limit_repeat_size(
+    const RepeatGrid& grid, Size size, int rows, std::int64_t cells) {
+  auto is_within = [&] (Size size) {
+    return count_added_cells(grid, count_cells(grid, size, rows)) <= cells;
+  };
+  if(is_within(size)) {
+    return size;
+  }
+  auto& start = grid.m_size;
+  if(!is_within(start)) {
+    return start;
+  }
+  auto approach = [&] (Size from, Size to) {
+    auto low = 0.0;
+    auto high = 1.0;
+    auto get_size = [&] (double ratio) {
+      return Size(std::lerp(from.m_width, to.m_width, ratio),
+        std::lerp(from.m_height, to.m_height, ratio));
+    };
+    for(auto i = 0; i != SEARCH_STEPS; ++i) {
+      auto middle = std::midpoint(low, high);
+      if(is_within(get_size(middle))) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    auto limit = get_size(is_within(to) ? 1 : low);
+    if(to.m_width > from.m_width && limit.m_width != to.m_width) {
+      limit.m_width = std::max(from.m_width, std::floor(limit.m_width));
+    }
+    if(to.m_height > from.m_height && limit.m_height != to.m_height) {
+      limit.m_height = std::max(from.m_height, std::floor(limit.m_height));
+    }
+    return limit;
+  };
+  auto limit = approach(start, size);
+  limit = approach(limit, Size(size.m_width, limit.m_height));
+  return approach(limit, Size(limit.m_width, size.m_height));
 }
 
 RepeatGridCommand::RepeatGridCommand(
@@ -386,19 +604,27 @@ std::optional<std::vector<NodeId>> UngroupGridCommand::get_selection() const {
   return m_selection;
 }
 
-struct ResizeRepeatGridCommand::RemovedCells {
+struct ResizeRepeatGridCommand::Progress {
   struct Entry {
     NodeId m_parent;
     NodeHeader m_header;
     Payload m_payload;
   };
-  std::map<std::pair<int, int>, std::vector<Entry>> m_cells;
+  RepeatGrid m_start;
+  std::optional<std::int64_t> m_cell_layers;
+  std::int64_t m_created_layers = 0;
+  std::map<std::pair<int, int>, std::vector<Entry>> m_removed;
 };
 
 ResizeRepeatGridCommand::ResizeRepeatGridCommand(
-  const NodeId& grid, Size size) noexcept
+  const NodeId& grid, Size size, std::int64_t maximum) noexcept
   : m_grid(grid),
-    m_size(size) {}
+    m_size(size),
+    m_maximum(maximum) {}
+
+std::int64_t ResizeRepeatGridCommand::get_created_layers() const {
+  return m_progress ? m_progress->m_created_layers : 0;
+}
 
 std::string ResizeRepeatGridCommand::get_label() const {
   return "Resize";
@@ -416,12 +642,35 @@ void ResizeRepeatGridCommand::apply(
   auto old_columns = std::max(grid.m_column_count, 1);
   auto old_rows = std::max(1, (static_cast<int>(cells.size()) +
     old_columns - 1) / old_columns);
-  auto [columns, rows] = limit_repeat_cells(RepeatCounts(
-    count_repeat_cells(
-      size.m_width, grid.m_cell_size.m_width, grid.m_column_spacing),
-    count_repeat_cells(
-      size.m_height, grid.m_cell_size.m_height, grid.m_row_spacing)),
-    old_rows);
+  if(!m_progress) {
+    m_progress = std::make_shared<Progress>();
+    m_progress->m_start = grid;
+    m_progress->m_start.m_column_count = old_columns;
+    m_progress->m_start.m_row_count = old_rows;
+  }
+  auto& start = m_progress->m_start;
+  auto counts = count_cells(grid, size, old_rows);
+  if(count_added_cells(start, counts) > 0) {
+    if(!m_progress->m_cell_layers) {
+      m_progress->m_cell_layers =
+        std::max(count_cell_layers(document, m_grid), std::int64_t(1));
+    }
+    auto maximum = m_maximum / *m_progress->m_cell_layers;
+    size = limit_repeat_size(start, size, old_rows, maximum);
+    counts = count_cells(grid, size, old_rows);
+    if(count_added_cells(start, counts) > maximum) {
+      counts.m_columns = std::min(counts.m_columns, start.m_column_count);
+      counts.m_rows = std::min(counts.m_rows, start.m_row_count);
+    }
+  }
+  m_progress->m_created_layers =
+    count_added_cells(start, counts) * m_progress->m_cell_layers.value_or(0);
+  auto [columns, rows] = counts;
+  if(size == grid.m_size && columns == grid.m_column_count &&
+      rows == grid.m_row_count &&
+      static_cast<int>(cells.size()) == columns * rows) {
+    return;
+  }
   auto find = [&] (int row, int column) {
     auto index = static_cast<std::size_t>(row * old_columns + column);
     if(row < old_rows && column < old_columns && index < cells.size()) {
@@ -429,17 +678,14 @@ void ResizeRepeatGridCommand::apply(
     }
     return NodeId();
   };
-  if(!m_removed) {
-    m_removed = std::make_shared<RemovedCells>();
-  }
   auto restore = [&] (int row, int column) {
-    auto entry = m_removed->m_cells.find(std::pair(row, column));
-    if(entry == m_removed->m_cells.end() ||
+    auto entry = m_progress->m_removed.find(std::pair(row, column));
+    if(entry == m_progress->m_removed.end() ||
         document.find(entry->second.front().m_header.m_id)) {
       return NodeId();
     }
     auto entries = std::move(entry->second);
-    m_removed->m_cells.erase(entry);
+    m_progress->m_removed.erase(entry);
     auto root = NodeId();
     for(auto& removed : entries) {
       if(root.is_nil()) {
@@ -486,20 +732,20 @@ void ResizeRepeatGridCommand::apply(
     if(kept.contains(cell)) {
       continue;
     }
-    auto entries = std::vector<RemovedCells::Entry>();
+    auto entries = std::vector<Progress::Entry>();
     auto pending = std::vector<NodeId>({cell});
     while(!pending.empty()) {
       auto id = pending.front();
       pending.erase(pending.begin());
       auto& node = document.get(id);
       entries.push_back(
-        RemovedCells::Entry(node.m_parent, node.m_header, node.m_payload));
+        Progress::Entry(node.m_parent, node.m_header, node.m_payload));
       pending.insert(
         pending.end(), node.m_children.begin(), node.m_children.end());
     }
     auto row = static_cast<int>(i) / old_columns;
     auto column = static_cast<int>(i) % old_columns;
-    m_removed->m_cells.insert_or_assign(
+    m_progress->m_removed.insert_or_assign(
       std::pair(row, column), std::move(entries));
     transaction.remove(cell);
   }
@@ -518,7 +764,7 @@ bool ResizeRepeatGridCommand::merge(const Command& command) {
     return false;
   }
   m_size = resize->m_size;
-  resize->m_removed = m_removed;
+  resize->m_progress = m_progress;
   return true;
 }
 
@@ -575,6 +821,23 @@ bool SetRepeatGridSpacingCommand::merge(const Command& command) {
   }
   m_spacing = spacing->m_spacing;
   return true;
+}
+
+std::vector<std::unique_ptr<Command>> Rellu::make_repeat_grid_resizes(
+    const Document& document, const std::vector<NodeId>& grids,
+    Orientation orientation, double extent, std::int64_t maximum) {
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  for(auto& grid : grids) {
+    auto size = get_grid(document, grid).m_size;
+    if(orientation == Orientation::HORIZONTAL) {
+      size.m_width = extent;
+    } else {
+      size.m_height = extent;
+    }
+    commands.push_back(std::make_unique<ResizeRepeatGridCommand>(
+      grid, size, maximum / static_cast<std::int64_t>(grids.size())));
+  }
+  return commands;
 }
 
 std::unique_ptr<Command> Rellu::make_ungroup_grid_command(

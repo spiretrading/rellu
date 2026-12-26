@@ -1,8 +1,10 @@
 #ifndef RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
 #define RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/NodeHeader.hpp"
@@ -119,11 +121,13 @@ namespace Rellu {
    *        whole pixels are kept on whole pixels, as Adobe XD does while
    *        handles are dragged.
    * @param measurer The function measuring text.
+   * @param maximum The most layers created by making repeat grids larger.
    */
   void resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
     bool is_pixel_aligned,
-    const TextMeasurer& measurer = estimate_text_bounds);
+    const TextMeasurer& measurer = estimate_text_bounds,
+    std::int64_t maximum = MAXIMUM_CREATED_LAYERS);
 
   /**
    * Resizes nodes as resize_nodes does, reusing the bounds a memo remembers.

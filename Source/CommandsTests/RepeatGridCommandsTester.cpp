@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -49,6 +52,12 @@ namespace {
   Point get_offset(const Document& document, const NodeId& id) {
     auto transform = get_transform(document, id);
     return Point(transform.m_tx, transform.m_ty);
+  }
+
+  std::int64_t count_nodes(const Document& document) {
+    auto count = std::int64_t(0);
+    document.get_nodes().for_each([&] (const auto&) { ++count; });
+    return count;
   }
 
   NodeId make_grid(History& history, const Board& board) {
@@ -230,6 +239,135 @@ TEST_SUITE("RepeatGridCommands") {
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(80, 30)));
     REQUIRE(get_grid(document, grid).m_column_count == 2);
     REQUIRE(document.get(grid).m_children.size() == 2);
+  }
+
+  TEST_CASE("size_limit") {
+    auto grid = RepeatGrid(Size(40, 20), 20, 20, 1, 1, Size(40, 20));
+    REQUIRE(limit_repeat_size(grid, Size(180, 20), 1, 2) == Size(180, 20));
+    REQUIRE(limit_repeat_size(grid, Size(181, 20), 1, 2) == Size(180, 20));
+    REQUIRE(limit_repeat_size(grid, Size(1e12, 20), 1, 2) == Size(180, 20));
+    REQUIRE(limit_repeat_size(grid, Size(40, 1e12), 1, 2) == Size(40, 120));
+    REQUIRE(limit_repeat_size(grid, Size(640, 420), 1, 8) == Size(180, 120));
+    REQUIRE(limit_repeat_size(grid, Size(1e12, 25), 1, 2) == Size(180, 25));
+    REQUIRE(limit_repeat_size(grid, Size(1e12, 20), 1, 0) == Size(60, 20));
+    grid = RepeatGrid(Size(40, 20), 20, 20, 9, 1, Size(520, 20));
+    REQUIRE(limit_repeat_size(grid, Size(100, 20), 1, 0) == Size(100, 20));
+    REQUIRE(limit_repeat_size(grid, Size(900, 20), 1, 0) == Size(540, 20));
+    grid = RepeatGrid(Size(40, 20), -39, 20, 1, 1, Size(40, 20));
+    REQUIRE(limit_repeat_size(grid, Size(90, 20), 1, 2) == Size(40, 20));
+    grid = RepeatGrid(Size(0, 0), 0, 0, 1, 1, Size(40, 20));
+    REQUIRE(limit_repeat_size(grid, Size(1e12, 20), 1, 0) == Size(1e12, 20));
+  }
+
+  TEST_CASE("resize_nested_past_layer_limit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto outer = make_grid(history, board);
+    REQUIRE(count_cell_layers(document, outer) == 3);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(outer, Size(40, 220)));
+    REQUIRE(document.get(outer).m_children.size() == 4);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    REQUIRE(count_cell_layers(document, grid) == 8);
+    auto count = count_nodes(document);
+    auto resize = [&] (double width) {
+      return std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(width, 20), 47);
+    };
+    history.execute(resize(1e9));
+    REQUIRE(count_nodes(document) == count + 40);
+    REQUIRE(document.get(grid).m_children.size() == 6);
+    auto size = get_grid(document, grid).m_size;
+    REQUIRE(size == Size(360, 20));
+    history.undo();
+    history.execute(resize(100));
+    for(auto width = 150; width != 1000; width += 50) {
+      history.merge(resize(width));
+    }
+    REQUIRE(count_nodes(document) == count + 40);
+    REQUIRE(get_grid(document, grid).m_size == size);
+    history.merge(resize(40));
+    REQUIRE(count_nodes(document) == count);
+    history.merge(resize(700));
+    REQUIRE(count_nodes(document) == count + 40);
+    REQUIRE(get_grid(document, grid).m_size == size);
+    history.undo();
+    REQUIRE(count_nodes(document) == count);
+    REQUIRE(get_grid(document, grid).m_size == Size(40, 20));
+  }
+
+  TEST_CASE("resize_in_main_past_layer_limit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).
+        get_main();
+    for(auto i = 0; i != 2; ++i) {
+      history.execute(std::make_unique<DuplicateCommand>(
+        std::vector{main}, Point(0, 100)));
+    }
+    auto count = count_nodes(document);
+    auto layers = count_cell_layers(document, grid);
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(1e9, 40), layers * 3 + 1));
+    REQUIRE(document.get(grid).m_children.size() == 4);
+    REQUIRE(count_nodes(document) == count + layers * 3);
+    REQUIRE(get_grid(document, grid).m_size == Size(240, 40));
+  }
+
+  TEST_CASE("resize_in_nested_copy_past_layer_limit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto make_component = [&] (const NodeId& node) {
+      return static_cast<const MakeComponentCommand&>(*history.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{node}))).
+          get_main();
+    };
+    auto duplicate = [&] (const NodeId& node) {
+      return static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(
+          std::vector{node}, Point(0, 100)))).get_copies().front();
+    };
+    auto inner = make_component(make_grid(history, board));
+    auto group = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{duplicate(inner)}))).
+        get_group();
+    auto main = make_component(group);
+    duplicate(main);
+    duplicate(main);
+    auto grid = document.get(document.get(main).m_children.front()).
+      m_children.front();
+    REQUIRE(find_rendered_node(document, grid)->get_group()->m_repeat_grid);
+    auto count = count_nodes(document);
+    auto layers = count_cell_layers(document, grid);
+    history.execute(make_instance_edit(document, std::vector{grid},
+      std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(1e9, 40), layers * 3 + 1)));
+    REQUIRE(document.get(grid).m_children.size() == 4);
+    REQUIRE(count_nodes(document) == count + layers * 3);
+  }
+
+  TEST_CASE("shared_layer_limit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto first = make_grid(history, board);
+    auto second = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_group}))).
+        get_grid();
+    auto count = count_nodes(document);
+    history.execute(std::make_unique<CompositeCommand>("Resize",
+      make_repeat_grid_resizes(document, std::vector{first, second},
+        Orientation::VERTICAL, 1e9, 24)));
+    REQUIRE(get_grid(document, first).m_size == Size(40, 300));
+    REQUIRE(get_grid(document, second).m_size == Size(30, 350));
+    REQUIRE(count_nodes(document) == count + 24);
   }
 
   TEST_CASE("edit_grid_past_cell_limit") {
