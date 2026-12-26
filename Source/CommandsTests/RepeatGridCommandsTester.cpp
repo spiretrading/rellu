@@ -719,6 +719,59 @@ TEST_SUITE("RepeatGridCommands") {
     }
   }
 
+  TEST_CASE("nested_grid_edit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(inner, Size(100, 20)));
+    auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{inner}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(outer, Size(100, 100)));
+    REQUIRE(document.get(outer).m_children.size() == 3);
+    auto get_inner = [&] (std::size_t index) {
+      return document.get(
+        document.get(outer).m_children[index]).m_children.front();
+    };
+    auto require_grids = [&] (const RepeatGrid& grid) {
+      for(auto i = std::size_t(0); i != 3; ++i) {
+        REQUIRE(get_grid(document, get_inner(i)) == grid);
+        auto& cells = document.get(get_inner(i)).m_children;
+        REQUIRE(cells.size() == static_cast<std::size_t>(
+          grid.m_column_count * grid.m_row_count));
+        auto origin = get_offset(document, cells.front());
+        for(auto j = std::size_t(0); j != cells.size(); ++j) {
+          auto column = static_cast<int>(j) % grid.m_column_count;
+          auto row = static_cast<int>(j) / grid.m_column_count;
+          REQUIRE(get_offset(document, cells[j]) == Point(origin.m_x +
+            column * (grid.m_cell_size.m_width + grid.m_column_spacing),
+            origin.m_y +
+              row * (grid.m_cell_size.m_height + grid.m_row_spacing)));
+        }
+      }
+    };
+    auto initial = RepeatGrid(Size(40, 20), 20, 20, 2, 1, Size(100, 20));
+    require_grids(initial);
+    auto cell = get_grid(document, outer).m_cell_size;
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      get_inner(1), Size(160, 60)));
+    require_grids(RepeatGrid(Size(40, 20), 20, 20, 3, 2, Size(160, 60)));
+    REQUIRE(get_grid(document, outer).m_cell_size ==
+      Size(cell.m_width + 60, cell.m_height + 40));
+    REQUIRE(history.undo());
+    require_grids(initial);
+    history.execute(std::make_unique<SetRepeatGridSpacingCommand>(
+      std::vector{get_inner(2)}, Orientation::HORIZONTAL, 35));
+    require_grids(RepeatGrid(Size(40, 20), 35, 20, 2, 1, Size(115, 20)));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      get_inner(0), Size(40, 20)));
+    require_grids(RepeatGrid(Size(40, 20), 35, 20, 1, 1, Size(40, 20)));
+  }
+
   TEST_CASE("nested_cell_text_name") {
     auto document = Document();
     auto board = build_board(document);

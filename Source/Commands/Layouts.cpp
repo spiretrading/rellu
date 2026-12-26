@@ -1989,6 +1989,22 @@ namespace {
     return true;
   }
 
+  void copy_changes(
+      const RepeatGrid& before, const RepeatGrid& after, RepeatGrid& grid) {
+    auto copy = [&] (auto member) {
+      if(!(before.*member == after.*member)) {
+        grid.*member = after.*member;
+      }
+    };
+    copy(&RepeatGrid::m_column_count);
+    copy(&RepeatGrid::m_row_count);
+    copy(&RepeatGrid::m_size);
+    if(before.m_cell_size == after.m_cell_size) {
+      copy(&RepeatGrid::m_column_spacing);
+      copy(&RepeatGrid::m_row_spacing);
+    }
+  }
+
   void copy_changes(Context& context, const Originals& originals,
       const NodeId& source_id, const NodeId& target_id, ChangeMask mask,
       bool is_nested) {
@@ -2144,6 +2160,12 @@ namespace {
           }
         }
         copy.m_stack->m_spacing = std::move(spacing);
+      }
+      auto before = record ? record->get_group() : nullptr;
+      if(before && before->m_repeat_grid && group->m_repeat_grid &&
+          copy.m_repeat_grid) {
+        copy_changes(*before->m_repeat_grid, *group->m_repeat_grid,
+          *copy.m_repeat_grid);
       }
       if(!(copy == *current.get_group())) {
         payload = Payload(std::move(copy));
