@@ -5293,6 +5293,44 @@ TEST_SUITE("ComponentCommands") {
         std::vector<std::optional<double>>({6, 3, 5, 7, 7, std::nullopt}));
       REQUIRE(get_transform(document, find(items[0])).m_ty == 128);
     }
+    SUBCASE("own_margin") {
+      auto stack = document.get(find(items[2])).m_parent;
+      edit(history, stack, std::make_unique<SetStackSpacingCommand>(
+        stack, find(items[2]), 15, estimate_text_bounds));
+      auto margins =
+        std::vector<std::optional<double>>({4, 3, 15, 7, std::nullopt});
+      REQUIRE(get_margins() == margins);
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, std::nullopt, estimate_text_bounds));
+      REQUIRE(get_margins() == margins);
+      REQUIRE(get_item_margin(document,
+        get_master_node(document, card, items[2])) == 5);
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+      REQUIRE(get_margins() == margins);
+      REQUIRE(!document.get(find(items[2])).m_header.m_stack_margin);
+      REQUIRE(get_transform(document, find(items[1])).m_ty == 82);
+      history.execute(std::make_unique<GroupCommand>(
+        std::vector{items[3], items[4]}));
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({3, 15, 7, std::nullopt}));
+      history.execute(std::make_unique<UngroupCommand>(
+        std::vector{document.get(items[3]).m_parent}));
+      REQUIRE(get_margins() == margins);
+      REQUIRE(get_transform(document, find(items[0])).m_ty == 109);
+      history.execute(std::make_unique<ArrangeCommand>(
+        std::vector{items[2]}, Arrangement::BRING_TO_FRONT));
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({15, 4, 3, 7, std::nullopt}));
+    }
+    SUBCASE("changed_item") {
+      edit(history, find(items[2]),
+        make_fill(find(items[2]), make_color(0, 0, 255)));
+      history.execute(std::make_unique<SetStackSpacingCommand>(
+        list, items[2], 40, estimate_text_bounds));
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({4, 3, 40, 7, std::nullopt}));
+    }
   }
 
   TEST_CASE("editable_stack") {

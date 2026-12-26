@@ -1168,7 +1168,7 @@ namespace {
       std::vector<NodeId>& nodes) {
     auto& node = document.get(id);
     auto reference = node.get_reference();
-    if(!reference || reference->m_transform) {
+    if(!reference || reference->m_transform || reference->m_has_children) {
       nodes.push_back(id);
     }
     for(auto& child : node.m_children) {
@@ -5418,7 +5418,12 @@ namespace {
             auto changes = find_changes(m_document->get(source), target) &
               mask & PROPERTY_CHANGES;
             note_previous(source, changes);
+            auto previous = is_set(changes, ChangeMask::ROLES) ?
+              std::optional(m_document->get(source)) : std::nullopt;
             write(*m_document, *m_transaction, source, target);
+            if(previous) {
+              carry_margins(*previous);
+            }
             m_sources.push_back(Event(source, changes));
             record_nested(source, changes);
           }
@@ -6045,7 +6050,7 @@ namespace {
         }
         if(values && is_set(mask, ChangeMask::ROLES) &&
             !contains(kept, MARGIN_PROPERTY)) {
-          follow_margins(context, source, *values, node, target);
+          follow_margins(context, source, node, target);
         }
         if(std::any_of(node.m_children.begin(), node.m_children.end(),
             [&] (const auto& child) {
@@ -6103,14 +6108,13 @@ namespace {
             ~static_cast<std::uint32_t>(ChangeMask::TRANSFORM));
         }
         auto is_changed = false;
-        auto previous = is_set(mask, ChangeMask::CHILDREN) ?
-          node->m_children : std::vector<NodeId>();
+        auto previous =
+          is_set(mask, ChangeMask::CHILDREN | ChangeMask::ROLES) ?
+          std::optional(*node) : std::nullopt;
         auto is_emptied = is_set(mask, ChangeMask::CHILDREN) &&
           m_document->get(source).m_children.empty();
         if(is_emptied) {
           is_changed = sync_structure(context, id, source);
-          is_changed =
-            settle_margins(context, id, source, previous) || is_changed;
           node = m_document->find(id);
         }
         if(is_set(mask, ChangeMask::TRANSFORM) && node->get_reference() &&
@@ -6127,8 +6131,10 @@ namespace {
         }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
+        }
+        if(previous) {
           is_changed =
-            settle_margins(context, id, source, previous) || is_changed;
+            settle_margins(context, source, *previous) || is_changed;
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
@@ -6829,120 +6835,141 @@ namespace {
         return names;
       }
 
-      static std::optional<double> find_margin(
-          const Node& stack, std::size_t index) {
-        if(index >= stack.m_children.size()) {
-          return std::nullopt;
+      std::unordered_set<NodeId> find_siblings(const NodeId& source) const {
+        auto children = get_source_children(*m_document, source);
+        if(!children) {
+          return std::unordered_set<NodeId>();
         }
-        auto& spacing = stack.get_group()->m_stack->m_spacing;
-        auto entry = spacing.find(stack.m_children[index]);
-        if(entry == spacing.end()) {
-          return std::nullopt;
-        }
-        return entry->second;
+        return std::unordered_set<NodeId>(children->begin(), children->end());
       }
 
-      std::unordered_map<NodeId, std::size_t> rank_children(
-          const NodeId& source) const {
-        auto ranks = std::unordered_map<NodeId, std::size_t>();
-        if(auto children = get_source_children(*m_document, source)) {
-          for(auto i = std::size_t(0); i != children->size(); ++i) {
-            ranks.emplace((*children)[i], i);
-          }
-        }
-        return ranks;
+      bool is_margin_followed(const Context& context, const NodeId& id,
+          const std::unordered_set<NodeId>& siblings) const {
+        return siblings.contains(get_source(context, id)) &&
+          !contains(get_overridden(context, id), MARGIN_PROPERTY);
       }
 
       void follow_margins(const Context& context, const NodeId& source,
-          const Node& values, const Node& node, Node& target) const {
-        auto group = node.get_group();
+          const Node& node, Node& target) const {
         auto target_group = std::get_if<Group>(&target.m_payload);
-        auto source_group = values.get_group();
-        if(!target_group || !target_group->m_stack || !source_group ||
-            !source_group->m_stack) {
+        if(!target_group || !target_group->m_stack) {
           return;
         }
-        auto ranks = rank_children(source);
+        auto group = node.get_group();
+        auto siblings = find_siblings(source);
         auto spacing = std::map<NodeId, double>();
         for(auto& child : target.m_children) {
-          auto rank = ranks.find(get_source(context, child));
-          if(rank != ranks.end() &&
-              !contains(get_overridden(context, child), MARGIN_PROPERTY)) {
-            if(auto margin = find_margin(values, rank->second)) {
-              spacing.emplace(child, *margin);
-            }
+          auto margin = std::optional<double>();
+          if(is_margin_followed(context, child, siblings)) {
+            margin = get_item_margin(*m_document, get_source(context, child));
           } else if(group && group->m_stack) {
             auto& own = group->m_stack->m_spacing;
             if(auto entry = own.find(child); entry != own.end()) {
-              spacing.insert(*entry);
+              margin = entry->second;
             }
+          } else {
+            margin = m_document->get(child).m_header.m_stack_margin;
+          }
+          if(margin) {
+            spacing.emplace(child, *margin);
           }
         }
         target_group->m_stack->m_spacing = std::move(spacing);
       }
 
-      std::map<NodeId, double> find_arrived_margins(const Context& context,
-          const NodeId& id, const NodeId& source,
-          const std::vector<NodeId>& previous) const {
-        auto margins = std::map<NodeId, double>();
-        auto arrived = std::unordered_set<NodeId>();
-        for(auto& child : m_document->get(id).m_children) {
-          if(!m_document->get(child).get_reference()) {
-            arrived.insert(child);
-          }
+      bool set_margin(const NodeId& id, std::optional<double> margin) {
+        auto header = m_document->get(id).m_header;
+        if(header.m_stack_margin == margin) {
+          return false;
         }
-        for(auto& child : previous) {
-          arrived.erase(child);
+        header.m_stack_margin = margin;
+        m_transaction->replace_header(std::move(header));
+        return true;
+      }
+
+      bool carry_margins(const Node& previous) {
+        auto node = m_document->find(previous.get_id());
+        auto group = node ? node->get_group() : nullptr;
+        auto previous_group = previous.get_group();
+        if(!group || !previous_group ||
+            !group->m_stack == !previous_group->m_stack) {
+          return false;
         }
-        if(arrived.empty()) {
-          return margins;
+        auto margins = std::map<NodeId, std::optional<double>>();
+        for(auto& child : node->m_children) {
+          margins.emplace(child, std::nullopt);
         }
-        auto values = resolve(*m_document, source);
-        auto group = values ? values->get_group() : nullptr;
-        if(!group || !group->m_stack) {
-          return margins;
-        }
-        auto ranks = rank_children(source);
-        for(auto& child : arrived) {
-          auto rank = ranks.find(get_source(context, child));
-          if(rank != ranks.end() &&
-              !contains(get_overridden(context, child), MARGIN_PROPERTY)) {
-            if(auto margin = find_margin(*values, rank->second)) {
-              margins.emplace(child, *margin);
+        if(previous_group->m_stack) {
+          for(auto& entry : previous_group->m_stack->m_spacing) {
+            if(auto margin = margins.find(entry.first);
+                margin != margins.end() &&
+                !m_document->get(entry.first).get_reference()) {
+              margin->second = entry.second;
             }
           }
         }
-        return margins;
+        auto is_changed = false;
+        for(auto& entry : margins) {
+          is_changed = set_margin(entry.first, entry.second) || is_changed;
+        }
+        return is_changed;
       }
 
-      bool settle_margins(const Context& context, const NodeId& id,
-          const NodeId& source, const std::vector<NodeId>& previous) {
+      bool settle_margins(const Context& context, const NodeId& source,
+          const Node& previous) {
+        auto id = previous.get_id();
+        auto is_changed = carry_margins(previous);
         auto node = m_document->find(id);
-        auto group = node ? node->get_group() : nullptr;
-        if(!node || group && !group->m_stack) {
-          return false;
+        if(!node) {
+          return is_changed;
         }
-        auto margins = find_arrived_margins(context, id, source, previous);
+        auto group = node->get_group();
+        if(!group && !node->get_reference() || group && !group->m_stack) {
+          return is_changed;
+        }
+        auto children = std::unordered_set<NodeId>(
+          node->m_children.begin(), node->m_children.end());
+        auto arrived = std::vector<NodeId>();
+        auto known = group ? std::unordered_set<NodeId>(
+          previous.m_children.begin(), previous.m_children.end()) :
+          std::unordered_set<NodeId>();
+        for(auto& child : node->m_children) {
+          if(!known.contains(child) &&
+              !m_document->get(child).get_reference()) {
+            arrived.push_back(child);
+          }
+        }
+        auto margins = std::map<NodeId, std::optional<double>>();
+        if(!arrived.empty()) {
+          auto siblings = find_siblings(source);
+          for(auto& child : arrived) {
+            if(is_margin_followed(context, child, siblings)) {
+              margins.emplace(child, get_item_margin(
+                *m_document, get_source(context, child)));
+            } else {
+              margins.emplace(
+                child, m_document->get(child).m_header.m_stack_margin);
+            }
+          }
+        }
         if(!group) {
           for(auto& entry : margins) {
-            auto header = m_document->get(entry.first).m_header;
-            header.m_stack_margin = entry.second;
-            m_transaction->replace_header(std::move(header));
+            is_changed = set_margin(entry.first, entry.second) || is_changed;
           }
-          return !margins.empty();
+          return is_changed;
         }
         auto payload = *group;
         auto& spacing = payload.m_stack->m_spacing;
-        auto children = std::unordered_set<NodeId>(
-          node->m_children.begin(), node->m_children.end());
         std::erase_if(spacing, [&] (const auto& entry) {
           return !children.contains(entry.first);
         });
         for(auto& entry : margins) {
-          spacing.insert_or_assign(entry.first, entry.second);
+          if(entry.second) {
+            spacing.insert_or_assign(entry.first, *entry.second);
+          }
         }
         if(payload == *group) {
-          return false;
+          return is_changed;
         }
         m_transaction->replace_payload(id, std::move(payload));
         return true;
