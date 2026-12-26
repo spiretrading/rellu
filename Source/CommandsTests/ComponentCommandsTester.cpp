@@ -7281,6 +7281,72 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_cell_background_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto bar = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(bar, make_header("Card"), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, bar);
+    auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    card = document.get(bar).m_children.front();
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{card})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(220, 30)));
+    auto get_cells = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.front()).m_children;
+    };
+    for(auto& root : {bar, master, instance}) {
+      REQUIRE(get_cells(root).size() == 3);
+    }
+    auto get_background = [&] (const NodeId& cell) {
+      auto background = document.get(cell).m_children.front();
+      auto bounds = *get_bounds(
+        document, background, get_world_transform(document, background));
+      auto frame = get_world_transform(document, cell);
+      return Rect(bounds.m_x - frame.m_tx, bounds.m_y - frame.m_ty,
+        bounds.m_width, bounds.m_height);
+    };
+    auto require_cells = [&] (Rect background, Margins padding) {
+      for(auto& root : {bar, master, instance}) {
+        for(auto& cell : get_cells(root)) {
+          REQUIRE(get_background(cell) == background);
+          REQUIRE(resolve_node(document, cell).get_group()->m_padding->
+            m_padding == padding);
+        }
+      }
+    };
+    require_cells(Rect(0, 0, 60, 30), Margins(5, 10, 5, 10));
+    auto background = document.get(get_cells(bar)[1]).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(7, 3)));
+    require_cells(Rect(7, 3, 60, 30), Margins(2, 17, 8, 3));
+    REQUIRE(history.undo());
+    require_cells(Rect(0, 0, 60, 30), Margins(5, 10, 5, 10));
+    background = document.get(get_cells(bar)[1]).m_children.front();
+    history.execute(make_bounds_command(
+      document, background, Rect(0, 0, 70, 30), estimate_text_bounds));
+    require_cells(Rect(0, 0, 70, 30), Margins(5, 20, 5, 10));
+    REQUIRE(history.undo());
+    require_cells(Rect(0, 0, 60, 30), Margins(5, 10, 5, 10));
+  }
+
   TEST_CASE("nested_sync_map") {
     auto document = Document();
     auto parts = build_parts(document);
