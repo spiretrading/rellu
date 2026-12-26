@@ -8544,6 +8544,15 @@ TEST_SUITE("ComponentCommands") {
     auto own = document.get(copy).m_children;
     edit(history, own[0], make_fill(own[0], make_color(0, 255, 0)));
     edit(history, own[3], make_fill(own[3], make_color(0, 0, 255)));
+    SUBCASE("unrecorded") {}
+    SUBCASE("recorded_as_added") {
+      auto transaction = Transaction(document);
+      auto group = *document.get(copy).get_group();
+      group.m_component_instance->m_overrides.m_added =
+        std::vector{own[2], own[3], own[4]};
+      transaction.replace_payload(copy, std::move(group));
+      transaction.commit();
+    }
     auto items = document.get(main).m_children;
     auto pair = std::vector{items[1], items[3]};
     history.execute(make_instance_edit(

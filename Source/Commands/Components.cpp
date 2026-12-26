@@ -7267,6 +7267,11 @@ namespace {
         mark_mirrored(removed, source_children);
         auto previous_children = m_previous_children.find(source);
         auto is_changed = false;
+        auto inherited = std::unordered_set<NodeId>();
+        if(!added.empty() && previous_children != m_previous_children.end()) {
+          inherited.insert(previous_children->second.begin(),
+            previous_children->second.end());
+        }
         auto sources = std::unordered_set<NodeId>(
           source_children.begin(), source_children.end());
         auto tree = find_tree(source);
@@ -7327,7 +7332,7 @@ namespace {
             std::vector<NodeId>(m_document->get(id).m_children)) {
           auto child_source = get_source(context, child);
           if(child_source.is_nil() || sources.contains(child_source) ||
-              added.contains(child)) {
+              added.contains(child) && !inherited.contains(child_source)) {
             continue;
           }
           auto moved = m_document->find(child_source);
