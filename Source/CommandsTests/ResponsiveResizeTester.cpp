@@ -735,6 +735,42 @@ TEST_SUITE("ResponsiveResize") {
     REQUIRE(count_cells() == 5);
   }
 
+  TEST_CASE("remembered_layers_of_changed_cell") {
+    auto document = Document();
+    auto grid = NodeId();
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 1, 1, Size(20, 20));
+      grid = transaction.append(NodeId(), make_header("Grid"), role);
+      cell = transaction.append(grid, make_header("Cell"), Group());
+      transaction.append(cell, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto memo = ResizeMemo();
+    auto count_cells = [&] {
+      {
+        auto transaction = Transaction(document);
+        resize_nodes(document, transaction, {grid},
+          make_rect_mapping(Rect(0, 0, 20, 20), Rect(0, 0, 1000, 20)),
+          ResizeRule::RESPONSIVE, false, estimate_text_bounds, memo, 12);
+        transaction.commit();
+      }
+      auto count = document.get(grid).m_children.size();
+      document.undo();
+      return count;
+    };
+    REQUIRE(count_cells() == 7);
+    REQUIRE(count_cells() == 7);
+    {
+      auto transaction = Transaction(document);
+      transaction.append(cell, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    REQUIRE(count_cells() == 5);
+  }
+
   TEST_CASE("aspect_lock") {
     auto document = Document();
     auto transaction = Transaction(document);
