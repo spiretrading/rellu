@@ -4378,6 +4378,61 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(next_of().m_x == doctest::Approx(next.m_x + 20));
   }
 
+  TEST_CASE("nested_copy_keeps_padding") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto item = NodeId();
+    auto data = NodeId();
+    auto moved = NodeId();
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      item = transaction.append(parts.m_artboard,
+        make_header("Item", make_translation(20, 100)), Group());
+      transaction.append(item, make_header("Background"),
+        make_rectangle_shape(100, 30));
+      data = transaction.append(item,
+        make_header("Data", make_translation(10, 5)), Group());
+      moved = transaction.append(data, make_header("A"),
+        make_rectangle_shape(20, 20));
+      transaction.append(data, make_header("B", make_translation(30, 0)),
+        make_rectangle_shape(20, 20));
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 200)), Group());
+      transaction.append(panel, make_header("Frame"),
+        make_rectangle_shape(150, 60));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(std::vector{data},
+      Orientation::HORIZONTAL, estimate_text_bounds));
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{item}, true, estimate_text_bounds));
+    auto inner = make_component(history, item);
+    add_instance(history, inner, panel, 10, 10);
+    make_component(history, panel);
+    auto copy = document.get(panel).m_children.back();
+    auto get_padding = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_padding->m_padding;
+    };
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : {item, copy}) {
+        auto group = *document.get(id).get_group();
+        group.m_padding->m_padding = Margins(0, 0, 0, 0);
+        group.m_padding->m_has_background = false;
+        transaction.replace_payload(id, group);
+      }
+      transaction.commit();
+    }
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{moved}, item, 2));
+    REQUIRE(document.get(item).get_group()->m_padding->m_has_background);
+    REQUIRE(get_padding(item) != Margins(0, 0, 0, 0));
+    REQUIRE(get_padding(copy) == Margins(0, 0, 0, 0));
+  }
+
   TEST_CASE("state_takes_derived_padding") {
     auto document = Document();
     auto parts = build_parts(document);

@@ -7581,14 +7581,53 @@ namespace {
     return role && !role->m_is_main && is_in_main(document, change.m_id);
   }
 
-  bool is_main_padding_change(
-      const Document& document, const NodeChange& change) {
+  bool is_layer_edited(const Document& document, const NodeId& id,
+      const std::unordered_set<NodeId>& edited) {
+    if(edited.contains(id)) {
+      return true;
+    }
+    return std::ranges::any_of(edited, [&] (const auto& layer) {
+      auto node = document.find(layer);
+      if(!node) {
+        return false;
+      }
+      auto owner = find_instance(document, node->m_parent);
+      if(owner.is_nil()) {
+        return false;
+      }
+      auto& role = *get_instance_role(document.get(owner));
+      auto source = role.m_sync_map.find(layer);
+      return role.m_is_main && source != role.m_sync_map.end() &&
+        source->second == id;
+    });
+  }
+
+  bool is_background_edited(const Document& document, const Node& node,
+      const std::unordered_set<NodeId>& edited) {
+    if(!node.m_children.empty() &&
+        is_layer_edited(document, node.m_children.front(), edited)) {
+      return true;
+    }
+    auto& records = document.get_original_records();
+    auto record = std::find_if(records.begin(), records.end(),
+      [&] (const auto& entry) {
+        return entry.first == node.get_id();
+      });
+    return record != records.end() && record->second &&
+      !record->second->m_children.empty() &&
+      is_layer_edited(document, record->second->m_children.front(), edited) &&
+      !document.find(record->second->m_children.front());
+  }
+
+  bool is_main_padding_change(const Document& document,
+      const NodeChange& change, const std::unordered_set<NodeId>& edited) {
     if(!is_set(change.m_mask, ChangeMask::ROLES)) {
       return false;
     }
     auto node = document.find(change.m_id);
     auto group = node ? node->get_group() : nullptr;
-    if(!group || !group->m_padding) {
+    if(!group || !group->m_padding ||
+        !is_background_edited(document, *node, edited)) {
       return false;
     } else if(group->m_component_instance) {
       return group->m_component_instance->m_is_main;
@@ -7607,19 +7646,8 @@ namespace {
     if(!group || !group->m_padding ||
         find_instance(document, change.m_id).is_nil()) {
       return false;
-    } else if(!node->m_children.empty() &&
-        edited.contains(node->m_children.front())) {
-      return true;
     }
-    auto& records = document.get_original_records();
-    auto record = std::find_if(records.begin(), records.end(),
-      [&] (const auto& entry) {
-        return entry.first == change.m_id;
-      });
-    return record != records.end() && record->second &&
-      !record->second->m_children.empty() &&
-      edited.contains(record->second->m_children.front()) &&
-      !document.find(record->second->m_children.front());
+    return is_background_edited(document, *node, edited);
   }
 
   bool is_arranged_placement(
@@ -7797,7 +7825,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
     } else if(is_nested_role_change(document, change) ||
-        is_main_padding_change(document, change)) {
+        is_main_padding_change(document, change, edited)) {
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);
