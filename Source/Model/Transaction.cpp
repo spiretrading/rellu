@@ -935,14 +935,20 @@ bool Transaction::amend() {
     return record();
   }
   remove_dangling_interactions();
+  auto has_removals = !m_removed.empty();
   auto changes = make_change_set(document, m_revision, m_moved,
-    !m_removed.empty(), !m_moved.empty());
+    has_removals, !m_moved.empty());
   finish();
   if(changes.is_empty()) {
     return true;
   }
   auto& revision = document.m_undo.back();
   merge_revisions(revision, m_revision);
+  if(has_removals) {
+    std::erase_if(revision.m_nodes, [&] (const auto& entry) {
+      return !entry.second && !document.m_nodes.contains(entry.first);
+    });
+  }
   auto moved = std::vector<NodeId>();
   if(revision.m_deferred_moves) {
     moved = std::move(*revision.m_deferred_moves);
