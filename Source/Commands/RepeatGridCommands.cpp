@@ -622,6 +622,15 @@ ResizeRepeatGridCommand::ResizeRepeatGridCommand(
     m_size(size),
     m_maximum(maximum) {}
 
+std::optional<std::int64_t>
+    ResizeRepeatGridCommand::get_cell_layers() const {
+  return m_progress ? m_progress->m_cell_layers : std::nullopt;
+}
+
+void ResizeRepeatGridCommand::set_cell_layers(std::int64_t layers) {
+  m_cell_layers = layers;
+}
+
 std::int64_t ResizeRepeatGridCommand::get_created_layers() const {
   return m_progress ? m_progress->m_created_layers : 0;
 }
@@ -652,8 +661,9 @@ void ResizeRepeatGridCommand::apply(
   auto counts = count_cells(grid, size, old_rows);
   if(count_added_cells(start, counts) > 0) {
     if(!m_progress->m_cell_layers) {
-      m_progress->m_cell_layers =
-        std::max(count_cell_layers(document, m_grid), std::int64_t(1));
+      auto layers =
+        m_cell_layers ? *m_cell_layers : count_cell_layers(document, m_grid);
+      m_progress->m_cell_layers = std::max(layers, std::int64_t(1));
     }
     auto maximum = m_maximum / *m_progress->m_cell_layers;
     size = limit_repeat_size(start, size, old_rows, maximum);

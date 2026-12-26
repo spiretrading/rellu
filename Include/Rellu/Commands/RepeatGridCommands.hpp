@@ -129,6 +129,18 @@ namespace Rellu {
       ResizeRepeatGridCommand(const NodeId& grid, Size size,
         std::int64_t maximum = MAXIMUM_CREATED_LAYERS) noexcept;
 
+      /**
+       * Returns the number of layers another cell creates, if the last
+       * application needed it.
+       */
+      std::optional<std::int64_t> get_cell_layers() const;
+
+      /**
+       * Sets the number of layers another cell creates, which is counted
+       * otherwise.
+       */
+      void set_cell_layers(std::int64_t layers);
+
       /** Returns the number of layers created since the first resize. */
       std::int64_t get_created_layers() const;
 
@@ -143,6 +155,7 @@ namespace Rellu {
       NodeId m_grid;
       Size m_size;
       std::int64_t m_maximum;
+      std::optional<std::int64_t> m_cell_layers;
       mutable std::shared_ptr<Progress> m_progress;
   };
 

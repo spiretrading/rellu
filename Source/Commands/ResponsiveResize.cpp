@@ -50,6 +50,8 @@ namespace {
       std::unordered_map<NodeId, bool>();
     std::unordered_set<NodeId> m_failed = std::unordered_set<NodeId>();
     std::unordered_set<NodeId> m_sources = std::unordered_set<NodeId>();
+    std::unordered_map<NodeId, std::int64_t> m_cell_layers =
+      std::unordered_map<NodeId, std::int64_t>();
   };
 
   struct Context {
@@ -1288,7 +1290,16 @@ namespace {
       touch(context, id, true);
       auto command =
         ResizeRepeatGridCommand(id, size, context.m_remaining_layers);
+      if(context.m_memo) {
+        if(auto layers = context.m_memo->m_cell_layers.find(id);
+            layers != context.m_memo->m_cell_layers.end()) {
+          command.set_cell_layers(layers->second);
+        }
+      }
       command.apply(document, *context.m_transaction);
+      if(auto layers = command.get_cell_layers(); layers && context.m_memo) {
+        context.m_memo->m_cell_layers.emplace(id, *layers);
+      }
       context.m_remaining_layers -= command.get_created_layers();
       auto limit = document.get(id).get_group()->m_repeat_grid->m_size;
       offset.m_x *=
@@ -1704,8 +1715,9 @@ void Rellu::resize_nodes(const Document& document, Transaction& transaction,
 
 void Rellu::resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
-    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo) {
+    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo,
+    std::int64_t maximum) {
   validate(*memo.m_state, document);
   resize(document, transaction, nodes, mapping, rule, is_pixel_aligned,
-    measurer, MAXIMUM_CREATED_LAYERS, memo.m_state.get());
+    measurer, maximum, memo.m_state.get());
 }

@@ -299,6 +299,28 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(get_grid(document, grid).m_size == Size(40, 20));
   }
 
+  TEST_CASE("known_cell_layers") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    auto resize = [&] {
+      return std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(1e9, 40), 30);
+    };
+    auto command = resize();
+    REQUIRE(!command->get_cell_layers());
+    auto counted = static_cast<const ResizeRepeatGridCommand*>(
+      history.execute(std::move(command)));
+    REQUIRE(counted->get_cell_layers() == 3);
+    REQUIRE(document.get(grid).m_children.size() == 11);
+    history.undo();
+    command = resize();
+    command->set_cell_layers(10);
+    history.execute(std::move(command));
+    REQUIRE(document.get(grid).m_children.size() == 4);
+  }
+
   TEST_CASE("resize_in_main_past_layer_limit") {
     auto document = Document();
     auto board = build_board(document);

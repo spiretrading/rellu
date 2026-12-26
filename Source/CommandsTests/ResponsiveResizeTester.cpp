@@ -3,9 +3,11 @@
 #include <string>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Fixture.hpp"
 
@@ -694,6 +696,43 @@ TEST_SUITE("ResponsiveResize") {
     resize(grids, Rect(100, 0, 40, 60), Rect(100, 0, 1040, 60), 5);
     REQUIRE(document.get(grids[0]).m_children.size() +
       document.get(grids[1]).m_children.size() == 9);
+  }
+
+  TEST_CASE("remembered_layer_limit") {
+    auto document = Document();
+    auto grid = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 1, 1, Size(20, 20));
+      grid = transaction.append(NodeId(), make_header("Grid"), role);
+      transaction.append(
+        grid, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto memo = ResizeMemo();
+    auto count_cells = [&] {
+      {
+        auto transaction = Transaction(document);
+        resize_nodes(document, transaction, {grid},
+          make_rect_mapping(Rect(0, 0, 20, 20), Rect(0, 0, 1000, 20)),
+          ResizeRule::RESPONSIVE, false, estimate_text_bounds, memo, 12);
+        transaction.commit();
+      }
+      auto count = document.get(grid).m_children.size();
+      document.undo();
+      return count;
+    };
+    REQUIRE(count_cells() == 7);
+    REQUIRE(count_cells() == 7);
+    history.execute(std::make_unique<DuplicateCommand>(
+      std::vector{main}, Point(0, 100)));
+    REQUIRE(count_cells() == 7);
+    memo.clear();
+    REQUIRE(count_cells() == 5);
   }
 
   TEST_CASE("aspect_lock") {
