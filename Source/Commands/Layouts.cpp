@@ -15,7 +15,6 @@
 #include <variant>
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
-#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -130,6 +129,8 @@ namespace {
     Transaction* m_transaction;
     const TextMeasurer* m_measurer;
     bool m_is_changed;
+    std::size_t m_count = 0;
+    std::unordered_map<NodeId, const Node*> m_records;
   };
 
   struct Baseline {
@@ -2448,16 +2449,26 @@ namespace {
     return layouts;
   }
 
+  const Node* find_pass_record(Context& context, const NodeId& id) {
+    auto& records = context.m_transaction->get_original_records();
+    for(; context.m_count != records.size(); ++context.m_count) {
+      auto& entry = records[context.m_count];
+      context.m_records.emplace(entry.first, entry.second.get());
+    }
+    auto record = context.m_records.find(id);
+    if(record == context.m_records.end()) {
+      return nullptr;
+    }
+    return record->second;
+  }
+
   bool copy_background(Context& context, const Originals& originals,
       const NodeId& source, const NodeId& target) {
     auto& document = *context.m_document;
     auto record = find_original(context, originals, source);
     if(!originals.m_records.contains(source)) {
-      for(auto& entry : context.m_transaction->get_original_records()) {
-        if(entry.first == source && entry.second) {
-          record = entry.second.get();
-          break;
-        }
+      if(auto pass_record = find_pass_record(context, source)) {
+        record = pass_record;
       }
     }
     auto before = record ? record->get_group() : nullptr;
@@ -2930,6 +2941,19 @@ namespace {
     return false;
   }
 
+  std::unordered_set<NodeId> find_ancestors(
+      const Document& document, const std::unordered_set<NodeId>& layers) {
+    auto ancestors = std::unordered_set<NodeId>();
+    for(auto& layer : layers) {
+      auto node = document.find(layer);
+      while(node && !node->m_parent.is_nil() &&
+          ancestors.insert(node->m_parent).second) {
+        node = document.find(node->m_parent);
+      }
+    }
+    return ancestors;
+  }
+
   Analysis analyze(const Document& document, const ChangeSet& changes,
       const std::unordered_set<NodeId>& edited) {
     auto analysis = Analysis();
@@ -2975,6 +2999,7 @@ namespace {
     }
     auto rooted = IdSet();
     auto path = std::vector<NodeId>();
+    auto ancestors = std::optional<std::unordered_set<NodeId>>();
     for(auto& id : touched) {
       auto node = document.find(id);
       if(!node) {
@@ -3015,11 +3040,13 @@ namespace {
       auto child = id;
       auto parent_id = node->m_parent;
       auto is_inside_arrival = is_arrived;
-      auto is_inside_component = is_instance(*node) &&
-        !edited.contains(id) && std::any_of(edited.begin(), edited.end(),
-          [&] (const auto& layer) {
-            return is_ancestor(document, id, layer);
-          });
+      auto is_inside_component = false;
+      if(!edited.empty() && is_instance(*node) && !edited.contains(id)) {
+        if(!ancestors) {
+          ancestors = find_ancestors(document, edited);
+        }
+        is_inside_component = ancestors->contains(id);
+      }
       auto is_passive = !is_layout && !is_set(mask, ChangeMask::STYLE);
       auto is_rooted = false;
       path.clear();
