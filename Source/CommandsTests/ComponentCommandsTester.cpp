@@ -6306,6 +6306,51 @@ TEST_SUITE("ComponentCommands") {
       main.m_padding);
   }
 
+  TEST_CASE("followed_rotated_background") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto copy = document.get(instance).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, copy);
+      transaction.commit();
+    }
+    auto background = document.get(card).m_children.front();
+    auto changes = ChangeSet();
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : {background, copy}) {
+        auto header = document.get(id).m_header;
+        header.m_transform = make_rotation(0.4);
+        transaction.replace_header(header);
+        changes.m_modified.push_back(NodeChange(id, ChangeMask::TRANSFORM));
+      }
+      transaction.commit();
+    }
+    auto options = LayoutOptions();
+    options.m_edited.insert(background);
+    refresh_layouts(document, changes, options);
+    REQUIRE(get_transform(document, copy) ==
+      get_transform(document, background));
+  }
+
   TEST_CASE("followed_background_with_previous_padding") {
     auto document = Document();
     auto parts = build_parts(document);

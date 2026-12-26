@@ -1385,7 +1385,11 @@ namespace {
   bool is_following_in_frame(const Document& document,
       const LayoutOptions& options, const NodeId& id) {
     auto& node = document.get(id);
-    if(node.get_reference() || node.m_children.size() < 2 ||
+    if(node.get_reference() || node.m_children.size() < 2) {
+      return false;
+    }
+    auto transform = get_transform(document, node.m_children.front());
+    if(transform.m_b != 0 || transform.m_c != 0 ||
         !is_following_main(document, options, node.m_children.front())) {
       return false;
     }
