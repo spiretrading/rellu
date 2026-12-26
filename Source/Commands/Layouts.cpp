@@ -1410,39 +1410,65 @@ namespace {
     return false;
   }
 
-  bool is_following_main(const Document& document,
+  NodeId find_followed_main(const Document& document,
       const LayoutOptions& options, const NodeId& id) {
     auto source = find_shown_source(document, id);
-    return std::ranges::any_of(options.m_edited, [&] (const auto& edited) {
+    for(auto& edited : options.m_edited) {
       if(edited == id || !document.find(edited)) {
-        return false;
+        continue;
       }
       auto owner = find_instance(document, document.get(edited).m_parent);
-      if(owner.is_nil() ||
-          !get_instance_role(document.get(owner))->m_is_main) {
-        return false;
+      if(!owner.is_nil() &&
+          get_instance_role(document.get(owner))->m_is_main &&
+          find_shown_source(document, edited) == source) {
+        return document.get(edited).m_parent;
       }
-      return find_shown_source(document, edited) == source;
-    });
+    }
+    return NodeId();
   }
 
-  bool is_following_in_frame(const Document& document,
+  NodeId find_followed_in_frame(const Document& document,
       const LayoutOptions& options, const NodeId& id) {
     auto& node = document.get(id);
     if(node.get_reference() || node.m_children.size() < 2) {
-      return false;
+      return NodeId();
     }
     auto transform = get_transform(document, node.m_children.front());
-    if(transform.m_b != 0 || transform.m_c != 0 ||
-        !is_following_main(document, options, node.m_children.front())) {
+    if(transform.m_b != 0 || transform.m_c != 0) {
+      return NodeId();
+    }
+    auto main = find_followed_main(document, options, node.m_children.front());
+    if(main.is_nil() || !std::all_of(
+        node.m_children.begin() + 1, node.m_children.end(),
+        [&] (const auto& child) {
+          auto source = find_shown_source(document, child);
+          return source == child || !document.find(source) ||
+            get_transform(document, child) == get_transform(document, source);
+        })) {
+      return NodeId();
+    }
+    return main;
+  }
+
+  bool follow_main_padding(
+      Context& context, const LayoutOptions& options, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto main = find_followed_in_frame(document, options, id);
+    if(main.is_nil()) {
       return false;
     }
-    return std::all_of(node.m_children.begin() + 1, node.m_children.end(),
-      [&] (const auto& child) {
-        auto source = find_shown_source(document, child);
-        return source == child || !document.find(source) ||
-          get_transform(document, child) == get_transform(document, source);
-      });
+    auto padding = measure_padding(context, main, true);
+    if(!padding) {
+      return false;
+    }
+    auto payload = *document.get(id).get_group();
+    if(payload.m_padding->m_padding != *padding) {
+      payload.m_padding->m_padding = *padding;
+      context.m_transaction->replace_payload(id, std::move(payload));
+      context.m_is_changed = true;
+    }
+    arrange_padding(context, id, nullptr);
+    return true;
   }
 
   bool is_background_edited(const Context& context,
@@ -1461,7 +1487,7 @@ namespace {
     if(transform.m_b != 0 || transform.m_c != 0) {
       return false;
     } else if(is_nested_copy(document, id)) {
-      return is_following_main(document, options, background);
+      return false;
     }
     auto record = find_original(context, originals, id);
     if(!record || record->m_children.empty() ||
@@ -3482,10 +3508,9 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
           shifted.push_back(id);
         }
       } else if(payload.m_padding && entry.m_is_changed) {
-        if(is_background_edited(context, originals, options, id) ||
-            is_following_in_frame(document, options, id)) {
+        if(is_background_edited(context, originals, options, id)) {
           derive_padding(context, id);
-        } else {
+        } else if(!follow_main_padding(context, options, id)) {
           arrange_padding(context, id,
             baseline != baselines.end() ? &baseline->second : nullptr);
         }
