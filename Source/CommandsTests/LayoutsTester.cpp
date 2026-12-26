@@ -1802,6 +1802,76 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("cell_stack_reorder") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto stacks = std::vector<NodeId>();
+    auto items = std::vector<std::vector<NodeId>>();
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      auto stack = transaction.append(
+        scene.m_cells[i], make_header("Stack", make_translation(60, 0)),
+        group);
+      stacks.push_back(stack);
+      auto& layers = items.emplace_back();
+      layers.push_back(transaction.append(stack,
+        make_header("Low", make_translation(0, 60)),
+        make_rectangle_shape(10, 30)));
+      layers.push_back(transaction.append(stack,
+        make_header("Middle", make_translation(0, 26)),
+        make_rectangle_shape(10, 20)));
+      layers.push_back(transaction.append(stack,
+        make_header("High"), make_rectangle_shape(10, 10)));
+      group.m_stack->m_spacing.emplace(layers[2], 16);
+      group.m_stack->m_spacing.emplace(layers[1], 14);
+      transaction.replace_payload(stack, group);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto require_cells = [&] (const std::vector<std::size_t>& order) {
+      auto& expected = document.get(stacks[1]).get_group()->m_stack->m_spacing;
+      for(auto i = std::size_t(0); i != 3; ++i) {
+        auto children = std::vector<NodeId>();
+        for(auto index : order) {
+          children.push_back(items[i][index]);
+        }
+        REQUIRE(document.get(stacks[i]).m_children == children);
+        auto& spacing = document.get(stacks[i]).get_group()->m_stack->m_spacing;
+        REQUIRE(spacing.size() == expected.size());
+        for(auto j = std::size_t(0); j != 3; ++j) {
+          REQUIRE(get_transform(document, items[i][j]) ==
+            get_transform(document, items[1][j]));
+          REQUIRE(spacing.contains(items[i][j]) ==
+            expected.contains(items[1][j]));
+          if(spacing.contains(items[i][j])) {
+            REQUIRE(spacing.at(items[i][j]) == expected.at(items[1][j]));
+          }
+        }
+      }
+    };
+    SUBCASE("moved") {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[1][2]}, Point(0, 40)));
+      require_cells({0, 2, 1});
+    }
+    SUBCASE("moved_last") {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[1][2]}, Point(0, 90)));
+      require_cells({2, 0, 1});
+    }
+    SUBCASE("aligned") {
+      history.execute(std::make_unique<AlignCommand>(
+        std::vector{items[1][1], items[1][0]}, ObjectAlignment::BOTTOM,
+        estimate_text_bounds));
+      require_cells({1, 0, 2});
+    }
+    REQUIRE(history.undo());
+    require_cells({0, 1, 2});
+  }
+
   TEST_CASE("cell_last_stack_margin") {
     auto document = Document();
     auto scene = build_grid(document);
