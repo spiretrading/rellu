@@ -87,7 +87,8 @@ namespace Rellu {
 
   /**
    * Sets the size a repeat grid shows, labelled Resize, adding or removing
-   * the cells that start within it. A new cell copies the nearest existing
+   * the cells that start within it, as many as limit_repeat_cells allows,
+   * the rest of the size staying empty. A new cell copies the nearest existing
    * cell in its column, or in its row past the last column, except that, as
    * in Adobe XD, a cell removed earlier in the same merged resize comes back
    * at its row and column.

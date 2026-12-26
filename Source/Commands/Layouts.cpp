@@ -30,6 +30,8 @@ namespace {
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
+  constexpr auto MAXIMUM_REPEAT_LINES = 800;
+  constexpr auto MAXIMUM_REPEAT_CELLS = 20000;
   constexpr auto DEFAULT_MARGIN = 10.0;
   constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 3>(
@@ -3143,6 +3145,18 @@ int Rellu::count_repeat_cells(double size, double cell, double spacing) {
   }
   auto count = std::floor((size - TOLERANCE) / pitch) + 1;
   return static_cast<int>(std::clamp(count, 1.0, double(MAXIMUM_CELLS)));
+}
+
+RepeatCounts Rellu::limit_repeat_cells(RepeatCounts counts, int rows) {
+  counts.m_columns = std::clamp(counts.m_columns, 1, MAXIMUM_REPEAT_LINES);
+  counts.m_rows = std::clamp(counts.m_rows, 1, MAXIMUM_REPEAT_LINES);
+  if(counts.m_columns * counts.m_rows > MAXIMUM_REPEAT_CELLS) {
+    counts.m_columns = std::min(counts.m_columns,
+      MAXIMUM_REPEAT_CELLS / std::clamp(rows, 1, counts.m_rows));
+    counts.m_rows =
+      std::min(counts.m_rows, MAXIMUM_REPEAT_CELLS / counts.m_columns);
+  }
+  return counts;
 }
 
 double Rellu::get_repeat_extent(int count, double cell, double spacing) {

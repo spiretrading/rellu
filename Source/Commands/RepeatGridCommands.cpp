@@ -413,13 +413,15 @@ void ResizeRepeatGridCommand::apply(
   }
   auto size = Size(std::max(m_size.m_width, MINIMUM_CELL),
     std::max(m_size.m_height, MINIMUM_CELL));
-  auto columns = count_repeat_cells(
-    size.m_width, grid.m_cell_size.m_width, grid.m_column_spacing);
-  auto rows = count_repeat_cells(
-    size.m_height, grid.m_cell_size.m_height, grid.m_row_spacing);
   auto old_columns = std::max(grid.m_column_count, 1);
   auto old_rows = std::max(1, (static_cast<int>(cells.size()) +
     old_columns - 1) / old_columns);
+  auto [columns, rows] = limit_repeat_cells(RepeatCounts(
+    count_repeat_cells(
+      size.m_width, grid.m_cell_size.m_width, grid.m_column_spacing),
+    count_repeat_cells(
+      size.m_height, grid.m_cell_size.m_height, grid.m_row_spacing)),
+    old_rows);
   auto find = [&] (int row, int column) {
     auto index = static_cast<std::size_t>(row * old_columns + column);
     if(row < old_rows && column < old_columns && index < cells.size()) {

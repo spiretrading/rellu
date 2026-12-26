@@ -213,6 +213,55 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(document.get(grid).m_children == cells);
   }
 
+  TEST_CASE("resize_past_cell_limit") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_group}))).
+        get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(45000, 30)));
+    REQUIRE(get_grid(document, grid).m_column_count == 800);
+    REQUIRE(get_grid(document, grid).m_row_count == 1);
+    REQUIRE(get_grid(document, grid).m_size == Size(45000, 30));
+    REQUIRE(document.get(grid).m_children.size() == 800);
+    history.merge(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(80, 30)));
+    REQUIRE(get_grid(document, grid).m_column_count == 2);
+    REQUIRE(document.get(grid).m_children.size() == 2);
+  }
+
+  TEST_CASE("edit_grid_past_cell_limit") {
+    auto document = Document();
+    auto grid = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_repeat_grid =
+        RepeatGrid(Size(20, 10), 10, 10, 900, 1, Size(26990, 10));
+      grid = transaction.append(NodeId(), make_header("Grid"), payload);
+      for(auto i = 0; i != 900; ++i) {
+        transaction.append(grid, make_header("", make_translation(i * 30, 0)),
+          make_rectangle_shape(20, 10));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetRepeatGridSpacingCommand>(
+      std::vector{grid}, Orientation::HORIZONTAL, 5));
+    REQUIRE(get_grid(document, grid).m_column_count == 900);
+    REQUIRE(document.get(grid).m_children.size() == 900);
+    history.undo();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(25490, 10)));
+    REQUIRE(get_grid(document, grid).m_column_count == 800);
+    REQUIRE(get_grid(document, grid).m_size == Size(25490, 10));
+    REQUIRE(document.get(grid).m_children.size() == 800);
+    history.undo();
+    REQUIRE(document.get(grid).m_children.size() == 900);
+  }
+
   TEST_CASE("group_cell") {
     auto document = Document();
     auto board = build_board(document);
