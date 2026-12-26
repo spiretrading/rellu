@@ -236,6 +236,7 @@ namespace Rellu {
    * Returns the components whose mains hold or are layers that changed.
    * @param document The document changed.
    * @param changes The changes.
+   * @return The components, empty if the changes are in no main.
    */
   std::unordered_set<ComponentId> find_edited_components(
     const Document& document, const ChangeSet& changes);

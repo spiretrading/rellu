@@ -7321,6 +7321,80 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_instance_edits") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{instance})));
+    auto grid = made.get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(220, 30)));
+    auto get_instances = [&] {
+      auto instances = std::vector<NodeId>();
+      for(auto& cell : document.get(grid).m_children) {
+        auto node = cell;
+        while(!document.get(node).get_group()->m_component_instance) {
+          node = document.get(node).m_children.front();
+        }
+        instances.push_back(node);
+      }
+      return instances;
+    };
+    auto require_cells = [&] (const std::vector<Size>& sizes,
+        const std::vector<double>& paddings) {
+      auto instances = get_instances();
+      REQUIRE(instances.size() == sizes.size());
+      for(auto i = std::size_t(0); i != instances.size(); ++i) {
+        REQUIRE(get_bounds(document, instances[i], Matrix())->get_size() ==
+          sizes[i]);
+        REQUIRE(document.get(instances[i]).get_group()->m_padding->
+          m_padding.m_top == paddings[i]);
+      }
+      require_xd_form(document);
+    };
+    auto size = Size(60, 30);
+    require_cells({size, size, size}, {5, 5, 5});
+    auto edited = get_instances()[1];
+    auto settings = *document.get(grid).get_group()->m_repeat_grid;
+    history.execute(make_bounds_command(
+      document, edited, Rect(0, 0, 90, 30), estimate_text_bounds));
+    auto wide = Size(90, 30);
+    require_cells({size, wide, size}, {5, 5, 5});
+    REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{edited}, PaddingSide::TOP, 11, estimate_text_bounds));
+    wide = Size(90, 36);
+    require_cells({size, wide, size}, {5, 11, 5});
+    REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
+    auto other = get_instances()[2];
+    history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{other}, 0.5));
+    for(auto& id : get_instances()) {
+      REQUIRE(document.get(id).m_header.m_opacity == 0.5);
+    }
+    require_cells({size, wide, size}, {5, 11, 5});
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 30)));
+    require_cells({size, wide, size, size}, {5, 11, 5, 5});
+  }
+
   TEST_CASE("repeat_grid_instance_background") {
     auto document = Document();
     auto parts = build_parts(document);
