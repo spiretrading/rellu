@@ -7347,6 +7347,114 @@ TEST_SUITE("ComponentCommands") {
     require_cells(Rect(0, 0, 60, 30), Margins(5, 10, 5, 10));
   }
 
+  TEST_CASE("repeat_grid_cell_in_other_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      auto card = transaction.append(bar,
+        make_header("Card", make_translation(-15, 0)), payload);
+      transaction.append(card,
+        make_header("Background", make_translation(15, 0)),
+        make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(25, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, bar);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto real = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto referenced =
+      add_instance(history, component, parts.m_artboard, 20, 300);
+    {
+      auto transaction = Transaction(document);
+      auto card = document.get(real).m_children.front();
+      materialize_reference(document, transaction, card);
+      auto children = document.get(card).m_children;
+      REQUIRE(children.size() == 2);
+      auto shift = [&] (const NodeId& id, double x, double y) {
+        auto header = document.get(id).m_header;
+        header.m_transform = make_translation(x, y);
+        transaction.replace_header(header);
+      };
+      shift(card, 0, 0);
+      shift(children[0], 0, 0);
+      shift(children[1], 10, 5);
+      card = document.get(referenced).m_children.front();
+      auto place = [&] (const NodeId& id, double x, double y) {
+        auto reference = *document.get(id).get_reference();
+        reference.m_transform = make_translation(x, y);
+        transaction.replace_payload(id, reference);
+      };
+      place(card, 0, 0);
+      place(document.get(card).m_children[0], 0, 0);
+      place(document.get(card).m_children[1], 10, 5);
+      transaction.commit();
+    }
+    auto card = document.get(bar).m_children.front();
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{card})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(220, 30)));
+    auto get_cards = [&] (const NodeId& root) {
+      auto cards = std::vector<NodeId>();
+      auto& grid = document.get(document.get(root).m_children.front());
+      for(auto& cell : grid.m_children) {
+        auto node = cell;
+        while(!resolve_node(document, node).get_group()->m_padding) {
+          node = document.get(node).m_children.front();
+        }
+        cards.push_back(node);
+      }
+      return cards;
+    };
+    auto get_local = [&] (const NodeId& card, const NodeId& child) {
+      auto bounds = *get_bounds(
+        document, child, get_world_transform(document, child));
+      auto frame = get_world_transform(document, card);
+      return Rect(bounds.m_x - frame.m_tx, bounds.m_y - frame.m_ty,
+        bounds.m_width, bounds.m_height);
+    };
+    auto require_cards = [&] (Margins padding, Size size) {
+      for(auto& root : {bar, master, real, referenced}) {
+        auto cards = get_cards(root);
+        REQUIRE(cards.size() == 3);
+        for(auto& card : cards) {
+          auto& children = document.get(card).m_children;
+          REQUIRE(resolve_node(document, card).get_group()->m_padding->
+            m_padding == padding);
+          auto background = get_local(card, children[0]);
+          auto content = get_local(card, children[1]);
+          REQUIRE(background == Rect(content.m_x - padding.m_left,
+            content.m_y - padding.m_top, size.m_width, size.m_height));
+        }
+      }
+    };
+    require_cards(Margins(5, 10, 5, 10), Size(60, 30));
+    for(auto index : {0, 1}) {
+      auto background =
+        document.get(get_cards(bar)[index]).m_children.front();
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{background}, Point(7, 3)));
+      require_cards(Margins(2, 17, 8, 3), Size(60, 30));
+      REQUIRE(history.undo());
+      require_cards(Margins(5, 10, 5, 10), Size(60, 30));
+      background = document.get(get_cards(bar)[index]).m_children.front();
+      history.execute(make_bounds_command(
+        document, background, Rect(0, 0, 70, 30), estimate_text_bounds));
+      require_cards(Margins(5, 20, 5, 10), Size(70, 30));
+      REQUIRE(history.undo());
+      require_cards(Margins(5, 10, 5, 10), Size(60, 30));
+    }
+  }
+
   TEST_CASE("nested_sync_map") {
     auto document = Document();
     auto parts = build_parts(document);

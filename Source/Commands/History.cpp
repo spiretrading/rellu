@@ -12,11 +12,14 @@ using namespace Rellu;
 
 namespace {
   bool is_in_main_or_grid(const Document& document, const NodeId& id) {
-    for(auto node = document.find(id); node;
-        node = document.find(node->m_parent)) {
+    auto node = document.find(id);
+    auto payload = node ? node->get_group() : nullptr;
+    auto is_padded = payload && payload->m_padding && !payload->m_stack;
+    for(; node; node = document.find(node->m_parent)) {
       if(auto role = get_instance_role(*node); role && role->m_is_main) {
         return true;
-      } else if(auto group = node->get_group(); group && group->m_repeat_grid) {
+      } else if(auto group = node->get_group();
+          !is_padded && group && group->m_repeat_grid) {
         return true;
       }
     }

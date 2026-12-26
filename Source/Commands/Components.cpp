@@ -2687,6 +2687,10 @@ namespace {
         m_is_padding_kept = is_kept;
       }
 
+      void follow_layouts() {
+        m_is_following_layouts = true;
+      }
+
       void run(const ChangeSet& changes) {
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
@@ -3142,6 +3146,7 @@ namespace {
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
       std::unordered_set<NodeId> m_removed;
       bool m_is_padding_kept = false;
+      bool m_is_following_layouts = false;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
@@ -5919,7 +5924,8 @@ namespace {
           return target;
         }
         if(is_background(source) && reference.m_transform &&
-            (!m_is_placing || has_sources_in_place(id))) {
+            (!m_is_placing && !m_is_following_layouts ||
+              has_sources_in_place(id))) {
           if(*reference.m_transform == values->m_header.m_transform) {
             return std::nullopt;
           }
@@ -6019,6 +6025,16 @@ namespace {
         }
         auto is_assigned = values && assign(target, *values,
           mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+        if(is_assigned && is_set(mask, ChangeMask::TRANSFORM) &&
+            m_is_following_layouts && !m_is_placing &&
+            !node.get_reference() && is_background(source) &&
+            is_in_padding(id) && is_in_other_frame(context, id, source) &&
+            target.m_header.m_transform != node.m_header.m_transform) {
+          if(auto framed = follow_framed_copy(id, source,
+              target.m_header.m_transform)) {
+            target.m_header.m_transform = *framed;
+          }
+        }
         if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
             copy_mask(target, *values, find_unchanged(source),
               get_overrides(context))) {
@@ -6576,6 +6592,24 @@ namespace {
           return std::nullopt;
         }
         return *reference->m_transform * *inverse * transform;
+      }
+
+      std::optional<Matrix> follow_framed_copy(const NodeId& id,
+          const NodeId& source, const Matrix& transform) const {
+        auto previous = lookup_unchanged(source);
+        auto copy = lookup_unchanged(id);
+        if(!copy) {
+          copy = m_document->find(id);
+        }
+        if(!previous || previous->get_reference() || !copy ||
+            copy->get_reference()) {
+          return std::nullopt;
+        }
+        auto inverse = Rellu::invert(previous->m_header.m_transform);
+        if(!inverse) {
+          return std::nullopt;
+        }
+        return copy->m_header.m_transform * *inverse * transform;
       }
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
@@ -7934,6 +7968,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   if(!append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
+    refresh.follow_layouts();
     refresh.run(repeated);
   }))) {
     return is_placed;
