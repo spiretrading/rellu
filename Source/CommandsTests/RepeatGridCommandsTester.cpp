@@ -375,6 +375,53 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(count_nodes(document) == count + layers * 3);
   }
 
+  TEST_CASE("cell_layers_in_states") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(100, 40)));
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto component =
+      document.get(main).get_group()->m_component_instance->m_component;
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      copies.push_back(static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(
+          std::vector{main}, Point(0, 100)))).get_copies().front());
+    }
+    auto state = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        component, "Hover", StateKind::HOVER))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copies[0]}, state));
+    auto own = std::vector<NodeId>();
+    for(auto i = 0; i != 2; ++i) {
+      own.push_back(document.get(copies[i]).m_children.front());
+      history.execute(make_instance_edit(document, std::vector{own.back()},
+        std::make_unique<SetRepeatGridSpacingCommand>(
+          std::vector{own.back()}, Orientation::HORIZONTAL, 25)));
+      REQUIRE(is_repeat_grid(document, own.back()));
+    }
+    for(auto& shown : {state, StateId()}) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{main}, shown));
+      auto id = document.get(main).m_children.front();
+      auto count = count_nodes(document);
+      auto layers = count_cell_layers(document, id);
+      auto cells = document.get(id).m_children.size();
+      history.execute(make_instance_edit(document, std::vector{id},
+        std::make_unique<ResizeRepeatGridCommand>(id, Size(280, 40))));
+      auto added = static_cast<std::int64_t>(
+        document.get(id).m_children.size() - cells);
+      REQUIRE(added == 3);
+      REQUIRE(count_nodes(document) - count == added * layers);
+      history.undo();
+    }
+  }
+
   TEST_CASE("shared_layer_limit") {
     auto document = Document();
     auto board = build_board(document);
