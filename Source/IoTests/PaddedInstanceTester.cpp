@@ -1,9 +1,11 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -879,12 +881,411 @@ namespace {
 }
 )");
 
+  constexpr auto MENU_SYMBOL = std::string_view(R"(
+{
+ "type":"group",
+ "name":"Menu",
+ "id":"12345678-0000-4000-8000-000000000200",
+ "meta":{
+  "ux":{
+   "symbolId":"12345678-0000-4000-8000-000000000201",
+   "width":200,
+   "height":40,
+   "stateId":"12345678-0000-4000-8000-000000000201",
+   "states":[
+    {
+     "type":"group",
+     "name":"Open",
+     "id":"12345678-0000-4000-8000-000000000202",
+     "meta":{
+      "ux":{
+       "symbolId":"12345678-0000-4000-8000-000000000201",
+       "width":400,
+       "height":320,
+       "stateId":"12345678-0000-4000-8000-000000000202"
+      }
+     },
+     "group":{
+      "children":[
+       {
+        "type":"group",
+        "name":"Picker",
+        "id":"12345678-0000-4000-8000-000000000203",
+        "transform":{
+         "a":1,
+         "b":0,
+         "c":0,
+         "d":1,
+         "tx":-1000,
+         "ty":-600
+        },
+        "meta":{
+         "ux":{
+          "isContentAware":true,
+          "hasContentBackground":true,
+          "contentPadding":{
+           "left":20,
+           "right":20,
+           "top":20,
+           "bottom":20
+          },
+          "contentStackType":"vertical"
+         }
+        },
+        "group":{
+         "children":[
+          {
+           "type":"shape",
+           "name":"Plate",
+           "id":"12345678-0000-4000-8000-000000000204",
+           "transform":{
+            "a":1,
+            "b":0,
+            "c":0,
+            "d":1,
+            "tx":1000,
+            "ty":610
+           },
+           "meta":{
+            "ux":{}
+           },
+           "shape":{
+            "type":"rect",
+            "x":0,
+            "y":0,
+            "width":400,
+            "height":300
+           }
+          },
+          {
+           "type":"group",
+           "name":"Palette",
+           "id":"12345678-0000-4000-8000-000000000205",
+           "meta":{
+            "ux":{
+             "isContentAware":true,
+             "contentStackType":"horizontal"
+            }
+           },
+           "group":{
+            "children":[
+             {
+              "type":"group",
+              "name":"Column",
+              "id":"12345678-0000-4000-8000-000000000206",
+              "transform":{
+               "a":1,
+               "b":0,
+               "c":0,
+               "d":1,
+               "tx":100,
+               "ty":20
+              },
+              "meta":{
+               "ux":{
+                "isContentAware":true,
+                "contentStackType":"vertical"
+               }
+              },
+              "group":{
+               "children":[
+                {
+                 "type":"group",
+                 "name":"Swatch",
+                 "id":"12345678-0000-4000-8000-000000000207",
+                 "transform":{
+                  "a":1,
+                  "b":0,
+                  "c":0,
+                  "d":1,
+                  "tx":300,
+                  "ty":80
+                 },
+                 "meta":{
+                  "ux":{
+                   "isContentAware":true,
+                   "hasContentBackground":true,
+                   "contentPadding":{
+                    "left":5,
+                    "right":5,
+                    "top":5,
+                    "bottom":5
+                   }
+                  }
+                 },
+                 "group":{
+                  "children":[
+                   {
+                    "type":"shape",
+                    "name":"Back",
+                    "id":"12345678-0000-4000-8000-000000000208",
+                    "transform":{
+                     "a":1,
+                     "b":0,
+                     "c":0,
+                     "d":1,
+                     "tx":500,
+                     "ty":600
+                    },
+                    "visible":false,
+                    "shape":{
+                     "type":"rect",
+                     "x":0,
+                     "y":0,
+                     "width":40,
+                     "height":30
+                    }
+                   },
+                   {
+                    "type":"group",
+                    "name":"Face",
+                    "id":"12345678-0000-4000-8000-000000000209",
+                    "transform":{
+                     "a":1,
+                     "b":0,
+                     "c":0,
+                     "d":1,
+                     "tx":0,
+                     "ty":-20
+                    },
+                    "group":{
+                     "children":[
+                      {
+                       "type":"shape",
+                       "name":"Plate",
+                       "id":"12345678-0000-4000-8000-00000000020a",
+                       "transform":{
+                        "a":1,
+                        "b":0,
+                        "c":0,
+                        "d":1,
+                        "tx":505,
+                        "ty":625
+                       },
+                       "shape":{
+                        "type":"rect",
+                        "x":0,
+                        "y":0,
+                        "width":30,
+                        "height":20
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "group":{
+  "children":[]
+ }
+}
+)");
+
+  constexpr auto MENU_INSTANCE = std::string_view(R"(
+{
+ "type":"group",
+ "name":"Menu",
+ "id":"12345678-0000-4000-8000-00000000020b",
+ "transform":{
+  "a":1,
+  "b":0,
+  "c":0,
+  "d":1,
+  "tx":100,
+  "ty":50
+ },
+ "visible":false,
+ "meta":{
+  "ux":{
+   "symbolId":"12345678-0000-4000-8000-000000000201",
+   "width":400,
+   "height":330,
+   "syncMap":{
+    "12345678-0000-4000-8000-000000000209":
+     "12345678-0000-4000-8000-00000000020c",
+    "12345678-0000-4000-8000-000000000206":
+     "12345678-0000-4000-8000-00000000020d",
+    "12345678-0000-4000-8000-000000000207":
+     "12345678-0000-4000-8000-00000000020e",
+    "12345678-0000-4000-8000-000000000208":
+     "12345678-0000-4000-8000-00000000020f",
+    "12345678-0000-4000-8000-00000000020a":
+     "12345678-0000-4000-8000-000000000210",
+    "12345678-0000-4000-8000-000000000205":
+     "12345678-0000-4000-8000-000000000211",
+    "12345678-0000-4000-8000-000000000203":
+     "12345678-0000-4000-8000-000000000212"
+   },
+   "stateId":"12345678-0000-4000-8000-000000000202"
+  }
+ },
+ "group":{
+  "children":[
+   {
+    "type":"group",
+    "name":"Picker",
+    "id":"12345678-0000-4000-8000-000000000212",
+    "transform":{
+     "a":1,
+     "b":0,
+     "c":0,
+     "d":1,
+     "tx":0,
+     "ty":-590
+    },
+    "meta":{
+     "ux":{
+      "isContentAware":true,
+      "hasContentBackground":true,
+      "contentPadding":{
+       "left":20,
+       "right":20,
+       "top":20,
+       "bottom":20
+      },
+      "contentStackType":"vertical"
+     }
+    },
+    "group":{
+     "children":[
+      {
+       "type":"syncRef",
+       "syncSourceGuid":"12345678-0000-4000-8000-000000000205",
+       "guid":"12345678-0000-4000-8000-000000000211",
+       "transform":{
+        "a":1,
+        "b":0,
+        "c":0,
+        "d":1,
+        "tx":-1000,
+        "ty":0
+       },
+       "group":{
+        "children":[
+         {
+          "type":"syncRef",
+          "syncSourceGuid":"12345678-0000-4000-8000-000000000206",
+          "guid":"12345678-0000-4000-8000-00000000020d",
+          "group":{
+           "children":[
+            {
+             "type":"syncRef",
+             "syncSourceGuid":"12345678-0000-4000-8000-000000000207",
+             "guid":"12345678-0000-4000-8000-00000000020e",
+             "transform":{
+              "a":1,
+              "b":0,
+              "c":0,
+              "d":1,
+              "tx":800,
+              "ty":80
+             },
+             "group":{
+              "children":[
+               {
+                "type":"syncRef",
+                "syncSourceGuid":"12345678-0000-4000-8000-000000000208",
+                "guid":"12345678-0000-4000-8000-00000000020f",
+                "transform":{
+                 "a":1,
+                 "b":0,
+                 "c":0,
+                 "d":1,
+                 "tx":0,
+                 "ty":600
+                }
+               },
+               {
+                "type":"syncRef",
+                "syncSourceGuid":"12345678-0000-4000-8000-000000000209",
+                "guid":"12345678-0000-4000-8000-00000000020c",
+                "transform":{
+                 "a":1,
+                 "b":0,
+                 "c":0,
+                 "d":1,
+                 "tx":5,
+                 "ty":605
+                },
+                "group":{
+                 "children":[
+                  {
+                   "type":"syncRef",
+                   "syncSourceGuid":"12345678-0000-4000-8000-00000000020a",
+                   "guid":"12345678-0000-4000-8000-000000000210",
+                   "transform":{
+                    "a":1,
+                    "b":0,
+                    "c":0,
+                    "d":1,
+                    "tx":0,
+                    "ty":0
+                   }
+                  }
+                 ]
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}
+)");
+
   std::string join(std::initializer_list<std::string_view> parts) {
     auto text = std::string();
     for(auto& part : parts) {
       text += part;
     }
     return text;
+  }
+
+  NodeId find_named(const Document& document, const NodeId& root,
+      const std::vector<std::string>& names) {
+    auto current = root;
+    for(auto& name : names) {
+      auto next = NodeId();
+      for(auto& child : document.get(current).m_children) {
+        auto& node = document.get(child);
+        auto resolution = node.get_reference() ?
+          resolve_reference(document.get_nodes(), child) : std::nullopt;
+        auto& shown = resolution ? document.get(resolution->m_source) : node;
+        if(shown.m_header.m_name == name) {
+          next = child;
+        }
+      }
+      if(next.is_nil()) {
+        return next;
+      }
+      current = next;
+    }
+    return current;
   }
 }
 
@@ -917,5 +1318,57 @@ TEST_SUITE("PaddedInstances") {
     auto after = *get_world_bounds(document, content);
     REQUIRE(after.m_x == doctest::Approx(before.m_x));
     REQUIRE(after.m_y == doctest::Approx(before.m_y));
+  }
+
+  TEST_CASE("moved_background_in_offset_copy_of_state") {
+    auto package = XdTestPackage();
+    auto symbols = QJsonArray();
+    symbols.append(parse_json(MENU_SYMBOL));
+    package.m_resources.insert("symbols", symbols);
+    package.m_pasteboard.append(parse_json(MENU_INSTANCE));
+    auto document = Document();
+    import_package(package, document);
+    auto history = History(document);
+    auto component = document.get_resources().m_components.begin()->first;
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(-900, -900), estimate_text_bounds));
+    auto main = static_cast<const RestoreMainComponentCommand&>(
+      *command).get_main();
+    auto& states = document.get_resources().m_components.at(component).
+      m_states;
+    REQUIRE(states.size() == 1);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId(states.front().m_id)));
+    history.seal();
+    auto box = find_named(document, main,
+      {"Picker", "Palette", "Column", "Swatch", "Back"});
+    REQUIRE(!box.is_nil());
+    auto copy = *parse_node_id("12345678-0000-4000-8000-00000000020e");
+    REQUIRE(document.get(copy).m_children.size() == 2);
+    auto background = document.get(copy).m_children.front();
+    auto content = document.get(copy).m_children.back();
+    auto before = *get_world_bounds(document, box);
+    auto offset = *get_world_bounds(document, background);
+    auto start = *get_world_bounds(document, content);
+    history.execute(make_instance_edit(document, std::vector{box},
+      std::make_unique<TranslateCommand>(std::vector{box}, Point(7, 3))));
+    history.seal();
+    auto after = *get_world_bounds(document, box);
+    REQUIRE(after.m_x == doctest::Approx(before.m_x + 7));
+    REQUIRE(after.m_y == doctest::Approx(before.m_y + 3));
+    auto placed = *get_world_bounds(document, background);
+    auto shown = *get_world_bounds(document, content);
+    REQUIRE(placed.m_x - shown.m_x ==
+      doctest::Approx(offset.m_x - start.m_x + 7));
+    REQUIRE(placed.m_y - shown.m_y ==
+      doctest::Approx(offset.m_y - start.m_y + 3));
+    auto& node = document.get(copy);
+    auto resolution = node.get_reference() ?
+      resolve_reference(document.get_nodes(), copy) : std::nullopt;
+    auto& rendered = resolution ? document.get(resolution->m_source) : node;
+    auto& padding = rendered.get_group()->m_padding->m_padding;
+    REQUIRE(shown.m_x - padding.m_left == doctest::Approx(placed.m_x));
+    REQUIRE(shown.m_y - padding.m_top == doctest::Approx(placed.m_y));
   }
 }

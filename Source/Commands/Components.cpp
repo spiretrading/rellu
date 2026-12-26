@@ -2535,6 +2535,7 @@ namespace {
       }
 
       void follow_placements(const std::vector<NodeId>& ids) {
+        m_is_placing = true;
         auto trees = std::vector<std::pair<NodeId, std::vector<NodeId>>>();
         auto indices = std::unordered_map<NodeId, std::size_t>();
         for(auto& id : ids) {
@@ -3112,6 +3113,7 @@ namespace {
       };
       const Document* m_document;
       Transaction* m_transaction;
+      bool m_is_placing = false;
       std::unordered_map<NodeId, ComponentId> m_masters;
       std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
       std::map<NodeId, Placement> m_placements;
@@ -5917,7 +5919,7 @@ namespace {
           return target;
         }
         if(is_background(source) && reference.m_transform &&
-            has_sources_in_place(id)) {
+            (!m_is_placing || has_sources_in_place(id))) {
           if(*reference.m_transform == values->m_header.m_transform) {
             return std::nullopt;
           }
