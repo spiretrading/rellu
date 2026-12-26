@@ -75,6 +75,8 @@ namespace {
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
+  constexpr auto PADDING_PROPERTIES = std::array<std::string_view, 3>({
+    "contentPadding", "hasContentBackground", "isContentAware"});
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
     "startX", "startY", "endX", "endY", "pathData", "textFrame",
@@ -2680,6 +2682,10 @@ namespace {
         }
       }
 
+      void keep_own_paddings(bool is_kept) {
+        m_is_padding_kept = is_kept;
+      }
+
       void run(const ChangeSet& changes) {
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
@@ -3133,6 +3139,7 @@ namespace {
       std::unordered_set<NodeId> m_noted_trees;
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
       std::unordered_set<NodeId> m_removed;
+      bool m_is_padding_kept = false;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
@@ -5956,6 +5963,29 @@ namespace {
         return true;
       }
 
+      bool has_own_padding(const NodeId& id, const NodeId& source) {
+        auto copy = find_unchanged(id);
+        if(!copy) {
+          copy = m_document->find(id);
+        }
+        auto original = find_unchanged(source);
+        if(!original) {
+          original = m_document->find(source);
+        }
+        auto group = copy ? copy->get_group() : nullptr;
+        auto source_group = original ? original->get_group() : nullptr;
+        if(!group || !source_group || !group->m_padding ||
+            !source_group->m_padding) {
+          return false;
+        }
+        auto& left = group->m_padding->m_padding;
+        auto& right = source_group->m_padding->m_padding;
+        return !is_near(left.m_top, right.m_top) ||
+          !is_near(left.m_right, right.m_right) ||
+          !is_near(left.m_bottom, right.m_bottom) ||
+          !is_near(left.m_left, right.m_left);
+      }
+
       std::optional<Node> make_synced(const Context& context,
           const NodeId& id, const NodeId& source, ChangeMask mask) {
         auto& node = m_document->get(id);
@@ -5964,6 +5994,12 @@ namespace {
         auto kept = get_overridden(context, id);
         auto is_moved = false;
         auto is_laid_out = false;
+        if(m_is_padding_kept && is_set(mask, ChangeMask::ROLES) &&
+            has_own_padding(id, source)) {
+          for(auto& name : PADDING_PROPERTIES) {
+            add_name(kept, name);
+          }
+        }
         if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
             values && has_own_layout(context, id, *values)) {
           for(auto& name : LAYOUT_PROPERTIES) {
@@ -7855,6 +7891,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     std::back_inserter(repeated.m_moved), is_repeated);
   auto followed = std::vector<NodeChange>();
   auto placements = std::vector<NodeId>();
+  auto is_padding_followed = false;
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
@@ -7862,8 +7899,10 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
         is_arranged(document, change.m_id)) {
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
-    } else if(is_nested_role_change(document, change) ||
-        is_main_padding_change(document, change, edited)) {
+    } else if(is_nested_role_change(document, change)) {
+      followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
+    } else if(is_main_padding_change(document, change, edited)) {
+      is_padding_followed = true;
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     } else if(is_arranged_placement(document, change)) {
       placements.push_back(change.m_id);
@@ -7885,7 +7924,9 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   repeated.m_modified.insert(
     repeated.m_modified.end(), followed.begin(), followed.end());
   if(!append(changes, amend(document, [&] (auto& transaction) {
-    Refresh(document, &transaction).run(repeated);
+    auto refresh = Refresh(document, &transaction);
+    refresh.keep_own_paddings(is_padding_followed);
+    refresh.run(repeated);
   }))) {
     return is_placed;
   }
