@@ -8585,6 +8585,63 @@ TEST_SUITE("ComponentCommands") {
     require_combined();
   }
 
+  TEST_CASE("duplicated_main_with_changed_nested_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto size : {20, 16, 12}) {
+        transaction.append(
+          icon, make_header("Dot"), make_rectangle_shape(size, size));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    edit(history, nested, std::make_unique<InsertNodeCommand>("Insert",
+      nested, make_header("Added"), make_rectangle_shape(8, 8)));
+    auto recolored = document.get(nested).m_children[1];
+    edit(history, recolored, make_fill(recolored, make_color(0, 255, 0)));
+    auto raised = document.get(nested).m_children[0];
+    edit(history, raised, std::make_unique<ArrangeCommand>(
+      std::vector{raised}, Arrangement::BRING_FORWARD));
+    REQUIRE(get_role(document, nested).m_overrides.m_added.size() == 1);
+    make_component(history, parts.m_group);
+    auto main = document.get(parts.m_group).m_children.back();
+    REQUIRE(get_role(document, main).m_overrides.m_added.size() == 1);
+    auto command = history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{parts.m_group}));
+    auto instance =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    auto copy = document.get(instance).m_children.back();
+    REQUIRE(get_role(document, main).m_overrides.m_added.size() == 1);
+    REQUIRE(get_role(document, copy).m_overrides.m_added.empty());
+    REQUIRE(get_role(document, copy).m_overrides.m_reordered.empty());
+    REQUIRE(get_role(document, copy).m_overrides.m_owners.empty());
+    require_alike(document, main, copy);
+    require_xd_form(document);
+    edit(history, recolored, make_fill(recolored, make_color(0, 0, 255)));
+    auto follower =
+      document.get(copy).m_children[get_index(document, recolored)];
+    REQUIRE(get_fill(document, follower) == make_color(0, 0, 255));
+    auto own = document.get(copy).m_children.front();
+    edit(history, copy, std::make_unique<InsertNodeCommand>("Insert",
+      copy, make_header("Own"), make_rectangle_shape(6, 6)));
+    REQUIRE(get_role(document, copy).m_overrides.m_added.size() == 1);
+    auto added = document.get(main).m_children.back();
+    edit(history, added,
+      std::make_unique<DeleteCommand>(std::vector{added}));
+    REQUIRE(document.get(main).m_children.size() == 3);
+    REQUIRE(document.get(copy).m_children.size() == 4);
+    REQUIRE(document.get(copy).m_children.front() == own);
+    REQUIRE(document.get(document.get(copy).m_children.back()).
+      m_header.m_name == "Own");
+    require_xd_form(document);
+  }
+
   TEST_CASE("order_of_layers_in_nested_instance") {
     auto document = Document();
     auto parts = build_parts(document);

@@ -2322,10 +2322,41 @@ class Clipboard::PasteCommand : public Command {
       return entries;
     }
 
+    static bool is_main(const Content::Entry& entry) {
+      auto group = std::get_if<Group>(&entry.m_payload);
+      return group && group->m_component_instance &&
+        group->m_component_instance->m_is_main;
+    }
+
+    static void clear_inherited(Payload& payload) {
+      auto group = std::get_if<Group>(&payload);
+      if(!group || !group->m_component_instance) {
+        return;
+      }
+      auto& overrides = group->m_component_instance->m_overrides;
+      overrides.m_added.clear();
+      overrides.m_reordered.clear();
+      std::erase_if(overrides.m_owners, [&] (const auto& entry) {
+        return std::ranges::find(overrides.m_removed, entry.first) ==
+          overrides.m_removed.end();
+      });
+    }
+
     static void insert_descendants(Transaction& transaction,
         const std::vector<Content::Entry>& entries, const Mapping& mapping) {
+      auto mirrored = std::unordered_set<NodeId>();
+      if(!entries.empty() && is_main(entries.front())) {
+        mirrored.insert(entries.front().m_header.m_id);
+      }
       for(auto i = std::size_t(1); i < entries.size(); ++i) {
         auto copy = make_copy(entries[i], mapping);
+        auto is_mirrored = mirrored.contains(entries[i].m_parent);
+        if(is_mirrored) {
+          clear_inherited(copy.second);
+        }
+        if(is_mirrored || is_main(entries[i])) {
+          mirrored.insert(entries[i].m_header.m_id);
+        }
         transaction.append(mapping.at(entries[i].m_parent),
           std::move(copy.first), std::move(copy.second));
       }

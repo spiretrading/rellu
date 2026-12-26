@@ -26,8 +26,10 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
@@ -118,6 +120,58 @@ namespace {
       NodeId m_id;
       NodeId m_parent;
   };
+
+  const ComponentInstance& get_role(
+      const Document& document, const NodeId& id) {
+    return *get_instance_role(document.get(id));
+  }
+
+  std::vector<double> get_widths(const Document& document, const NodeId& id) {
+    auto widths = std::vector<double>();
+    for(auto& child : document.get(id).m_children) {
+      widths.push_back(get_local_bounds(document, child)->m_width);
+    }
+    return widths;
+  }
+
+  NodeId add_main_with_changed_instance(Editor& editor) {
+    auto& document = editor.get_document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(board, make_header("Icon"), Group());
+      for(auto size : {40, 20}) {
+        transaction.append(
+          icon, make_header("Shape"), make_rectangle_shape(size, size));
+      }
+      transaction.commit();
+    }
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{icon})));
+    icon = editor.get_selection().get_nodes().front();
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      get_role(document, icon).m_component, board,
+      make_translation(0, 100))));
+    auto nested = editor.get_selection().get_nodes().front();
+    REQUIRE(editor.execute(make_instance_edit(document, {nested},
+      std::make_unique<InsertNodeCommand>("Insert", nested,
+        make_header("Added"), make_rectangle_shape(10, 10)))));
+    REQUIRE(editor.execute(make_instance_edit(document, {nested},
+      std::make_unique<ArrangeCommand>(
+        std::vector{document.get(nested).m_children.front()},
+        Arrangement::BRING_FORWARD))));
+    REQUIRE(editor.execute(
+      std::make_unique<GroupCommand>(std::vector{nested})));
+    REQUIRE(editor.execute(std::make_unique<MakeComponentCommand>(
+      std::vector{document.get(nested).m_parent})));
+    auto main = editor.get_selection().get_nodes().front();
+    auto& overrides =
+      get_role(document, document.get(main).m_children.front()).m_overrides;
+    REQUIRE(overrides.m_added.size() == 1);
+    REQUIRE(!overrides.m_reordered.empty());
+    return main;
+  }
 }
 
 TEST_SUITE("Clipboard") {
@@ -661,6 +715,121 @@ TEST_SUITE("Clipboard") {
         REQUIRE(other.find(reference->m_source));
       }
     });
+  }
+
+  TEST_CASE("layers_added_to_instance_nested_in_main") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto main = add_main_with_changed_instance(editor);
+    auto nested = document.get(main).m_children.front();
+    auto overrides = get_role(document, nested).m_overrides;
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {main}));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto copy = document.get(
+      editor.get_selection().get_nodes().front()).m_children.front();
+    REQUIRE(document.get(copy).m_children.size() == 3);
+    REQUIRE(get_role(document, copy).m_overrides.m_added.empty());
+    REQUIRE(get_role(document, copy).m_overrides.m_reordered.empty());
+    REQUIRE(get_role(document, nested).m_overrides == overrides);
+    REQUIRE(clipboard.copy(document, {nested}));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto alone = editor.get_selection().get_nodes().front();
+    REQUIRE(get_role(document, alone).m_overrides.m_added.size() == 1);
+    REQUIRE(get_role(document, alone).m_overrides.m_reordered.size() ==
+      overrides.m_reordered.size());
+  }
+
+  TEST_CASE("cut_main_with_changed_nested_instance") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto main = add_main_with_changed_instance(editor);
+    auto nested = document.get(main).m_children.front();
+    auto overrides = get_role(document, nested).m_overrides;
+    auto component = get_role(document, main).m_component;
+    auto master = document.get(document.get_resources().m_components.at(
+      component).m_master).m_children.front();
+    auto master_overrides = get_role(document, master).m_overrides;
+    REQUIRE(master_overrides.m_added.size() == 1);
+    REQUIRE(master_overrides.m_reordered.size() ==
+      overrides.m_reordered.size());
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {main}));
+    REQUIRE(editor.execute(
+      std::make_unique<DeleteCommand>(std::vector{main})));
+    REQUIRE(!document.find(main));
+    for(auto i = 0; i != 2; ++i) {
+      REQUIRE(editor.execute(clipboard.make_paste_command()));
+      auto pasted = editor.get_selection().get_nodes().front();
+      REQUIRE(!get_role(document, pasted).m_is_main);
+      auto copy = document.get(pasted).m_children.front();
+      REQUIRE(document.get(copy).m_children.size() == 3);
+      REQUIRE(get_role(document, copy).m_overrides.m_added.empty());
+      REQUIRE(get_role(document, copy).m_overrides.m_reordered.empty());
+      REQUIRE(get_role(document, master).m_overrides == master_overrides);
+    }
+    auto command = editor.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(200, 200)));
+    REQUIRE(command);
+    auto restored =
+      static_cast<const RestoreMainComponentCommand*>(command)->get_main();
+    REQUIRE(get_widths(document, document.get(restored).m_children.front()) ==
+      get_widths(document, master));
+    REQUIRE(get_role(document, master).m_overrides == master_overrides);
+    for(auto i = 0; i != 4; ++i) {
+      REQUIRE(editor.undo());
+    }
+    REQUIRE(get_role(document, main).m_is_main);
+    REQUIRE(get_role(document, nested).m_overrides == overrides);
+    REQUIRE(get_role(document, master).m_overrides == master_overrides);
+  }
+
+  TEST_CASE("other_document_main_with_changed_nested_instance") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto main = add_main_with_changed_instance(editor);
+    auto component = get_role(document, main).m_component;
+    auto board = document.get(main).m_parent;
+    auto widths = get_widths(document, document.get(main).m_children.front());
+    auto require_pasted = [&] (const NodeId& id) {
+      auto clipboard = Clipboard();
+      REQUIRE(clipboard.copy(document, {id}));
+      auto other = Document();
+      auto other_editor = Editor(other);
+      REQUIRE(other_editor.execute(clipboard.make_paste_command()));
+      auto pasted = other_editor.get_selection().get_nodes().front();
+      while(!get_instance_role(other.get(pasted))) {
+        pasted = other.get(pasted).m_children.back();
+      }
+      REQUIRE(!get_role(other, pasted).m_is_main);
+      REQUIRE(get_role(other, pasted).m_component == component);
+      auto copy = other.get(pasted).m_children.front();
+      REQUIRE(other.get(copy).m_children.size() == 3);
+      REQUIRE(get_role(other, copy).m_overrides.m_added.empty());
+      REQUIRE(get_role(other, copy).m_overrides.m_reordered.empty());
+      auto master = other.get(other.get_resources().m_components.at(
+        component).m_master).m_children.front();
+      auto overrides = get_role(other, master).m_overrides;
+      REQUIRE(overrides.m_added.size() == 1);
+      REQUIRE(!overrides.m_reordered.empty());
+      REQUIRE(get_widths(other, copy) == widths);
+      REQUIRE(get_widths(other, master) == widths);
+      auto command = other_editor.execute(
+        std::make_unique<RestoreMainComponentCommand>(
+          component, make_translation(200, 200)));
+      REQUIRE(command);
+      auto restored =
+        static_cast<const RestoreMainComponentCommand*>(command)->get_main();
+      REQUIRE(get_widths(
+        other, other.get(restored).m_children.front()) == widths);
+      REQUIRE(get_role(other, master).m_overrides == overrides);
+    };
+    require_pasted(main);
+    REQUIRE(editor.execute(
+      std::make_unique<GroupCommand>(std::vector{main})));
+    require_pasted(document.get(main).m_parent);
+    require_pasted(board);
   }
 
   TEST_CASE("nested_instance_sources") {

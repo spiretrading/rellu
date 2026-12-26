@@ -4943,9 +4943,27 @@ namespace {
             edit_role(*m_document, *m_transaction, id, [] (auto& role) {
               role.m_is_main = false;
             });
+            clear_inherited(id);
           } else {
             kept.insert(component);
           }
+        }
+      }
+
+      void clear_inherited(const NodeId& id) {
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        for(auto& node : nodes) {
+          auto role = get_instance_role(m_document->get(node));
+          if(node == id || !role || role->m_overrides.m_added.empty() &&
+              role->m_overrides.m_reordered.empty()) {
+            continue;
+          }
+          edit_role(*m_document, *m_transaction, node, [&] (auto& role) {
+            role.m_overrides.m_added.clear();
+            role.m_overrides.m_reordered.clear();
+            drop_owners(role.m_overrides);
+          });
         }
       }
 
