@@ -4063,6 +4063,120 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(transform.m_ty == doctest::Approx(4));
   }
 
+  TEST_CASE("followed_background_deep_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto data = NodeId();
+    auto box = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      data = transaction.append(card, make_header("Data"), Group());
+      box = transaction.append(data, make_header("Box"), Group());
+      transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(box, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.append(data, make_header("Other",
+        make_translation(60, 0)), make_rectangle_shape(30, 28));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(0, 60)),
+        make_rectangle_shape(20, 28));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{data}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::VERTICAL, estimate_text_bounds));
+
+    auto materialize = [&] (const NodeId& id, auto& self) -> void {
+      if(document.get(id).get_reference()) {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, id);
+        transaction.commit();
+      }
+      auto children = document.get(id).m_children;
+      for(auto& child : children) {
+        self(child, self);
+      }
+    };
+    materialize(copy, materialize);
+    auto next_of = [&] {
+      for(auto& child : document.get(bar).m_children) {
+        if(document.get(child).m_header.m_name == "Next") {
+          return *get_world_bounds(document, child);
+        }
+      }
+      return Rect();
+    };
+    auto next = next_of();
+    data = document.get(card).m_children.front();
+    for(auto& child : document.get(data).m_children) {
+      if(document.get(child).m_header.m_name == "Box") {
+        box = child;
+      }
+    }
+    auto background = document.get(box).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(0, 5)));
+    REQUIRE(next_of() == next);
+  }
+
+  TEST_CASE("grown_layer_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto button = NodeId();
+    auto shape = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      button = transaction.append(parts.m_artboard,
+        make_header("Button", make_translation(20, 100)), Group());
+      shape = transaction.append(button, make_header("Shape"),
+        make_rectangle_shape(20, 10));
+      transaction.append(button, make_header("Label",
+        make_translation(2, 2)), make_rectangle_shape(10, 6));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(30, 0)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, button);
+    add_instance(history, inner, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto outer = make_component(history, bar);
+    auto copy = add_instance(history, outer, parts.m_artboard, 400, 0);
+    auto next_of = [&] {
+      for(auto& child : document.get(copy).m_children) {
+        auto resolution = resolve_reference(document.get_nodes(), child);
+        auto& node = document.get(resolution ? resolution->m_source : child);
+        if(node.m_header.m_name == "Next") {
+          return *get_world_bounds(document, child);
+        }
+      }
+      return Rect();
+    };
+    auto next = next_of();
+    shape = document.get(button).m_children.front();
+    history.execute(make_bounds_command(
+      document, shape, Rect(0, 0, 40, 10), estimate_text_bounds));
+    REQUIRE(next_of().m_x == doctest::Approx(next.m_x + 20));
+  }
+
   TEST_CASE("state_takes_derived_padding") {
     auto document = Document();
     auto parts = build_parts(document);

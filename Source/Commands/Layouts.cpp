@@ -1281,33 +1281,70 @@ namespace {
     return source;
   }
 
-  bool is_following_background(const Document& document,
-      const LayoutOptions& options, const NodeId& id) {
+  bool is_main_background(const Document& document, const NodeId& id) {
     auto node = document.find(id);
-    auto rendered = node ? find_rendered_node(document, id) : nullptr;
-    auto group = rendered ? rendered->get_group() : nullptr;
+    auto parent = node ? document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
     if(!group || !group->m_padding || !group->m_padding->m_has_background ||
-        !group->m_padding->m_is_content_aware || node->m_children.size() < 2) {
+        !group->m_padding->m_is_content_aware ||
+        parent->m_children.size() < 2 || parent->m_children.front() != id) {
       return false;
     }
-    auto& background = node->m_children.front();
-    if(options.m_edited.contains(background)) {
-      return false;
-    }
-    auto source = find_shown_source(document, background);
-    auto stack = find_shown_source(document, node->m_parent);
-    return std::ranges::any_of(options.m_edited, [&] (const auto& edited) {
-      if(find_shown_source(document, edited) != source) {
-        return false;
-      }
-      for(auto holder = document.find(edited); holder;
+    auto owner = find_instance(document, parent->get_id());
+    return !owner.is_nil() &&
+      get_instance_role(document.get(owner))->m_is_main;
+  }
+
+  const ComponentInstance* find_shown_role(
+      const Document& document, const NodeId& id) {
+    auto rendered = document.find(id) ? find_rendered_node(document, id) :
+      nullptr;
+    return rendered ? get_instance_role(*rendered) : nullptr;
+  }
+
+  bool is_following_background(const Document& document,
+      const std::vector<NodeId>& backgrounds, const NodeId& id) {
+    auto& parent = document.get(id).m_parent;
+    auto stack = find_shown_source(document, parent);
+    auto stack_role = find_shown_role(document, parent);
+    auto item = find_shown_source(document, id);
+    auto sources = std::unordered_set<NodeId>();
+    for(auto& background : backgrounds) {
+      auto is_outside = true;
+      for(auto holder = document.find(background); holder;
           holder = document.find(holder->m_parent)) {
-        if(find_shown_source(document, holder->get_id()) == stack) {
+        if(holder->get_id() == id ||
+            find_shown_source(document, holder->get_id()) == item) {
           return false;
         }
+        auto role = get_instance_role(*holder);
+        if(find_shown_source(document, holder->get_id()) == stack ||
+            stack_role && role &&
+              role->m_component == stack_role->m_component) {
+          is_outside = false;
+          break;
+        }
       }
-      return true;
-    });
+      if(is_outside) {
+        sources.insert(find_shown_source(document, background));
+      }
+    }
+    if(sources.empty()) {
+      return false;
+    }
+    auto pending = std::vector<NodeId>(document.get(id).m_children);
+    for(auto depth = 0; !pending.empty() && depth != MAXIMUM_DEPTH; ++depth) {
+      auto next = std::vector<NodeId>();
+      for(auto& child : pending) {
+        if(sources.contains(find_shown_source(document, child))) {
+          return true;
+        }
+        auto& children = document.get(child).m_children;
+        next.insert(next.end(), children.begin(), children.end());
+      }
+      pending = std::move(next);
+    }
+    return false;
   }
 
   bool is_nested_copy(const Document& document, const NodeId& id) {
@@ -3270,6 +3307,12 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
   auto originals = make_originals(document);
   auto floating = std::unordered_set<NodeId>(
     options.m_floating.begin(), options.m_floating.end());
+  auto backgrounds = std::vector<NodeId>();
+  for(auto& edited : options.m_edited) {
+    if(is_main_background(document, edited)) {
+      backgrounds.push_back(edited);
+    }
+  }
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &options.m_measurer, false);
   try {
@@ -3370,9 +3413,11 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
               plan.m_moved.insert(item);
             }
           }
-          for(auto& child : node->m_children) {
-            if(is_following_background(document, options, child)) {
-              plan.m_frozen.insert(child);
+          if(!backgrounds.empty()) {
+            for(auto& child : node->m_children) {
+              if(is_following_background(document, backgrounds, child)) {
+                plan.m_frozen.insert(child);
+              }
             }
           }
           for(auto& child : node->m_children) {
