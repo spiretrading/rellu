@@ -5264,18 +5264,35 @@ TEST_SUITE("ComponentCommands") {
       }
       return margins;
     };
-    auto dropped = find(items[3]);
-    edit(history, dropped,
-      std::make_unique<DeleteCommand>(std::vector{dropped}));
-    REQUIRE(get_margins() ==
-      std::vector<std::optional<double>>({4, 5, 7, std::nullopt}));
-    history.execute(std::make_unique<SetStackSpacingCommand>(
-      list, items[1], 40, estimate_text_bounds));
-    REQUIRE(get_margins() ==
-      std::vector<std::optional<double>>({4, 5, 40, std::nullopt}));
-    REQUIRE(get_transform(document, find(items[2])).m_ty == 24);
-    REQUIRE(get_transform(document, find(items[1])).m_ty == 49);
-    REQUIRE(get_transform(document, find(items[0])).m_ty == 109);
+    SUBCASE("deleted_item") {
+      auto dropped = find(items[3]);
+      edit(history, dropped,
+        std::make_unique<DeleteCommand>(std::vector{dropped}));
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({4, 5, 7, std::nullopt}));
+      history.execute(std::make_unique<SetStackSpacingCommand>(
+        list, items[1], 40, estimate_text_bounds));
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({4, 5, 40, std::nullopt}));
+      REQUIRE(get_transform(document, find(items[2])).m_ty == 24);
+      REQUIRE(get_transform(document, find(items[1])).m_ty == 49);
+      REQUIRE(get_transform(document, find(items[0])).m_ty == 109);
+    }
+    SUBCASE("duplicated_item") {
+      edit(history, find(items[4]),
+        make_fill(find(items[4]), make_color(0, 0, 255)));
+      auto stack = document.get(find(items[4])).m_parent;
+      edit(history, stack, std::make_unique<SetStackSpacingCommand>(
+        stack, find(items[4]), 6, estimate_text_bounds));
+      history.execute(std::make_unique<DuplicateCommand>(
+        std::vector{items[1]}));
+      auto& sources = document.get(list).m_children;
+      auto& copies = document.get(find(items[1])).m_parent;
+      REQUIRE(document.get(copies).m_children.size() == sources.size());
+      REQUIRE(get_margins() ==
+        std::vector<std::optional<double>>({6, 3, 5, 7, 7, std::nullopt}));
+      REQUIRE(get_transform(document, find(items[0])).m_ty == 128);
+    }
   }
 
   TEST_CASE("editable_stack") {

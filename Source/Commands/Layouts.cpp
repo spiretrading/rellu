@@ -3248,6 +3248,9 @@ double Rellu::get_stack_margin(
             entry != spacing.end()) {
           return entry->second;
         }
+        if(source->m_header.m_stack_margin) {
+          return *source->m_header.m_stack_margin;
+        }
       }
     }
     node = source;
@@ -3266,7 +3269,8 @@ std::optional<double> Rellu::get_item_margin(
       if(auto entry = spacing.find(node->get_id()); entry != spacing.end()) {
         return entry->second;
       }
-    } else if(node->m_header.m_stack_margin) {
+    }
+    if(node->m_header.m_stack_margin) {
       return node->m_header.m_stack_margin;
     }
     auto reference = node->get_reference();
