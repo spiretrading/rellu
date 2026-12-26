@@ -618,6 +618,7 @@ bool History::refresh() {
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   m_layout.m_recloned.clear();
+  m_layout.m_components = find_edited_components(*m_document, changes);
   refresh_components(*m_document, changes, m_layout.m_recloned);
   auto kept = std::exchange(m_kept, std::vector<NodeId>());
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());

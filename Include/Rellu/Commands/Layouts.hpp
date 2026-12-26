@@ -55,6 +55,9 @@ namespace Rellu {
      * Adobe XD counts every layer an alignment sets.
      */
     std::unordered_set<NodeId> m_edited;
+
+    /** The components whose mains the edit changes. */
+    std::unordered_set<ComponentId> m_components;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

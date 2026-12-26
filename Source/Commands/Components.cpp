@@ -7862,6 +7862,74 @@ namespace {
       captured->m_interactions.begin(), captured->m_interactions.end());
     return true;
   }
+
+  bool is_switched(const Node& instance, const Node* original) {
+    auto before = original ? get_instance_role(*original) : nullptr;
+    auto after = get_instance_role(instance);
+    return !before || before->m_component != after->m_component ||
+      before->m_state != after->m_state;
+  }
+
+  std::vector<NodeId> find_edited_grids(
+      const Document& document, const ChangeSet& changes) {
+    auto originals = std::optional<std::unordered_map<NodeId, const Node*>>();
+    auto find_original = [&] (const NodeId& id) {
+      if(!originals) {
+        originals.emplace();
+        for(auto& entry : document.get_original_records()) {
+          originals->emplace(entry.first, entry.second.get());
+        }
+      }
+      auto entry = originals->find(id);
+      return entry != originals->end() ? entry->second : document.find(id);
+    };
+    auto visited = std::unordered_set<NodeId>();
+    auto grids = std::vector<NodeId>();
+    auto found = std::unordered_set<NodeId>();
+    for(auto& change : changes.m_modified) {
+      auto node = document.find(change.m_id);
+      if(!node) {
+        continue;
+      }
+      auto candidates = std::vector<NodeId>();
+      auto parent = document.find(node->m_parent);
+      while(parent && !get_instance_role(*parent) &&
+          !visited.contains(parent->get_id())) {
+        if(parent->get_reference()) {
+          auto rendered = find_rendered_node(document, parent->get_id());
+          auto group = rendered ? rendered->get_group() : nullptr;
+          if(group && group->m_repeat_grid) {
+            candidates.push_back(parent->get_id());
+          }
+        }
+        parent = document.find(parent->m_parent);
+      }
+      if(candidates.empty()) {
+        for(auto current = document.find(node->m_parent); current != parent;
+            current = document.find(current->m_parent)) {
+          visited.insert(current->get_id());
+        }
+        continue;
+      }
+      auto original = find_original(change.m_id);
+      if(!original || node->get_reference() && (!original->get_reference() ||
+          !original->get_reference()->m_has_children &&
+            node->get_reference()->m_has_children)) {
+        continue;
+      }
+      auto instance = find_instance(document, node->m_parent);
+      if(instance.is_nil() || is_switched(
+          document.get(instance), find_original(instance))) {
+        continue;
+      }
+      for(auto& grid : candidates) {
+        if(found.insert(grid).second) {
+          grids.push_back(grid);
+        }
+      }
+    }
+    return grids;
+  }
 }
 
 std::unordered_map<NodeId, NodeId> Rellu::find_sources(
@@ -7887,6 +7955,34 @@ InteractionId Rellu::derive_inherited_id(
     make_inheritance_seed(source), to_string(owner));
 }
 
+std::unordered_set<ComponentId> Rellu::find_edited_components(
+    const Document& document, const ChangeSet& changes) {
+  auto components = std::unordered_set<ComponentId>();
+  if(document.get_resources().m_components.empty()) {
+    return components;
+  }
+  auto visited = std::unordered_set<NodeId>();
+  auto visit = [&] (NodeId id) {
+    for(auto node = document.find(id); node && visited.insert(id).second;
+        node = document.find(id)) {
+      if(auto role = get_instance_role(*node); role && role->m_is_main) {
+        components.insert(role->m_component);
+      }
+      id = node->m_parent;
+    }
+  };
+  for(auto& change : changes.m_modified) {
+    visit(change.m_id);
+  }
+  for(auto& id : changes.m_inserted) {
+    visit(id);
+  }
+  for(auto& id : changes.m_moved) {
+    visit(id);
+  }
+  return components;
+}
+
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
     std::unordered_set<NodeId>& recloned) {
   if(document.get_resources().m_components.empty() ||
@@ -7895,9 +7991,16 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
     return false;
   }
   auto is_changed = false;
+  if(auto grids = find_edited_grids(document, changes); !grids.empty()) {
+    is_changed = append(changes, amend(document, [&] (auto& transaction) {
+      for(auto& grid : grids) {
+        materialize_reference(document, transaction, grid);
+      }
+    }));
+  }
   if(auto instances = find_recursive_instances(document, changes);
       !instances.empty()) {
-    is_changed = append(changes, amend(document, [&] (auto& transaction) {
+    is_changed |= append(changes, amend(document, [&] (auto& transaction) {
       for(auto& instance : instances) {
         detach_instance(document, transaction, instance);
       }
@@ -7965,12 +8068,13 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   }));
   repeated.m_modified.insert(
     repeated.m_modified.end(), followed.begin(), followed.end());
-  if(!append(changes, amend(document, [&] (auto& transaction) {
+  auto is_followed = append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
     refresh.run(repeated);
-  }))) {
+  }));
+  if(!is_followed && changes.m_removed.empty()) {
     return is_placed;
   }
   append(changes, amend(document, [&] (auto& transaction) {

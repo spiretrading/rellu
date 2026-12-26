@@ -233,6 +233,14 @@ namespace Rellu {
   const Node* find_rendered_node(const Document& document, const NodeId& id);
 
   /**
+   * Returns the components whose mains hold or are layers that changed.
+   * @param document The document changed.
+   * @param changes The changes.
+   */
+  std::unordered_set<ComponentId> find_edited_components(
+    const Document& document, const ChangeSet& changes);
+
+  /**
    * Returns the header a node renders with, which for a reference is its
    * source's.
    * @param document The document holding the node.
