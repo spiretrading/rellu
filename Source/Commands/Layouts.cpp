@@ -129,13 +129,18 @@ namespace {
       }
   };
 
+  struct Originals {
+    std::unordered_map<NodeId, const Node*> m_records;
+    std::unordered_set<NodeId> m_dirty;
+  };
+
   struct Context {
     const Document* m_document;
     Transaction* m_transaction;
     const TextMeasurer* m_measurer;
     bool m_is_changed;
-    std::size_t m_count = 0;
-    std::unordered_map<NodeId, const Node*> m_records;
+    mutable std::size_t m_count = 0;
+    mutable Originals m_originals;
     const std::unordered_set<ComponentId>* m_components = nullptr;
     bool m_is_followed = false;
   };
@@ -209,11 +214,6 @@ namespace {
     NodeId m_counterpart;
     std::optional<Baseline> m_baseline;
     std::optional<OriginalCell> m_cell;
-  };
-
-  struct Originals {
-    std::unordered_map<NodeId, const Node*> m_records;
-    std::unordered_set<NodeId> m_dirty;
   };
 
   bool is_near(double left, double right) {
@@ -940,31 +940,52 @@ namespace {
     }
   }
 
+  void add_original(const Document& document, Originals& originals,
+      const NodeId& id, const Node* record) {
+    originals.m_records.emplace(id, record);
+    auto mark = [&] (NodeId id) {
+      for(auto depth = 0; !id.is_nil() && depth != MAXIMUM_DEPTH; ++depth) {
+        if(!originals.m_dirty.insert(id).second) {
+          return;
+        }
+        auto entry = originals.m_records.find(id);
+        if(entry != originals.m_records.end() && entry->second) {
+          id = entry->second->m_parent;
+        } else if(auto node = document.find(id)) {
+          id = node->m_parent;
+        } else {
+          return;
+        }
+      }
+    };
+    mark(id);
+    if(auto node = document.find(id)) {
+      mark(node->m_parent);
+    }
+  }
+
   Originals make_originals(const Document& document) {
     auto originals = Originals();
     for(auto& entry : document.get_original_records()) {
-      originals.m_records.emplace(entry.first, entry.second.get());
-      auto mark = [&] (NodeId id) {
-        for(auto depth = 0; !id.is_nil() && depth != MAXIMUM_DEPTH; ++depth) {
-          if(!originals.m_dirty.insert(id).second) {
-            return;
-          }
-          auto record = originals.m_records.find(id);
-          if(record != originals.m_records.end() && record->second) {
-            id = record->second->m_parent;
-          } else if(auto node = document.find(id)) {
-            id = node->m_parent;
-          } else {
-            return;
-          }
-        }
-      };
-      mark(entry.first);
-      if(auto node = document.find(entry.first)) {
-        mark(node->m_parent);
-      }
+      add_original(document, originals, entry.first, entry.second.get());
     }
     return originals;
+  }
+
+  const Originals& get_pass_originals(const Context& context) {
+    auto& records = context.m_transaction->get_original_records();
+    for(; context.m_count != records.size(); ++context.m_count) {
+      auto& entry = records[context.m_count];
+      add_original(*context.m_document, context.m_originals, entry.first,
+        entry.second.get());
+    }
+    return context.m_originals;
+  }
+
+  const Node* find_pass_record(const Context& context, const NodeId& id) {
+    auto& records = get_pass_originals(context).m_records;
+    auto record = records.find(id);
+    return record == records.end() ? nullptr : record->second;
   }
 
   const Node* find_original(const Context& context,
@@ -972,6 +993,10 @@ namespace {
     auto entry = originals.m_records.find(id);
     if(entry != originals.m_records.end()) {
       return entry->second;
+    }
+    auto& records = get_pass_originals(context).m_records;
+    if(auto record = records.find(id); record != records.end()) {
+      return record->second;
     }
     return context.m_document->find(id);
   }
@@ -1017,16 +1042,15 @@ namespace {
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
     }
-    auto entry = originals.m_records.find(id);
-    if(entry == originals.m_records.end() && !originals.m_dirty.contains(id)) {
+    if(!originals.m_dirty.contains(id) &&
+        !get_pass_originals(context).m_dirty.contains(id)) {
       if(!is_shown(document, id)) {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
         type, *context.m_measurer);
     }
-    auto record = entry != originals.m_records.end() ? entry->second :
-      document.find(id);
+    auto record = find_original(context, originals, id);
     if(!record || !record->m_header.m_is_visible) {
       return std::nullopt;
     }
@@ -2219,19 +2243,6 @@ namespace {
   bool is_instance(const Node& node) {
     auto group = node.get_group();
     return group && group->m_component_instance;
-  }
-
-  const Node* find_pass_record(Context& context, const NodeId& id) {
-    auto& records = context.m_transaction->get_original_records();
-    for(; context.m_count != records.size(); ++context.m_count) {
-      auto& entry = records[context.m_count];
-      context.m_records.emplace(entry.first, entry.second.get());
-    }
-    auto record = context.m_records.find(id);
-    if(record == context.m_records.end()) {
-      return nullptr;
-    }
-    return record->second;
   }
 
   const std::vector<NodeId>& find_pass_children(

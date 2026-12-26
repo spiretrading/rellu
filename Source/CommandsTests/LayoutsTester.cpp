@@ -1356,6 +1356,44 @@ TEST_SUITE("Layouts") {
     REQUIRE(get_item_margin(document, grid) == 10.0);
   }
 
+  TEST_CASE("nested_repeat_grid_cell_stacks") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto history = History(document);
+    auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{scene.m_b}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(inner, Size(220, 30)));
+    auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{scene.m_stack}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(outer, Size(700, 110)));
+    auto stacks = document.get(outer).m_children;
+    REQUIRE(stacks.size() == 3);
+    auto require_stacks = [&] (const std::vector<double>& offsets,
+        double height) {
+      for(auto& stack : stacks) {
+        auto& items = document.get(stack).m_children;
+        REQUIRE(items.size() == offsets.size());
+        for(auto i = std::size_t(0); i != items.size(); ++i) {
+          REQUIRE(
+            get_transform(document, items[i]).m_ty == doctest::Approx(
+              offsets[i]));
+        }
+        REQUIRE(get_bounds(document, stack, Matrix())->m_height == height);
+      }
+    };
+    require_stacks({90, 50, 0}, 110);
+    auto& item = document.get(document.get(stacks[1]).m_children[1]);
+    auto edited = document.get(item.m_children.front()).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{edited}, Point(0, 3), "Move"));
+    require_stacks({87, 47, 0}, 107);
+    REQUIRE(history.undo());
+    require_stacks({90, 50, 0}, 110);
+  }
+
   TEST_CASE("padding_background_gain") {
     auto document = Document();
     auto transaction = Transaction(document);
