@@ -5884,6 +5884,31 @@ namespace {
           return std::nullopt;
         }
         auto reference = *node.get_reference();
+        auto previous = lookup_unchanged(source);
+        auto is_rotated = [] (const Matrix& transform) {
+          return transform.m_b != 0 || transform.m_c != 0;
+        };
+        if(is_background(source) && (is_rotated(values->m_header.m_transform) ||
+            previous && is_rotated(previous->m_header.m_transform))) {
+          if(is_resized(context, id) || has_own_bounds(context) &&
+              has_own_layout(context, id, *values) ||
+              is_in_other_frame(context, id, source)) {
+            return std::nullopt;
+          }
+          auto transform =
+            follow_stacked(id, source, values->m_header.m_transform);
+          if(reference.m_transform == transform) {
+            return std::nullopt;
+          }
+          if(transform == values->m_header.m_transform) {
+            reference.m_transform = std::nullopt;
+          } else {
+            reference.m_transform = transform;
+          }
+          auto target = node;
+          target.m_payload = reference;
+          return target;
+        }
         if(is_background(source) && reference.m_transform) {
           if(*reference.m_transform == values->m_header.m_transform) {
             return std::nullopt;

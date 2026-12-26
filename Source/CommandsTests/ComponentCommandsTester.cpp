@@ -3689,6 +3689,61 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_transform(document, copy) == moved);
   }
 
+  TEST_CASE("rotated_background_in_own_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    auto box = NodeId();
+    auto background = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tab = transaction.append(parts.m_artboard,
+        make_header("Tab", make_translation(20, 100)), Group());
+      box = transaction.append(tab, make_header("Box"), Group());
+      background = transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      line = transaction.append(box,
+        make_header("Line", make_translation(8, 26)),
+        make_rectangle_shape(34, 2));
+      transaction.append(box, make_header("Label", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto get_padding = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_padding->m_padding;
+    };
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    auto component = make_component(history, tab);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto copy_box = document.get(instance).m_children.front();
+    auto copies = document.get(copy_box).m_children;
+    {
+      auto transaction = Transaction(document);
+      auto outer = *document.get(copy_box).get_reference();
+      outer.m_transform = make_translation(15, 0);
+      transaction.replace_payload(copy_box, outer);
+      auto places = std::vector{make_translation(-15, 0),
+        make_translation(-7, 26), make_translation(-7, 7)};
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        auto reference = *document.get(copies[i]).get_reference();
+        reference.m_transform = places[i];
+        transaction.replace_payload(copies[i], reference);
+      }
+      transaction.commit();
+    }
+    auto copy_world = get_world_transform(document, copies[0]);
+    auto bounds = *get_world_bounds(document, background);
+    history.execute(std::make_unique<TransformCommand>(
+      std::vector{background}, make_rotation(std::numbers::pi / 8,
+        bounds.get_center()), "Rotate", TransformMode::DRAG,
+      ResizeRule::RESPONSIVE, estimate_text_bounds));
+    REQUIRE(get_world_transform(document, copies[0]) == copy_world);
+  }
+
   TEST_CASE("moved_background_in_own_frame") {
     auto document = Document();
     auto parts = build_parts(document);
