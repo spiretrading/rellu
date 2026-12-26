@@ -5224,6 +5224,60 @@ TEST_SUITE("ComponentCommands") {
       make_translation(60 + offset, 0));
   }
 
+  TEST_CASE("stack_margins_of_changed_copy") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      for(auto y : {99, 72, 47, 24, 0}) {
+        items.push_back(transaction.append(list,
+          make_header("Item", make_translation(0, y)),
+          make_rectangle_shape(30, 20)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 200, 20);
+    auto find = [&] (const NodeId& id) {
+      return find_copy(
+        document, instance, get_master_node(document, card, id));
+    };
+    auto get_margins = [&] {
+      auto margins = std::vector<std::optional<double>>();
+      auto& children =
+        document.get(document.get(instance).m_children.front()).m_children;
+      for(auto i = children.rbegin(); i != children.rend(); ++i) {
+        margins.push_back(get_item_margin(document, *i));
+      }
+      return margins;
+    };
+    auto dropped = find(items[3]);
+    edit(history, dropped,
+      std::make_unique<DeleteCommand>(std::vector{dropped}));
+    REQUIRE(get_margins() ==
+      std::vector<std::optional<double>>({4, 5, 7, std::nullopt}));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      list, items[1], 40, estimate_text_bounds));
+    REQUIRE(get_margins() ==
+      std::vector<std::optional<double>>({4, 5, 40, std::nullopt}));
+    REQUIRE(get_transform(document, find(items[2])).m_ty == 24);
+    REQUIRE(get_transform(document, find(items[1])).m_ty == 49);
+    REQUIRE(get_transform(document, find(items[0])).m_ty == 109);
+  }
+
   TEST_CASE("editable_stack") {
     auto document = Document();
     auto artboard = NodeId();
@@ -7149,6 +7203,78 @@ TEST_SUITE("ComponentCommands") {
     }
     require_xd_form(document);
     require_xd_form(document);
+  }
+
+  TEST_CASE("repeat_grid_stack_items_grouped_in_main") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 600, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      list = transaction.append(card, make_header("List"), Group());
+      for(auto x : {124, 97, 72, 49, 0}) {
+        auto item = transaction.append(list,
+          make_header("Item", make_translation(x, 0)), Group());
+        transaction.append(
+          item, make_header("Box"), make_rectangle_shape(20, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{list}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(144, 100)));
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, artboard, 300, 20);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto get_stacks = [&] (const NodeId& root) {
+      auto stacks = std::vector<NodeId>();
+      for(auto& cell :
+          document.get(document.get(root).m_children.front()).m_children) {
+        auto stack = cell;
+        while(document.get(stack).m_children.size() == 1) {
+          stack = document.get(stack).m_children.front();
+        }
+        stacks.push_back(stack);
+      }
+      return stacks;
+    };
+    for(auto& stack : get_stacks(instance)) {
+      auto box = document.get(
+        document.get(stack).m_children.front()).m_children.front();
+      edit(history, box, make_fill(box, make_color(0, 255, 0)));
+    }
+    auto count = get_stacks(card).size();
+    REQUIRE(count > 2);
+    auto items = document.get(get_stacks(card)[1]).m_children;
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{items[1], items[2]}));
+    for(auto& root : {card, master, instance}) {
+      auto stacks = get_stacks(root);
+      REQUIRE(stacks.size() == count);
+      for(auto& stack : stacks) {
+        auto& children = document.get(stack).m_children;
+        REQUIRE(children.size() == 4);
+        REQUIRE(get_item_margin(document, children[1]) == 7);
+        REQUIRE(get_item_margin(document, children[2]) == 3);
+        REQUIRE(get_item_margin(document, children[3]) == 29);
+        if(auto group = document.get(stack).get_group()) {
+          for(auto& entry : group->m_stack->m_spacing) {
+            REQUIRE(std::ranges::contains(children, entry.first));
+          }
+        }
+      }
+    }
   }
 
   TEST_CASE("repeat_grid_instance_background") {
