@@ -2,9 +2,11 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/AlignCommands.hpp"
@@ -7147,6 +7149,85 @@ TEST_SUITE("ComponentCommands") {
     }
     require_xd_form(document);
     require_xd_form(document);
+  }
+
+  TEST_CASE("repeat_grid_instance_background") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), payload);
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{instance})));
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(300, 30)));
+    auto get_instances = [&] {
+      auto instances = std::vector<NodeId>();
+      for(auto& cell : document.get(made.get_grid()).m_children) {
+        auto node = cell;
+        while(!document.get(node).get_group()->m_component_instance) {
+          node = document.get(node).m_children.front();
+        }
+        instances.push_back(node);
+      }
+      return instances;
+    };
+    REQUIRE(get_instances().size() >= 3);
+    auto edited = get_instances()[1];
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle", edited,
+      make_header("Extra", make_translation(12, 8)),
+      make_rectangle_shape(10, 10)));
+    REQUIRE(document.get(edited).m_children.size() == 3);
+    auto get_layers = [&] (const NodeId& id) {
+      auto layers = std::vector<std::pair<NodeId, std::optional<Rect>>>();
+      for(auto& child : document.get(id).m_children) {
+        layers.emplace_back(child,
+          get_bounds(document, child, get_world_transform(document, child)));
+      }
+      return layers;
+    };
+    auto get_padding = [&] (const NodeId& id) {
+      return resolve_node(document, id).get_group()->m_padding->m_padding;
+    };
+    auto others = std::vector<NodeId>();
+    auto layers = std::vector<std::vector<
+      std::pair<NodeId, std::optional<Rect>>>>();
+    auto paddings = std::vector<Margins>();
+    for(auto& id : get_instances()) {
+      if(id != edited) {
+        others.push_back(id);
+        layers.push_back(get_layers(id));
+        paddings.push_back(get_padding(id));
+      }
+    }
+    auto background = document.get(edited).m_children.front();
+    auto before = *get_bounds(
+      document, background, get_world_transform(document, background));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(3, 2)));
+    REQUIRE(get_bounds(document, background,
+      get_world_transform(document, background)) ==
+        Rect(before.m_x + 3, before.m_y + 2, before.m_width, before.m_height));
+    REQUIRE(get_padding(edited) == Margins(3, 13, 7, 7));
+    REQUIRE(document.get(edited).m_children.size() == 3);
+    for(auto i = std::size_t(0); i != others.size(); ++i) {
+      REQUIRE(get_layers(others[i]) == layers[i]);
+      REQUIRE(get_padding(others[i]) == paddings[i]);
+    }
   }
 
   TEST_CASE("nested_sync_map") {

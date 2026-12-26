@@ -15,6 +15,7 @@
 #include <variant>
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -2921,7 +2922,8 @@ namespace {
     return false;
   }
 
-  Analysis analyze(const Document& document, const ChangeSet& changes) {
+  Analysis analyze(const Document& document, const ChangeSet& changes,
+      const std::unordered_set<NodeId>& edited) {
     auto analysis = Analysis();
     for(auto& change : changes.m_modified) {
       analysis.m_masks[change.m_id] |= change.m_mask;
@@ -3005,7 +3007,11 @@ namespace {
       auto child = id;
       auto parent_id = node->m_parent;
       auto is_inside_arrival = is_arrived;
-      auto is_inside_component = false;
+      auto is_inside_component = is_instance(*node) &&
+        !edited.contains(id) && std::any_of(edited.begin(), edited.end(),
+          [&] (const auto& layer) {
+            return is_ancestor(document, id, layer);
+          });
       auto is_passive = !is_layout && !is_set(mask, ChangeMask::STYLE);
       auto is_rooted = false;
       path.clear();
@@ -3305,7 +3311,8 @@ std::vector<NodeId> Rellu::get_changed_layouts(
       changes.m_modified.empty()) {
     return layouts;
   }
-  for(auto& [id, entry] : analyze(document, changes).m_entries) {
+  for(auto& [id, entry] : analyze(
+      document, changes, std::unordered_set<NodeId>()).m_entries) {
     auto group = document.get(id).get_group();
     if(entry.m_is_changed && (group->m_stack || group->m_padding)) {
       layouts.push_back(id);
@@ -3355,14 +3362,14 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     return false;
   }
   auto cleared = find_cleared_margins(document, changes, options.m_kept);
-  auto analysis = analyze(document, changes);
+  auto analysis = analyze(document, changes, options.m_edited);
   if(!analysis.m_references.empty()) {
     auto transaction = Transaction(document, TransactionPurpose::AMEND);
     for(auto& id : analysis.m_references) {
       materialize_reference(document, transaction, id);
     }
     transaction.amend();
-    analysis = analyze(document, changes);
+    analysis = analyze(document, changes, options.m_edited);
   }
   if(analysis.m_entries.empty() && cleared.empty()) {
     return false;
