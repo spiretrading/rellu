@@ -5909,7 +5909,8 @@ namespace {
           target.m_payload = reference;
           return target;
         }
-        if(is_background(source) && reference.m_transform) {
+        if(is_background(source) && reference.m_transform &&
+            has_sources_in_place(id)) {
           if(*reference.m_transform == values->m_header.m_transform) {
             return std::nullopt;
           }
@@ -6493,6 +6494,18 @@ namespace {
           group->m_padding->m_is_content_aware &&
           group->m_padding->m_has_background &&
           parent->m_children.size() > 1 && parent->m_children.front() == id;
+      }
+
+      bool has_sources_in_place(const NodeId& id) const {
+        auto& parent = m_document->get(m_document->get(id).m_parent);
+        return std::ranges::all_of(parent.m_children,
+          [&] (const auto& sibling) {
+            auto reference = m_document->get(sibling).get_reference();
+            return sibling == id || !reference ||
+              !m_document->find(reference->m_source) ||
+              is_near(get_transform(*m_document, sibling),
+                get_transform(*m_document, reference->m_source));
+          });
       }
 
       bool is_in_padding(const NodeId& id) const {

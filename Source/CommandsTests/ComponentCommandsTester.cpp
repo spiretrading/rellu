@@ -3819,6 +3819,54 @@ TEST_SUITE("ComponentCommands") {
       doctest::Approx(rotated.m_y - origin.m_ty));
   }
 
+  TEST_CASE("moved_content_in_offset_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto label = NodeId();
+    auto text = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 100)), Group());
+      label = transaction.append(row,
+        make_header("Label", make_translation(-310, 0)), Group());
+      transaction.append(label,
+        make_header("Background", make_translation(310, 0)),
+        make_rectangle_shape(120, 32));
+      text = transaction.append(label,
+        make_header("Text", make_translation(318, 9)),
+        make_rectangle_shape(104, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{label}, true, estimate_text_bounds));
+    auto component = make_component(history, row);
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 200);
+    auto copy_label = document.get(instance).m_children.front();
+    auto copies = document.get(copy_label).m_children;
+    {
+      auto transaction = Transaction(document);
+      auto frame = *document.get(copy_label).get_reference();
+      frame.m_transform = make_translation(0, 0);
+      transaction.replace_payload(copy_label, frame);
+      auto places =
+        std::vector{make_translation(0, 0), make_translation(8, 9)};
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        auto reference = *document.get(copies[i]).get_reference();
+        reference.m_transform = places[i];
+        transaction.replace_payload(copies[i], reference);
+      }
+      transaction.commit();
+    }
+    history.execute(
+      std::make_unique<TranslateCommand>(std::vector{text}, Point(7, 3)));
+    REQUIRE(get_transform(document, copies[1]) == make_translation(15, 12));
+    REQUIRE(get_transform(document, copies[0]) == make_translation(7, 3));
+  }
+
   TEST_CASE("padded_main_root") {
     auto document = Document();
     auto parts = build_parts(document);
