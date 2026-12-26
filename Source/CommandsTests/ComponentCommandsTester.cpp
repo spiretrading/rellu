@@ -8585,6 +8585,72 @@ TEST_SUITE("ComponentCommands") {
     require_combined();
   }
 
+  TEST_CASE("order_of_layers_in_nested_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto size : {20, 16, 12}) {
+        transaction.append(
+          icon, make_header("Dot"), make_rectangle_shape(size, size));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    auto raised = document.get(nested).m_children.front();
+    edit(history, raised, std::make_unique<ArrangeCommand>(
+      std::vector{raised}, Arrangement::BRING_FORWARD));
+    auto outer = make_component(history, parts.m_group);
+    auto copy = add_instance(history, outer, parts.m_artboard, 200, 200);
+    auto holder = history.execute(std::make_unique<GroupCommand>(
+      std::vector{add_instance(history, outer, parts.m_artboard, 0, 200)}))->
+        get_selection()->front();
+    auto holder_copy = add_instance(history, make_component(history, holder),
+      parts.m_artboard, 0, 300);
+    auto duplicate = static_cast<const DuplicateCommand&>(*history.execute(
+      std::make_unique<DuplicateCommand>(
+        std::vector{parts.m_group}))).get_copies().front();
+    auto main = parts.m_group;
+    SUBCASE("main") {}
+    SUBCASE("restored_main") {
+      history.execute(
+        std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
+      history.execute(std::make_unique<RestoreMainComponentCommand>(
+        outer, make_translation(20, 20)));
+      main = find_main_component(document, outer);
+    }
+    auto require_order = [&] (const std::vector<double>& order) {
+      auto master = document.get_resources().m_components.at(outer).m_master;
+      auto inside = document.get(holder_copy).m_children.front();
+      for(auto& root : {main, master, copy, duplicate, inside}) {
+        auto widths = std::vector<double>();
+        auto instance = document.get(root).m_children.back();
+        for(auto& child : document.get(instance).m_children) {
+          widths.push_back(get_local_bounds(document, child)->m_width);
+        }
+        REQUIRE(widths == order);
+      }
+    };
+    require_order({16, 20, 12});
+    auto source = find_main_component(document, inner);
+    edit(history, source, std::make_unique<InsertNodeCommand>("Insert",
+      source, make_header("New"), make_rectangle_shape(5, 5)));
+    require_order({16, 20, 12, 5});
+    auto removed = document.get(source).m_children[2];
+    edit(history, removed,
+      std::make_unique<DeleteCommand>(std::vector{removed}));
+    require_order({16, 20, 5});
+    auto instance = document.get(main).m_children.back();
+    edit(history, instance, std::make_unique<InsertNodeCommand>("Insert",
+      instance, make_header("Added"), make_rectangle_shape(3, 3)));
+    require_order({16, 20, 5, 3});
+    require_xd_form(document);
+  }
+
   TEST_CASE("measurer") {
     auto document = Document();
     auto parts = build_parts(document);

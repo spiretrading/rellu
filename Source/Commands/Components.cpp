@@ -7364,11 +7364,30 @@ namespace {
         if(!is_ordered && !is_switched && std::none_of(
             children.begin(), children.end(),
             [&] (const auto& child) { return reordered.contains(child); }) &&
+            !is_reordered_by_source(context, id) &&
             reorder(context, id, source_children)) {
           invalidate(context);
           is_changed = true;
         }
         return is_changed;
+      }
+
+      bool is_reordered_by_source(
+          const Context& context, const NodeId& id) const {
+        auto& children = m_document->get(id).m_children;
+        for(auto outer = find_outer_context(context); outer;
+            outer = find_outer_context(*outer)) {
+          auto source = m_document->find(get_source(*outer, context.m_root));
+          auto role = source ? get_instance_role(*source) : nullptr;
+          if(role && !role->m_overrides.m_reordered.empty() &&
+              std::ranges::any_of(children, [&] (const auto& child) {
+                return role->m_overrides.m_reordered.contains(
+                  get_source(context, child));
+              })) {
+            return true;
+          }
+        }
+        return false;
       }
 
       bool reorder(const Context& context, const NodeId& id,
