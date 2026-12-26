@@ -1072,10 +1072,11 @@ namespace {
     if(!node || !get_instance_role(*node)) {
       return;
     }
-    auto group = *node->get_group();
-    auto role = *group.m_component_instance;
+    auto& current = *get_instance_role(*node);
+    auto role = current;
     edit(role);
-    if(role != *group.m_component_instance) {
+    if(role != current) {
+      auto group = *node->get_group();
       group.m_component_instance = std::move(role);
       transaction.replace_payload(id, std::move(group));
     }
@@ -1471,6 +1472,14 @@ namespace {
     bool m_is_defined;
   };
 
+  struct SourceRecord {
+    NodeId m_instance;
+    Tree m_tree;
+    std::unordered_map<NodeId, NodeId> m_sources;
+  };
+
+  using SourceRecords = std::map<NodeId, SourceRecord>;
+
   bool is_definition(const Document& document, const NodeId& root) {
     if(document.is_on_canvas(root)) {
       return false;
@@ -1532,26 +1541,35 @@ namespace {
   }
 
   void record_sources(const Document& document, Transaction& transaction,
-      const NodeId& parent, const Tree& tree,
-      const std::unordered_map<NodeId, NodeId>& sources) {
-    if(sources.empty()) {
-      return;
-    }
-    auto record = [&] (auto& sync_map) {
-      for(auto& entry : sources) {
-        sync_map.insert_or_assign(entry.first, entry.second);
+      SourceRecords& records) {
+    for(auto& entry : records) {
+      auto& record = entry.second;
+      if(record.m_sources.empty()) {
+        continue;
       }
-    };
-    if(auto instance = find_instance(document, parent);
-        !instance.is_nil()) {
-      edit_role(document, transaction, instance, [&] (auto& role) {
-        record(role.m_sync_map);
-      });
-      return;
+      auto edit = [&] (auto& sync_map) {
+        for(auto& source : record.m_sources) {
+          sync_map.insert_or_assign(source.first, source.second);
+        }
+      };
+      if(record.m_instance.is_nil()) {
+        edit_tree(document, transaction, record.m_tree, [&] (auto& state) {
+          edit(state.m_sync_map);
+        });
+      } else {
+        edit_role(document, transaction, record.m_instance, [&] (auto& role) {
+          edit(role.m_sync_map);
+        });
+      }
+      record.m_sources.clear();
     }
-    edit_tree(document, transaction, tree, [&] (auto& state) {
-      record(state.m_sync_map);
-    });
+  }
+
+  std::unordered_map<NodeId, NodeId>& get_sources(const Document& document,
+      const NodeId& parent, const Tree& tree, SourceRecords& records) {
+    auto instance = find_instance(document, parent);
+    auto& root = instance.is_nil() ? tree.m_root : instance;
+    return records.try_emplace(root, instance, tree).first->second.m_sources;
   }
 
   void expand_references(const Document& document, Transaction& transaction,
@@ -1559,7 +1577,7 @@ namespace {
 
   void expand_reference(const Document& document, Transaction& transaction,
       const NodeId& id, const Tree& tree,
-      std::unordered_map<NodeId, NodeId>& sources) {
+      std::unordered_map<NodeId, NodeId>& sources, SourceRecords& records) {
     auto node = document.find(id);
     if(!node || !node->get_reference()) {
       return;
@@ -1571,8 +1589,7 @@ namespace {
     auto group = document.get(resolution->m_source).get_group();
     if(tree.m_is_defined || group &&
         (group->m_component_instance || group->m_mask)) {
-      record_sources(document, transaction, id, tree, sources);
-      sources.clear();
+      record_sources(document, transaction, records);
       materialize_reference(document, transaction, id);
       expand_references(
         document, transaction, id, tree, document.get(id).m_children);
@@ -1593,18 +1610,25 @@ namespace {
       }
     }
     for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
-      expand_reference(document, transaction, child, tree, sources);
+      expand_reference(document, transaction, child, tree, sources, records);
+    }
+  }
+
+  void expand_references(const Document& document, Transaction& transaction,
+      const NodeId& parent, const Tree& tree, const std::vector<NodeId>& ids,
+      SourceRecords& records) {
+    auto& sources = get_sources(document, parent, tree, records);
+    for(auto& id : std::vector<NodeId>(ids)) {
+      expand_reference(document, transaction, id, tree, sources, records);
     }
   }
 
   void expand_references(const Document& document, Transaction& transaction,
       const NodeId& parent, const Tree& tree,
       const std::vector<NodeId>& ids) {
-    auto sources = std::unordered_map<NodeId, NodeId>();
-    for(auto& id : std::vector<NodeId>(ids)) {
-      expand_reference(document, transaction, id, tree, sources);
-    }
-    record_sources(document, transaction, parent, tree, sources);
+    auto records = SourceRecords();
+    expand_references(document, transaction, parent, tree, ids, records);
+    record_sources(document, transaction, records);
   }
 }
 
@@ -1746,7 +1770,9 @@ std::vector<NodeId> Rellu::materialize_reference(
   }
   if(!children.empty()) {
     auto tree = find_tree(document, id);
-    record_sources(document, transaction, id, tree, mapping);
+    auto records = SourceRecords();
+    get_sources(document, id, tree, records) = std::move(mapping);
+    record_sources(document, transaction, records);
     expand_references(document, transaction, id, tree, children);
   }
   return children;
@@ -3003,9 +3029,11 @@ namespace {
         }
         std::stable_partition(pending.begin(), pending.end(),
           [&] (const auto& id) { return is_defined(id); });
+        auto records = SourceRecords();
         for(auto& id : pending) {
-          conform_reference(id, ids);
+          conform_reference(id, ids, records);
         }
+        record_sources(*m_document, *m_transaction, records);
         clear_inverses();
         for(auto& entry : displaced) {
           ids.push_back(entry.second);
@@ -3472,14 +3500,15 @@ namespace {
         }
       }
 
-      void conform_reference(const NodeId& id, std::vector<NodeId>& ids) {
+      void conform_reference(const NodeId& id, std::vector<NodeId>& ids,
+          SourceRecords& records) {
         auto node = m_document->find(id);
         if(!node || !node->get_reference()) {
           return;
         }
         auto tree = find_tree(id);
         expand_references(*m_document, *m_transaction, id,
-          Tree(tree, find_owner(tree), is_defined(id)), {id});
+          Tree(tree, find_owner(tree), is_defined(id)), {id}, records);
         auto nodes = std::vector<NodeId>();
         collect_subtree(*m_document, id, nodes);
         ids.insert(ids.end(), nodes.begin(), nodes.end());
