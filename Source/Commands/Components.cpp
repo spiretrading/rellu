@@ -7955,6 +7955,53 @@ InteractionId Rellu::derive_inherited_id(
     make_inheritance_seed(source), to_string(owner));
 }
 
+std::vector<NodeId> Rellu::find_cell_counterparts(
+    const Document& document, const NodeId& id) {
+  auto layers = std::vector<NodeId>({id});
+  auto paths = std::vector<std::vector<std::size_t>>(1);
+  auto cell = id;
+  for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+    auto node = document.find(cell);
+    auto parent = node ? document.find(node->m_parent) : nullptr;
+    auto rendered =
+      parent ? find_rendered_node(document, parent->get_id()) : nullptr;
+    if(!rendered || get_instance_role(*rendered)) {
+      break;
+    }
+    auto& siblings = parent->m_children;
+    auto index = static_cast<std::size_t>(
+      std::ranges::find(siblings, cell) - siblings.begin());
+    if(auto group = rendered->get_group(); group && group->m_repeat_grid) {
+      auto count = layers.size();
+      for(auto i = std::size_t(0); i != siblings.size(); ++i) {
+        for(auto j = std::size_t(0); i != index && j != count; ++j) {
+          auto layer = document.find(siblings[i]);
+          for(auto k = paths[j].size(); layer && k != 0; --k) {
+            auto child = paths[j][k - 1];
+            layer = child < layer->m_children.size() ?
+              document.find(layer->m_children[child]) : nullptr;
+          }
+          if(layer) {
+            layers.push_back(layer->get_id());
+            paths.push_back(paths[j]);
+            paths.back().push_back(i);
+          }
+        }
+      }
+      for(auto j = std::size_t(0); j != count; ++j) {
+        paths[j].push_back(index);
+      }
+    } else {
+      for(auto& path : paths) {
+        path.push_back(index);
+      }
+    }
+    cell = parent->get_id();
+  }
+  layers.erase(layers.begin());
+  return layers;
+}
+
 std::unordered_set<ComponentId> Rellu::find_edited_components(
     const Document& document, const ChangeSet& changes) {
   auto components = std::unordered_set<ComponentId>();

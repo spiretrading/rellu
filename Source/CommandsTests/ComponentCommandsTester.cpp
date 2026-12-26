@@ -7340,6 +7340,12 @@ TEST_SUITE("ComponentCommands") {
     }
     auto history = History(document);
     auto component = make_component(history, card);
+    auto& added = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::HOVER)));
+    auto state = added.get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
     auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
     auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
       std::make_unique<RepeatGridCommand>(std::vector{instance})));
@@ -7358,7 +7364,7 @@ TEST_SUITE("ComponentCommands") {
       return instances;
     };
     auto require_cells = [&] (const std::vector<Size>& sizes,
-        const std::vector<double>& paddings) {
+        const std::vector<double>& paddings, const StateId& state) {
       auto instances = get_instances();
       REQUIRE(instances.size() == sizes.size());
       for(auto i = std::size_t(0); i != instances.size(); ++i) {
@@ -7366,22 +7372,23 @@ TEST_SUITE("ComponentCommands") {
           sizes[i]);
         REQUIRE(document.get(instances[i]).get_group()->m_padding->
           m_padding.m_top == paddings[i]);
+        REQUIRE(get_role(document, instances[i]).m_state == state);
       }
       require_xd_form(document);
     };
     auto size = Size(60, 30);
-    require_cells({size, size, size}, {5, 5, 5});
+    require_cells({size, size, size}, {5, 5, 5}, StateId());
     auto edited = get_instances()[1];
     auto settings = *document.get(grid).get_group()->m_repeat_grid;
     history.execute(make_bounds_command(
       document, edited, Rect(0, 0, 90, 30), estimate_text_bounds));
     auto wide = Size(90, 30);
-    require_cells({size, wide, size}, {5, 5, 5});
+    require_cells({size, wide, size}, {5, 5, 5}, StateId());
     REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
     history.execute(std::make_unique<SetPaddingValueCommand>(
       std::vector{edited}, PaddingSide::TOP, 11, estimate_text_bounds));
     wide = Size(90, 36);
-    require_cells({size, wide, size}, {5, 11, 5});
+    require_cells({size, wide, size}, {5, 11, 5}, StateId());
     REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
     auto other = get_instances()[2];
     history.execute(
@@ -7389,10 +7396,15 @@ TEST_SUITE("ComponentCommands") {
     for(auto& id : get_instances()) {
       REQUIRE(document.get(id).m_header.m_opacity == 0.5);
     }
-    require_cells({size, wide, size}, {5, 11, 5});
+    require_cells({size, wide, size}, {5, 11, 5}, StateId());
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{other}, state));
+    require_cells({size, Size(60, 36), size}, {5, 11, 5}, state);
+    REQUIRE(history.undo());
+    require_cells({size, wide, size}, {5, 11, 5}, StateId());
     history.execute(
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 30)));
-    require_cells({size, wide, size, size}, {5, 11, 5, 5});
+    require_cells({size, wide, size, size}, {5, 11, 5, 5}, StateId());
   }
 
   TEST_CASE("repeat_grid_instance_background") {

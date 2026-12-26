@@ -233,6 +233,16 @@ namespace Rellu {
   const Node* find_rendered_node(const Document& document, const NodeId& id);
 
   /**
+   * Returns the layers at a layer's place in the other cells of the repeat
+   * grids holding it outside of any component instance inside a cell.
+   * @param document The document holding the layer.
+   * @param id The layer's id.
+   * @return The layers, without the layer itself.
+   */
+  std::vector<NodeId> find_cell_counterparts(
+    const Document& document, const NodeId& id);
+
+  /**
    * Returns the components whose mains hold or are layers that changed.
    * @param document The document changed.
    * @param changes The changes.
