@@ -4132,6 +4132,207 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(next_of() == next);
   }
 
+  TEST_CASE("followed_background_of_restored_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto data = NodeId();
+    auto box = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      data = transaction.append(card, make_header("Data"), Group());
+      box = transaction.append(data, make_header("Box"), Group());
+      transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(box, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.append(data, make_header("Other",
+        make_translation(60, 0)), make_rectangle_shape(30, 28));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(0, 60)),
+        make_rectangle_shape(20, 28));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{data}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::VERTICAL, estimate_text_bounds));
+
+    auto materialize = [&] (const NodeId& id, auto& self) -> void {
+      if(document.get(id).get_reference()) {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, id);
+        transaction.commit();
+      }
+      auto children = document.get(id).m_children;
+      for(auto& child : children) {
+        self(child, self);
+      }
+    };
+    materialize(copy, materialize);
+    auto next_of = [&] {
+      for(auto& child : document.get(bar).m_children) {
+        if(document.get(child).m_header.m_name == "Next") {
+          return *get_world_bounds(document, child);
+        }
+      }
+      return Rect();
+    };
+    auto next = next_of();
+    history.execute(std::make_unique<DeleteCommand>(std::vector{card}));
+    card = static_cast<const RestoreMainComponentCommand&>(*history.execute(
+      std::make_unique<RestoreMainComponentCommand>(component,
+        make_translation(20, 300)))).get_main();
+    next = next_of();
+    data = document.get(card).m_children.front();
+    for(auto& child : document.get(data).m_children) {
+      auto resolution = resolve_reference(document.get_nodes(), child);
+      if(document.get(resolution ? resolution->m_source : child).
+          m_header.m_name == "Box") {
+        box = child;
+      }
+    }
+    auto background = document.get(box).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(0, 5)));
+    REQUIRE(next_of() == next);
+  }
+
+  TEST_CASE("own_background_copy_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(58, 28));
+      transaction.append(key, make_header("Mark", make_translation(2, 7)),
+        make_rectangle_shape(34, 14));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(70, 0)),
+        make_rectangle_shape(20, 28));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto component = make_component(history, key);
+    auto copy = add_instance(history, component, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto materialize = [&] (const NodeId& id, auto& self) -> void {
+      if(document.get(id).get_reference()) {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, id);
+        transaction.commit();
+      }
+      auto children = document.get(id).m_children;
+      for(auto& child : children) {
+        self(child, self);
+      }
+    };
+    materialize(copy, materialize);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(document.get(copy).m_children.front());
+      transaction.insert(copy, 0, make_header("Own"),
+        make_rectangle_shape(58, 28));
+      transaction.commit();
+    }
+    auto next_of = [&] {
+      for(auto& child : document.get(bar).m_children) {
+        if(document.get(child).m_header.m_name == "Next") {
+          return *get_world_bounds(document, child);
+        }
+      }
+      return Rect();
+    };
+    auto next = next_of();
+    auto background = document.get(key).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{background}, Point(5, 0)));
+    REQUIRE(next_of() == next);
+  }
+
+  TEST_CASE("deleted_background_copy_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(58, 28));
+      transaction.append(key, make_header("Mark", make_translation(2, 7)),
+        make_rectangle_shape(34, 14));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(200, 0)), Group());
+      transaction.append(bar, make_header("Next", make_translation(70, 0)),
+        make_rectangle_shape(20, 28));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto component = make_component(history, key);
+    auto copy = add_instance(history, component, bar, 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{bar}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto materialize = [&] (const NodeId& id, auto& self) -> void {
+      if(document.get(id).get_reference()) {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, id);
+        transaction.commit();
+      }
+      auto children = document.get(id).m_children;
+      for(auto& child : children) {
+        self(child, self);
+      }
+    };
+    materialize(copy, materialize);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(document.get(copy).m_children.front());
+      transaction.insert(copy, 0, make_header("Own"),
+        make_rectangle_shape(58, 28));
+      transaction.commit();
+    }
+    auto next_of = [&] {
+      for(auto& child : document.get(bar).m_children) {
+        if(document.get(child).m_header.m_name == "Next") {
+          return *get_world_bounds(document, child);
+        }
+      }
+      return Rect();
+    };
+    auto next = next_of();
+    auto background = document.get(key).m_children.front();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{background}));
+    REQUIRE(next_of() == next);
+    REQUIRE(history.undo());
+    REQUIRE(next_of() == next);
+    REQUIRE(document.get(key).m_children.size() == 2);
+  }
+
   TEST_CASE("grown_layer_in_other_stack") {
     auto document = Document();
     auto parts = build_parts(document);

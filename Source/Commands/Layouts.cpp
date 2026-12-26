@@ -1281,20 +1281,6 @@ namespace {
     return source;
   }
 
-  bool is_main_background(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    auto parent = node ? document.find(node->m_parent) : nullptr;
-    auto group = parent ? parent->get_group() : nullptr;
-    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
-        !group->m_padding->m_is_content_aware ||
-        parent->m_children.size() < 2 || parent->m_children.front() != id) {
-      return false;
-    }
-    auto owner = find_instance(document, parent->get_id());
-    return !owner.is_nil() &&
-      get_instance_role(document.get(owner))->m_is_main;
-  }
-
   const ComponentInstance* find_shown_role(
       const Document& document, const NodeId& id) {
     auto rendered = document.find(id) ? find_rendered_node(document, id) :
@@ -1302,49 +1288,107 @@ namespace {
     return rendered ? get_instance_role(*rendered) : nullptr;
   }
 
-  bool is_following_background(const Document& document,
-      const std::vector<NodeId>& backgrounds, const NodeId& id) {
-    auto& parent = document.get(id).m_parent;
-    auto stack = find_shown_source(document, parent);
-    auto stack_role = find_shown_role(document, parent);
-    auto item = find_shown_source(document, id);
-    auto sources = std::unordered_set<NodeId>();
-    for(auto& background : backgrounds) {
-      auto is_outside = true;
-      for(auto holder = document.find(background); holder;
-          holder = document.find(holder->m_parent)) {
-        if(holder->get_id() == id ||
-            find_shown_source(document, holder->get_id()) == item) {
-          return false;
-        }
-        auto role = get_instance_role(*holder);
-        if(find_shown_source(document, holder->get_id()) == stack ||
-            stack_role && role &&
-              role->m_component == stack_role->m_component) {
-          is_outside = false;
+  struct FollowedComponents {
+    std::unordered_set<ComponentId> m_components;
+    std::unordered_set<NodeId> m_trees;
+    std::unordered_map<NodeId, bool> m_holders;
+  };
+
+  std::optional<ComponentId> find_padding_main(const Document& document,
+      const Originals& originals, const NodeId& id) {
+    auto record = originals.m_records.find(id);
+    auto node = record != originals.m_records.end() && record->second ?
+      record->second : document.find(id);
+    if(!node || !document.find(node->m_parent)) {
+      return std::nullopt;
+    }
+    auto find_record = [&] (const NodeId& id) {
+      auto entry = originals.m_records.find(id);
+      return entry != originals.m_records.end() && entry->second ?
+        entry->second : document.find(id);
+    };
+    auto parent = find_record(node->m_parent);
+    auto shown = parent;
+    for(auto depth = 0; shown && shown->get_reference() &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      shown = find_record(shown->get_reference()->m_source);
+    }
+    auto group = shown ? shown->get_group() : nullptr;
+    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+        !group->m_padding->m_is_content_aware ||
+        parent->m_children.size() < 2 || parent->m_children.front() != id) {
+      return std::nullopt;
+    }
+    for(auto owner = find_instance(document, node->m_parent);
+        !owner.is_nil(); owner = find_instance(
+          document, document.get(owner).m_parent)) {
+      auto role = get_instance_role(document.get(owner));
+      if(role->m_is_main) {
+        return role->m_component;
+      }
+      if(document.get(owner).m_parent.is_nil()) {
+        break;
+      }
+    }
+    return std::nullopt;
+  }
+
+  FollowedComponents find_followed_components(const Document& document,
+      const Originals& originals, const LayoutOptions& options) {
+    auto followed = FollowedComponents();
+    for(auto& edited : options.m_edited) {
+      if(auto component = find_padding_main(document, originals, edited)) {
+        followed.m_components.insert(*component);
+      }
+    }
+    for(auto& component : followed.m_components) {
+      auto entry = document.get_resources().m_components.find(component);
+      if(entry == document.get_resources().m_components.end()) {
+        continue;
+      }
+      followed.m_trees.insert(entry->second.m_master);
+      for(auto& state : entry->second.m_states) {
+        followed.m_trees.insert(state.m_tree);
+      }
+    }
+    return followed;
+  }
+
+  bool is_followed_stack(const Document& document,
+      const FollowedComponents& followed, const NodeId& id) {
+    auto node = document.find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      auto role = find_shown_role(document, node->get_id());
+      if(role && followed.m_components.contains(role->m_component)) {
+        return true;
+      }
+      if(node->m_parent.is_nil()) {
+        return followed.m_trees.contains(node->get_id());
+      }
+      node = document.find(node->m_parent);
+    }
+    return false;
+  }
+
+  bool holds_followed_copy(const Document& document,
+      FollowedComponents& followed, const NodeId& id, int depth) {
+    if(auto entry = followed.m_holders.find(id);
+        entry != followed.m_holders.end()) {
+      return entry->second;
+    }
+    auto role = find_shown_role(document, id);
+    auto is_holder = role && !role->m_is_main &&
+      followed.m_components.contains(role->m_component);
+    if(!is_holder && depth != MAXIMUM_DEPTH) {
+      for(auto& child : document.get(id).m_children) {
+        if(holds_followed_copy(document, followed, child, depth + 1)) {
+          is_holder = true;
           break;
         }
       }
-      if(is_outside) {
-        sources.insert(find_shown_source(document, background));
-      }
     }
-    if(sources.empty()) {
-      return false;
-    }
-    auto pending = std::vector<NodeId>(document.get(id).m_children);
-    for(auto depth = 0; !pending.empty() && depth != MAXIMUM_DEPTH; ++depth) {
-      auto next = std::vector<NodeId>();
-      for(auto& child : pending) {
-        if(sources.contains(find_shown_source(document, child))) {
-          return true;
-        }
-        auto& children = document.get(child).m_children;
-        next.insert(next.end(), children.begin(), children.end());
-      }
-      pending = std::move(next);
-    }
-    return false;
+    followed.m_holders.emplace(id, is_holder);
+    return is_holder;
   }
 
   bool is_nested_copy(const Document& document, const NodeId& id) {
@@ -3311,12 +3355,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
   auto originals = make_originals(document);
   auto floating = std::unordered_set<NodeId>(
     options.m_floating.begin(), options.m_floating.end());
-  auto backgrounds = std::vector<NodeId>();
-  for(auto& edited : options.m_edited) {
-    if(is_main_background(document, edited)) {
-      backgrounds.push_back(edited);
-    }
-  }
+  auto followed = find_followed_components(document, originals, options);
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &options.m_measurer, false);
   try {
@@ -3417,9 +3456,10 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
               plan.m_moved.insert(item);
             }
           }
-          if(!backgrounds.empty()) {
+          if(!followed.m_components.empty() &&
+              !is_followed_stack(document, followed, id)) {
             for(auto& child : node->m_children) {
-              if(is_following_background(document, backgrounds, child)) {
+              if(holds_followed_copy(document, followed, child, 0)) {
                 plan.m_frozen.insert(child);
               }
             }
