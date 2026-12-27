@@ -2775,7 +2775,7 @@ namespace {
         m_is_following_layouts = true;
       }
 
-      void run(const ChangeSet& changes) {
+      void run(const ChangeSet& changes, const TextMeasurer& measurer) {
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
         deduplicate_mains(changes);
@@ -2802,7 +2802,7 @@ namespace {
         m_is_deferring = false;
         write_structures();
         propagate_sources();
-        place_created_grids();
+        place_created_grids(measurer);
         write_sync_maps();
         sync_interactions(changes);
       }
@@ -7944,9 +7944,13 @@ namespace {
         return Matrix();
       }
 
-      Matrix find_corner(const NodeId& id) const {
+      Matrix find_corner(const NodeId& id, const NodeId& source,
+          const TextMeasurer& measurer) const {
         auto resolved = resolve(*m_document, id);
         auto group = resolved ? resolved->get_group() : nullptr;
+        if(resolved && !group) {
+          return find_layer_corner(id, source, measurer);
+        }
         if(!group || !group->m_padding || !group->m_padding->m_has_background) {
           return Matrix();
         }
@@ -7955,6 +7959,35 @@ namespace {
           return Matrix();
         }
         return get_transform(*m_document, children->front());
+      }
+
+      Matrix find_layer_corner(const NodeId& id, const NodeId& source,
+          const TextMeasurer& measurer) const {
+        auto original = resolve(*m_document, source);
+        auto bounds =
+          get_local_bounds(*m_document, id, BoundsType::GEOMETRY, measurer);
+        if(!original || !bounds) {
+          return Matrix();
+        }
+        if(auto text = original->get_text()) {
+          auto alignment = text->m_paragraph_style.m_alignment;
+          auto x = bounds->m_x;
+          if(alignment == TextAlignment::CENTER) {
+            x += bounds->m_width / 2;
+          } else if(alignment == TextAlignment::RIGHT) {
+            x += bounds->m_width;
+          }
+          return make_translation(x, bounds->m_y);
+        }
+        auto axes = original->m_header.m_transform;
+        axes.m_tx = 0;
+        axes.m_ty = 0;
+        auto inverse = Rellu::invert(axes);
+        if(!inverse) {
+          return Matrix();
+        }
+        auto corner = inverse->map(axes.map(*bounds).get_top_left());
+        return make_translation(corner.m_x, corner.m_y);
       }
 
       Matrix find_frame(const NodeId& id, const NodeId& ancestor) const {
@@ -7987,17 +8020,18 @@ namespace {
         return copy == copies.end() ? NodeId() : *copy;
       }
 
-      void place_created_grids() {
+      void place_created_grids(const TextMeasurer& measurer) {
         if(m_created_grids.empty()) {
           return;
         }
         index_unchanged();
         while(!m_created_grids.empty()) {
-          place_created_grid(m_created_grids.begin()->first);
+          place_created_grid(m_created_grids.begin()->first, measurer);
         }
       }
 
-      void place_grid_around(const NodeId& layer) {
+      void place_grid_around(
+          const NodeId& layer, const TextMeasurer& measurer) {
         auto current = layer;
         for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
           auto node = m_document->find(current);
@@ -8005,14 +8039,14 @@ namespace {
             return;
           }
           if(m_created_grids.contains(current)) {
-            place_created_grid(current);
+            place_created_grid(current, measurer);
             return;
           }
           current = node->m_parent;
         }
       }
 
-      void place_created_grid(NodeId id) {
+      void place_created_grid(NodeId id, const TextMeasurer& measurer) {
         auto context = m_created_grids.extract(id).mapped();
         if(!m_document->find(id)) {
           return;
@@ -8022,12 +8056,12 @@ namespace {
         if(source.is_nil() || !m_document->find(source)) {
           return;
         }
-        place_grid_around(source);
+        place_grid_around(source, measurer);
         auto wrapped = std::vector<NodeId>();
         collect_wrapped(id, wrapped);
         for(auto& layer : wrapped) {
           if(auto reference = m_document->get(layer).get_reference()) {
-            place_grid_around(reference->m_source);
+            place_grid_around(reference->m_source, measurer);
           }
         }
         auto grid = get_transform(*m_document, source);
@@ -8047,12 +8081,12 @@ namespace {
           if(!is_placed) {
             auto corner = Rellu::invert(grid *
               find_frame(layer_source, source) * place *
-              find_corner(layer_source));
+              find_corner(layer_source, layer_source, measurer));
             if(!corner) {
               return;
             }
-            auto shift =
-              find_former_transform(layer) * find_corner(layer) * *corner;
+            auto shift = find_former_transform(layer) *
+              find_corner(layer, layer_source, measurer) * *corner;
             if(!is_near(shift, Matrix())) {
               grid = shift * grid;
             }
@@ -9418,7 +9452,7 @@ std::unordered_set<ComponentId> Rellu::find_edited_components(
 }
 
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
-    std::unordered_set<NodeId>& recloned) {
+    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
         changes.m_interactions.empty() && changes.m_moved.empty()) {
@@ -9446,7 +9480,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
   }
   is_changed |= append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
-    refresh.run(changes);
+    refresh.run(changes, measurer);
     recloned.insert(
       refresh.get_recloned().begin(), refresh.get_recloned().end());
   }));
@@ -9456,7 +9490,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
 }
 
 bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
-    const std::unordered_set<NodeId>& edited,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     std::unordered_set<NodeId>& padded) {
   if(document.get_resources().m_components.empty()) {
     return false;
@@ -9510,7 +9544,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
-    refresh.run(repeated);
+    refresh.run(repeated, measurer);
     padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
     refresh.record_structures(restructured);
   }));

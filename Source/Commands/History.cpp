@@ -587,8 +587,8 @@ void History::synchronize() {
 void History::follow_component_layouts(ChangeSet& laid_out) {
   m_changes = ChangeSet();
   auto padded = std::unordered_set<NodeId>();
-  if(!refresh_component_layouts(
-      *m_document, laid_out, m_layout.m_edited, padded) && padded.empty()) {
+  if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_measurer,
+      m_layout.m_edited, padded) && padded.empty()) {
     return;
   }
   auto pushed = ChangeSet();
@@ -629,7 +629,8 @@ bool History::refresh() {
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);
-  refresh_components(*m_document, changes, m_layout.m_recloned);
+  refresh_components(
+    *m_document, changes, m_layout.m_measurer, m_layout.m_recloned);
   auto kept = std::exchange(m_kept, std::vector<NodeId>());
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
   auto interior = remove_interiors(*m_document, kept, changes);
@@ -783,7 +784,7 @@ void History::finish(const std::vector<NodeId>& layouts) {
   }
   auto padded = std::unordered_set<NodeId>();
   refresh_component_layouts(
-    *m_document, changes, m_layout.m_edited, padded);
+    *m_document, changes, m_layout.m_measurer, m_layout.m_edited, padded);
   m_changes = ChangeSet();
 }
 

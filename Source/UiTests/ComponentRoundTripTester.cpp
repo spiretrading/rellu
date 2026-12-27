@@ -75,6 +75,21 @@ namespace {
     return NodeId();
   }
 
+  NodeId find_layer(
+      const Document& document, const NodeId& root, const std::string& name) {
+    auto pending = std::vector{root};
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      if(find_rendered_node(document, id)->m_header.m_name == name) {
+        return id;
+      }
+      auto& children = document.get(id).m_children;
+      pending.insert(pending.end(), children.begin(), children.end());
+    }
+    return NodeId();
+  }
+
   void execute(Editor& editor, const NodeId& id,
       std::unique_ptr<Command> command) {
     editor.get_selection().select(id);
@@ -277,20 +292,6 @@ TEST_SUITE("ComponentRoundTrip") {
         }
         transaction.commit();
       }
-      auto find_layer = [&] (const Document& document, const NodeId& root,
-          const std::string& name) {
-        auto pending = std::vector{root};
-        while(!pending.empty()) {
-          auto id = pending.back();
-          pending.pop_back();
-          if(find_rendered_node(document, id)->m_header.m_name == name) {
-            return id;
-          }
-          auto& children = document.get(id).m_children;
-          pending.insert(pending.end(), children.begin(), children.end());
-        }
-        return NodeId();
-      };
       auto require_places = [&] (const Document& document, bool is_wrapped) {
         for(auto& root : {note, master, alike, following}) {
           auto frame = get_world_transform(document, root);
@@ -347,6 +348,135 @@ TEST_SUITE("ComponentRoundTrip") {
       require_places(document, false);
       while(editor.redo()) {}
       require_places(document, true);
+    }
+  }
+
+  TEST_CASE("layer_with_another_origin_wrapped_in_main") {
+    enum class Kind { FRAMED_COPY, FRAMED_MAIN, WIDER_COPY, TURNED_LINE };
+    auto make_words = [] (const std::u16string& content,
+        TextAlignment alignment, bool is_framed) {
+      auto text = make_label(content);
+      text.m_paragraph_style.m_alignment = alignment;
+      if(is_framed) {
+        text.m_frame = AreaFrame(Size(70, 24));
+      }
+      return text;
+    };
+    auto get_box = [] (const Document& document, const NodeId& id) {
+      return *get_bounds(document, id, get_world_transform(document, id));
+    };
+    for(auto kind : {Kind::FRAMED_COPY, Kind::FRAMED_MAIN, Kind::WIDER_COPY,
+        Kind::TURNED_LINE}) {
+      for(auto alignment : {TextAlignment::LEFT, TextAlignment::CENTER,
+          TextAlignment::RIGHT}) {
+        auto document = Document();
+        auto editor = Editor(document);
+        auto note = NodeId();
+        {
+          auto transaction = Transaction(document);
+          note = transaction.append(NodeId(), make_header("Note"), Group());
+          transaction.append(note, make_header("Mat"),
+            make_rectangle(260, 120, make_color(255, 255, 255)));
+          if(kind == Kind::TURNED_LINE) {
+            transaction.append(note,
+              make_header("Item", Matrix(0, -1, 1, 0, 90, 70)),
+              make_rectangle(40, 3, make_color(255, 0, 0)));
+          } else {
+            transaction.append(note,
+              make_header("Item", make_translation(90, 40)),
+              make_words(u"Fern", alignment, kind == Kind::FRAMED_MAIN));
+          }
+          transaction.append(note, make_header("Dot",
+            make_translation(200, 60)),
+            make_rectangle(12, 12, make_color(0, 0, 255)));
+          transaction.commit();
+        }
+        auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{note})));
+        auto component = made.get_component();
+        note = made.get_main();
+        auto alike = insert(editor, component, NodeId());
+        auto copy = insert(editor, component, NodeId());
+        auto item = find_layer(document, copy, "Item");
+        if(kind == Kind::TURNED_LINE) {
+          execute(editor, item, std::make_unique<TransformCommand>(
+            std::vector{item}, make_rect_mapping(
+              Rect(90, 30, 3, 40), Rect(90, 30, 3, 28)), "Resize"));
+        } else {
+          execute(editor, item, std::make_unique<EditTextCommand>(item,
+            make_words(kind == Kind::WIDER_COPY ? u"Fern and moss" : u"Moss",
+              alignment, kind == Kind::FRAMED_COPY)));
+          execute(editor, item, std::make_unique<TranslateCommand>(
+            std::vector{item}, Point(4, -7)));
+        }
+        auto get_boxes = [&] (const Document& document) {
+          auto boxes = std::vector<Rect>();
+          for(auto& root : {note, alike, copy}) {
+            for(auto& name : {"Mat", "Item", "Dot"}) {
+              boxes.push_back(
+                get_box(document, find_layer(document, root, name)));
+            }
+          }
+          return boxes;
+        };
+        auto require_boxes = [&] (
+            const Document& document, const std::vector<Rect>& expected) {
+          auto boxes = get_boxes(document);
+          for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+            REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+            REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+            REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+            REQUIRE(
+              boxes[i].m_height == doctest::Approx(expected[i].m_height));
+          }
+        };
+        auto find_margin = [&] (const Document& document, const NodeId& root) {
+          auto id = find_layer(document, root, "Item");
+          auto box = get_box(document, id);
+          auto grid = document.get(document.get(id).m_parent).m_parent;
+          REQUIRE(find_rendered_node(document, grid)->get_group()->
+            m_repeat_grid);
+          auto x = box.m_x;
+          if(kind != Kind::TURNED_LINE) {
+            if(alignment == TextAlignment::CENTER) {
+              x += box.m_width / 2;
+            } else if(alignment == TextAlignment::RIGHT) {
+              x += box.m_width;
+            }
+          }
+          return Point(x, box.m_y) -
+            get_world_transform(document, grid).map(Point(0, 0));
+        };
+        auto require_grids = [&] (const Document& document) {
+          auto expected = find_margin(document, note);
+          for(auto& root : {alike, copy}) {
+            auto margin = find_margin(document, root);
+            REQUIRE(margin.m_x == doctest::Approx(expected.m_x));
+            REQUIRE(margin.m_y == doctest::Approx(expected.m_y));
+          }
+        };
+        auto expected = get_boxes(document);
+        auto edited = find_layer(document, note, "Item");
+        execute(editor, edited,
+          std::make_unique<RepeatGridCommand>(std::vector{edited}));
+        require_boxes(document, expected);
+        require_grids(document);
+        require_round_trip(document);
+        auto reopened = Document();
+        import_xd(XdPackage(write_xd(document)), reopened);
+        require_boxes(reopened, expected);
+        require_grids(reopened);
+        REQUIRE(editor.undo());
+        require_boxes(document, expected);
+        REQUIRE(
+          document.get(find_layer(document, copy, "Item")).m_parent == copy);
+        REQUIRE(editor.redo());
+        require_boxes(document, expected);
+        require_grids(document);
+        if(kind == Kind::TURNED_LINE) {
+          break;
+        }
+      }
     }
   }
 

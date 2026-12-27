@@ -351,12 +351,13 @@ namespace Rellu {
    * @param document The document changed.
    * @param changes The changes the most recent revision made, to which the
    *        changes made here are appended.
+   * @param measurer The function measuring text.
    * @param recloned The layers of instances cloned again from a main's
    *        layers that arrived in another parent, to which they are added.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_components(Document& document, ChangeSet& changes,
-    std::unordered_set<NodeId>& recloned);
+    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned);
 
   /**
    * Propagates the changes laying out the repeat grids and stacks of
@@ -365,6 +366,7 @@ namespace Rellu {
    * @param document The document changed.
    * @param changes The changes the layout made, to which the changes made
    *        here are appended.
+   * @param measurer The function measuring text.
    * @param edited The layers the edit set, whose padded groups within
    *        component instances keep the padding the layout gave them as
    *        their own.
@@ -373,7 +375,7 @@ namespace Rellu {
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_component_layouts(Document& document, ChangeSet& changes,
-    const std::unordered_set<NodeId>& edited,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     std::unordered_set<NodeId>& padded);
 
   /**
