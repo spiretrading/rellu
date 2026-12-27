@@ -8793,6 +8793,56 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("own_background_follows_main_placed_within_tolerance") {
+    for(auto offset : {0.0, 0.0001}) {
+      CAPTURE(offset);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto button = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto payload = Group();
+        payload.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+        button = transaction.append(parts.m_artboard,
+          make_header("Button", make_translation(20, 100)), payload);
+        transaction.append(
+          button, make_header("Plate"), make_rectangle_shape(26, 26));
+        transaction.append(button, make_header("Mark", make_translation(5, 5)),
+          make_rectangle_shape(16, 16));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, button);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+      auto plate = document.get(button).m_children.front();
+      auto own = document.get(copy).m_children.front();
+      {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, own);
+        for(auto& id : {get_master_node(document, button, plate), own}) {
+          auto header = document.get(id).m_header;
+          header.m_transform = make_translation(0, -offset);
+          transaction.replace_header(header);
+        }
+        transaction.commit();
+      }
+      auto mark = document.get(button).m_children.back();
+      require_undoable(history, std::make_unique<TranslateCommand>(
+        std::vector{mark}, Point(7, 3)));
+      for(auto& root : {button, copy}) {
+        auto& children = document.get(root).m_children;
+        auto bounds = *get_world_bounds(document, children.front());
+        auto frame = get_world_transform(document, root);
+        REQUIRE(bounds.m_x - frame.m_tx == doctest::Approx(7));
+        REQUIRE(std::abs(bounds.m_y - frame.m_ty - 3) <= 0.001);
+        REQUIRE(bounds.get_size() == Size(26, 26));
+        REQUIRE(get_transform(document, children.back()) ==
+          make_translation(12, 8));
+      }
+    }
+  }
+
   TEST_CASE("own_wider_content_keeps_padding_when_main_content_moves") {
     for(auto offset : {0.0, 0.0001}) {
       CAPTURE(offset);
