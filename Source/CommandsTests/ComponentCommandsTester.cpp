@@ -9567,6 +9567,13 @@ TEST_SUITE("ComponentCommands") {
         }
         REQUIRE(get_texts(board) == expected);
         REQUIRE(get_texts(copy) == own);
+        history.execute(std::make_unique<DeleteCommand>(std::vector{board}));
+        auto& restored = static_cast<const RestoreMainComponentCommand&>(
+          *require_undoable(history,
+            std::make_unique<RestoreMainComponentCommand>(
+              component, make_translation(20, 400))));
+        REQUIRE(get_texts(restored.get_main()) == expected);
+        REQUIRE(get_texts(copy) == own);
         require_xd_form(document);
       }
     }
