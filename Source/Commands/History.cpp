@@ -584,11 +584,12 @@ void History::synchronize() {
   m_signal();
 }
 
-void History::follow_component_layouts(ChangeSet& laid_out) {
+void History::follow_component_layouts(
+    ChangeSet& laid_out, const std::unordered_set<NodeId>& stacks) {
   m_changes = ChangeSet();
   auto padded = std::unordered_set<NodeId>();
   if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_measurer,
-      m_layout.m_edited, padded) && padded.empty()) {
+      m_layout.m_edited, stacks, padded) && padded.empty()) {
     return;
   }
   auto pushed = ChangeSet();
@@ -645,7 +646,9 @@ bool History::refresh() {
     m_layout.m_kept.clear();
     return false;
   }
-  auto is_laid_out = refresh_layouts(*m_document, changes, m_layout);
+  auto stacks = std::unordered_set<NodeId>();
+  auto is_laid_out =
+    refresh_layouts(*m_document, changes, m_layout, stacks);
   m_layout.m_recloned.clear();
   m_layout.m_kept.clear();
   if(is_laid_out) {
@@ -654,7 +657,7 @@ bool History::refresh() {
       return false;
     }
     refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-    follow_component_layouts(laid_out);
+    follow_component_layouts(laid_out, stacks);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();
@@ -673,13 +676,14 @@ bool History::refresh() {
       }
     }
     refresh_compounds(*m_document, placed, m_filter, m_outliner);
-    if(refresh_layouts(*m_document, placed, m_layout)) {
+    stacks.clear();
+    if(refresh_layouts(*m_document, placed, m_layout, stacks)) {
       auto laid_out = std::exchange(m_changes, ChangeSet());
       if(is_reverted()) {
         return false;
       }
       refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-      follow_component_layouts(laid_out);
+      follow_component_layouts(laid_out, stacks);
       append(changes, laid_out);
     }
     m_changes = ChangeSet();
@@ -779,12 +783,13 @@ void History::finish(const std::vector<NodeId>& layouts) {
     return;
   }
   auto changes = std::exchange(m_changes, ChangeSet());
-  if(refresh_layouts(*m_document, changes, m_layout)) {
+  auto stacks = std::unordered_set<NodeId>();
+  if(refresh_layouts(*m_document, changes, m_layout, stacks)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   auto padded = std::unordered_set<NodeId>();
-  refresh_component_layouts(
-    *m_document, changes, m_layout.m_measurer, m_layout.m_edited, padded);
+  refresh_component_layouts(*m_document, changes, m_layout.m_measurer,
+    m_layout.m_edited, stacks, padded);
   m_changes = ChangeSet();
 }
 

@@ -2653,7 +2653,8 @@ namespace {
         return transform;
       }
 
-      void follow_placements(const std::vector<NodeId>& ids) {
+      void follow_placements(const std::vector<NodeId>& ids,
+          const std::unordered_set<NodeId>& stacks) {
         m_is_placing = true;
         auto trees = std::vector<std::pair<NodeId, std::vector<NodeId>>>();
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2687,7 +2688,7 @@ namespace {
             continue;
           }
           is_followed = true;
-          follow(dependents, placed);
+          follow(dependents, placed, stacks);
         }
         if(!is_followed) {
           return;
@@ -2718,7 +2719,8 @@ namespace {
       }
 
       void follow(const std::vector<Context>& dependents,
-          const std::vector<NodeId>& placed) {
+          const std::vector<NodeId>& placed,
+          const std::unordered_set<NodeId>& laid_out) {
         struct Job {
           const Context* m_context;
           std::vector<std::pair<NodeId, Node>> m_targets;
@@ -2743,9 +2745,10 @@ namespace {
                   auto parent = m_document->get(copy).m_parent;
                   auto stack = stacks.find(parent);
                   if(stack == stacks.end()) {
-                    stack = stacks.emplace(parent, is_stacked_alike(
-                      *job.m_context, parent, m_document->get(id).m_parent)).
-                        first;
+                    stack = stacks.emplace(parent,
+                      !laid_out.contains(parent) && is_stacked_alike(
+                        *job.m_context, parent,
+                        m_document->get(id).m_parent)).first;
                   }
                   if(!stack->second || is_placed_alike(copy, id) ||
                       is_padded(parent) && !was_placed_alike(copy, id)) {
@@ -9704,6 +9707,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
 
 bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
+    const std::unordered_set<NodeId>& stacks,
     std::unordered_set<NodeId>& padded) {
   if(document.get_resources().m_components.empty()) {
     return false;
@@ -9740,7 +9744,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {
-      Refresh(document, &transaction).follow_placements(placements);
+      Refresh(document, &transaction).follow_placements(placements, stacks);
     }));
   if(repeated.m_modified.empty() && followed.empty()) {
     return is_placed;
