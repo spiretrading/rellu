@@ -9329,20 +9329,100 @@ TEST_SUITE("ComponentCommands") {
       }
       return names;
     };
+    using Cells = std::vector<std::size_t>;
     for(auto& root : {grid.m_main, grid.m_copy}) {
-      auto layers = std::vector<NodeId>();
-      auto& children = document.get(root).m_children;
-      for(auto& cell : document.get(children.back()).m_children) {
-        layers.push_back(document.get(cell).m_children.front());
+      for(auto& cells : {Cells{0, 1, 2}, Cells{0, 1}, Cells{0, 2},
+          Cells{1, 2}, Cells{1}}) {
+        for(auto arrangement : {Arrangement::BRING_TO_FRONT,
+            Arrangement::SEND_BACKWARD, Arrangement::BRING_FORWARD,
+            Arrangement::SEND_TO_BACK}) {
+          auto is_raised = arrangement == Arrangement::BRING_TO_FRONT ||
+            arrangement == Arrangement::BRING_FORWARD;
+          auto layers = std::vector<NodeId>();
+          auto& children = document.get(root).m_children;
+          for(auto cell : cells) {
+            auto& items = document.get(
+              document.get(children.back()).m_children[cell]).m_children;
+            layers.push_back(is_raised ? items.front() : items.back());
+          }
+          auto before = get_names(root);
+          auto names = before.front();
+          if(arrangement == Arrangement::BRING_TO_FRONT) {
+            std::rotate(names.begin(), names.begin() + 1, names.end());
+          } else if(arrangement == Arrangement::SEND_TO_BACK) {
+            std::rotate(names.begin(), names.end() - 1, names.end());
+          } else if(arrangement == Arrangement::BRING_FORWARD) {
+            std::swap(names[0], names[1]);
+          } else {
+            std::swap(names[1], names[2]);
+          }
+          grid.m_history.execute(make_instance_edit(document, layers,
+            std::make_unique<ArrangeCommand>(layers, arrangement)));
+          auto after = std::vector(3, names);
+          REQUIRE(get_names(root) == after);
+          require_xd_form(document);
+          REQUIRE(grid.m_history.undo());
+          REQUIRE(get_names(root) == before);
+          REQUIRE(grid.m_history.redo());
+          REQUIRE(get_names(root) == after);
+        }
       }
-      auto names = get_names(root).front();
-      std::rotate(names.begin(), names.begin() + 1, names.end());
-      grid.m_history.execute(make_instance_edit(document, layers,
-        std::make_unique<ArrangeCommand>(
-          layers, Arrangement::BRING_TO_FRONT)));
-      REQUIRE(get_names(root) == std::vector(3, names));
-      require_xd_form(document);
     }
+  }
+
+  TEST_CASE("repeat_grid_restacked_in_instances") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{instance}))).get_grid();
+    auto size = get_bounds(document, instance, Matrix())->get_size();
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(4 * size.m_width, size.m_height)));
+    auto get_instances = [&] {
+      auto instances = std::vector<NodeId>();
+      for(auto& cell : document.get(grid).m_children) {
+        instances.push_back(cell);
+        while(!get_instance_role(document.get(instances.back()))) {
+          instances.back() =
+            document.get(instances.back()).m_children.front();
+        }
+      }
+      return instances;
+    };
+    auto get_names = [&] {
+      auto names = std::vector<std::vector<std::string>>();
+      for(auto& id : get_instances()) {
+        names.emplace_back();
+        for(auto& child : document.get(id).m_children) {
+          names.back().push_back(
+            resolve_node(document, child).m_header.m_name);
+        }
+      }
+      return names;
+    };
+    auto before = get_names();
+    REQUIRE(before.size() >= 3);
+    auto layers = std::vector<NodeId>();
+    for(auto cell : {0, 2}) {
+      layers.push_back(
+        document.get(get_instances()[cell]).m_children.front());
+    }
+    history.execute(make_instance_edit(document, layers,
+      std::make_unique<ArrangeCommand>(layers, Arrangement::BRING_TO_FRONT)));
+    auto after = before;
+    for(auto cell : {0, 2}) {
+      std::ranges::rotate(after[cell], after[cell].begin() + 1);
+    }
+    REQUIRE(after != before);
+    REQUIRE(get_names() == after);
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    REQUIRE(get_names() == before);
+    REQUIRE(history.redo());
+    REQUIRE(get_names() == after);
   }
 
   TEST_CASE("repeat_grid_reset_in_nested_main") {
