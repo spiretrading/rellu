@@ -887,11 +887,16 @@ namespace {
     if(grid.m_column_count != original.m_grid.m_column_count ||
         !is_near(pitch.m_width, original_pitch.m_width) ||
         !is_near(pitch.m_height, original_pitch.m_height) ||
-        cells != original.m_cells) {
+        cells.size() != original.m_cells.size()) {
       return true;
     }
     for(auto i = std::size_t(0); i != cells.size(); ++i) {
-      if(!is_near(get_transform(document, cells[i]),
+      if(cells[i] != original.m_cells[i]) {
+        auto cell = document.find(original.m_cells[i]);
+        if(!cell || cell->m_parent != cells[i]) {
+          return true;
+        }
+      } else if(!is_near(get_transform(document, cells[i]),
           original.m_transforms[i])) {
         return true;
       }

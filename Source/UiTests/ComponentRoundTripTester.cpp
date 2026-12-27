@@ -623,6 +623,118 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("repeat_grid_cell_wrapped") {
+    enum class Place { CANVAS, MAIN, COPY };
+    using Boxes = std::map<NodeId, Rect>;
+    for(auto place : {Place::CANVAS, Place::MAIN, Place::COPY}) {
+      for(auto is_grid : {true, false}) {
+        for(auto index : {std::size_t(0), std::size_t(2)}) {
+          auto document = Document();
+          auto editor = Editor(document);
+          auto card = NodeId();
+          {
+            auto transaction = Transaction(document);
+            card = transaction.append(NodeId(), make_header("Card"), Group());
+            transaction.append(card,
+              make_header("Plate", make_translation(30, 20)),
+              make_rectangle(70, 24, make_color(255, 0, 0)));
+            transaction.append(card,
+              make_header("Dot", make_translation(40, 28)),
+              make_rectangle(8, 8, make_color(0, 0, 255)));
+            transaction.commit();
+          }
+          auto grid =
+            static_cast<const RepeatGridCommand&>(*editor.execute(
+              std::make_unique<RepeatGridCommand>(std::vector{card}))).
+                get_grid();
+          editor.execute(
+            std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
+          auto roots = std::vector{grid};
+          if(place != Place::CANVAS) {
+            auto board = static_cast<const GroupCommand&>(*editor.execute(
+              std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
+            auto& made =
+              static_cast<const MakeComponentCommand&>(*editor.execute(
+                std::make_unique<MakeComponentCommand>(std::vector{board})));
+            auto component = made.get_component();
+            roots = std::vector{
+              made.get_main(), insert(editor, component, NodeId())};
+          }
+          auto find_grid = [&] (const Document& document) {
+            if(place == Place::CANVAS) {
+              return roots.front();
+            }
+            return document.get(roots[place == Place::COPY ? 1 : 0]).
+              m_children.front();
+          };
+          auto get_boxes = [&] (const Document& document) {
+            auto boxes = Boxes();
+            auto pending = roots;
+            while(!pending.empty()) {
+              auto id = pending.back();
+              pending.pop_back();
+              auto& children = document.get(id).m_children;
+              pending.insert(
+                pending.end(), children.begin(), children.end());
+              if(find_rendered_node(document, id)->get_shape()) {
+                boxes.emplace(id, *get_bounds(
+                  document, id, get_world_transform(document, id)));
+              }
+            }
+            return boxes;
+          };
+          auto require_boxes = [&] (
+              const Document& document, const Boxes& expected) {
+            auto boxes = get_boxes(document);
+            for(auto& [id, box] : expected) {
+              REQUIRE(boxes.contains(id));
+              REQUIRE(boxes.at(id).m_x == doctest::Approx(box.m_x));
+              REQUIRE(boxes.at(id).m_y == doctest::Approx(box.m_y));
+              REQUIRE(boxes.at(id).m_width == doctest::Approx(box.m_width));
+              REQUIRE(boxes.at(id).m_height == doctest::Approx(box.m_height));
+            }
+          };
+          auto cells = document.get(find_grid(document)).m_children;
+          REQUIRE(cells.size() == 3);
+          auto expected = get_boxes(document);
+          auto wrapper = NodeId();
+          if(is_grid) {
+            wrapper = static_cast<const RepeatGridCommand&>(*editor.execute(
+              std::make_unique<RepeatGridCommand>(
+                std::vector{cells[index]}))).get_grid();
+          } else {
+            wrapper = static_cast<const GroupCommand&>(*editor.execute(
+              std::make_unique<GroupCommand>(
+                std::vector{cells[index]}))).get_group();
+          }
+          REQUIRE(
+            document.get(find_grid(document)).m_children[index] == wrapper);
+          require_boxes(document, expected);
+          require_round_trip(document);
+          auto reopened = Document();
+          import_xd(XdPackage(write_xd(document)), reopened);
+          require_boxes(reopened, expected);
+          REQUIRE(editor.undo());
+          require_boxes(document, expected);
+          REQUIRE(editor.redo());
+          require_boxes(document, expected);
+          if(is_grid) {
+            editor.execute(
+              std::make_unique<UngroupGridCommand>(std::vector{wrapper}));
+          } else {
+            editor.execute(
+              std::make_unique<UngroupCommand>(std::vector{wrapper}));
+          }
+          require_boxes(document, expected);
+          editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+            find_grid(document), Size(70, 156)));
+          REQUIRE(document.get(find_grid(document)).m_children.size() == 4);
+          require_boxes(document, expected);
+        }
+      }
+    }
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();
