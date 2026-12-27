@@ -2485,6 +2485,93 @@ TEST_SUITE("ComponentRoundTrip") {
     require_removed(reopened);
   }
 
+  TEST_CASE("state_left_by_copy") {
+    auto document = Document();
+    auto icon = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(NodeId(), make_header("Icon"), Group());
+      transaction.append(icon, make_header("Pin"),
+        make_rectangle(9, 9, make_color(0, 0, 0)));
+      transaction.append(icon, make_header("Dot"),
+        make_rectangle(4, 4, make_color(255, 0, 0)));
+      card = transaction.append(
+        NodeId(), make_header("Card", make_translation(0, 100)), Group());
+      transaction.append(card, make_header("Base"),
+        make_rectangle(90, 60, make_color(0, 0, 255)));
+      transaction.append(card, make_header("Label"), make_label(u"Time"));
+      auto tools = transaction.append(
+        card, make_header("Tools", make_translation(5, 30)), Group());
+      for(auto i : {1, 2}) {
+        transaction.append(tools, make_header("Tool " + std::to_string(i),
+          make_translation(12 * i, 0)),
+          make_rectangle(8, 8, make_color(0, 255, 0)));
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inner = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{icon}))).
+      get_component();
+    editor.execute(std::make_unique<InsertInstanceCommand>(
+      inner, card, make_translation(60, 30)));
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(component, "On", StateKind::NEW))).
+      get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto copy = insert(editor, component, NodeId());
+    for(auto& name : {"Tool 1", "Dot"}) {
+      auto layer = find_layer(document, copy, name);
+      execute(
+        editor, layer, std::make_unique<DeleteCommand>(std::vector{layer}));
+    }
+    auto nested = find_layer(document, copy, "Icon");
+    execute(editor, nested, std::make_unique<InsertNodeCommand>("Rectangle",
+      nested, make_header("Star", make_translation(9, 3)),
+      make_rectangle(4, 4, make_color(255, 255, 0))));
+    auto label = find_layer(document, copy, "Label");
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Price")));
+    auto take = [&] (const Document& document) {
+      auto nodes = std::vector<Node>();
+      auto pending = std::vector{copy};
+      while(!pending.empty()) {
+        auto node = document.get(pending.back());
+        pending.pop_back();
+        pending.insert(
+          pending.end(), node.m_children.begin(), node.m_children.end());
+        if(node.get_id() == copy) {
+          auto group = *node.get_group();
+          group.m_component_instance->m_states.clear();
+          node.m_payload = group;
+        }
+        nodes.push_back(std::move(node));
+      }
+      return nodes;
+    };
+    auto original = Document();
+    import_xd(XdPackage(write_xd(document)), original);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, state));
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(
+      get_instance_role(reopened.get(copy))->m_states.size() == 1);
+    REQUIRE(find_layer(reopened, copy, "Tool 1").is_nil());
+    auto next = Editor(reopened);
+    next.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, StateId()));
+    REQUIRE(take(reopened) == take(original));
+    require_round_trip(reopened);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

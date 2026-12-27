@@ -348,6 +348,174 @@ namespace {
     return node->m_children;
   }
 
+  NodeId find_root(const Document& document, const NodeId& id) {
+    auto root = id;
+    while(!document.get(root).m_parent.is_nil()) {
+      root = document.get(root).m_parent;
+    }
+    return root;
+  }
+
+  bool is_on_canvas_tree(const Document& document, const NodeId& id) {
+    return document.is_on_canvas(find_root(document, id));
+  }
+
+  StateId get_shown_state(
+      const Component& component, const ComponentInstance& role) {
+    if(role.m_state.is_nil()) {
+      return component.m_default_state;
+    }
+    return role.m_state;
+  }
+
+  std::unordered_set<InteractionId> find_inherited(
+      const Document& document, const NodeId& id,
+      const Component& component) {
+    auto trees = std::unordered_set<NodeId>({component.m_master});
+    for(auto& state : component.m_states) {
+      trees.insert(state.m_tree);
+    }
+    auto inherited = std::unordered_set<InteractionId>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      if(trees.contains(interaction.m_owner)) {
+        inherited.insert(derive_inherited_id(interaction.m_id, id));
+      }
+    }
+    return inherited;
+  }
+
+  bool differs_from_sources(const Document& document, const NodeId& id,
+      const std::vector<NodeId>& nodes, bool is_following) {
+    auto tree = get_source_tree(document, *get_instance_role(document.get(id)));
+    auto is_nested = !is_following && is_inside_instance(document, id);
+    auto pending = std::unordered_map<NodeId, std::vector<NodeId>>();
+    for(auto& node : nodes) {
+      auto reference = document.get(node).get_reference();
+      if(is_nested || !reference || reference->m_transform) {
+        pending[id].push_back(node);
+      }
+    }
+    for(auto depth = 0; depth != 256 && !pending.empty(); ++depth) {
+      auto next = std::unordered_map<NodeId, std::vector<NodeId>>();
+      for(auto& [instance, layers] : pending) {
+        auto sources = find_sources(document, instance, layers);
+        if(sources.size() != layers.size()) {
+          return true;
+        }
+        for(auto& [layer, source] : sources) {
+          if(!find_differences(document, layer, source).empty()) {
+            return true;
+          }
+          if(is_nested && find_root(document, source) != tree) {
+            auto host = find_instance(document, document.get(source).m_parent);
+            if(!host.is_nil()) {
+              next[host].push_back(source);
+            }
+          }
+        }
+      }
+      pending = std::move(next);
+    }
+    return false;
+  }
+
+  bool has_unrecorded_changes(
+      const Document& document, const NodeId& id, bool is_following) {
+    if(!is_on_canvas_tree(document, id)) {
+      return false;
+    }
+    for(auto ancestor = id; !ancestor.is_nil();
+        ancestor = find_instance(document, document.get(ancestor).m_parent)) {
+      if(get_instance_role(document.get(ancestor))->m_is_main) {
+        return false;
+      }
+    }
+    auto nodes = std::vector<NodeId>();
+    collect(document, id, nodes);
+    nodes.erase(nodes.begin());
+    if(differs_from_sources(document, id, nodes, is_following)) {
+      return true;
+    }
+    auto layers = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
+    for(auto ancestor = find_instance(document, document.get(id).m_parent);
+        !ancestor.is_nil();
+        ancestor = find_instance(document, document.get(ancestor).m_parent)) {
+      auto& overrides = get_instance_role(document.get(ancestor))->m_overrides;
+      if(std::ranges::any_of(overrides.m_properties, [&] (const auto& entry) {
+            return !entry.second.empty() && layers.contains(entry.first);
+          }) || std::ranges::any_of(overrides.m_added,
+            [&] (const auto& layer) { return layers.contains(layer); })) {
+        return true;
+      }
+    }
+    auto inherited =
+      std::unordered_map<NodeId, std::unordered_set<InteractionId>>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      auto& owner = interaction.m_owner;
+      if(!layers.contains(owner)) {
+        continue;
+      }
+      auto role = get_instance_role(document.get(owner));
+      if(!role) {
+        return true;
+      }
+      auto entry = inherited.find(owner);
+      if(entry == inherited.end()) {
+        entry = inherited.emplace(owner, find_inherited(document, owner,
+          get_component(document, role->m_component))).first;
+      }
+      if(!entry->second.contains(interaction.m_id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool has_own_changes(
+      const Document& document, const NodeId& id, bool is_following) {
+    return has_overrides(document, id) ||
+      has_unrecorded_changes(document, id, is_following);
+  }
+
+  bool is_state_kept(const Document& document, const NodeId& id) {
+    return !is_on_canvas_tree(document, id) ||
+      has_own_changes(document, id, false);
+  }
+
+  void rekey_root(Overrides& overrides, const NodeId& from, const NodeId& to) {
+    auto names = overrides.m_properties.extract(from);
+    if(!names.empty()) {
+      names.key() = to;
+      overrides.m_properties.insert(std::move(names));
+    }
+  }
+
+  struct Layer {
+    NodeHeader m_header;
+    Payload m_payload;
+    std::vector<Layer> m_children;
+  };
+
+  std::vector<Layer> take_children(
+      const Document& document, const NodeId& id) {
+    auto layers = std::vector<Layer>();
+    for(auto& child : document.get(id).m_children) {
+      auto& node = document.get(child);
+      layers.push_back(Layer(node.m_header, node.m_payload,
+        take_children(document, child)));
+    }
+    return layers;
+  }
+
+  void put_layer(Transaction& transaction, const NodeId& parent,
+      std::size_t index, Layer layer) {
+    auto id = transaction.insert(parent, index, std::move(layer.m_header),
+      std::move(layer.m_payload));
+    for(auto i = std::size_t(0); i != layer.m_children.size(); ++i) {
+      put_layer(transaction, id, i, std::move(layer.m_children[i]));
+    }
+  }
+
   void drop_kept(
       const Document& document, std::vector<Interaction>& interactions) {
     std::erase_if(interactions, [&] (const auto& interaction) {
@@ -366,8 +534,11 @@ namespace {
             m_component(&get_component(document, m_role.m_component)) {}
 
       void run(const StateId& state, bool keeps_overrides,
-          const NodeId& canonical) {
+          const NodeId& canonical, bool is_switched) {
         keeps_overrides = keeps_overrides && !m_role.m_is_main;
+        is_switched = is_switched && !m_role.m_is_main;
+        m_is_kept = is_switched &&
+          has_own_changes(*m_document, m_instance, !canonical.is_nil());
         auto new_state = state;
         if(new_state == m_component->m_default_state) {
           new_state = StateId();
@@ -437,7 +608,10 @@ namespace {
         }
         for(auto& removed : m_role.m_overrides.m_removed) {
           if(keeps_overrides) {
-            m_removed.insert(to_master(removed));
+            auto owner = m_role.m_overrides.m_owners.find(removed);
+            m_removed.emplace(to_master(removed),
+              owner == m_role.m_overrides.m_owners.end() ?
+                NodeId() : owner->second);
           }
         }
         auto root_names = std::vector<std::string>();
@@ -453,20 +627,42 @@ namespace {
             m_interactions.push_back(interaction);
           }
         }
-        for(auto& child : std::vector<NodeId>(
-            m_document->get(m_instance).m_children)) {
-          if(!added.contains(child)) {
+        auto active = m_is_kept ?
+          take_children(*m_document, m_instance) : std::vector<Layer>();
+        auto children =
+          std::vector<NodeId>(m_document->get(m_instance).m_children);
+        for(auto& child : children) {
+          if(m_is_kept || !added.contains(child)) {
             m_transaction->remove(child);
           }
         }
         drop_kept(*m_document, m_interactions);
+        auto overflow = m_role.m_overflow;
+        if(m_is_kept) {
+          role.m_states.push_back(store(std::move(active)));
+          std::erase_if(children, [&] (const auto& child) {
+            return !added.contains(child);
+          });
+          for(auto& child : children) {
+            clone_subtree(*m_document, *m_transaction, child, m_instance,
+              m_document->get(m_instance).m_children.size(), m_renamed);
+          }
+        }
         m_role = role;
         m_role.m_sync_map.clear();
         m_role.m_overrides.m_properties.clear();
         m_role.m_overrides.m_removed.clear();
         m_role.m_overrides.m_reordered.clear();
+        m_role.m_overrides.m_owners.clear();
         if(!keeps_overrides) {
           m_role.m_overrides = Overrides();
+        } else if(m_is_kept) {
+          auto layers = std::exchange(m_role.m_overrides.m_added, {});
+          for(auto& layer : layers) {
+            if(auto copy = m_renamed.find(layer); copy != m_renamed.end()) {
+              m_role.m_overrides.m_added.push_back(copy->second);
+            }
+          }
         } else {
           std::erase_if(m_role.m_overrides.m_added, [&] (const auto& id) {
             return !m_document->find(id);
@@ -482,6 +678,9 @@ namespace {
           m_role.m_size = source->m_size;
           m_role.m_overflow = source->m_overflow;
         }
+        if(!m_removed.empty()) {
+          find_opened(tree);
+        }
         auto index = std::size_t(0);
         for(auto& child : m_document->get(tree).m_children) {
           if(build(child, m_instance, index)) {
@@ -489,8 +688,17 @@ namespace {
           }
         }
         if(keeps_overrides) {
-          for(auto& master : m_removed) {
-            m_role.m_overrides.m_removed.push_back(to_source(master));
+          for(auto& [master, owner] : m_removed) {
+            auto source = to_source(master);
+            m_role.m_overrides.m_removed.push_back(source);
+            keep_owner(source, owner);
+          }
+          for(auto& [layer, owner] : role.m_overrides.m_owners) {
+            auto copy = m_renamed.find(layer);
+            auto& id = copy == m_renamed.end() ? layer : copy->second;
+            if(std::ranges::contains(m_role.m_overrides.m_added, id)) {
+              keep_owner(id, owner);
+            }
           }
           if(!root_names.empty()) {
             m_role.m_overrides.m_properties.emplace(m_instance, root_names);
@@ -498,18 +706,37 @@ namespace {
         }
         if(auto values = resolve_node(*m_document, tree)) {
           auto root = m_document->get(m_instance);
-          if(update_properties(root, *values, true, root_names)) {
+          if(is_switched) {
+            root.m_header.m_transform = root.m_header.m_transform *
+              make_translation(overflow.m_left - m_role.m_overflow.m_left,
+                overflow.m_top - m_role.m_overflow.m_top);
+          }
+          if(update_properties(root, *values, true, root_names) ||
+              root.m_header != m_document->get(m_instance).m_header) {
             m_transaction->replace_header(root.m_header);
           }
         }
         auto group = *m_document->get(m_instance).get_group();
         group.m_component_instance = m_role;
+        if(m_is_kept && group.m_stack) {
+          auto& spacing = group.m_stack->m_spacing;
+          for(auto& [layer, copy] : m_renamed) {
+            if(auto margin = spacing.extract(layer)) {
+              margin.key() = copy;
+              spacing.insert(std::move(margin));
+            }
+          }
+        }
         keep_margins(m_instance, group);
         m_transaction->replace_payload(m_instance, std::move(group));
         for(auto& interaction : m_interactions) {
           if(m_document->find(interaction.m_owner)) {
             m_transaction->add_interaction(interaction);
           }
+        }
+        if(m_is_kept) {
+          copy_interactions();
+          share_overrides();
         }
       }
 
@@ -526,10 +753,175 @@ namespace {
         m_values;
       std::unordered_map<NodeId, std::optional<double>> m_margins;
       std::unordered_set<NodeId> m_overridden;
-      std::unordered_set<NodeId> m_removed;
+      std::unordered_map<NodeId, NodeId> m_removed;
+      std::unordered_set<NodeId> m_opened;
+      bool m_is_kept = false;
+      std::unordered_map<NodeId, NodeId> m_renamed;
       std::vector<Interaction> m_interactions;
       std::vector<std::map<NodeId, std::vector<std::string>>> m_nested_names;
       std::unordered_map<NodeId, NodeId> m_built;
+
+      void keep_owner(const NodeId& layer, const NodeId& owner) {
+        auto& owners = m_role.m_overrides.m_owners;
+        if(auto copy = m_renamed.find(owner); copy != m_renamed.end()) {
+          owners.emplace(layer, copy->second);
+        } else if(owner == m_instance ||
+            !m_is_kept && m_document->find(owner)) {
+          owners.emplace(layer, owner);
+        }
+      }
+
+      ComponentState store(std::vector<Layer> layers) {
+        auto& node = m_document->get(m_instance);
+        auto header = NodeHeader();
+        header.m_id = generate_node_id();
+        header.m_name = node.m_header.m_name;
+        header.m_has_custom_name = node.m_header.m_has_custom_name;
+        header.m_transform = node.m_header.m_transform;
+        header.m_rotation = node.m_header.m_rotation;
+        auto group = *node.get_group();
+        group.m_component_instance = std::nullopt;
+        auto state = ComponentState();
+        state.m_id = get_shown_state(*m_component, m_role);
+        state.m_name = header.m_name;
+        state.m_tree =
+          m_transaction->insert_root(std::move(header), std::move(group));
+        state.m_sync_map = m_role.m_sync_map;
+        state.m_overrides = m_role.m_overrides;
+        rekey_root(state.m_overrides, m_instance, state.m_tree);
+        state.m_size = m_role.m_size;
+        state.m_overflow = m_role.m_overflow;
+        for(auto i = std::size_t(0); i != layers.size(); ++i) {
+          put_layer(*m_transaction, state.m_tree, i, std::move(layers[i]));
+        }
+        return state;
+      }
+
+      bool find_opened(const NodeId& id) {
+        auto is_opened = false;
+        for(auto& child : get_rendered_children(*m_document, id)) {
+          if(m_removed.contains(to_master(child))) {
+            is_opened = true;
+          } else if(find_opened(child)) {
+            is_opened = true;
+          }
+        }
+        if(is_opened) {
+          m_opened.insert(id);
+        }
+        return is_opened;
+      }
+
+      void copy_interactions() {
+        auto inherited =
+          std::unordered_map<NodeId, std::map<InteractionId, InteractionId>>();
+        auto find_id = [&] (const Interaction& interaction,
+            const NodeId& copy) {
+          auto& owner = interaction.m_owner;
+          auto role = get_instance_role(m_document->get(owner));
+          if(!role) {
+            return generate_node_id();
+          }
+          auto entry = inherited.find(owner);
+          if(entry == inherited.end()) {
+            entry = inherited.emplace(
+              owner, std::map<InteractionId, InteractionId>()).first;
+            auto& component = get_component(*m_document, role->m_component);
+            auto trees = std::unordered_set<NodeId>({component.m_master});
+            for(auto& state : component.m_states) {
+              trees.insert(state.m_tree);
+            }
+            for(auto& source : m_document->get_prototype().m_interactions) {
+              if(trees.contains(source.m_owner)) {
+                entry->second.emplace(derive_inherited_id(source.m_id, owner),
+                  derive_inherited_id(source.m_id, copy));
+              }
+            }
+          }
+          auto id = entry->second.find(interaction.m_id);
+          return id == entry->second.end() ? generate_node_id() : id->second;
+        };
+        for(auto& interaction : m_interactions) {
+          auto copy = m_renamed.find(interaction.m_owner);
+          if(copy == m_renamed.end() || !m_document->find(copy->second)) {
+            continue;
+          }
+          auto copied = interaction;
+          copied.m_id = find_id(interaction, copy->second);
+          copied.m_owner = copy->second;
+          m_transaction->add_interaction(std::move(copied));
+        }
+      }
+
+      void share_overrides() {
+        auto share = [&] (Overrides& overrides) {
+          auto is_changed = false;
+          for(auto& [layer, copy] : m_renamed) {
+            auto names = overrides.m_properties.find(layer);
+            if(names != overrides.m_properties.end()) {
+              auto shared = names->second;
+              is_changed |= overrides.m_properties.emplace(
+                copy, std::move(shared)).second;
+            }
+            if(std::ranges::contains(overrides.m_added, layer)) {
+              overrides.m_added.push_back(copy);
+              is_changed = true;
+            }
+          }
+          return is_changed;
+        };
+        auto id = m_instance;
+        for(auto depth = 0; depth != 256; ++depth) {
+          auto parent = m_document->get(id).m_parent;
+          if(!parent.is_nil()) {
+            id = parent;
+            if(get_instance_role(m_document->get(id))) {
+              auto group = *m_document->get(id).get_group();
+              if(share(group.m_component_instance->m_overrides)) {
+                m_transaction->replace_payload(id, std::move(group));
+              }
+            }
+            continue;
+          }
+          if(m_document->is_on_canvas(id)) {
+            return;
+          }
+          for(auto& entry : m_document->get_resources().m_components) {
+            if(entry.second.m_master == id) {
+              return;
+            }
+            for(auto i = std::size_t(0);
+                i != entry.second.m_states.size(); ++i) {
+              if(entry.second.m_states[i].m_tree == id) {
+                auto component = entry.second;
+                if(share(component.m_states[i].m_overrides)) {
+                  m_transaction->replace_component(std::move(component));
+                }
+                return;
+              }
+            }
+          }
+          auto owner = NodeId();
+          m_document->get_nodes().for_each([&] (const Node& node) {
+            auto role = get_instance_role(node);
+            if(role && std::ranges::contains(
+                role->m_states, id, &ComponentState::m_tree)) {
+              owner = node.get_id();
+            }
+          });
+          if(owner.is_nil()) {
+            return;
+          }
+          auto group = *m_document->get(owner).get_group();
+          for(auto& state : group.m_component_instance->m_states) {
+            if(state.m_tree == id && share(state.m_overrides)) {
+              m_transaction->replace_payload(owner, group);
+              break;
+            }
+          }
+          id = owner;
+        }
+      }
 
       std::vector<std::string> find_names(const NodeId& id) const {
         auto names = std::vector<std::string>();
@@ -606,14 +998,26 @@ namespace {
         auto id = generate_node_id();
         auto previous = NodeId();
         if(auto old = m_old.find(master); old != m_old.end() &&
-            !m_document->find(old->second)) {
-          id = old->second;
+            !m_renamed.contains(old->second) &&
+            (m_is_kept || !m_document->find(old->second))) {
           previous = old->second;
+          if(!m_is_kept) {
+            id = previous;
+          }
+        }
+        if(!previous.is_nil()) {
+          m_renamed.emplace(previous, id);
+          if(auto margin = m_margins.find(previous);
+              margin != m_margins.end()) {
+            auto value = margin->second;
+            m_margins.emplace(id, value);
+          }
         }
         auto& parent_payload = m_document->get(parent).m_payload;
         auto rendered = find_rendered_node(*m_document, source);
         auto is_full =
           (!previous.is_nil() && m_overridden.contains(previous)) ||
+          m_opened.contains(source) ||
           !can_contain(parent_payload, NodeKind::REFERENCE) ||
           rendered && get_instance_role(*rendered);
         if(!is_full) {
@@ -718,7 +1122,7 @@ namespace {
   void rebuild(const Document& document, Transaction& transaction,
       const NodeId& instance, const StateId& state, bool keeps_overrides) {
     auto rebuild = Rebuild(document, transaction, instance);
-    rebuild.run(state, keeps_overrides, NodeId());
+    rebuild.run(state, keeps_overrides, NodeId(), false);
   }
 
   void materialize_own(const Document& document, Transaction& transaction,
@@ -791,64 +1195,6 @@ namespace {
       }
     }
     return false;
-  }
-
-  bool is_on_canvas_tree(const Document& document, const NodeId& id) {
-    auto current = id;
-    for(auto depth = 0; depth != 256; ++depth) {
-      auto& node = document.get(current);
-      if(node.m_parent.is_nil()) {
-        return document.is_on_canvas(current);
-      }
-      current = node.m_parent;
-    }
-    return false;
-  }
-
-  StateId get_shown_state(
-      const Component& component, const ComponentInstance& role) {
-    if(role.m_state.is_nil()) {
-      return component.m_default_state;
-    }
-    return role.m_state;
-  }
-
-  bool is_state_kept(const Document& document, const NodeId& id) {
-    return !is_on_canvas_tree(document, id) || has_overrides(document, id);
-  }
-
-  void rekey_root(Overrides& overrides, const NodeId& from, const NodeId& to) {
-    auto names = overrides.m_properties.extract(from);
-    if(!names.empty()) {
-      names.key() = to;
-      overrides.m_properties.insert(std::move(names));
-    }
-  }
-
-  struct Layer {
-    NodeHeader m_header;
-    Payload m_payload;
-    std::vector<Layer> m_children;
-  };
-
-  std::vector<Layer> take_children(
-      const Document& document, const NodeId& id) {
-    auto layers = std::vector<Layer>();
-    for(auto& child : document.get(id).m_children) {
-      auto& node = document.get(child);
-      layers.push_back(Layer(node.m_header, node.m_payload,
-        take_children(document, child)));
-    }
-    return layers;
-  }
-
-  void put_layer(Transaction& transaction, const NodeId& parent,
-      std::size_t index, Layer layer) {
-    auto id = transaction.insert(parent, index, std::move(layer.m_header),
-      std::move(layer.m_payload));
-    for(auto i = std::size_t(0); i != layer.m_children.size(); ++i) {
-      put_layer(transaction, id, i, std::move(layer.m_children[i]));
-    }
   }
 
   bool restore_state(const Document& document, Transaction& transaction,
@@ -959,22 +1305,6 @@ namespace {
       current = node.m_parent;
     }
     return false;
-  }
-
-  std::unordered_set<InteractionId> find_inherited(
-      const Document& document, const NodeId& id,
-      const Component& component) {
-    auto trees = std::unordered_set<NodeId>({component.m_master});
-    for(auto& state : component.m_states) {
-      trees.insert(state.m_tree);
-    }
-    auto inherited = std::unordered_set<InteractionId>();
-    for(auto& interaction : document.get_prototype().m_interactions) {
-      if(trees.contains(interaction.m_owner)) {
-        inherited.insert(derive_inherited_id(interaction.m_id, id));
-      }
-    }
-    return inherited;
   }
 
   NodeId swap_instance(const Document& document, Transaction& transaction,
@@ -1567,7 +1897,8 @@ void SetInstanceStateCommand::apply(
     if(restore_state(document, transaction, id, state)) {
       continue;
     }
-    rebuild(document, transaction, id, state, true);
+    auto rebuild = Rebuild(document, transaction, id);
+    rebuild.run(state, true, NodeId(), true);
   }
 }
 
@@ -1578,7 +1909,7 @@ void Rellu::follow_instance_state(const Document& document,
     return;
   }
   auto rebuild = Rebuild(document, transaction, copy);
-  rebuild.run(state, true, canonical);
+  rebuild.run(state, true, canonical, true);
 }
 
 void Rellu::resync_instance(
@@ -1833,7 +2164,8 @@ void RemoveStateCommand::apply(
   }
   auto tree = state->m_tree;
   for(auto& id : find_instances(document, m_component)) {
-    if(get_instance_role(document.get(id))->m_state == m_state) {
+    if(get_instance_role(document.get(id))->m_state == m_state &&
+        !restore_state(document, transaction, id, StateId())) {
       rebuild(document, transaction, id, StateId(), true);
     }
     auto group = *document.get(id).get_group();
