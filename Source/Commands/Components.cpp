@@ -1201,6 +1201,30 @@ namespace {
     return number;
   }
 
+  struct Numbering {
+    std::unordered_set<std::string> m_names;
+    int m_highest = 0;
+
+    void add(const NodeHeader& header, std::string_view base) {
+      if(header.m_has_custom_name) {
+        return;
+      }
+      if(auto number = get_instance_number(header.m_name, base)) {
+        m_highest = std::max(m_highest, *number);
+      }
+    }
+  };
+
+  std::string make_numbered_name(const Document& document,
+      const Component& component, const Numbering& numbering) {
+    auto master = document.find(component.m_master);
+    if(!master || master->m_header.m_has_custom_name) {
+      return component.m_name;
+    }
+    return component.m_name + std::string(NUMBER_SEPARATOR) +
+      std::to_string(numbering.m_highest + 1);
+  }
+
   bool is_in_copy(const Document& document, const NodeId& id) {
     auto root = id;
     for(auto current = id; !current.is_nil();
@@ -2008,22 +2032,11 @@ std::string Rellu::make_instance_name(
   if(entry == components.end()) {
     return std::string();
   }
-  auto& name = entry->second.m_name;
-  auto master = document.find(entry->second.m_master);
-  if(!master || master->m_header.m_has_custom_name) {
-    return name;
-  }
-  auto highest = 0;
+  auto numbering = Numbering();
   for(auto& instance : find_instances(document, component)) {
-    auto& header = document.get(instance).m_header;
-    if(header.m_has_custom_name) {
-      continue;
-    }
-    if(auto number = get_instance_number(header.m_name, name)) {
-      highest = std::max(highest, *number);
-    }
+    numbering.add(document.get(instance).m_header, entry->second.m_name);
   }
-  return name + std::string(NUMBER_SEPARATOR) + std::to_string(highest + 1);
+  return make_numbered_name(document, entry->second, numbering);
 }
 
 NodeId Rellu::insert_instance(const Document& document,
@@ -5008,6 +5021,19 @@ namespace {
         }
         auto inserted = std::unordered_set<NodeId>(
           changes.m_inserted.begin(), changes.m_inserted.end());
+        auto numberings = std::unordered_map<ComponentId, Numbering>();
+        m_document->get_nodes().for_each([&] (const auto& node) {
+          auto role = get_instance_role(node);
+          auto component = role ? find_component(role->m_component) : nullptr;
+          if(!component) {
+            return;
+          }
+          auto& numbering = numberings[role->m_component];
+          numbering.add(node.m_header, component->m_name);
+          if(!inserted.contains(node.get_id())) {
+            numbering.m_names.insert(node.m_header.m_name);
+          }
+        });
         for(auto& id : changes.m_inserted) {
           auto node = m_document->find(id);
           auto role = node ? get_instance_role(*node) : nullptr;
@@ -5017,18 +5043,12 @@ namespace {
               is_in_copied_artboard(*node, inserted)) {
             continue;
           }
-          auto is_taken = false;
-          for(auto& instance : find_instances(*m_document, role->m_component)) {
-            if(instance != id && !inserted.contains(instance) &&
-                m_document->get(instance).m_header.m_name ==
-                  node->m_header.m_name) {
-              is_taken = true;
-              break;
-            }
-          }
-          if(is_taken) {
+          auto& numbering = numberings[role->m_component];
+          if(numbering.m_names.contains(node->m_header.m_name)) {
             auto header = node->m_header;
-            header.m_name = make_instance_name(*m_document, role->m_component);
+            header.m_name =
+              make_numbered_name(*m_document, *component, numbering);
+            numbering.add(header, component->m_name);
             m_transaction->replace_header(std::move(header));
           }
         }
