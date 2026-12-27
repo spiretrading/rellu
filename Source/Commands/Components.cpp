@@ -2584,6 +2584,34 @@ namespace {
         return true;
       }
 
+      std::optional<Matrix> find_unchanged_place(const NodeId& id) const {
+        auto node = lookup_unchanged(id);
+        if(!node) {
+          return get_transform(*m_document, id);
+        }
+        if(auto reference = node->get_reference()) {
+          return reference->m_transform;
+        }
+        return node->m_header.m_transform;
+      }
+
+      bool is_inserted(const NodeId& id) const {
+        auto is_absent = [&] (const auto& records) {
+          auto entry = records.find(id);
+          return entry != records.end() && !entry->second;
+        };
+        return is_absent(m_unchanged) || m_originals && is_absent(*m_originals);
+      }
+
+      bool was_placed_alike(const NodeId& copy, const NodeId& source) const {
+        if(is_inserted(copy) || is_inserted(source)) {
+          return true;
+        }
+        auto place = find_unchanged_place(copy);
+        auto source_place = find_unchanged_place(source);
+        return !place || !source_place || is_near(*place, *source_place);
+      }
+
       Matrix place_along_stack(
           const NodeId& id, const NodeId& source, Matrix transform) const {
         auto axis = find_stack_axis(id);
@@ -2658,25 +2686,6 @@ namespace {
         write_sync_maps();
       }
 
-      std::unordered_set<NodeId> find_insertion_holders() {
-        index_originals();
-        auto holders = std::unordered_set<NodeId>();
-        for(auto& [id, record] : *m_originals) {
-          if(record) {
-            continue;
-          }
-          auto node = m_document->find(id);
-          for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
-            if(node->m_parent.is_nil() ||
-                !holders.insert(node->m_parent).second) {
-              break;
-            }
-            node = m_document->find(node->m_parent);
-          }
-        }
-        return holders;
-      }
-
       void keep_shown_placements(
           const Context& main, std::vector<NodeId>& placed) {
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2684,15 +2693,12 @@ namespace {
           indices.try_emplace(id, indices.size());
         }
         auto copies = find_placed_copies(main, indices);
-        auto holders = find_insertion_holders();
         std::erase_if(placed, [&] (const auto& id) {
           auto& node = m_document->get(id);
-          auto is_filled = holders.contains(node.m_parent);
           return std::ranges::any_of(copies[indices.at(id)],
             [&] (const auto& copy) {
               auto shown = get_transform(*m_document, copy);
-              return is_filled ? !is_near(shown, node.m_header.m_transform) :
-                shown != node.m_header.m_transform;
+              return !is_near(shown, node.m_header.m_transform);
             });
         });
       }
@@ -2727,7 +2733,8 @@ namespace {
                       *job.m_context, parent, m_document->get(id).m_parent)).
                         first;
                   }
-                  if(!stack->second || is_placed_alike(copy, id)) {
+                  if(!stack->second || is_placed_alike(copy, id) ||
+                      is_padded(parent) && !was_placed_alike(copy, id)) {
                     continue;
                   }
                   if(auto target = make_placed(*job.m_context, copy, id)) {
