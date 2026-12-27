@@ -1362,8 +1362,14 @@ namespace {
   void restore_ids(const Document& document, Transaction& transaction,
       const NodeId& id, const std::unordered_map<NodeId, NodeId>& ids) {
     auto node = document.find(id);
-    if(!node || !node->get_reference() ||
-        node->get_reference()->m_has_children) {
+    if(!node) {
+      return;
+    } else if(!node->get_reference()) {
+      for(auto& child : std::vector<NodeId>(node->m_children)) {
+        restore_ids(document, transaction, child, ids);
+      }
+      return;
+    } else if(node->get_reference()->m_has_children) {
       return;
     }
     auto reference = *node->get_reference();

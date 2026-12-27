@@ -1435,6 +1435,88 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("reset_in_nested_main_keeps_own_layers_of_groups") {
+    for(auto i = 0; i != 4; ++i) {
+      CAPTURE(i);
+      auto is_deep = i % 2 == 1;
+      auto is_repeated = i >= 2;
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto transaction = Transaction(document);
+      auto cluster =
+        transaction.append(parts.m_group, make_header("Cluster"), Group());
+      for(auto x : {60, 70}) {
+        transaction.append(cluster,
+          make_header("Dot", make_translation(x, 5)),
+          make_rectangle_shape(8, 8));
+      }
+      transaction.commit();
+      auto history = History(document);
+      if(is_repeated) {
+        auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{cluster})));
+        history.execute(std::make_unique<ResizeRepeatGridCommand>(
+          made.get_grid(), Size(90, 8)));
+      }
+      auto icon = make_component(history, parts.m_group);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto wrap = [&] (NodeId id) {
+        run(id, std::make_unique<GroupCommand>(std::vector{id}));
+        id = document.get(id).m_parent;
+        auto component = make_component(history, id);
+        return std::pair(component, id);
+      };
+      auto button =
+        wrap(add_instance(history, icon, parts.m_artboard, 200, 20));
+      auto card = wrap(
+        add_instance(history, button.first, parts.m_artboard, 20, 100));
+      auto outer =
+        add_instance(history, card.first, parts.m_artboard, 200, 100);
+      auto get_button = [&] (const NodeId& root) {
+        return document.get(root).m_children.front();
+      };
+      auto get_icon = [&] (const NodeId& root) {
+        return document.get(get_button(root)).m_children.front();
+      };
+      auto get_dot = [&] (const NodeId& icon) {
+        auto group = document.get(icon).m_children.back();
+        if(is_repeated) {
+          REQUIRE(document.get(group).m_children.size() >= 2);
+          group = document.get(group).m_children[1];
+        }
+        return document.get(group).m_children.front();
+      };
+      auto start = resolve_node(document, get_dot(get_icon(card.second))).
+        get_shape()->m_style.m_fill;
+      auto edited = Fill(SolidFill(make_color(0, 0, 255)));
+      auto dot = get_dot(get_icon(card.second));
+      run(dot, make_fill(dot, make_color(0, 0, 255)));
+      dot = get_dot(get_icon(outer));
+      run(dot, std::make_unique<SetOpacityCommand>(std::vector{dot}, 0.25));
+      auto require_dots = [&] (const Fill& fill) {
+        for(auto& root : {card.second, outer}) {
+          auto dot = resolve_node(document, get_dot(get_icon(root)));
+          REQUIRE(dot.get_shape()->m_style.m_fill == fill);
+          REQUIRE(dot.m_header.m_opacity == (root == outer ? 0.25 : 1));
+        }
+        require_xd_form(document);
+      };
+      require_dots(edited);
+      auto target =
+        is_deep ? get_icon(card.second) : get_button(card.second);
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      require_dots(start);
+      REQUIRE(history.undo());
+      require_dots(edited);
+      REQUIRE(history.redo());
+      require_dots(start);
+    }
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);
