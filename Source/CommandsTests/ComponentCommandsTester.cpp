@@ -8016,11 +8016,14 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(document.get(id).m_header.m_opacity == 0.5);
     }
     require_cells({size, wide, size}, {5, 11, 5}, StateId());
-    history.execute(std::make_unique<SetInstanceStateCommand>(
-      std::vector{other}, state));
-    require_cells({size, Size(60, 36), size}, {5, 11, 5}, state);
-    REQUIRE(history.undo());
-    require_cells({size, wide, size}, {5, 11, 5}, StateId());
+    for(auto& selection : {
+        std::vector{other}, std::vector{other, edited}, get_instances()}) {
+      history.execute(
+        std::make_unique<SetInstanceStateCommand>(selection, state));
+      require_cells({size, Size(60, 36), size}, {5, 11, 5}, state);
+      REQUIRE(history.undo());
+      require_cells({size, wide, size}, {5, 11, 5}, StateId());
+    }
     history.execute(
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 30)));
     require_cells({size, wide, size, size}, {5, 11, 5, 5}, StateId());

@@ -1409,19 +1409,22 @@ void SetInstanceStateCommand::apply(
   auto instances = get_instances(document, m_nodes);
   auto selected =
     std::unordered_set<NodeId>(instances.begin(), instances.end());
+  auto followers = std::unordered_set<NodeId>();
   for(auto i = std::size_t(0), count = instances.size(); i != count; ++i) {
     auto role = *get_instance_role(document.get(instances[i]));
-    if(role.m_is_main) {
+    if(role.m_is_main || followers.contains(instances[i])) {
       continue;
     }
     for(auto& id : find_cell_counterparts(document, instances[i])) {
       auto rendered = find_rendered_node(document, id);
       auto counterpart = rendered ? get_instance_role(*rendered) : nullptr;
       if(counterpart && !counterpart->m_is_main &&
-          counterpart->m_component == role.m_component &&
-          selected.insert(id).second) {
-        materialize_reference(document, transaction, id);
-        instances.push_back(id);
+          counterpart->m_component == role.m_component) {
+        followers.insert(id);
+        if(selected.insert(id).second) {
+          materialize_reference(document, transaction, id);
+          instances.push_back(id);
+        }
       }
     }
   }
