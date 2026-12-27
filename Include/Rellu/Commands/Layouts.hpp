@@ -1,6 +1,7 @@
 #ifndef RELLU_COMMANDS_LAYOUTS_HPP
 #define RELLU_COMMANDS_LAYOUTS_HPP
 #include <optional>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
@@ -268,6 +269,17 @@ namespace Rellu {
    */
   bool refresh_layouts(Document& document, const ChangeSet& changes,
     const LayoutOptions& options);
+
+  /**
+   * Returns whether a change to a layer in a cell of a repeat grid reaches
+   * the layer's counterparts in every other cell of the grid.
+   * @param before The layer before the change.
+   * @param after The layer after the change.
+   * @param property The name an instance's overrides give the property.
+   * @return <code>true</code> iff the change reaches the other cells.
+   */
+  bool is_shared_by_cells(
+    const Node& before, const Node& after, std::string_view property);
 
   /**
    * Returns the stacks and padded groups whose content changed.

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
@@ -371,12 +372,13 @@ namespace {
     NodeId m_copy;
     ComponentId m_component;
 
-    explicit GridCopy(bool is_nested)
+    explicit GridCopy(bool is_nested, std::size_t layer = 0)
         : m_main(build_row(m_document)),
           m_history(m_document) {
       auto cell = m_document.get(m_main).m_children.back();
       if(is_nested) {
-        repeat(m_document.get(cell).m_children.front(), Size(40, 8));
+        repeat(m_document.get(cell).m_children[layer],
+          layer == 0 ? Size(40, 8) : Size(90, 20));
       }
       repeat(cell, Size(350, 80));
       m_component = make_component(m_history, m_main);
@@ -418,6 +420,82 @@ namespace {
     std::function<void (GridCopy&, const NodeId&, bool)> m_apply;
     std::function<bool (const Document&, const NodeId&)> m_is_own;
   };
+
+  struct CellChange {
+    std::string m_property;
+    std::size_t m_layer;
+    std::function<void (GridCopy&, const NodeId&, bool)> m_apply;
+    std::function<bool (const Node&, const Node&)> m_is_same;
+  };
+
+  std::vector<CellChange> make_cell_changes(
+      const std::vector<ImageId>& images) {
+    auto apply = [] (auto make) {
+      return [=] (auto& grid, const auto& id, auto is_own) {
+        edit(grid.m_history, id, make(grid.m_document, id, is_own));
+      };
+    };
+    auto fill = [=] (const auto&, const auto& id, auto is_own) {
+      auto image = ImageFill();
+      image.m_image = images[is_own ? 1 : 2];
+      image.m_size = Size(10, 10);
+      return std::make_unique<SetFillCommand>(std::vector{id}, Fill(image));
+    };
+    auto has_same_fill = [] (const auto& left, const auto& right) {
+      return left.get_shape()->m_style.m_fill ==
+        right.get_shape()->m_style.m_fill;
+    };
+    auto changes = std::vector<CellChange>();
+    changes.emplace_back("name", 2,
+      apply([] (const auto&, const auto& id, auto is_own) {
+        return std::make_unique<RenameCommand>(id, is_own ? "Own" : "New");
+      }), [] (const auto& left, const auto& right) {
+        return left.m_header.m_name == right.m_header.m_name;
+      });
+    changes.emplace_back("text", 2,
+      apply([] (const auto& document, const auto& id, auto is_own) {
+        auto text = *resolve_node(document, id).get_text();
+        text.m_content = Shared<std::u16string>(is_own ? u"Own" : u"New");
+        return std::make_unique<EditTextCommand>(id, text);
+      }), [] (const auto& left, const auto& right) {
+        return *left.get_text()->m_content == *right.get_text()->m_content;
+      });
+    changes.emplace_back("rangedStyles", 2,
+      apply([] (const auto&, const auto& id, auto is_own) {
+        auto style = TextStyleEdit();
+        style.m_size = is_own ? 20 : 11;
+        return std::make_unique<SetTextStyleCommand>(
+          id, TextRange(0, 1), style);
+      }), [] (const auto& left, const auto& right) {
+        return left.get_text()->m_runs == right.get_text()->m_runs;
+      });
+    changes.emplace_back("textFrame", 2,
+      apply([] (const auto&, const auto& id, auto is_own) {
+        return std::make_unique<SetTextFrameCommand>(std::vector{id},
+          is_own ? TextFrameKind::AUTO_HEIGHT : TextFrameKind::AUTO_WIDTH,
+          estimate_text_bounds);
+      }), [] (const auto& left, const auto& right) {
+        return left.get_text()->m_frame == right.get_text()->m_frame;
+      });
+    changes.emplace_back("aspectLock", 0,
+      apply([] (const auto&, const auto& id, auto) {
+        return std::make_unique<SetAspectLockCommand>(std::vector{id}, true);
+      }), [] (const auto& left, const auto& right) {
+        return left.m_header.m_aspect_lock == right.m_header.m_aspect_lock;
+      });
+    changes.emplace_back("fill", 0, apply(fill), has_same_fill);
+    changes.emplace_back("fill", 0,
+      [=] (auto& grid, const auto& id, auto is_own) {
+        apply(fill)(grid, id, is_own);
+        if(is_own) {
+          auto stroke = StrokeEdit();
+          stroke.m_width = 3;
+          edit(grid.m_history, id, std::make_unique<SetStrokeCommand>(
+            std::vector{id}, stroke));
+        }
+      }, has_same_fill);
+    return changes;
+  }
 
   std::vector<OwnChange> make_own_changes() {
     auto changes = std::vector<OwnChange>();
@@ -8197,6 +8275,73 @@ TEST_SUITE("ComponentCommands") {
       }
     }
     require_xd_form(document);
+  }
+
+  TEST_CASE("repeat_grid_shared_properties") {
+    for(auto is_nested : {false, true}) {
+      for(auto i = std::size_t(0); i != 7; ++i) {
+        CAPTURE(is_nested);
+        CAPTURE(i);
+        auto grid = GridCopy(is_nested, i < 4 ? 2 : 0);
+        auto& document = grid.m_document;
+        auto images = std::vector<ImageId>();
+        auto transaction = Transaction(document);
+        for(auto value : {1, 2, 3}) {
+          auto image = ImageResource();
+          image.m_id = generate_node_id();
+          image.m_media_type = "image/png";
+          image.m_data = Shared(std::vector<std::byte>{std::byte(value)});
+          images.push_back(transaction.add_image(std::move(image)));
+        }
+        transaction.commit();
+        auto change = make_cell_changes(images)[i];
+        if(change.m_property == "fill") {
+          auto id = grid.get_layers(grid.m_main, change.m_layer).front();
+          auto image = ImageFill();
+          image.m_image = images.front();
+          image.m_size = Size(10, 10);
+          edit(grid.m_history, id, std::make_unique<SetFillCommand>(
+            std::vector{id}, Fill(image)));
+        }
+        auto get_nodes = [&] (const NodeId& root) {
+          auto nodes = std::vector<Node>();
+          for(auto& id : grid.get_layers(root, change.m_layer)) {
+            nodes.push_back(resolve_node(document, id));
+          }
+          return nodes;
+        };
+        auto before = get_nodes(grid.m_copy);
+        auto index = before.size() - 1;
+        change.m_apply(
+          grid, grid.get_layers(grid.m_copy, change.m_layer)[index], true);
+        auto after = get_nodes(grid.m_copy);
+        auto layers = grid.get_layers(grid.m_copy, change.m_layer);
+        auto is_recorded = std::vector<bool>();
+        for(auto j = std::size_t(0); j != layers.size(); ++j) {
+          CAPTURE(j);
+          is_recorded.push_back(std::ranges::contains(
+            get_overridden(document, grid.m_copy, layers[j]),
+            change.m_property));
+          REQUIRE(is_recorded[j] == !change.m_is_same(before[j], after[j]));
+        }
+        REQUIRE(is_recorded[index]);
+        require_xd_form(document);
+        if(change.m_property == "rangedStyles") {
+          continue;
+        }
+        for(auto& id : grid.get_layers(grid.m_main, change.m_layer)) {
+          change.m_apply(grid, id, false);
+        }
+        auto main = get_nodes(grid.m_main);
+        auto nodes = get_nodes(grid.m_copy);
+        for(auto j = std::size_t(0); j != nodes.size(); ++j) {
+          CAPTURE(j);
+          REQUIRE(change.m_is_same(
+            nodes[j], is_recorded[j] ? after[j] : main[j]));
+        }
+        require_xd_form(document);
+      }
+    }
   }
 
   TEST_CASE("repeat_grid_follows_main") {
