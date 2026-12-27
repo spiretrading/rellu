@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -217,13 +218,16 @@ namespace Rellu {
       std::unordered_set<NodeId> m_dirty;
       std::unordered_set<NodeId> m_referencing;
       std::unordered_set<NodeId> m_watched;
+      std::map<std::vector<std::uint64_t>, Path> m_outlines;
       std::size_t m_size;
+      std::size_t m_outline_size;
 
       void synchronize(const Document& document);
       void store(const NodeId& id, Result result);
       void store(const NodeId& id, Contribution contribution);
       void erase(const NodeId& id);
       void erase_references();
+      void clear_measurements();
   };
 
   /**
@@ -261,6 +265,7 @@ namespace Rellu {
       ~BoundsMemo();
 
     private:
+      friend struct BoundsMeasurement;
       friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
         const Matrix&, BoundsType, const TextMeasurer&);
       const Document* m_document;
