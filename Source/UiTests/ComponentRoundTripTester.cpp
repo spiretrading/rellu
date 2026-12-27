@@ -8,6 +8,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -237,8 +238,14 @@ TEST_SUITE("ComponentRoundTrip") {
   }
 
   TEST_CASE("layer_wrapped_in_main_with_master_in_another_frame") {
-    enum class Wrapper { GRID, GROUP, STACK };
-    for(auto wrapper : {Wrapper::GRID, Wrapper::GROUP, Wrapper::STACK}) {
+    enum class Wrapper {
+      GRID, GROUP, STACK, HORIZONTAL_SCROLL, VERTICAL_SCROLL, SCROLL
+    };
+    for(auto wrapper : {Wrapper::GRID, Wrapper::GROUP, Wrapper::STACK,
+        Wrapper::HORIZONTAL_SCROLL, Wrapper::VERTICAL_SCROLL,
+        Wrapper::SCROLL}) {
+      auto is_scrolled = wrapper == Wrapper::HORIZONTAL_SCROLL ||
+        wrapper == Wrapper::VERTICAL_SCROLL || wrapper == Wrapper::SCROLL;
       auto document = Document();
       auto editor = Editor(document);
       auto note = NodeId();
@@ -317,6 +324,24 @@ TEST_SUITE("ComponentRoundTrip") {
             REQUIRE(find_rendered_node(document, grid)->get_group()->
               m_repeat_grid->m_size == Size(50, 18));
           }
+          if(is_wrapped && is_scrolled) {
+            auto title = find_layer(document, root, "Title");
+            auto group = document.get(title).m_parent;
+            auto main_group =
+              document.get(find_layer(document, note, "Title")).m_parent;
+            REQUIRE(find_rendered_node(document, group)->get_group()->
+              m_scroll_group);
+            auto shown = *get_bounds(
+              document, group, *invert(frame) *
+                get_world_transform(document, group));
+            auto main_shown = *get_bounds(document, main_group,
+              *invert(get_world_transform(document, note)) *
+                get_world_transform(document, main_group));
+            REQUIRE(shown.m_x == doctest::Approx(main_shown.m_x));
+            REQUIRE(shown.m_y == doctest::Approx(main_shown.m_y));
+            REQUIRE(shown.m_width == doctest::Approx(main_shown.m_width));
+            REQUIRE(shown.m_height == doctest::Approx(main_shown.m_height));
+          }
         }
       };
       require_places(document, false);
@@ -325,6 +350,15 @@ TEST_SUITE("ComponentRoundTrip") {
       if(wrapper == Wrapper::GRID) {
         execute(editor, title,
           std::make_unique<RepeatGridCommand>(std::vector{title}));
+      } else if(is_scrolled) {
+        auto direction = ScrollDirection::PANNING;
+        if(wrapper == Wrapper::HORIZONTAL_SCROLL) {
+          direction = ScrollDirection::HORIZONTAL;
+        } else if(wrapper == Wrapper::VERTICAL_SCROLL) {
+          direction = ScrollDirection::VERTICAL;
+        }
+        execute(editor, title, std::make_unique<ScrollGroupCommand>(
+          std::vector{title}, direction));
       } else {
         auto layers = std::vector{title};
         if(wrapper == Wrapper::STACK) {
@@ -1184,6 +1218,23 @@ TEST_SUITE("ComponentRoundTrip") {
       while(editor.get_history().get_undo_count() > count) {
         REQUIRE(editor.undo());
       }
+      require_boxes(get_all(document), expected);
+      auto scroll = static_cast<const ScrollGroupCommand&>(*editor.execute(
+        std::make_unique<ScrollGroupCommand>(
+          std::vector{edited}, ScrollDirection::VERTICAL))).get_group();
+      require_boxes(get_all(document), expected);
+      REQUIRE(has_own_place(document, find_grid(document, narrow)));
+      REQUIRE(!has_own_place(document, find_knob(document, narrow)));
+      execute(editor, dot, std::make_unique<TranslateCommand>(
+        std::vector{dot}, Point(0, 2)));
+      REQUIRE(get_boxes(document, narrow)[2] == expected[20]);
+      REQUIRE(editor.undo());
+      execute(editor, scroll,
+        std::make_unique<UngroupCommand>(std::vector{scroll}));
+      require_boxes(get_all(document), expected);
+      REQUIRE(has_own_place(document, find_knob(document, narrow)));
+      REQUIRE(editor.undo());
+      REQUIRE(editor.undo());
       require_boxes(get_all(document), expected);
     }
   }

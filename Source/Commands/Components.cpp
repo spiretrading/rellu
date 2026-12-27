@@ -5894,8 +5894,7 @@ namespace {
         auto copy = m_transaction->insert(
           parent, index, std::move(header), std::move(payload));
         m_pushed.emplace(copy, id);
-        auto group = m_document->get(copy).get_group();
-        if(group && group->m_repeat_grid) {
+        if(has_own_frame(m_document->get(copy))) {
           m_created_grids.emplace(copy, context);
         }
         map_copies(context, {{id, copy}});
@@ -7161,6 +7160,11 @@ namespace {
         }
       }
 
+      static bool has_own_frame(const Node& node) {
+        auto group = node.get_group();
+        return group && (group->m_repeat_grid || group->m_scroll_group);
+      }
+
       static bool is_plain(const Node& node) {
         if(auto group = node.get_group()) {
           return !group->m_component_instance && !group->m_repeat_grid &&
@@ -7961,7 +7965,7 @@ namespace {
           find_wrapped_index(context, id, source_children, position, index),
           std::move(header), std::move(payload));
         m_created.insert(copy);
-        if(m_document->get(copy).get_group()->m_repeat_grid) {
+        if(has_own_frame(m_document->get(copy))) {
           m_created_grids.emplace(copy, context);
         }
         map_copies(context, {{copy, source}});
@@ -8285,7 +8289,7 @@ namespace {
           }
           auto reference = former->get_reference();
           if(!reference) {
-            return former->get_group() && former->get_group()->m_repeat_grid;
+            return has_own_frame(*former);
           }
           id = reference->m_source;
         }
