@@ -3971,12 +3971,20 @@ namespace {
         }
       }
 
+      bool is_moved_with_source(const NodeId& id) const {
+        auto context = find_context(id);
+        auto source = context ? get_source(*context, id) : NodeId();
+        auto node = source.is_nil() ? nullptr : m_document->find(source);
+        return node && !node->m_parent.is_nil() && node->m_parent ==
+          get_source(*context, m_document->get(id).m_parent);
+      }
+
       void unlink_moved(const ChangeSet& changes) {
         for(auto& id : changes.m_moved) {
           auto node = m_document->find(id);
           auto original = find_original(id);
           if(!node || !original || original->m_parent == node->m_parent ||
-              is_followed(id)) {
+              is_followed(id) || is_moved_with_source(id)) {
             continue;
           }
           auto instance = find_original_instance(id);

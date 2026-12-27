@@ -7603,6 +7603,43 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_ungrouped_in_nested_main") {
+    auto grid = GridCopy(false);
+    auto& document = grid.m_document;
+    auto& history = grid.m_history;
+    auto get_cells = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.back()).m_children;
+    };
+    auto layers = document.get(get_cells(grid.m_main)[1]).m_children;
+    auto pair = std::vector{layers[1], layers[2]};
+    history.execute(make_instance_edit(
+      document, pair, std::make_unique<GroupCommand>(pair)));
+    auto artboard = document.get(grid.m_main).m_parent;
+    history.execute(make_instance_edit(document, std::vector{grid.m_copy},
+      std::make_unique<GroupCommand>(std::vector{grid.m_copy})));
+    auto around = document.get(grid.m_copy).m_parent;
+    auto component = make_component(history, around);
+    auto inner = document.get(around).m_children.front();
+    auto outer = add_instance(history, component, artboard, 20, 900);
+    auto dot = document.get(get_cells(inner)[1]).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    auto group = document.get(pair.front()).m_parent;
+    edit(history, group,
+      std::make_unique<UngroupCommand>(std::vector{group}));
+    auto master =
+      document.get_resources().m_components.at(component).m_master;
+    for(auto& root : {grid.m_main, inner,
+        document.get(outer).m_children.front(),
+        document.get(master).m_children.front()}) {
+      auto cells = get_cells(root);
+      REQUIRE(cells.size() == 3);
+      for(auto& cell : cells) {
+        REQUIRE(document.get(cell).m_children.size() == layers.size());
+      }
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("repeat_grid_follows_main") {
     auto document = Document();
     auto parts = build_parts(document);
