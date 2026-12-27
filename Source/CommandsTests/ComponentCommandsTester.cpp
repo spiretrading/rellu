@@ -10372,6 +10372,86 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_cells_without_shared_changes") {
+    for(auto depth = 0; depth != 3; ++depth) {
+      for(auto i = 0; i != 4; ++i) {
+        CAPTURE(depth);
+        CAPTURE(i);
+        auto grid = MainGridCopy(depth);
+        auto& document = grid.m_document;
+        auto images = add_images(document);
+        auto make_image = [&] (std::size_t index) {
+          auto fill = ImageFill();
+          fill.m_image = images[index];
+          fill.m_size = Size(10, 10);
+          return Fill(fill);
+        };
+        auto dot = grid.get_layers(grid.m_main, 0).front();
+        edit(grid.m_history, dot, std::make_unique<SetFillCommand>(
+          std::vector{dot}, make_image(0)));
+        auto count = std::size_t(0);
+        auto collect = [&] {
+          auto references = std::vector<bool>();
+          for(auto& root : grid.get_roots()) {
+            for(auto layer = std::size_t(0); layer != 3; ++layer) {
+              auto layers = grid.get_layers(grid.get_row(root), layer);
+              count = layers.size();
+              for(auto& id : layers) {
+                references.push_back(!!document.get(id).get_reference());
+              }
+            }
+          }
+          return references;
+        };
+        auto before = collect();
+        auto start = document.get_undo_count();
+        auto layer = i == 2 ? 0 : 2;
+        auto id = grid.get_layers(grid.get_row(grid.m_edited), layer)[1];
+        if(i == 2) {
+          edit(grid.m_history, id, std::make_unique<SetFillCommand>(
+            std::vector{id}, make_image(1)));
+        } else {
+          edit(grid.m_history, id, std::make_unique<EditTextCommand>(
+            id, make_text(i == 0 ? u"Own" : u"Longer text")));
+        }
+        if(i == 3) {
+          auto style = TextStyleEdit();
+          style.m_size = 20;
+          edit(grid.m_history, id, std::make_unique<SetTextStyleCommand>(
+            id, TextRange(0, 6), style));
+        }
+        auto after = collect();
+        auto expected = before;
+        for(auto root = std::size_t(0); root != grid.get_roots().size();
+            ++root) {
+          if(grid.get_roots()[root] != grid.m_outer) {
+            expected[(3 * root + layer) * count + 1] = false;
+          }
+        }
+        REQUIRE(after == expected);
+        require_xd_form(document);
+        auto end = document.get_undo_count();
+        while(document.get_undo_count() != start) {
+          grid.m_history.undo();
+        }
+        REQUIRE(collect() == before);
+        while(document.get_undo_count() != end) {
+          grid.m_history.redo();
+        }
+        REQUIRE(collect() == after);
+        auto label = grid.get_layers(grid.get_row(grid.m_edited), 2)[1];
+        auto style = TextStyleEdit();
+        style.m_size = 11;
+        edit(grid.m_history, label, std::make_unique<SetTextStyleCommand>(
+          std::vector{label}, style));
+        for(auto& node : grid.get_nodes(grid.m_edited, 2)) {
+          REQUIRE(node.get_text()->m_base_style.m_font.m_size == 11);
+        }
+        require_xd_form(document);
+      }
+    }
+  }
+
   TEST_CASE("repeat_grid_follows_main") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -12098,7 +12178,8 @@ TEST_SUITE("ComponentCommands") {
             list, make_header("Row", make_translation(0, y)), payload);
           transaction.append(
             row, make_header("Back"), make_rectangle_shape(120, 60));
-          transaction.append(row, make_header("Cover", make_translation(10, 10)),
+          transaction.append(row,
+            make_header("Cover", make_translation(10, 10)),
             make_rectangle_shape(100, 40));
         }
         transaction.commit();

@@ -1703,6 +1703,13 @@ TEST_SUITE("ComponentRoundTrip") {
     require_round_trip(document);
     auto reopened = Document();
     import_xd(XdPackage(write_xd(document)), reopened);
+    for(auto cell = 0; cell != 3; ++cell) {
+      CAPTURE(cell);
+      REQUIRE(!document.get(
+        get_value(document, inner, cell)).get_reference() == (cell == 1));
+      REQUIRE(!reopened.get(
+        get_value(reopened, inner, cell)).get_reference() == (cell == 1));
+    }
     auto reopened_editor = Editor(reopened);
     set_text(document, editor, bar, 0, u"Two");
     set_text(reopened, reopened_editor, bar, 0, u"Two");
