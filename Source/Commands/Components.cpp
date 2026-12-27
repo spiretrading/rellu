@@ -2069,6 +2069,32 @@ namespace {
     ChangeMask m_mask;
   };
 
+  bool is_in_copied_cell(const Document& document, const NodeId& id) {
+    auto is_repeated = false;
+    auto node = document.find(id);
+    if(auto layer = node ? node->get_group() : nullptr;
+        layer && layer->m_repeat_grid) {
+      return false;
+    }
+    for(node = node ? document.find(node->m_parent) : nullptr; node;
+        node = document.find(node->m_parent)) {
+      if(auto role = get_instance_role(*node)) {
+        return is_repeated && !role->m_is_main;
+      }
+      auto group = node->get_group();
+      is_repeated = is_repeated || group && group->m_repeat_grid;
+    }
+    return false;
+  }
+
+  struct Structure {
+    NodeId m_id;
+    std::vector<NodeId> m_added;
+    std::vector<NodeId> m_removed;
+    std::vector<NodeId> m_kept;
+    std::vector<std::pair<NodeId, NodeId>> m_reordered;
+  };
+
   struct Placement {
     bool m_is_whole = false;
     std::vector<NodeId> m_children;
@@ -2711,9 +2737,12 @@ namespace {
           return is_set(change.m_mask, ChangeMask::ROLES) &&
             was_resized(change.m_id);
         });
+        m_is_deferring = true;
         for(auto& edit : edits) {
           handle_edit(edit.m_id, edit.m_mask);
         }
+        m_is_deferring = false;
+        write_structures();
         while(!m_sources.empty()) {
           auto event = m_sources.front();
           m_sources.pop_front();
@@ -2879,7 +2908,8 @@ namespace {
         });
       }
 
-      void drop_repeated(const ChangeSet& changes, ChangeSet& repeated) {
+      std::vector<NodeId> drop_repeated(
+          const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
         for(auto& change : repeated.m_modified) {
           modified.insert(change.m_id);
@@ -2902,8 +2932,14 @@ namespace {
             dropped.push_back(id);
           }
         }
+        auto restructured = std::vector<NodeId>();
         std::erase_if(repeated.m_modified, [&] (const auto& change) {
-          return is_following(change.m_id);
+          auto is_dropped = is_following(change.m_id);
+          if(is_dropped && is_set(change.m_mask, ChangeMask::CHILDREN) &&
+              is_in_copied_cell(*m_document, change.m_id)) {
+            restructured.push_back(change.m_id);
+          }
+          return is_dropped;
         });
         auto inserted = std::unordered_set<NodeId>(
           changes.m_inserted.begin(), changes.m_inserted.end());
@@ -2931,6 +2967,21 @@ namespace {
           }
           m_transaction->remove(id);
         }
+        return restructured;
+      }
+
+      void record_structures(const std::vector<NodeId>& ids) {
+        m_is_deferring = true;
+        for(auto& id : ids) {
+          if(auto context = find_context(id);
+              context && (context->m_kind == ContextKind::INSTANCE ||
+                context->m_kind == ContextKind::COPY)) {
+            record_override(*context, id, ChangeMask::CHILDREN);
+          }
+        }
+        m_is_deferring = false;
+        write_structures();
+        write_sync_maps();
       }
 
       void conform(const ChangeSet& changes) {
@@ -3152,6 +3203,9 @@ namespace {
       std::unordered_set<NodeId> m_kept_places;
       std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
         m_recorded_cells;
+      bool m_is_deferring = false;
+      std::map<NodeId, std::pair<Context, std::vector<Structure>>>
+        m_structures;
       std::unordered_set<NodeId> m_created;
 
       NodeId find_removed_source(const NodeId& id) const {
@@ -5076,6 +5130,7 @@ namespace {
           return;
         }
         if(context->m_kind == ContextKind::MAIN) {
+          write_structures();
           push_main(*context, id, mask);
         } else if(context->m_kind == ContextKind::MASTER) {
           m_sources.push_back(Event(id, mask));
@@ -5338,49 +5393,84 @@ namespace {
             return overrides->m_reordered.contains(child);
           });
         }
-        auto reordered = find_reordered(mirrored, ordered);
-        auto removed = std::vector<NodeId>();
+        auto structure = Structure();
+        structure.m_id = id;
+        structure.m_added = std::move(added);
+        for(auto& index : find_reordered(mirrored, ordered)) {
+          structure.m_reordered.emplace_back(mirrored[index], children[index]);
+        }
         for(auto& child : source_children) {
-          if(!mapped.contains(child)) {
-            removed.push_back(child);
+          if(mapped.contains(child)) {
+            structure.m_kept.push_back(child);
+          } else {
+            structure.m_removed.push_back(child);
           }
         }
+        if(m_is_deferring) {
+          auto& structures = m_structures.try_emplace(
+            context.m_root, context, std::vector<Structure>()).first->second;
+          structures.second.push_back(std::move(structure));
+        } else {
+          write_structures(context, std::vector{std::move(structure)});
+        }
+      }
+
+      void write_structures() {
+        for(auto& entry : std::exchange(m_structures, {})) {
+          write_structures(entry.second.first, entry.second.second);
+        }
+      }
+
+      void write_structures(const Context& context,
+          const std::vector<Structure>& structures) {
+        auto parents = std::unordered_set<NodeId>();
+        auto kept = std::unordered_set<NodeId>();
+        for(auto& structure : structures) {
+          parents.insert(structure.m_id);
+          kept.insert(structure.m_kept.begin(), structure.m_kept.end());
+        }
         edit_overrides(context, [&] (auto& overrides) {
-          auto record_owner = [&] (const NodeId& child) {
-            if(id == context.m_root) {
-              overrides.m_owners.erase(child);
-            } else {
-              overrides.m_owners.insert_or_assign(child, id);
-            }
-          };
-          for(auto& child : added) {
-            if(std::find(overrides.m_added.begin(), overrides.m_added.end(),
-                child) == overrides.m_added.end()) {
-              overrides.m_added.push_back(child);
-              record_owner(child);
-            }
-          }
-          for(auto& child : removed) {
-            if(std::find(overrides.m_removed.begin(),
-                overrides.m_removed.end(), child) ==
-                overrides.m_removed.end()) {
-              overrides.m_removed.push_back(child);
-              record_owner(child);
-            }
-          }
           std::erase_if(overrides.m_added, [&] (const auto& child) {
             auto node = m_document->find(child);
-            return !node || node->m_parent != id &&
-              find_recorder(context, overrides, child) == id;
+            if(!node) {
+              return true;
+            }
+            auto recorder = find_recorder(context, overrides, child);
+            return node->m_parent != recorder && parents.contains(recorder);
           });
-          std::erase_if(overrides.m_removed, [&] (const auto& child) {
-            return mapped.contains(child) && contains(source_children, child);
-          });
-          for(auto& index : reordered) {
-            overrides.m_reordered.insert_or_assign(
-              mirrored[index], children[index]);
-            record_owner(mirrored[index]);
+          auto added = std::unordered_set<NodeId>(
+            overrides.m_added.begin(), overrides.m_added.end());
+          auto removed = std::unordered_set<NodeId>(
+            overrides.m_removed.begin(), overrides.m_removed.end());
+          for(auto& structure : structures) {
+            auto record_owner = [&] (const NodeId& child) {
+              if(structure.m_id == context.m_root) {
+                overrides.m_owners.erase(child);
+              } else {
+                overrides.m_owners.insert_or_assign(child, structure.m_id);
+              }
+            };
+            for(auto& child : structure.m_added) {
+              if(added.insert(child).second) {
+                overrides.m_added.push_back(child);
+                record_owner(child);
+              }
+            }
+            for(auto& child : structure.m_removed) {
+              if(removed.insert(child).second) {
+                overrides.m_removed.push_back(child);
+                record_owner(child);
+              }
+            }
+            for(auto& entry : structure.m_reordered) {
+              overrides.m_reordered.insert_or_assign(
+                entry.first, entry.second);
+              record_owner(entry.first);
+            }
           }
+          std::erase_if(overrides.m_removed, [&] (const auto& child) {
+            return kept.contains(child);
+          });
           drop_owners(overrides);
         });
       }
@@ -7138,9 +7228,15 @@ namespace {
       }
 
       void drop_owners(Overrides& overrides) const {
+        if(overrides.m_owners.empty()) {
+          return;
+        }
+        auto recorded = std::unordered_set<NodeId>(
+          overrides.m_added.begin(), overrides.m_added.end());
+        recorded.insert(
+          overrides.m_removed.begin(), overrides.m_removed.end());
         std::erase_if(overrides.m_owners, [&] (const auto& entry) {
-          return !contains(overrides.m_added, entry.first) &&
-            !contains(overrides.m_removed, entry.first) &&
+          return !recorded.contains(entry.first) &&
             !overrides.m_reordered.contains(entry.first);
         });
       }
@@ -8168,7 +8264,8 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
     } else if(is_set(change.m_mask, ChangeMask::CHILDREN) &&
-        is_arranged(document, change.m_id)) {
+        (is_arranged(document, change.m_id) ||
+          is_in_copied_cell(document, change.m_id))) {
       repeated.m_modified.push_back(
         NodeChange(change.m_id, ChangeMask::CHILDREN));
     } else if(is_nested_role_change(document, change)) {
@@ -8190,8 +8287,10 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     return is_placed;
   }
   repeated.m_removed = changes.m_removed;
+  auto restructured = std::vector<NodeId>();
   append(changes, amend(document, [&] (auto& transaction) {
-    Refresh(document, &transaction).drop_repeated(changes, repeated);
+    restructured =
+      Refresh(document, &transaction).drop_repeated(changes, repeated);
   }));
   repeated.m_modified.insert(
     repeated.m_modified.end(), followed.begin(), followed.end());
@@ -8200,6 +8299,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
     refresh.run(repeated);
+    refresh.record_structures(restructured);
   }));
   if(!is_followed && changes.m_removed.empty()) {
     return is_placed;
