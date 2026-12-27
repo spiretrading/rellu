@@ -1046,15 +1046,40 @@ namespace {
     return source ? source->get_group() : nullptr;
   }
 
+  enum class Following {
+    NONE,
+    DIRECT,
+    DEEP
+  };
+
+  bool is_recorded(
+      const Context& context, const Originals& originals, NodeId id) {
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      if(originals.m_dirty.contains(id)) {
+        return true;
+      }
+      auto node = context.m_document->find(id);
+      auto reference = node ? node->get_reference() : nullptr;
+      if(!reference) {
+        return false;
+      }
+      id = reference->m_source;
+    }
+    return false;
+  }
+
   std::optional<Rect> get_original_bounds(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
-      int depth, BoundsType type = BoundsType::GEOMETRY) {
+      int depth, BoundsType type = BoundsType::GEOMETRY,
+      Following following = Following::NONE) {
     auto& document = *context.m_document;
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
     }
-    if(!originals.m_dirty.contains(id) &&
-        !get_pass_originals(context).m_dirty.contains(id)) {
+    if(following != Following::DEEP && !originals.m_dirty.contains(id) &&
+        !get_pass_originals(context).m_dirty.contains(id) &&
+        (following == Following::NONE ||
+          !is_recorded(context, originals, id))) {
       if(!is_shown(document, id)) {
         return std::nullopt;
       }
@@ -1099,7 +1124,7 @@ namespace {
     auto is_own = record == source || record->get_reference()->m_has_children;
     for(auto& child : is_own ? record->m_children : source->m_children) {
       bounds = unite(bounds, get_original_bounds(
-        context, originals, child, inner, depth + 1, type));
+        context, originals, child, inner, depth + 1, type, following));
     }
     if(is_scrolled && bounds) {
       return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
@@ -1120,12 +1145,14 @@ namespace {
 
   std::optional<Rect> get_original_child_bounds(const Context& context,
       const Originals& originals, const NodeId& parent, const NodeId& id,
-      BoundsType type = BoundsType::GEOMETRY) {
+      BoundsType type = BoundsType::GEOMETRY,
+      Following following = Following::NONE) {
     auto record = find_original(context, originals, id);
     if(!record || record->m_parent != parent) {
       return std::nullopt;
     }
-    return get_original_bounds(context, originals, id, Matrix(), 0, type);
+    return get_original_bounds(
+      context, originals, id, Matrix(), 0, type, following);
   }
 
   std::optional<double> get_original_margin(const Context& context,
@@ -1195,22 +1222,49 @@ namespace {
         }
       }
     }
+    auto measure = [&] (const auto& child, auto following) {
+      auto bounds = get_original_child_bounds(
+        context, originals, id, child, BoundsType::GEOMETRY, following);
+      if(bounds && group->m_stack) {
+        *bounds = expand_by_padding(find_original_group(context, originals,
+          find_original(context, originals, child)), *bounds,
+          group->m_stack->m_orientation);
+      }
+      return bounds;
+    };
+    auto followed = std::unordered_map<NodeId, Rect>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
-      if(auto bounds =
-          get_original_child_bounds(context, originals, id, *i)) {
-        if(group->m_stack) {
-          *bounds = expand_by_padding(find_original_group(context, originals,
-            find_original(context, originals, *i)), *bounds,
-            group->m_stack->m_orientation);
-        }
+      if(auto bounds = measure(*i, Following::NONE)) {
         baseline.m_bounds.emplace(*i, *bounds);
         baseline.m_order.push_back(*i);
-        baseline.m_content = unite(baseline.m_content, *bounds);
+        if(is_recorded(context, originals, *i)) {
+          auto original = measure(*i, Following::DIRECT);
+          if(original && !is_near(*original, *bounds)) {
+            followed.emplace(*i, *original);
+            bounds = original;
+          }
+        }
+        baseline.m_content = unite(baseline.m_content, bounds);
+      }
+    }
+    auto is_even = std::ranges::all_of(baseline.m_order,
+      [&] (const auto& child) {
+        if(followed.empty() || followed.contains(child) ||
+            originals.m_dirty.contains(child)) {
+          return true;
+        }
+        auto original = measure(child, Following::DEEP);
+        return !original || is_near(*original, baseline.m_bounds.at(child));
+      });
+    if(is_even) {
+      for(auto& entry : followed) {
+        baseline.m_bounds.at(entry.first) = entry.second;
       }
     }
     if(!background.is_nil()) {
-      baseline.m_background =
-        get_original_child_bounds(context, originals, id, background);
+      baseline.m_background = get_original_child_bounds(
+        context, originals, id, background, BoundsType::GEOMETRY,
+        Following::DIRECT);
       if(auto entry = originals.m_records.find(background);
           entry != originals.m_records.end()) {
         baseline.m_background_record =
@@ -3304,6 +3358,7 @@ namespace {
           mirrors_layout(document, *node) &&
           !mirrors_children(document, *node)) {
         analysis.m_references.push_back(id);
+        is_own = true;
       }
       analysis.m_containing.insert(id);
       auto child = id;
@@ -3482,10 +3537,31 @@ namespace {
         }
         auto resolution =
           resolve_reference(m_document->get_nodes(), node.get_id());
-        if(resolution &&
-            m_analysis->m_entries.contains(resolution->m_source)) {
-          m_followed[holder].push_back(resolution->m_source);
+        if(!resolution) {
+          return;
         }
+        auto source = resolution->m_source;
+        if(!m_analysis->m_entries.contains(source)) {
+          source = find_instance(*m_document, holder).is_nil() ?
+            find_fitted_group(source) : NodeId();
+        }
+        if(!source.is_nil() && source != holder) {
+          m_followed[holder].push_back(source);
+        }
+      }
+
+      NodeId find_fitted_group(const NodeId& background) const {
+        auto node = m_document->find(background);
+        if(!node || !m_analysis->m_entries.contains(node->m_parent)) {
+          return NodeId();
+        }
+        auto& parent = m_document->get(node->m_parent);
+        auto group = parent.get_group();
+        if(!group || !has_background(*group) ||
+            parent.m_children.front() != background) {
+          return NodeId();
+        }
+        return parent.get_id();
       }
 
       bool visit(const NodeId& id, int depth) {
