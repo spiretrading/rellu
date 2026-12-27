@@ -191,7 +191,6 @@ namespace {
   };
 
   struct Entry {
-    NodeId m_root;
     int m_depth = 0;
     bool m_is_changed = false;
     bool m_is_measured = false;
@@ -3554,7 +3553,6 @@ namespace {
         node = document.find(node->m_parent);
         ++depth;
       }
-      entry.second.m_root = node ? node->get_id() : NodeId();
       entry.second.m_depth = depth;
     }
     return analysis;
@@ -3617,15 +3615,36 @@ namespace {
         if(m_analysis->m_entries.size() < 2) {
           return false;
         }
-        auto roots = IdSet();
-        for(auto& entry : m_analysis->m_entries) {
-          roots.insert(entry.second.m_root);
+        auto sources = IdSet();
+        auto is_following = [&] (const Node& node) {
+          auto reference = node.get_reference();
+          if(!reference || !sources.insert(reference->m_source)) {
+            return false;
+          }
+          auto resolution =
+            resolve_reference(m_document->get_nodes(), node.get_id());
+          if(!resolution) {
+            return false;
+          }
+          auto& source = m_document->get(resolution->m_source);
+          return m_analysis->m_entries.contains(source.get_id()) ||
+            m_analysis->m_entries.contains(source.m_parent);
+        };
+        auto has_source = std::ranges::any_of(
+          m_analysis->m_entries, [&] (const auto& entry) {
+            return std::ranges::any_of(
+              m_document->get(entry.first).m_children,
+              [&] (const auto& child) {
+                return is_following(m_document->get(child));
+              });
+          });
+        if(!has_source) {
+          m_analysis->m_containing.for_each([&] (const auto& id) {
+            auto node = m_document->find(id);
+            has_source = has_source || node && is_following(*node);
+          });
         }
-        auto& canvas = m_document->get_canvas();
-        return roots.get_size() > static_cast<std::size_t>(std::count_if(
-          canvas.begin(), canvas.end(), [&] (const auto& id) {
-            return roots.contains(id);
-          }));
+        return has_source;
       }
 
       NodeId find_holder(const Node& node) const {
