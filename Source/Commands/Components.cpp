@@ -8011,7 +8011,8 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
 bool Rellu::refresh_resized_instances(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited) {
   auto& components = document.get_resources().m_components;
-  if(components.empty()) {
+  if(components.empty() || changes.m_inserted.empty() &&
+      changes.m_moved.empty() && changes.m_modified.empty()) {
     return false;
   }
   return append(changes, amend(document, [&] (auto& transaction) {
