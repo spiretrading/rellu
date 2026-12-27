@@ -3277,6 +3277,7 @@ namespace {
         m_structures;
       std::unordered_set<NodeId> m_created;
       std::unordered_map<NodeId, Context> m_created_grids;
+      std::unordered_map<NodeId, NodeId> m_pushed;
 
       NodeId find_removed_source(const NodeId& id) const {
         auto node = m_document->find(id);
@@ -5865,6 +5866,11 @@ namespace {
         auto payload = node.m_payload;
         auto copy = m_transaction->insert(
           parent, index, std::move(header), std::move(payload));
+        m_pushed.emplace(copy, id);
+        auto group = m_document->get(copy).get_group();
+        if(group && group->m_repeat_grid) {
+          m_created_grids.emplace(copy, context);
+        }
         map_copies(context, {{id, copy}});
         push_structure(context, id, copy);
         auto mapping = std::unordered_map<NodeId, NodeId>();
@@ -7963,12 +7969,22 @@ namespace {
       void collect_wrapped(
           const NodeId& id, std::vector<NodeId>& wrapped) const {
         for(auto& child : m_document->get(id).m_children) {
-          if(m_created.contains(child)) {
+          if(m_created.contains(child) || m_pushed.contains(child)) {
             collect_wrapped(child, wrapped);
           } else {
             wrapped.push_back(child);
           }
         }
+      }
+
+      NodeId find_pushed(const Context& context, const NodeId& source,
+          const NodeId& ancestor) {
+        auto& copies = get_copies(context, source);
+        auto copy = std::find_if(copies.begin(), copies.end(),
+          [&] (const auto& copy) {
+            return is_ancestor(*m_document, ancestor, copy);
+          });
+        return copy == copies.end() ? NodeId() : *copy;
       }
 
       void place_created_grids() {
@@ -8001,7 +8017,8 @@ namespace {
         if(!m_document->find(id)) {
           return;
         }
-        auto source = get_source(context, id);
+        auto is_pushed = m_pushed.contains(id);
+        auto source = is_pushed ? m_pushed.at(id) : get_source(context, id);
         if(source.is_nil() || !m_document->find(source)) {
           return;
         }
@@ -8016,7 +8033,8 @@ namespace {
         auto grid = get_transform(*m_document, source);
         auto is_placed = false;
         for(auto& layer : wrapped) {
-          auto layer_source = get_source(context, layer);
+          auto layer_source = is_pushed ? find_pushed(context, layer, source) :
+            get_source(context, layer);
           auto former = find_former(layer);
           auto former_source = find_former(layer_source);
           if(!former || !former_source ||

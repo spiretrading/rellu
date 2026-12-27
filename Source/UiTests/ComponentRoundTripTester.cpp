@@ -1,5 +1,6 @@
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -7,6 +8,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -217,6 +219,135 @@ TEST_SUITE("ComponentRoundTrip") {
       role.m_overrides);
     REQUIRE(imported.get_resources().m_components.at(component).
       m_states.size() == 1);
+  }
+
+  TEST_CASE("layer_wrapped_in_main_with_master_in_another_frame") {
+    enum class Wrapper { GRID, GROUP, STACK };
+    for(auto wrapper : {Wrapper::GRID, Wrapper::GROUP, Wrapper::STACK}) {
+      auto document = Document();
+      auto editor = Editor(document);
+      auto note = NodeId();
+      {
+        auto transaction = Transaction(document);
+        note = transaction.append(NodeId(), make_header("Note"), Group());
+        transaction.append(note, make_header("Mat"),
+          make_rectangle(300, 90, make_color(255, 255, 255)));
+        auto words = transaction.append(
+          note, make_header("Words", make_translation(130, 10)), Group());
+        transaction.append(words, make_header("Title", make_translation(0, 5)),
+          make_rectangle(50, 18, make_color(255, 0, 0)));
+        transaction.append(words, make_header("Line", make_translation(0, 40)),
+          make_rectangle(140, 12, make_color(0, 0, 255)));
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{note})));
+      auto component = made.get_component();
+      note = made.get_main();
+      auto alike = insert(editor, component, NodeId());
+      auto following = insert(editor, component, NodeId());
+      auto master = document.get_resources().m_components.at(
+        component).m_master;
+      auto get_words = [&] (const NodeId& root) {
+        return document.get(root).m_children.back();
+      };
+      {
+        auto transaction = Transaction(document);
+        auto place = [&] (const NodeId& id, const Matrix& transform) {
+          if(auto reference = document.get(id).get_reference()) {
+            auto placed = *reference;
+            placed.m_transform = transform;
+            transaction.replace_payload(id, placed);
+          } else {
+            auto header = document.get(id).m_header;
+            header.m_transform = transform;
+            transaction.replace_header(header);
+          }
+        };
+        for(auto& root : {note, alike}) {
+          place(get_words(root), get_transform(document, get_words(root)));
+          for(auto& layer : document.get(get_words(root)).m_children) {
+            place(layer, get_transform(document, layer));
+          }
+        }
+        place(get_words(master), make_translation(-270, -310));
+        for(auto& layer : document.get(get_words(master)).m_children) {
+          place(layer,
+            make_translation(400, 320) * get_transform(document, layer));
+        }
+        transaction.commit();
+      }
+      auto find_layer = [&] (const Document& document, const NodeId& root,
+          const std::string& name) {
+        auto pending = std::vector{root};
+        while(!pending.empty()) {
+          auto id = pending.back();
+          pending.pop_back();
+          if(find_rendered_node(document, id)->m_header.m_name == name) {
+            return id;
+          }
+          auto& children = document.get(id).m_children;
+          pending.insert(pending.end(), children.begin(), children.end());
+        }
+        return NodeId();
+      };
+      auto require_places = [&] (const Document& document, bool is_wrapped) {
+        for(auto& root : {note, master, alike, following}) {
+          auto frame = get_world_transform(document, root);
+          for(auto& [name, place] : {
+              std::pair("Title", Rect(130, 15, 50, 18)),
+              std::pair("Line", Rect(130, 50, 140, 12))}) {
+            auto layer = find_layer(document, root, name);
+            auto bounds = *get_bounds(document, layer,
+              *invert(frame) * get_world_transform(document, layer));
+            REQUIRE(bounds.m_x == doctest::Approx(place.m_x));
+            REQUIRE(bounds.m_y == doctest::Approx(place.m_y));
+            REQUIRE(bounds.m_width == doctest::Approx(place.m_width));
+            REQUIRE(bounds.m_height == doctest::Approx(place.m_height));
+          }
+          if(is_wrapped && wrapper == Wrapper::GRID) {
+            auto title = find_layer(document, root, "Title");
+            auto grid = document.get(document.get(title).m_parent).m_parent;
+            auto shown = get_world_transform(document, title).map(
+              Point(0, 0)) - get_world_transform(document, grid).map(
+              Point(0, 0));
+            REQUIRE(shown.m_x == doctest::Approx(0));
+            REQUIRE(shown.m_y == doctest::Approx(0));
+            REQUIRE(find_rendered_node(document, grid)->get_group()->
+              m_repeat_grid->m_size == Size(50, 18));
+          }
+        }
+      };
+      require_places(document, false);
+      auto title = document.get(get_words(note)).m_children.front();
+      auto count = editor.get_history().get_undo_count();
+      if(wrapper == Wrapper::GRID) {
+        execute(editor, title,
+          std::make_unique<RepeatGridCommand>(std::vector{title}));
+      } else {
+        auto layers = std::vector{title};
+        if(wrapper == Wrapper::STACK) {
+          layers = document.get(get_words(note)).m_children;
+        }
+        auto group = static_cast<const GroupCommand&>(*editor.execute(
+          std::make_unique<GroupCommand>(layers))).get_group();
+        if(wrapper == Wrapper::STACK) {
+          execute(editor, group, std::make_unique<SetStackCommand>(
+            std::vector{group}, Orientation::VERTICAL, estimate_text_bounds));
+        }
+      }
+      require_places(document, true);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_places(reopened, true);
+      while(editor.get_history().get_undo_count() > count) {
+        REQUIRE(editor.undo());
+      }
+      require_places(document, false);
+      while(editor.redo()) {}
+      require_places(document, true);
+    }
   }
 
   TEST_CASE("nested_own_changes_in_another_state") {
