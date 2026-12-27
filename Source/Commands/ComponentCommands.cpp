@@ -17,6 +17,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -24,6 +25,7 @@
 using namespace Rellu;
 
 namespace {
+  constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto STATE_DURATION = static_cast<double>(0.3f);
   constexpr auto NUMBER_SEPARATOR = std::string_view(" \xE2\x80\x93 ");
 
@@ -358,6 +360,7 @@ namespace {
 
       void run(const StateId& state, bool keeps_overrides,
           const NodeId& canonical) {
+        keeps_overrides = keeps_overrides && !m_role.m_is_main;
         auto new_state = state;
         if(new_state == m_component->m_default_state) {
           new_state = StateId();
@@ -415,6 +418,9 @@ namespace {
           m_old.try_emplace(master, id);
           if(keeps_overrides) {
             if(auto names = find_names(id); !names.empty()) {
+              if(std::ranges::contains(names, MARGIN_PROPERTY)) {
+                m_margins.emplace(id, get_item_margin(*m_document, id));
+              }
               if(auto resolved = resolve_node(*m_document, id)) {
                 m_values.emplace(id, std::pair(*resolved, std::move(names)));
               }
@@ -490,6 +496,7 @@ namespace {
         }
         auto group = *m_document->get(m_instance).get_group();
         group.m_component_instance = m_role;
+        keep_margins(m_instance, group);
         m_transaction->replace_payload(m_instance, std::move(group));
         auto existing = std::unordered_set<InteractionId>();
         for(auto& interaction : m_document->get_prototype().m_interactions) {
@@ -514,10 +521,12 @@ namespace {
       std::unordered_map<NodeId, NodeId> m_old;
       std::unordered_map<NodeId, std::pair<Node, std::vector<std::string>>>
         m_values;
+      std::unordered_map<NodeId, std::optional<double>> m_margins;
       std::unordered_set<NodeId> m_overridden;
       std::unordered_set<NodeId> m_removed;
       std::vector<Interaction> m_interactions;
       std::vector<std::map<NodeId, std::vector<std::string>>> m_nested_names;
+      std::unordered_map<NodeId, NodeId> m_built;
 
       std::vector<std::string> find_names(const NodeId& id) const {
         auto names = std::vector<std::string>();
@@ -543,6 +552,23 @@ namespace {
             current = m_document->get(current).m_parent) {
           if(!m_overridden.insert(current).second) {
             return;
+          }
+        }
+      }
+
+      void keep_margins(const NodeId& id, Group& group) const {
+        if(!group.m_stack) {
+          return;
+        }
+        auto& spacing = group.m_stack->m_spacing;
+        for(auto& child : m_document->get(id).m_children) {
+          auto margin = m_margins.find(child);
+          if(margin == m_margins.end()) {
+            continue;
+          }
+          spacing.erase(child);
+          if(margin->second) {
+            spacing.emplace(child, *margin->second);
           }
         }
       }
@@ -582,15 +608,18 @@ namespace {
           previous = old->second;
         }
         auto& parent_payload = m_document->get(parent).m_payload;
+        auto rendered = find_rendered_node(*m_document, source);
         auto is_full =
           (!previous.is_nil() && m_overridden.contains(previous)) ||
-          !can_contain(parent_payload, NodeKind::REFERENCE);
+          !can_contain(parent_payload, NodeKind::REFERENCE) ||
+          rendered && get_instance_role(*rendered);
         if(!is_full) {
           auto header = NodeHeader();
           header.m_id = id;
           m_transaction->insert(parent, index, std::move(header),
             Reference(source));
           m_role.m_sync_map.emplace(id, source);
+          m_built.emplace(source, id);
           return true;
         }
         auto values = resolve_node(*m_document, source);
@@ -631,11 +660,13 @@ namespace {
         m_transaction->insert(parent, index, std::move(node.m_header),
           std::move(node.m_payload));
         m_role.m_sync_map.emplace(id, source);
+        m_built.emplace(source, id);
         if(nested) {
           m_nested_names.emplace_back();
         }
         auto child_index = std::size_t(0);
         auto sync_map = std::map<NodeId, NodeId>();
+        auto spacing = std::map<NodeId, double>();
         for(auto& child : get_rendered_children(*m_document, source)) {
           if(build(child, id, child_index)) {
             auto& children = m_document->get(id).m_children;
@@ -648,15 +679,33 @@ namespace {
               }
             }
             sync_map.emplace(built, mirrored);
+            if(auto margin = get_item_margin(*m_document, child)) {
+              spacing.emplace(built, *margin);
+            }
             ++child_index;
           }
+        }
+        if(auto built = m_document->get(id).get_group();
+            built && built->m_stack) {
+          auto group = *built;
+          group.m_stack->m_spacing = std::move(spacing);
+          keep_margins(id, group);
+          m_transaction->replace_payload(id, std::move(group));
         }
         if(nested) {
           auto group = *m_document->get(id).get_group();
           group.m_component_instance->m_sync_map = std::move(sync_map);
-          group.m_component_instance->m_overrides.m_properties.merge(
-            m_nested_names.back());
+          auto& properties =
+            group.m_component_instance->m_overrides.m_properties;
+          properties.merge(m_nested_names.back());
           m_nested_names.pop_back();
+          if(m_role.m_is_main) {
+            for(auto& [layer, names] : nested->m_overrides.m_properties) {
+              if(auto built = m_built.find(layer); built != m_built.end()) {
+                properties.emplace(built->second, names);
+              }
+            }
+          }
           m_transaction->replace_payload(id, std::move(group));
         }
         return true;

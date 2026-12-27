@@ -71,6 +71,57 @@ namespace {
     return NodeId();
   }
 
+  void execute(Editor& editor, const NodeId& id,
+      std::unique_ptr<Command> command) {
+    editor.get_selection().select(id);
+    editor.execute(std::move(command));
+  }
+
+  NodeId insert(
+      Editor& editor, const ComponentId& component, const NodeId& parent) {
+    return static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, parent, make_translation(0, 0)))).get_instance();
+  }
+
+  struct Card {
+    NodeId m_button;
+    NodeId m_card;
+    ComponentId m_component;
+    StateId m_state;
+  };
+
+  Card build_card(Document& document, Editor& editor) {
+    auto card = Card();
+    {
+      auto transaction = Transaction(document);
+      card.m_button = transaction.append(NodeId(),
+        make_header("Button", make_translation(0, 200)), Group());
+      transaction.append(card.m_button, make_header("Background"),
+        make_rectangle(80, 30, make_color(255, 0, 0)));
+      transaction.append(card.m_button,
+        make_header("Label", make_translation(10, 20)), make_label(u"OK"));
+      card.m_card =
+        transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card.m_card,
+        make_header("Edge", make_translation(0, 40)),
+        make_rectangle(90, 2, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto make = [&] (NodeId& group) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      group = made.get_main();
+      return made.get_component();
+    };
+    insert(editor, make(card.m_button), card.m_card);
+    card.m_component = make(card.m_card);
+    card.m_state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        card.m_component, "On", StateKind::NEW))).get_state();
+    return card;
+  }
+
   void require_round_trip(const Document& document) {
     auto imported = Document();
     auto report = import_xd(XdPackage(write_xd(document)), imported);
@@ -156,47 +207,11 @@ TEST_SUITE("ComponentRoundTrip") {
 
   TEST_CASE("nested_own_changes_in_another_state") {
     auto document = Document();
-    auto button = NodeId();
-    auto card = NodeId();
-    {
-      auto transaction = Transaction(document);
-      button = transaction.append(NodeId(),
-        make_header("Button", make_translation(0, 200)), Group());
-      transaction.append(button, make_header("Background"),
-        make_rectangle(80, 30, make_color(255, 0, 0)));
-      transaction.append(button,
-        make_header("Label", make_translation(10, 20)), make_label(u"OK"));
-      card = transaction.append(NodeId(), make_header("Card"), Group());
-      transaction.append(card, make_header("Edge", make_translation(0, 40)),
-        make_rectangle(90, 2, make_color(0, 0, 0)));
-      transaction.commit();
-    }
     auto editor = Editor(document);
-    auto execute = [] (Editor& editor, const NodeId& id,
-        std::unique_ptr<Command> command) {
-      editor.get_selection().select(id);
-      editor.execute(std::move(command));
-    };
-    auto make = [&] (NodeId& group) {
-      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
-        std::make_unique<MakeComponentCommand>(std::vector{group})));
-      group = made.get_main();
-      return made.get_component();
-    };
-    auto insert = [&] (const ComponentId& component, const NodeId& parent) {
-      auto& inserted = static_cast<const InsertInstanceCommand&>(
-        *editor.execute(std::make_unique<InsertInstanceCommand>(
-          component, parent, make_translation(0, 0))));
-      return inserted.get_instance();
-    };
-    insert(make(button), card);
-    auto component = make(card);
-    auto state = static_cast<const AddStateCommand&>(*editor.execute(
-      std::make_unique<AddStateCommand>(
-        component, "On", StateKind::NEW))).get_state();
+    auto [button, card, component, state] = build_card(document, editor);
     editor.execute(std::make_unique<SetInstanceStateCommand>(
       std::vector{card}, StateId()));
-    auto copy = insert(component, NodeId());
+    auto copy = insert(editor, component, NodeId());
     auto get_layers = [&] (const Document& document) {
       return document.get(
         document.get(copy).m_children.back()).m_children;
@@ -225,6 +240,48 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(*find_rendered_node(
       reopened, layers[1])->get_text()->m_content == u"Cancel");
     require_round_trip(reopened);
+  }
+
+  TEST_CASE("nested_text_of_main_in_state") {
+    for(auto is_default : {false, true}) {
+      auto document = Document();
+      auto editor = Editor(document);
+      auto card = build_card(document, editor);
+      auto get_label = [] (const Document& document, const NodeId& root) {
+        return document.get(document.get(root).m_children.back()).
+          m_children.back();
+      };
+      if(is_default) {
+        editor.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card.m_card}, StateId()));
+      }
+      auto label = get_label(document, card.m_card);
+      execute(editor, label,
+        std::make_unique<EditTextCommand>(label, make_label(u"Own")));
+      auto copy = insert(editor, card.m_component, NodeId());
+      if(!is_default) {
+        for(auto& state : {StateId(), card.m_state}) {
+          editor.execute(std::make_unique<SetInstanceStateCommand>(
+            std::vector{card.m_card, copy}, state));
+        }
+      }
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      auto reopened_editor = Editor(reopened);
+      auto main_label = reopened.get(card.m_button).m_children.back();
+      execute(reopened_editor, main_label,
+        std::make_unique<EditTextCommand>(main_label, make_label(u"Base")));
+      auto& definition =
+        reopened.get_resources().m_components.at(card.m_component);
+      auto tree = is_default ? definition.m_master :
+        definition.m_states.front().m_tree;
+      for(auto& root : {card.m_card, copy, tree}) {
+        REQUIRE(*find_rendered_node(reopened, get_label(reopened, root))->
+          get_text()->m_content == u"Own");
+      }
+      require_round_trip(reopened);
+    }
   }
 
   TEST_CASE("repeat_grid_cell_edits") {
@@ -262,11 +319,6 @@ TEST_SUITE("ComponentRoundTrip") {
       }
       REQUIRE(layers.size() == 3);
       return layers;
-    };
-    auto execute = [] (Editor& editor, const NodeId& id,
-        std::unique_ptr<Command> command) {
-      editor.get_selection().select(id);
-      editor.execute(std::move(command));
     };
     auto dot = get_layers(document, copy, 0)[1];
     auto green = Fill(SolidFill(make_color(0, 255, 0)));

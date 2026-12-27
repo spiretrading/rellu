@@ -3083,6 +3083,10 @@ TEST_SUITE("ComponentCommands") {
     auto label = get_layers(copy)[1];
     edit(history, label,
       std::make_unique<EditTextCommand>(label, make_text(u"Cancel")));
+    auto format = TextStyleEdit();
+    format.m_color = Color(1, 0, 0, 1);
+    edit(history, label, std::make_unique<SetTextStyleCommand>(
+      std::vector{label}, format));
     edit(history, label, std::make_unique<TranslateCommand>(
       std::vector{label}, Point(7, 3), "Move"));
     edit(history, label,
@@ -3122,6 +3126,8 @@ TEST_SUITE("ComponentCommands") {
           Size(50, 20));
         auto& label = resolve_node(document, layers[1]);
         REQUIRE(*label.get_text()->m_content == u"Cancel");
+        REQUIRE(label.get_text()->m_runs.front().m_style.m_color ==
+          Color(1, 0, 0, 1));
         REQUIRE(!label.m_header.m_is_visible);
         REQUIRE(get_transform(document, layers[1]) ==
           make_translation(17, 8));
@@ -3163,6 +3169,172 @@ TEST_SUITE("ComponentCommands") {
         u"Apply");
     }
     require_xd_form(document);
+  }
+
+  TEST_CASE("unchanged_layers_in_another_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto row = NodeId();
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::HORIZONTAL);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 100)), stack);
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 200)), Group());
+      transaction.append(panel, make_header("Edge", make_translation(0, 60)),
+        make_rectangle_shape(90, 2));
+      transaction.commit();
+    }
+    auto button = make_component(history, parts.m_group);
+    for(auto i : {0, 1, 2}) {
+      add_instance(history, button, row, 100 * i, 0);
+    }
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      std::vector{row}, 10, estimate_text_bounds));
+    add_instance(history, make_component(history, row), panel, 0, 0);
+    auto component = make_component(history, panel);
+    auto get_buttons = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.back()).m_children;
+    };
+    auto get_label = [&] (const NodeId& root, std::size_t index) {
+      return document.get(get_buttons(root)[index]).m_children.back();
+    };
+    auto get_content = [&] (const NodeId& root, std::size_t index) {
+      return *resolve_node(
+        document, get_label(root, index)).get_text()->m_content;
+    };
+    auto write = [&] (const NodeId& root, std::size_t index,
+        const std::u16string& content) {
+      auto label = get_label(root, index);
+      edit(history, label,
+        std::make_unique<EditTextCommand>(label, make_text(content)));
+    };
+    auto space = [&] (const NodeId& root, std::size_t index, double spacing) {
+      auto item = get_buttons(root)[index];
+      edit(history, item, std::make_unique<SetStackSpacingCommand>(
+        document.get(item).m_parent, item, spacing, estimate_text_bounds));
+    };
+    write(panel, 1, u"Own");
+    auto& added = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(component, "On", StateKind::NEW)));
+    auto state = added.get_state();
+    write(panel, 0, u"On");
+    space(panel, 1, 25);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{panel}, StateId()));
+    auto copies = std::vector<NodeId>();
+    for(auto i : {0, 1}) {
+      copies.push_back(add_instance(
+        history, component, parts.m_artboard, 200, 20 + 100 * i));
+      write(copies.back(), 2, u"Cancel");
+    }
+    space(copies[1], 2, 4);
+    auto get_names = [&] {
+      auto names =
+        std::vector<std::map<NodeId, std::vector<std::string>>>();
+      for(auto& copy : copies) {
+        auto instances = get_buttons(copy);
+        instances.push_back(document.get(copy).m_children.back());
+        instances.push_back(copy);
+        for(auto& instance : instances) {
+          names.push_back(
+            get_role(document, instance).m_overrides.m_properties);
+        }
+      }
+      return names;
+    };
+    auto require_margins = [&] (double first, double second) {
+      for(auto& copy : copies) {
+        auto buttons = get_buttons(copy);
+        REQUIRE(get_item_margin(document, buttons[2]) ==
+          (copy == copies[0] ? first : 4));
+        REQUIRE(get_item_margin(document, buttons[1]) == second);
+        REQUIRE(get_content(copy, 2) == u"Cancel");
+      }
+    };
+    auto names = get_names();
+    REQUIRE(names[0].empty());
+    REQUIRE(names[1].empty());
+    for(auto i : {2, 3, 4}) {
+      REQUIRE(names[i].size() == 1);
+    }
+    require_margins(10, 10);
+    require_undoable(
+      history, std::make_unique<SetInstanceStateCommand>(copies, state));
+    REQUIRE(get_names() == names);
+    require_margins(10, 25);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{panel}, state));
+    write(panel, 0, u"Later");
+    write(panel, 2, u"Other");
+    space(panel, 2, 12);
+    space(panel, 1, 30);
+    require_margins(12, 30);
+    auto label = document.get(parts.m_group).m_children.back();
+    history.execute(
+      std::make_unique<EditTextCommand>(label, make_text(u"Base")));
+    REQUIRE(get_content(panel, 1) == u"Own");
+    for(auto& copy : copies) {
+      REQUIRE(get_content(copy, 0) == u"Later");
+      REQUIRE(get_content(copy, 1) == u"Own");
+    }
+    history.execute(std::make_unique<ResetOverridesCommand>(copies));
+    for(auto& entry : get_names()) {
+      REQUIRE(entry.empty());
+    }
+    require_xd_form(document);
+  }
+
+  TEST_CASE("nested_overrides_of_switched_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 200)), Group());
+      transaction.append(panel, make_header("Edge", make_translation(0, 60)),
+        make_rectangle_shape(90, 2));
+      transaction.commit();
+    }
+    auto button = make_component(history, parts.m_group);
+    auto nested = add_instance(history, button, panel, 0, 0);
+    auto component = make_component(history, panel);
+    auto label = document.get(nested).m_children.back();
+    edit(history, label,
+      std::make_unique<EditTextCommand>(label, make_text(u"Own")));
+    auto& added = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(component, "On", StateKind::NEW)));
+    auto state = added.get_state();
+    auto require_own_text = [&] {
+      nested = document.get(panel).m_children.back();
+      label = document.get(nested).m_children.back();
+      REQUIRE(*resolve_node(document, label).get_text()->m_content == u"Own");
+    };
+    auto main_label = document.get(parts.m_group).m_children.back();
+    for(auto& shown : {StateId(), state, StateId()}) {
+      require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+        std::vector{panel}, shown));
+      require_own_text();
+      auto master =
+        document.get_resources().m_components.at(component).m_master;
+      auto master_nested = document.get(master).m_children.back();
+      auto master_label = document.get(master_nested).m_children.back();
+      auto names = std::vector<std::string>();
+      if(shown.is_nil()) {
+        names = get_overridden(document, master_nested, master_label);
+      }
+      REQUIRE(get_overridden(document, nested, label) == names);
+      history.execute(std::make_unique<EditTextCommand>(
+        main_label, make_text(u"Base")));
+      require_own_text();
+      REQUIRE(history.undo());
+    }
   }
 
   TEST_CASE("stored_state") {
