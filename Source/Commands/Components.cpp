@@ -3198,6 +3198,12 @@ namespace {
         std::map<NodeId, NodeId> m_entries;
         bool m_is_sourced;
       };
+      struct Adoption {
+        Context m_context;
+        NodeId m_group;
+        NodeId m_source;
+        Point m_shift;
+      };
       struct LocalLayer {
         NodeId m_id;
         NodeId m_owner;
@@ -3252,7 +3258,8 @@ namespace {
       bool m_is_following_layouts = false;
       std::unordered_set<NodeId> m_followed_paddings;
       std::unordered_set<NodeId> m_padded;
-      std::vector<std::pair<Context, NodeId>> m_adoptions;
+      std::unordered_set<NodeId> m_adopted_frames;
+      std::vector<Adoption> m_adoptions;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
@@ -6547,6 +6554,7 @@ namespace {
           return false;
         }
         index_unchanged();
+        auto shift = find_parent_shift(context, group, frame);
         auto is_adopted = true;
         for(auto& child : content) {
           is_adopted = adopt_place(context, child) && is_adopted;
@@ -6561,15 +6569,19 @@ namespace {
             follow_place(context, background, *place);
           }
         }
-        follow_place(context, group, get_transform(*m_document, frame));
-        m_adoptions.emplace_back(context, group);
+        follow_place(context, group, make_translation(shift.m_x, shift.m_y) *
+          get_transform(*m_document, frame));
+        m_adopted_frames.insert(group);
+        m_adoptions.push_back(Adoption(context, group, frame, shift));
         return true;
       }
 
       void settle_adopted() {
-        for(auto& [context, group] : std::exchange(m_adoptions, {})) {
+        for(auto& [context, group, source, shift] :
+            std::exchange(m_adoptions, {})) {
           auto node = m_document->find(group);
-          if(!node || node->m_children.empty()) {
+          if(!node || node->m_children.empty() ||
+              !m_document->find(source)) {
             continue;
           }
           auto& children = node->m_children;
@@ -6578,6 +6590,11 @@ namespace {
             if(!m_document->get(child).m_children.empty()) {
               adopt_place(context, child);
             }
+          }
+          if(!m_adopted_frames.contains(m_document->get(group).m_parent)) {
+            follow_place(context, group,
+              make_translation(shift.m_x, shift.m_y) *
+                get_transform(*m_document, source));
           }
         }
       }
@@ -6591,6 +6608,57 @@ namespace {
           }
           settle_adopted();
         }
+      }
+
+      Point find_parent_shift(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto offset = find_frame_offset(context, id, true, 0);
+        if(!offset || has_adopted_frame(context, id, source)) {
+          return Point();
+        }
+        auto place = find_former_transform(id) *
+          make_translation(offset->m_x, offset->m_y);
+        auto source_place = find_former_transform(source);
+        auto shift = Point(
+          place.m_tx - source_place.m_tx, place.m_ty - source_place.m_ty);
+        auto rest = make_translation(shift.m_x, shift.m_y);
+        if(is_near(rest, Matrix())) {
+          return Point();
+        }
+        auto parent = m_document->get(id).m_parent;
+        auto source_parent = m_document->get(source).m_parent;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          if(parent.is_nil() || parent == context.m_root ||
+              source_parent.is_nil()) {
+            break;
+          }
+          auto inverse =
+            Rellu::invert(find_former_transform(source_parent));
+          if(!inverse) {
+            break;
+          }
+          rest = *inverse * find_former_transform(parent) * rest;
+          if(is_near(rest, Matrix())) {
+            return shift;
+          }
+          parent = m_document->get(parent).m_parent;
+          source_parent = m_document->get(source_parent).m_parent;
+        }
+        return Point();
+      }
+
+      bool has_adopted_frame(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto& parent = m_document->get(id).m_parent;
+        auto& source_parent = m_document->get(source).m_parent;
+        if(parent.is_nil() || parent == context.m_root ||
+            source_parent.is_nil()) {
+          return true;
+        }
+        return is_near(get_transform(*m_document, parent),
+            get_transform(*m_document, source_parent)) &&
+          !is_near(find_former_transform(parent),
+            find_former_transform(source_parent));
       }
 
       bool adopt_place(const Context& context, const NodeId& id) {
@@ -7154,7 +7222,8 @@ namespace {
         auto& parent = m_document->get(id).m_parent;
         auto& source_parent = m_document->get(source).m_parent;
         return parent != context.m_root && !parent.is_nil() &&
-          !source_parent.is_nil() && get_transform(*m_document, parent) !=
+          !source_parent.is_nil() && !m_adopted_frames.contains(parent) &&
+          get_transform(*m_document, parent) !=
             get_transform(*m_document, source_parent);
       }
 

@@ -11541,6 +11541,36 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("padded_group_of_copy_takes_main_frame_in_padded_group") {
+    auto payload = Group();
+    payload.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+    for(auto depth : {1, 2}) {
+      CAPTURE(depth);
+      auto bar = FramedCopy(payload,
+        std::vector{Rect(8, 8, 12, 12), Rect(10, 10, 8, 8)}, depth);
+      auto dot = bar.get_dots(bar.m_bar).back();
+      for(auto shift : {3, 6}) {
+        CAPTURE(shift);
+        bar.m_history.execute(std::make_unique<TranslateCommand>(
+          std::vector{dot}, Point(3, 0)));
+        for(auto& root : {bar.m_bar, bar.m_copy}) {
+          CAPTURE(root == bar.m_copy);
+          auto dots = bar.get_dots(root);
+          require_near(
+            bar.get_bounds(root, dots[0]), Rect(8 + shift, 8, 12, 12));
+          require_near(
+            bar.get_bounds(root, dots[1]), Rect(10 + shift, 10, 8, 8));
+          require_near(
+            bar.get_bounds(root, bar.get_tag(root)), Rect(6, 6, 40, 18));
+          require_near(
+            bar.get_bounds(root, bar.get_plate(root)), Rect(0, 0, 52, 30));
+        }
+        require_xd_form(bar.m_document);
+      }
+      bar.require_followed();
+    }
+  }
+
   TEST_CASE("padded_group_of_copy_takes_main_frame") {
     auto document = Document();
     auto parts = build_parts(document);
