@@ -2092,6 +2092,8 @@ namespace {
     std::unordered_set<NodeId> m_index;
     std::size_t m_former_columns;
     std::size_t m_columns;
+    bool m_is_resized;
+    std::unordered_map<std::size_t, std::vector<std::size_t>> m_shown;
   };
 
   struct ClonedCell {
@@ -7450,13 +7452,103 @@ namespace {
           std::max(former_group->m_repeat_grid->m_column_count, 1));
         cells.m_columns = static_cast<std::size_t>(
           std::max(group->m_repeat_grid->m_column_count, 1));
+        cells.m_is_resized = former_group->m_repeat_grid->m_column_count !=
+          group->m_repeat_grid->m_column_count ||
+          former_group->m_repeat_grid->m_row_count !=
+            group->m_repeat_grid->m_row_count;
         return cells;
       }
 
-      NodeId find_former_cell(const FormerCells& cells, const NodeId& cell,
-          std::size_t position) const {
-        if(cells.m_index.contains(cell)) {
+      std::size_t hash_shown(const NodeId& id) const {
+        auto hash = std::size_t(0);
+        auto add = [&] (std::size_t value) {
+          hash = hash * 1099511628211ull + value + 1;
+        };
+        auto node = find_rendered_node(*m_document, id);
+        if(!node) {
+          return hash;
+        }
+        add(static_cast<std::size_t>(node->get_kind()));
+        add(node->m_header.m_is_visible);
+        if(auto text = node->get_text()) {
+          add(std::hash<std::u16string_view>()(*text->m_content));
+        }
+        if(auto children = get_source_children(*m_document, id)) {
+          for(auto& child : *children) {
+            add(hash_shown(child));
+          }
+        }
+        return hash;
+      }
+
+      bool is_shown_alike(const NodeId& id, const NodeId& other) const {
+        auto node = find_rendered_node(*m_document, id);
+        auto counterpart = find_rendered_node(*m_document, other);
+        auto children = get_source_children(*m_document, id);
+        auto counterparts = get_source_children(*m_document, other);
+        if(!node || !counterpart || !children || !counterparts ||
+            node->get_kind() != counterpart->get_kind() ||
+            node->m_header.m_is_visible != counterpart->m_header.m_is_visible ||
+            node->m_header.m_opacity != counterpart->m_header.m_opacity ||
+            children->size() != counterparts->size()) {
+          return false;
+        }
+        auto role = get_instance_role(*node);
+        auto other_role = get_instance_role(*counterpart);
+        if(!role != !other_role || role &&
+            (role->m_component != other_role->m_component ||
+              role->m_state != other_role->m_state) ||
+            !node->get_group() && node->m_payload != counterpart->m_payload) {
+          return false;
+        }
+        for(auto i = std::size_t(0); i != children->size(); ++i) {
+          auto& child = (*children)[i];
+          auto& match = (*counterparts)[i];
+          if(!is_near(get_transform(*m_document, child),
+              get_transform(*m_document, match)) ||
+              !is_shown_alike(child, match)) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      NodeId find_repeated_cell(FormerCells& cells,
+          const std::vector<NodeId>& children, std::size_t position) const {
+        if(cells.m_shown.empty()) {
+          for(auto i = std::size_t(0); i != children.size(); ++i) {
+            if(cells.m_index.contains(children[i])) {
+              cells.m_shown[hash_shown(children[i])].push_back(i);
+            }
+          }
+        }
+        auto entry = cells.m_shown.find(hash_shown(children[position]));
+        if(entry == cells.m_shown.end()) {
           return NodeId();
+        }
+        auto& candidates = entry->second;
+        auto next = std::ranges::lower_bound(candidates, position);
+        for(auto i = next; i != candidates.begin(); --i) {
+          auto& cell = children[*std::prev(i)];
+          if(is_shown_alike(cell, children[position])) {
+            return cell;
+          }
+        }
+        for(auto i = next; i != candidates.end(); ++i) {
+          if(is_shown_alike(children[*i], children[position])) {
+            return children[*i];
+          }
+        }
+        return NodeId();
+      }
+
+      NodeId find_former_cell(FormerCells& cells,
+          const std::vector<NodeId>& children, std::size_t position) const {
+        if(cells.m_index.contains(children[position])) {
+          return NodeId();
+        }
+        if(!cells.m_is_resized) {
+          return find_repeated_cell(cells, children, position);
         }
         auto count = cells.m_cells.size();
         auto rows =
@@ -7695,12 +7787,13 @@ namespace {
           auto copy = relocate(context, id, child, index, i);
           auto is_cloned = false;
           if(copy.is_nil() && former_cells) {
-            auto cell = copies.find(find_former_cell(*former_cells, child, i));
+            auto cell = copies.find(
+              find_former_cell(*former_cells, source_children, i));
             if(cell != copies.end()) {
               copy = clone_cell(context, id, index, cell->second, cell->first,
                 child, cloned, inserted);
               is_cloned = !copy.is_nil();
-              if(is_cloned) {
+              if(is_cloned && former_cells->m_is_resized) {
                 continue_series(*m_document, *m_transaction, copy, i);
               }
             }
