@@ -6439,6 +6439,56 @@ namespace {
         return NodeId();
       }
 
+      struct Host {
+        NodeId m_instance;
+        NodeId m_tree;
+        NodeId m_source;
+      };
+
+      std::vector<Host> find_hosts(const NodeId& id) const {
+        auto hosts = std::vector<Host>();
+        for(auto instance =
+              find_instance(*m_document, m_document->get(id).m_parent);
+            !instance.is_nil(); instance = find_instance(
+              *m_document, m_document->get(instance).m_parent)) {
+          auto context = find_context(instance);
+          auto source = context ? get_source(*context, id) : NodeId();
+          if(!source.is_nil()) {
+            hosts.push_back(Host(instance, get_source_tree(*m_document,
+              *get_instance_role(m_document->get(instance))), source));
+          }
+        }
+        return hosts;
+      }
+
+      void sync_stored(const Context& context, const std::vector<Host>& hosts,
+          const Event& event) {
+        for(auto& host : hosts) {
+          auto instances = get_materialized_copies(context, host.m_instance);
+          for(auto& instance : instances) {
+            auto role = get_nested_role(instance);
+            if(!role || role->m_states.empty() ||
+                get_source_tree(*m_document, *role) == host.m_tree) {
+              continue;
+            }
+            auto component = role->m_component;
+            auto states = role->m_states;
+            for(auto& state : states) {
+              if(!m_document->find(state.m_tree) ||
+                  get_state_tree(component, state.m_id) != host.m_tree) {
+                continue;
+              }
+              auto stored = Context(
+                ContextKind::COPY, state.m_tree, component, state.m_id);
+              auto copies = get_materialized_copies(stored, host.m_source);
+              for(auto& copy : copies) {
+                sync_copy(context, copy, event.m_id, event.m_mask);
+              }
+            }
+          }
+        }
+      }
+
       void propagate(const Event& event) {
         auto tree = find_tree(event.m_id);
         if(tree.is_nil()) {
@@ -6456,6 +6506,13 @@ namespace {
             get_materialized_copies(dependent, event.m_id);
           for(auto& copy : copies) {
             sync_copy(dependent, copy, event.m_id, event.m_mask);
+          }
+        }
+        if(!is_structural && !dependents.empty()) {
+          if(auto hosts = find_hosts(event.m_id); !hosts.empty()) {
+            for(auto& dependent : dependents) {
+              sync_stored(dependent, hosts, event);
+            }
           }
         }
         if(m_is_following_layouts &&
@@ -8694,7 +8751,11 @@ namespace {
           return;
         }
         auto list = *children;
-        auto cleared = [&] (const auto& child) {
+        auto is_cleared = [&] (const Context& scope,
+            const Overrides& overrides, const NodeId& child) {
+          if(find_recorder(scope, overrides, child) != id) {
+            return false;
+          }
           auto removed = std::unordered_set<NodeId>({child});
           mark_mirrored(removed, list);
           return std::any_of(list.begin(), list.end(),
@@ -8703,11 +8764,13 @@ namespace {
         for(auto scope = find_context(id); scope;
             scope = find_outer_context(*scope)) {
           if(auto overrides = get_overrides(*scope); overrides &&
-              std::any_of(overrides->m_removed.begin(),
-                overrides->m_removed.end(), cleared)) {
+              std::ranges::any_of(overrides->m_removed,
+                [&] (const auto& child) {
+                  return is_cleared(*scope, *overrides, child);
+                })) {
             edit_overrides(*scope, [&] (auto& overrides) {
               std::erase_if(overrides.m_removed, [&] (const auto& child) {
-                return cleared(child);
+                return is_cleared(*scope, overrides, child);
               });
               drop_owners(overrides);
             });
