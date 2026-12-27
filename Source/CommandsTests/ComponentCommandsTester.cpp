@@ -5354,6 +5354,14 @@ TEST_SUITE("ComponentCommands") {
         document.get(list).m_children.size()), {0, 24, 48, 71, 96},
         {4, 4, 3, 5, std::nullopt});
     }
+    SUBCASE("removed_and_spaced") {
+      auto commands = std::vector<std::unique_ptr<Command>>();
+      commands.push_back(remove({items[1]}));
+      commands.push_back(std::make_unique<SetStackSpacingCommand>(
+        list, items[0], 30, estimate_text_bounds));
+      execute(std::make_unique<CompositeCommand>("Edit", std::move(commands)),
+        {0, 50, 75}, {30, 5, std::nullopt});
+    }
   }
 
   TEST_CASE("stack_item_removed_from_nested_instance") {

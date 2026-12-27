@@ -5405,6 +5405,26 @@ namespace {
         return id;
       }
 
+      void push_margins(
+          const Context& context, const Node& values, Node& target) const {
+        auto group = values.get_group();
+        auto target_group = std::get_if<Group>(&target.m_payload);
+        if(!group || !group->m_stack || !target_group ||
+            !target_group->m_stack) {
+          return;
+        }
+        auto children = std::unordered_set<NodeId>(
+          target.m_children.begin(), target.m_children.end());
+        auto spacing = std::map<NodeId, double>();
+        for(auto& entry : group->m_stack->m_spacing) {
+          auto source = get_source(context, entry.first);
+          if(children.contains(source)) {
+            spacing.emplace(source, entry.second);
+          }
+        }
+        target_group->m_stack->m_spacing = std::move(spacing);
+      }
+
       void push_main(const Context& context, const NodeId& id,
           ChangeMask mask) {
         auto source = reveal_source(context, id);
@@ -5431,6 +5451,10 @@ namespace {
           if(values && is_set(mask, ChangeMask::ROLES) &&
               copy_mask(target, *values, find_unchanged(id), nullptr)) {
             is_assigned = true;
+          }
+          if(is_assigned && is_set(mask, ChangeMask::ROLES) &&
+              is_set(mask, ChangeMask::CHILDREN)) {
+            push_margins(context, *values, target);
           }
           if(is_assigned) {
             auto changes = find_changes(m_document->get(source), target) &
