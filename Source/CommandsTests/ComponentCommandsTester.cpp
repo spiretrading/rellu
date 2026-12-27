@@ -12078,6 +12078,88 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("nested_instance_in_padded_stack_item_of_state_without_copies") {
+    for(auto is_cover_moved : {false, true}) {
+      CAPTURE(is_cover_moved);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto list = NodeId();
+      {
+        auto transaction = Transaction(document);
+        list = transaction.append(parts.m_artboard,
+          make_header("List", make_translation(0, 200)), Group());
+        for(auto y : {70, 0}) {
+          auto payload = Group();
+          payload.m_padding = Padding(Margins(10, 10, 10, 10), true, true);
+          auto row = transaction.append(
+            list, make_header("Row", make_translation(0, y)), payload);
+          transaction.append(
+            row, make_header("Back"), make_rectangle_shape(120, 60));
+          transaction.append(row, make_header("Cover", make_translation(10, 10)),
+            make_rectangle_shape(100, 40));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto check = parts.m_group;
+      auto check_component = make_component(history, check);
+      for(auto& row : std::vector(document.get(list).m_children)) {
+        add_instance(history, check_component, row, 20, 15);
+      }
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+      auto component = make_component(history, list);
+      auto state = static_cast<const AddStateCommand&>(*history.execute(
+        std::make_unique<AddStateCommand>(
+          component, "Short", StateKind::NEW))).get_state();
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{list}, state));
+      auto rows = document.get(list).m_children;
+      edit(history, rows[1], std::make_unique<SetVisibilityCommand>(
+        std::vector{rows[1]}, false));
+      auto items = document.get(rows[0]).m_children;
+      auto layers = document.get(items[2]).m_children;
+      edit(history, layers.front(),
+        std::make_unique<TranslateCommand>(layers, Point(0, 1)));
+      if(is_cover_moved) {
+        edit(history, items[1], std::make_unique<TranslateCommand>(
+          std::vector{items[1]}, Point(3, 0)));
+      }
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{list}, StateId()));
+      auto tree = document.get_resources().m_components.at(component).
+        m_states.front().m_tree;
+      auto shift = is_cover_moved ? 3 : 0;
+      auto require_places = [&] (double padding) {
+        for(auto& root : {list, tree}) {
+          CAPTURE(root == tree);
+          auto x = 10 + (root == tree ? shift : 0);
+          auto row = document.get(root).m_children.front();
+          auto places = std::vector<Point>();
+          for(auto& child : document.get(row).m_children) {
+            auto place = get_transform(document, child);
+            places.push_back(Point(place.m_tx, place.m_ty));
+          }
+          REQUIRE(places == std::vector{Point(x - padding, 10 - padding),
+            Point(x, 10), Point(20, 15)});
+          auto start = get_transform(document, row).m_ty + places.front().m_y;
+          REQUIRE(start == doctest::Approx(root == tree ? 0 : 70));
+        }
+      };
+      require_places(10);
+      auto row = document.get(list).m_children.front();
+      edit(history, row, std::make_unique<SetPaddingValueCommand>(
+        std::vector{row}, PaddingSide::ALL, 15, estimate_text_bounds));
+      require_places(15);
+      require_xd_form(document);
+      REQUIRE(history.undo());
+      require_places(10);
+      REQUIRE(history.redo());
+      require_places(15);
+    }
+  }
+
   TEST_CASE("padded_group_of_copy_takes_main_frame_with_layers_moved_at_once") {
     for(auto depth : {1, 2}) {
       for(auto is_dot_first : {false, true}) {
