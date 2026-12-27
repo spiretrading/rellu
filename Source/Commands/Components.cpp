@@ -91,6 +91,10 @@ namespace {
     "constraintHeight", "contentPadding", "isContentAware",
     "hasContentBackground", "contentStackType", "repeatGridStructure"});
 
+  constexpr auto CONSTRAINT_PROPERTIES = std::array<std::string_view, 8>({
+    "constraintsDisabled", "customConstraints", "constraintLeft",
+    "constraintRight", "constraintTop", "constraintBottom",
+    "constraintWidth", "constraintHeight"});
   constexpr auto STRUCTURE_PROPERTIES = std::array<std::string_view, 9>({
     "width", "height", "paddingX", "paddingY", "columns", "rows", "cellWidth",
     "cellHeight", "repeatGridStructure"});
@@ -118,6 +122,12 @@ namespace {
 
   bool contains(const Names& names, std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
+  }
+
+  bool has_any(const Names& names, const auto& properties) {
+    return std::ranges::any_of(names, [&] (const auto& name) {
+      return std::ranges::contains(properties, name);
+    });
   }
 
   void add_name(Names& names, std::string_view name) {
@@ -7975,18 +7985,34 @@ namespace {
       Matrix find_corner(const NodeId& id, const NodeId& source,
           const TextMeasurer& measurer) const {
         auto resolved = resolve(*m_document, id);
-        auto group = resolved ? resolved->get_group() : nullptr;
-        if(resolved && !group) {
-          return find_layer_corner(id, source, measurer);
-        }
-        if(!group || !group->m_padding || !group->m_padding->m_has_background) {
+        if(!resolved) {
           return Matrix();
+        }
+        auto group = resolved->get_group();
+        if(!group || !group->m_padding || !group->m_padding->m_has_background) {
+          return find_layer_corner(id, source, measurer);
         }
         auto children = get_source_children(*m_document, id);
         if(!children || children->empty()) {
           return Matrix();
         }
         return get_transform(*m_document, children->front());
+      }
+
+      std::pair<Matrix, Matrix> find_corners(const Context& context,
+          const NodeId& id, const NodeId& source,
+          const TextMeasurer& measurer) const {
+        auto resolved = resolve(*m_document, source);
+        auto group = resolved ? resolved->get_group() : nullptr;
+        if(group && (!group->m_padding ||
+            !group->m_padding->m_has_background)) {
+          if(auto offset = find_frame_offset(context, id, true, 0)) {
+            return std::pair(
+              make_translation(offset->m_x, offset->m_y), Matrix());
+          }
+        }
+        return std::pair(find_corner(id, source, measurer),
+          find_corner(source, source, measurer));
       }
 
       Matrix find_layer_corner(const NodeId& id, const NodeId& source,
@@ -8092,6 +8118,12 @@ namespace {
             place_grid_around(reference->m_source, measurer);
           }
         }
+        auto anchor = std::ranges::find_if(wrapped, [&] (const auto& layer) {
+          return !has_any(get_recorded(context, layer), PLACED_PROPERTIES);
+        });
+        if(anchor != wrapped.end()) {
+          std::rotate(wrapped.begin(), anchor, anchor + 1);
+        }
         auto grid = get_transform(*m_document, source);
         auto is_placed = false;
         for(auto& layer : wrapped) {
@@ -8106,15 +8138,16 @@ namespace {
             continue;
           }
           auto place = get_transform(*m_document, layer_source);
+          auto is_first = !is_placed;
           if(!is_placed) {
+            auto corners = find_corners(context, layer, layer_source, measurer);
             auto corner = Rellu::invert(grid *
-              find_frame(layer_source, source) * place *
-              find_corner(layer_source, layer_source, measurer));
+              find_frame(layer_source, source) * place * corners.second);
             if(!corner) {
               return;
             }
-            auto shift = find_former_transform(layer) *
-              find_corner(layer, layer_source, measurer) * *corner;
+            auto shift =
+              find_former_transform(layer) * corners.first * *corner;
             if(!is_near(shift, Matrix())) {
               grid = shift * grid;
             }
@@ -8126,8 +8159,151 @@ namespace {
             continue;
           }
           auto kept = *inverse * find_former_transform(layer);
-          set_place(layer, is_near(kept, place) ? place : kept);
+          auto is_in_place = is_near(kept, place);
+          set_place(layer, is_in_place ? place : kept);
+          if(is_first) {
+            hand_over_place(
+              context, layer, layer_source, id, source, is_in_place);
+          }
         }
+      }
+
+      void hand_over_place(const Context& context, const NodeId& layer,
+          const NodeId& layer_source, const NodeId& grid,
+          const NodeId& grid_source, bool is_in_place) {
+        auto overrides = get_overrides(context);
+        if(!overrides) {
+          return;
+        }
+        auto recorded = overrides->m_properties.find(layer);
+        if(recorded == overrides->m_properties.end()) {
+          return;
+        }
+        auto names = recorded->second;
+        auto original = resolve(*m_document, grid_source);
+        if(!original) {
+          return;
+        }
+        auto handed = Names();
+        if(has_any(names, CONSTRAINT_PROPERTIES)) {
+          handed = hand_over_constraints(context, layer, grid, *original);
+        }
+        auto is_moved = contains(names, "transform");
+        if(is_moved || has_any(names, PLACED_PROPERTIES) &&
+            !is_near(get_transform(*m_document, grid),
+              get_transform(*m_document, grid_source))) {
+          add_name(handed, "transform");
+        }
+        if(handed.empty()) {
+          return;
+        }
+        auto is_released = is_moved && is_in_place &&
+          std::ranges::none_of(names, [] (const auto& name) {
+            return name != "transform" &&
+              std::ranges::contains(PLACED_PROPERTIES, name);
+          }) && has_same_geometry(layer, layer_source);
+        edit_overrides(context, [&] (auto& overrides) {
+          for(auto& name : handed) {
+            add_name(overrides.m_properties[grid], name);
+          }
+          if(is_released) {
+            auto& names = overrides.m_properties[layer];
+            std::erase(names, "transform");
+            if(names.empty()) {
+              overrides.m_properties.erase(layer);
+            }
+          }
+        });
+      }
+
+      Names hand_over_constraints(const Context& context, const NodeId& layer,
+          const NodeId& grid, const Node& original) {
+        auto held = resolve(*m_document, layer);
+        if(!held) {
+          return Names();
+        }
+        if(m_document->get(grid).get_reference()) {
+          materialize_reference(*m_document, *m_transaction, grid);
+          invalidate(context);
+        }
+        auto target = m_document->get(grid);
+        target.m_header.m_constraints = held->m_header.m_constraints;
+        write(*m_document, *m_transaction, grid, target);
+        return compare(target, original, ChangeMask::CONSTRAINTS, false);
+      }
+
+      bool has_same_geometry(const NodeId& id, const NodeId& source) const {
+        auto node = resolve(*m_document, id);
+        auto original = resolve(*m_document, source);
+        if(!node || !original) {
+          return false;
+        }
+        auto text = node->get_text();
+        auto original_text = original->get_text();
+        if(text && original_text) {
+          return text->m_frame == original_text->m_frame;
+        }
+        auto shape = node->get_shape();
+        auto original_shape = original->get_shape();
+        return !shape || !original_shape ||
+          is_near(shape->m_geometry, original_shape->m_geometry);
+      }
+
+      bool was_grid(NodeId id) {
+        index_unchanged();
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto former = find_former(id);
+          if(!former) {
+            return false;
+          }
+          auto reference = former->get_reference();
+          if(!reference) {
+            return former->get_group() && former->get_group()->m_repeat_grid;
+          }
+          id = reference->m_source;
+        }
+        return false;
+      }
+
+      struct HandedPlace {
+        Matrix m_transform;
+        bool m_is_moved;
+      };
+
+      std::optional<HandedPlace> find_handed_place(const Context& context,
+          const NodeId& id, const NodeId& source) {
+        auto copies = get_copies(context, source);
+        if(copies.size() != 1 ||
+            !is_ancestor(*m_document, id, copies.front())) {
+          return std::nullopt;
+        }
+        auto wrappers = std::vector<NodeId>();
+        auto is_handed = false;
+        auto is_moved = false;
+        for(auto parent = m_document->get(copies.front()).m_parent;
+            parent != id; parent = m_document->get(parent).m_parent) {
+          auto wrapper = get_source(context, parent);
+          if(wrapper.is_nil() || m_document->find(wrapper)) {
+            return std::nullopt;
+          }
+          auto names = get_recorded(context, parent);
+          auto has_place = contains(names, "transform");
+          if((has_place || has_any(names, CONSTRAINT_PROPERTIES)) &&
+              was_grid(wrapper)) {
+            is_handed = true;
+            is_moved = is_moved || has_place;
+          }
+          wrappers.push_back(parent);
+        }
+        if(!is_handed) {
+          return std::nullopt;
+        }
+        auto place = find_former_transform(copies.front());
+        for(auto& wrapper : wrappers) {
+          place = find_former_transform(wrapper) * place;
+        }
+        return HandedPlace(place, is_moved &&
+          !has_any(get_recorded(context, copies.front()), PLACED_PROPERTIES));
       }
 
       void set_place(const NodeId& id, const Matrix& transform) {
@@ -8571,7 +8747,16 @@ namespace {
           }
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
+          auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, source_children, i, index);
+          if(handed_place && !copy.is_nil()) {
+            set_place(copy, handed_place->m_transform);
+            if(handed_place->m_is_moved) {
+              edit_overrides(context, [&] (auto& overrides) {
+                add_name(overrides.m_properties[copy], "transform");
+              });
+            }
+          }
           auto is_cloned = false;
           if(copy.is_nil() && former_cells) {
             auto cell = copies.find(
