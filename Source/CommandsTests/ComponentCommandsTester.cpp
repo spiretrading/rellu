@@ -8348,48 +8348,86 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
-  TEST_CASE("repeat_grid_beside_layer_added_to_copy") {
-    auto document = Document();
-    auto parts = build_parts(document);
-    auto column = NodeId();
-    {
-      auto transaction = Transaction(document);
-      auto payload = Group();
-      payload.m_stack = Stack();
-      column = transaction.append(parts.m_artboard,
-        make_header("Column", make_translation(20, 100)), payload);
-      for(auto i = 0; i != 3; ++i) {
-        auto row = transaction.append(column,
-          make_header("Row", make_translation(0, 40 - 20 * i)), Group());
-        transaction.append(row, make_header("Bar", make_translation(5, 0)),
-          make_rectangle_shape(50, 20));
+  TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
+    struct Setup {
+      bool m_is_replaced;
+      bool m_is_grouped;
+    };
+    for(auto setup : {Setup(false, false), Setup(true, false),
+        Setup(false, true), Setup(true, true)}) {
+      CAPTURE(setup.m_is_replaced);
+      CAPTURE(setup.m_is_grouped);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto column = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto payload = Group();
+        payload.m_stack = Stack();
+        column = transaction.append(parts.m_artboard,
+          make_header("Column", make_translation(20, 100)), payload);
+        for(auto i = 0; i != 3; ++i) {
+          auto row = transaction.append(column,
+            make_header("Row", make_translation(0, 40 - 20 * i)), Group());
+          transaction.append(row, make_header("Bar", make_translation(5, 0)),
+            make_rectangle_shape(50, 20));
+        }
+        transaction.commit();
+        document.clear_history();
       }
-      transaction.commit();
-      document.clear_history();
+      auto history = History(document);
+      auto component = make_component(history, column);
+      auto instance =
+        add_instance(history, component, parts.m_artboard, 200, 100);
+      auto middle = document.get(instance).m_children[1];
+      history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{middle}));
+      if(setup.m_is_replaced) {
+        history.execute(
+          std::make_unique<DeleteCommand>(std::vector{middle}));
+      }
+      auto rows = document.get(instance).m_children;
+      REQUIRE(rows.size() == (setup.m_is_replaced ? 3 : 4));
+      auto get_place = [&] (const NodeId& id) {
+        return get_bounds(document, id, get_world_transform(document, id));
+      };
+      auto own = rows[rows.size() - 2];
+      auto place = get_place(rows.back());
+      auto own_place = get_place(own);
+      auto layers = document.get(column).m_children;
+      if(setup.m_is_grouped) {
+        auto grouped = setup.m_is_replaced ? std::vector{layers[2]} :
+          std::vector{layers[1], layers[2]};
+        require_undoable(history, std::make_unique<GroupCommand>(grouped));
+        auto& children = document.get(instance).m_children;
+        REQUIRE(children.size() == 3);
+        REQUIRE(children[0] == rows[0]);
+        auto index = setup.m_is_replaced ? 2 : 1;
+        REQUIRE(children[3 - index] == own);
+        auto& copies = document.get(children[index]).m_children;
+        REQUIRE(copies.size() == grouped.size());
+        REQUIRE(copies.back() == rows.back());
+        require_xd_form(document);
+        continue;
+      }
+      require_undoable(history, std::make_unique<RepeatGridCommand>(
+        std::vector{layers.back()}));
+      auto& children = document.get(instance).m_children;
+      REQUIRE(children.size() == rows.size());
+      REQUIRE(children[0] == rows[0]);
+      REQUIRE(children[1] == rows[1]);
+      auto grid = children[2];
+      REQUIRE(resolve_node(document, grid).get_group()->m_repeat_grid);
+      if(setup.m_is_replaced) {
+        REQUIRE(get_place(own) == own_place);
+        REQUIRE(get_place(grid) == place);
+      } else {
+        REQUIRE(children[3] == own);
+        REQUIRE(get_place(own) == place);
+        REQUIRE(get_place(grid) == own_place);
+      }
+      require_xd_form(document);
     }
-    auto history = History(document);
-    auto component = make_component(history, column);
-    auto instance =
-      add_instance(history, component, parts.m_artboard, 200, 100);
-    auto middle = document.get(instance).m_children[1];
-    history.execute(
-      std::make_unique<DuplicateCommand>(std::vector{middle}));
-    auto rows = document.get(instance).m_children;
-    REQUIRE(rows.size() == 4);
-    auto row = rows.back();
-    auto place = get_bounds(document, row, get_world_transform(document, row));
-    require_undoable(history, std::make_unique<RepeatGridCommand>(
-      std::vector{document.get(column).m_children.back()}));
-    auto& children = document.get(instance).m_children;
-    REQUIRE(children.size() == 4);
-    for(auto i = std::size_t(0); i != 3; ++i) {
-      REQUIRE(children[i] == rows[i]);
-    }
-    auto grid = children.back();
-    REQUIRE(resolve_node(document, grid).get_group()->m_repeat_grid);
-    REQUIRE(get_bounds(
-      document, grid, get_world_transform(document, grid)) == place);
-    require_xd_form(document);
   }
 
   TEST_CASE("repeat_grid_made_in_cell") {
