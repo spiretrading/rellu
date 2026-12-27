@@ -3114,6 +3114,7 @@ namespace {
           mirrors_layout(document, *node) &&
           !mirrors_children(document, *node)) {
         analysis.m_references.push_back(id);
+        is_own = true;
       }
       analysis.m_containing.insert(id);
       auto child = id;

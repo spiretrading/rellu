@@ -148,6 +148,55 @@ namespace {
     return NodeId();
   }
 
+  struct PanelParts {
+    NodeId m_artboard;
+    NodeId m_panel;
+    NodeId m_list;
+    NodeId m_item;
+  };
+
+  PanelParts build_panel(Document& document) {
+    auto parts = PanelParts();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 800, 300);
+    parts.m_artboard =
+      transaction.append(NodeId(), make_header("Artboard"), artboard);
+    auto padded = Group();
+    padded.m_padding = Padding();
+    padded.m_padding->m_is_content_aware = true;
+    padded.m_padding->m_has_background = true;
+    parts.m_panel = transaction.append(parts.m_artboard,
+      make_header("Panel", make_translation(20, 20)), padded);
+    transaction.append(
+      parts.m_panel, make_header("Backdrop"), make_rectangle_shape(102, 40));
+    auto body = Group();
+    body.m_stack = Stack(Orientation::VERTICAL);
+    body.m_stack->m_has_background = true;
+    body.m_stack->m_padding = Margins(6, 6, 6, 6);
+    auto content =
+      transaction.append(parts.m_panel, make_header("Body"), body);
+    transaction.append(
+      content, make_header("Surface"), make_rectangle_shape(102, 40));
+    auto bar = Group();
+    bar.m_stack = Stack(Orientation::HORIZONTAL);
+    parts.m_list = transaction.append(
+      content, make_header("Bar", make_translation(6, 6)), bar);
+    transaction.append(parts.m_list,
+      make_header("Item", make_translation(65, 0)),
+      make_rectangle_shape(25, 28));
+    parts.m_item = transaction.append(parts.m_list,
+      make_header("Item", make_translation(30, 0)),
+      make_rectangle_shape(30, 28));
+    auto first = transaction.append(
+      parts.m_list, make_header("Item"), make_rectangle_shape(25, 28));
+    bar.m_stack->m_spacing = {{first, 5}, {parts.m_item, 5}};
+    transaction.replace_payload(parts.m_list, bar);
+    transaction.commit();
+    document.clear_history();
+    return parts;
+  }
+
   NodeId find_copy(const Document& document, const NodeId& instance,
       const NodeId& source) {
     for(auto& entry : get_role(document, instance).m_sync_map) {
@@ -239,6 +288,35 @@ namespace {
     auto transaction = Transaction(document);
     transaction.remove(id);
     transaction.insert(parent, index, std::move(header), reference);
+    transaction.commit();
+  }
+
+  void refer_with_layers(Document& document, const NodeId& id) {
+    auto parent = document.get(id).m_parent;
+    auto index = get_index(document, id);
+    auto children = document.get(id).m_children;
+    auto spacing = document.get(id).get_group()->m_stack->m_spacing;
+    auto header = NodeHeader();
+    header.m_id = id;
+    auto reference = Reference(
+      get_role(document, find_scope(document, id)).m_sync_map.at(id));
+    reference.m_has_children = true;
+    auto transaction = Transaction(document);
+    for(auto& child : children) {
+      transaction.move(child, parent, 0);
+    }
+    transaction.remove(id);
+    transaction.insert(
+      parent, get_index(document, children.front()), header, reference);
+    for(auto& child : children) {
+      transaction.move(child, id, document.get(id).m_children.size());
+      if(auto entry = spacing.find(child); entry != spacing.end()) {
+        auto header = document.get(child).m_header;
+        header.m_stack_margin = entry->second;
+        transaction.replace_header(std::move(header));
+      }
+    }
+    transaction.move(id, parent, index);
     transaction.commit();
   }
 
@@ -5369,58 +5447,20 @@ TEST_SUITE("ComponentCommands") {
     auto is_last = false;
     while(!is_first || !is_last) {
       auto document = Document();
-      auto artboard = NodeId();
-      auto panel = NodeId();
-      auto item = NodeId();
-      {
-        auto transaction = Transaction(document);
-        auto frame = Artboard();
-        frame.m_frame = Rect(0, 0, 800, 300);
-        artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
-        auto padded = Group();
-        padded.m_padding = Padding();
-        padded.m_padding->m_is_content_aware = true;
-        padded.m_padding->m_has_background = true;
-        panel = transaction.append(
-          artboard, make_header("Panel", make_translation(20, 20)), padded);
-        transaction.append(
-          panel, make_header("Backdrop"), make_rectangle_shape(102, 40));
-        auto body = Group();
-        body.m_stack = Stack(Orientation::VERTICAL);
-        body.m_stack->m_has_background = true;
-        body.m_stack->m_padding = Margins(6, 6, 6, 6);
-        auto content = transaction.append(panel, make_header("Body"), body);
-        transaction.append(
-          content, make_header("Surface"), make_rectangle_shape(102, 40));
-        auto bar = Group();
-        bar.m_stack = Stack(Orientation::HORIZONTAL);
-        auto list = transaction.append(
-          content, make_header("Bar", make_translation(6, 6)), bar);
-        auto last = transaction.append(list,
-          make_header("Item", make_translation(65, 0)),
-          make_rectangle_shape(25, 28));
-        item = transaction.append(list,
-          make_header("Item", make_translation(30, 0)),
-          make_rectangle_shape(30, 28));
-        auto first = transaction.append(
-          list, make_header("Item"), make_rectangle_shape(25, 28));
-        bar.m_stack->m_spacing = {{first, 5}, {item, 5}};
-        transaction.replace_payload(list, bar);
-        transaction.commit();
-        document.clear_history();
-      }
+      auto parts = build_panel(document);
       auto history = History(document);
-      auto component = make_component(history, panel);
+      auto component = make_component(history, parts.m_panel);
       auto master =
         document.get_resources().m_components.at(component).m_master;
-      auto instance = add_instance(history, component, artboard, 300, 20);
-      auto copy = find_copy(
-        document, instance, get_master_node(document, panel, item));
+      auto instance =
+        add_instance(history, component, parts.m_artboard, 300, 20);
+      auto copy = find_copy(document, instance,
+        get_master_node(document, parts.m_panel, parts.m_item));
       edit(history, copy, make_fill(copy, make_color(0, 0, 255)));
       (instance < document.get(master).m_children.back() ?
         is_first : is_last) = true;
       auto require_width = [&] (double width) {
-        for(auto& root : {panel, master, instance}) {
+        for(auto& root : {parts.m_panel, master, instance}) {
           auto backdrop = document.get(root).m_children.front();
           REQUIRE(get_local_bounds(document, backdrop)->m_width == width);
           auto surface = document.get(
@@ -5430,7 +5470,7 @@ TEST_SUITE("ComponentCommands") {
       };
       require_width(102);
       history.execute(
-        std::make_unique<DuplicateCommand>(std::vector{item}));
+        std::make_unique<DuplicateCommand>(std::vector{parts.m_item}));
       require_width(137);
       REQUIRE(history.undo());
       require_width(102);
@@ -5573,6 +5613,57 @@ TEST_SUITE("ComponentCommands") {
     require_followed(std::nullopt, Rect(0, 0, 60, 30));
     require_followed(make_translation(-6, 0) * make_scale(1.5, 1),
       Rect(-6, 0, 90, 30));
+  }
+
+  TEST_CASE("layers_changed_in_stack_of_reference_with_own_layers") {
+    auto document = Document();
+    auto parts = build_panel(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_panel);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto instance =
+      add_instance(history, component, parts.m_artboard, 300, 20);
+    auto list = find_copy(document, instance,
+      get_master_node(document, parts.m_panel, parts.m_list));
+    history.execute(
+      std::make_unique<MakeEditableCommand>(std::vector{list}, "Edit"));
+    edit(history, list, std::make_unique<InsertNodeCommand>("Rectangle", list,
+      make_header("Own", make_translation(95, 0)),
+      make_rectangle_shape(40, 28)));
+    auto body = document.get(instance).m_children.back();
+    refer_with_layers(document, body);
+    refer_with_layers(document, list);
+    auto get_width = [&] (const NodeId& id) {
+      return get_local_bounds(
+        document, document.get(id).m_children.front())->m_width;
+    };
+    auto width = get_width(body);
+    REQUIRE(width > 102);
+    REQUIRE(get_width(instance) == width);
+    auto require_change = [&] (double change) {
+      REQUIRE(get_width(parts.m_panel) == 102 + change);
+      REQUIRE(get_width(document.get(instance).m_children.back()) ==
+        width + change);
+      REQUIRE(get_width(instance) == width + change);
+    };
+    auto require_edit = [&] (std::unique_ptr<Command> command, double change) {
+      history.execute(std::move(command));
+      require_change(change);
+      REQUIRE(history.undo());
+      require_change(0);
+      REQUIRE(history.redo());
+      require_change(change);
+      REQUIRE(history.undo());
+    };
+    auto item = std::vector{parts.m_item};
+    require_edit(std::make_unique<DuplicateCommand>(item), 35);
+    require_edit(std::make_unique<DeleteCommand>(item), -35);
+    auto bounds = *get_world_bounds(document, parts.m_item);
+    auto target = Rect(bounds.m_x, bounds.m_y, 50, 28);
+    require_edit(std::make_unique<TransformCommand>(item,
+      make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
+      ResizeRule::RESPONSIVE, estimate_text_bounds), 20);
+    require_edit(std::make_unique<SetOpacityCommand>(item, 0.5), 0);
   }
 
   TEST_CASE("stack_item_removed_from_nested_instance") {
