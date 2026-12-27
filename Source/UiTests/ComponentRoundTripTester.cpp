@@ -205,6 +205,9 @@ TEST_SUITE("ComponentRoundTrip") {
     dot = get_layers(document, copy, 0)[1];
     execute(editor, dot, make_bounds_command(
       document, dot, Rect(0, 0, 5, 6), estimate_text_bounds));
+    dot = get_layers(document, copy, 0)[1];
+    execute(editor, dot,
+      std::make_unique<SetVisibilityCommand>(std::vector{dot}, false));
     require_round_trip(document);
     auto reopened = Document();
     import_xd(XdPackage(write_xd(document)), reopened);
@@ -215,13 +218,28 @@ TEST_SUITE("ComponentRoundTrip") {
     dot = get_layers(reopened, main, 0)[2];
     execute(reopened_editor, dot,
       std::make_unique<SetOpacityCommand>(std::vector{dot}, 0.5));
+    for(auto i : {0, 1, 2}) {
+      dot = get_layers(reopened, main, 0)[i];
+      execute(reopened_editor, dot, std::make_unique<TranslateCommand>(
+        std::vector{dot}, Point(0, 1), "Move"));
+      execute(reopened_editor, dot, std::make_unique<SetFillCommand>(
+        std::vector{dot}, Fill(SolidFill(make_color(0, 0, 255)))));
+      execute(reopened_editor, dot, make_bounds_command(
+        reopened, dot, Rect(0, 0, 7 + i, 7), estimate_text_bounds));
+      for(auto is_visible : {false, true}) {
+        execute(reopened_editor, dot, std::make_unique<SetVisibilityCommand>(
+          std::vector{dot}, is_visible));
+      }
+    }
     for(auto& id : get_layers(reopened, copy, 0)) {
       auto& node = *find_rendered_node(reopened, id);
+      REQUIRE(!node.m_header.m_is_visible);
       REQUIRE(node.m_header.m_opacity == 0.5);
       REQUIRE(node.get_shape()->m_style.m_fill == green);
       REQUIRE(get_transform(reopened, id) == make_translation(3, 2));
       REQUIRE(get_bounds(reopened, id, Matrix())->get_size() == Size(5, 6));
     }
+    require_round_trip(reopened);
     for(auto& id : get_layers(reopened, copy, 1)) {
       REQUIRE(get_transform(reopened, id) == make_translation(1, 10));
     }

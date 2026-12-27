@@ -3150,6 +3150,8 @@ namespace {
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
+      std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
+        m_recorded_cells;
       std::unordered_set<NodeId> m_created;
 
       NodeId find_removed_source(const NodeId& id) const {
@@ -5078,13 +5080,13 @@ namespace {
         } else if(context->m_kind == ContextKind::MASTER) {
           m_sources.push_back(Event(id, mask));
         } else if(context->m_kind == ContextKind::STATE) {
-          record_override(*context, id, recorded);
+          record_override(*context, id, recorded, false);
           m_sources.push_back(Event(id, mask));
         }
       }
 
-      void record_override(
-          const Context& context, const NodeId& id, ChangeMask mask) {
+      void record_override(const Context& context, const NodeId& id,
+          ChangeMask mask, bool is_shared = true) {
         auto source = get_source(context, id);
         auto node = m_document->find(id);
         if(source.is_nil() || !node) {
@@ -5112,11 +5114,18 @@ namespace {
                   add_name(recorded, name);
                 }
               };
-              edit_overrides(context, record);
-              if(id != context.m_root && get_instance_role(*node)) {
+              if(!is_recorded(get_overrides(context), id, names)) {
+                edit_overrides(context, record);
+              }
+              auto role = get_instance_role(*node);
+              if(id != context.m_root && role &&
+                  !is_recorded(&role->m_overrides, id, names)) {
                 edit_role(*m_document, *m_transaction, id, [&] (auto& role) {
                   record(role.m_overrides);
                 });
+              }
+              if(is_shared) {
+                record_cells(context, id, *resolved, std::move(names));
               }
             }
           }
@@ -5127,6 +5136,77 @@ namespace {
         if(is_set(mask, ChangeMask::CHILDREN)) {
           record_structure(context, id, source);
         }
+      }
+
+      static bool is_recorded(
+          const Overrides* overrides, const NodeId& id, const Names& names) {
+        if(!overrides) {
+          return false;
+        }
+        auto recorded = overrides->m_properties.find(id);
+        return recorded != overrides->m_properties.end() &&
+          std::ranges::all_of(names, [&] (const auto& name) {
+            return contains(recorded->second, name);
+          });
+      }
+
+      void drop_kept(const NodeId& id, const Node& node, Names& names) const {
+        auto parent = resolve(*m_document, m_document->get(id).m_parent);
+        auto group = parent ? parent->get_group() : nullptr;
+        auto is_cell = group && group->m_repeat_grid;
+        auto is_text = node.get_text() != nullptr;
+        auto is_instance = get_instance_role(node) != nullptr;
+        std::erase_if(names, [&] (const auto& name) {
+          return is_cell && std::ranges::contains(PLACED_PROPERTIES, name) ||
+            is_text && (name == "text" || name == "name") ||
+            is_instance && (name == "width" || name == "height" ||
+              name == "contentPadding" || name == "stateId");
+        });
+      }
+
+      void record_cells(const Context& context, const NodeId& id,
+          const Node& node, Names names) {
+        if(id == context.m_root) {
+          return;
+        }
+        drop_kept(id, node, names);
+        auto& cells = m_recorded_cells[context.m_root];
+        auto known = cells.find(id);
+        if(names.empty() || known != cells.end() &&
+            std::ranges::all_of(names, [&] (const auto& name) {
+              return contains(known->second, name);
+            })) {
+          return;
+        }
+        auto recorded = std::vector<std::pair<NodeId, Names>>();
+        for(auto& counterpart : find_cell_counterparts(*m_document, id)) {
+          auto target = resolve(*m_document, counterpart);
+          if(!target || target->get_kind() != node.get_kind()) {
+            continue;
+          }
+          auto& covered = cells[counterpart];
+          for(auto& name : names) {
+            add_name(covered, name);
+          }
+          auto kept = names;
+          auto shape = target->get_shape();
+          if(shape && !shape->m_repeat_fills.empty()) {
+            std::erase(kept, "fill");
+          }
+          if(!is_recorded(get_overrides(context), counterpart, kept)) {
+            recorded.emplace_back(counterpart, std::move(kept));
+          }
+        }
+        if(recorded.empty()) {
+          return;
+        }
+        edit_overrides(context, [&] (auto& overrides) {
+          for(auto& entry : recorded) {
+            for(auto& name : entry.second) {
+              add_name(overrides.m_properties[entry.first], name);
+            }
+          }
+        });
       }
 
       bool was_resized(const NodeId& id) {
