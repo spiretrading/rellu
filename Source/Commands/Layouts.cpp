@@ -1879,8 +1879,15 @@ namespace {
     return edit;
   }
 
+  bool is_shared(const Fill& before, const Fill& after) {
+    auto from = std::get_if<ImageFill>(&before);
+    auto to = std::get_if<ImageFill>(&after);
+    return before != after &&
+      (!from || !to || from->m_image == to->m_image);
+  }
+
   void copy_changes(const Fill& before, const Fill& after, Fill& fill) {
-    if(before == after) {
+    if(!is_shared(before, after)) {
       return;
     }
     auto from = std::get_if<ImageFill>(&before);
@@ -1890,8 +1897,7 @@ namespace {
       return;
     }
     auto image = std::get_if<ImageFill>(&fill);
-    if(image && from->m_image == to->m_image &&
-        image->m_image == to->m_image) {
+    if(image && image->m_image == to->m_image) {
       image->m_scale_behavior = to->m_scale_behavior;
       image->m_offset = to->m_offset;
       image->m_scale = to->m_scale;
@@ -1936,15 +1942,19 @@ namespace {
     }
   }
 
+  bool is_restyled(const Text& before, const Text& after) {
+    return !has_same_styles(before.m_runs, after.m_runs) &&
+      (before.m_base_style != after.m_base_style ||
+        get_styles(after.m_runs).size() <= 1);
+  }
+
   void copy_changes(const Text& before, const Text& after, Text& text) {
     text.m_base_style = edit_style(text.m_base_style,
       get_changes(before.m_base_style, after.m_base_style));
     if(!(before.m_paragraph_style == after.m_paragraph_style)) {
       text.m_paragraph_style = after.m_paragraph_style;
     }
-    if(has_same_styles(before.m_runs, after.m_runs) ||
-        before.m_base_style == after.m_base_style &&
-          get_styles(after.m_runs).size() > 1) {
+    if(!is_restyled(before, after)) {
       return;
     }
     if(before.m_runs.empty() || after.m_runs.empty() ||
@@ -2857,6 +2867,9 @@ namespace {
     }
     if(auto text = before.get_text(); text && *text != *after.get_text()) {
       mask |= ChangeMask::TEXT;
+      if(text->m_frame != after.get_text()->m_frame) {
+        mask |= ChangeMask::GEOMETRY;
+      }
     }
     if(before.get_group() && !is_same_layout(document, before, after)) {
       mask |= ChangeMask::ROLES;
@@ -3568,6 +3581,28 @@ void Rellu::layout_repeat_grid(
   auto measurer = TextMeasurer(estimate_text_bounds);
   auto context = Context(&document, &transaction, &measurer, false);
   arrange_grid(context, id, false, std::nullopt);
+}
+
+bool Rellu::is_shared_by_cells(
+    const Node& before, const Node& after, std::string_view property) {
+  auto text = after.get_text();
+  auto previous_text = before.get_text();
+  if(text && previous_text) {
+    if(property == "text") {
+      return false;
+    } else if(property == "name") {
+      return after.m_header.m_has_custom_name &&
+        *previous_text->m_content == *text->m_content;
+    } else if(property == "rangedStyles") {
+      return is_restyled(*previous_text, *text);
+    }
+  }
+  auto shape = after.get_shape();
+  auto previous_shape = before.get_shape();
+  if(shape && previous_shape && property == "fill") {
+    return is_shared(previous_shape->m_style.m_fill, shape->m_style.m_fill);
+  }
+  return true;
 }
 
 std::vector<NodeId> Rellu::get_changed_layouts(

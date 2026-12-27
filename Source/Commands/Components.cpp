@@ -91,6 +91,21 @@ namespace {
     "constraintHeight", "contentPadding", "isContentAware",
     "hasContentBackground", "contentStackType", "repeatGridStructure"});
 
+  const auto JOINT_PROPERTIES =
+    std::to_array<std::vector<std::string_view>>({
+      {"name", "isCustomNameInherited"},
+      {"transform", "rotation"},
+      {"constraintsDisabled", "customConstraints", "constraintLeft",
+        "constraintRight", "constraintTop", "constraintBottom",
+        "constraintWidth", "constraintHeight"},
+      {"fill", "fillEnabled"},
+      {"shadow", "innerShadow", "blur"},
+      {"width", "height", "topLeftCornerRadius", "topRightCornerRadius",
+        "bottomRightCornerRadius", "bottomLeftCornerRadius", "radiusX",
+        "radiusY", "startX", "startY", "endX", "endY", "pathData"},
+      {"textAlign", "lineSpacing", "paragraphSpacing"},
+      {"contentPadding", "hasContentBackground"}});
+
   using Names = std::vector<std::string>;
 
   bool contains(const std::vector<NodeId>& ids, const NodeId& id) {
@@ -5061,13 +5076,8 @@ namespace {
         return entry->second;
       }
 
-      std::optional<ChangeMask> find_shown_changes(const NodeId& id) {
-        auto node = m_document->find(id);
+      std::optional<Node> find_shown_original(const NodeId& id) {
         auto shown = find_original(id);
-        if(!node || !shown || node->get_reference() ||
-            !shown->get_reference()) {
-          return std::nullopt;
-        }
         auto transform = std::optional<Matrix>();
         for(auto depth = 0; shown && shown->get_reference() &&
             depth != MAXIMUM_DEPTH; ++depth) {
@@ -5083,11 +5093,26 @@ namespace {
         if(!shown) {
           return std::nullopt;
         }
-        auto previous = *node;
-        previous.m_header = shown->m_header;
+        auto original = *shown;
         if(transform) {
-          previous.m_header.m_transform = *transform;
+          original.m_header.m_transform = *transform;
         }
+        return original;
+      }
+
+      std::optional<ChangeMask> find_shown_changes(const NodeId& id) {
+        auto node = m_document->find(id);
+        auto original = find_original(id);
+        if(!node || !original || node->get_reference() ||
+            !original->get_reference()) {
+          return std::nullopt;
+        }
+        auto shown = find_shown_original(id);
+        if(!shown) {
+          return std::nullopt;
+        }
+        auto previous = *node;
+        previous.m_header = std::move(shown->m_header);
         return find_changes(previous, *node);
       }
 
@@ -5189,18 +5214,72 @@ namespace {
           });
       }
 
-      void drop_kept(const NodeId& id, const Node& node, Names& names) const {
+      Names drop_unshared(
+          const NodeId& id, const Node& node, Names& names) {
         auto parent = resolve(*m_document, m_document->get(id).m_parent);
         auto group = parent ? parent->get_group() : nullptr;
         auto is_cell = group && group->m_repeat_grid;
-        auto is_text = node.get_text() != nullptr;
         auto is_instance = get_instance_role(node) != nullptr;
         std::erase_if(names, [&] (const auto& name) {
-          return is_cell && std::ranges::contains(PLACED_PROPERTIES, name) ||
-            is_text && (name == "text" || name == "name") ||
+          return name == "aspectLock" ||
+            is_cell && std::ranges::contains(PLACED_PROPERTIES, name) ||
             is_instance && (name == "width" || name == "height" ||
-              name == "contentPadding" || name == "stateId");
+              name == "contentPadding" || name == "hasContentBackground" ||
+              name == "stateId");
         });
+        auto original = find_shown_original(id);
+        if(names.empty() || !original ||
+            original->get_kind() != node.get_kind()) {
+          return Names();
+        }
+        auto changed = compare(node, *original, PROPERTY_CHANGES, false);
+        std::erase_if(names, [&] (const auto& name) {
+          auto joint = std::ranges::find_if(JOINT_PROPERTIES,
+            [&] (const auto& names) {
+              return std::ranges::contains(names, name);
+            });
+          return !contains(changed, name) && (joint == JOINT_PROPERTIES.end() ||
+            std::ranges::none_of(*joint, [&] (const auto& name) {
+              return contains(changed, name);
+            }));
+        });
+        auto unshared = Names();
+        std::ranges::copy_if(names, std::back_inserter(unshared),
+          [&] (const auto& name) {
+            return !is_shared_by_cells(*original, node, name);
+          });
+        if(!node.get_text()) {
+          std::erase_if(names, [&] (const auto& name) {
+            return contains(unshared, name);
+          });
+          unshared.clear();
+        }
+        return unshared;
+      }
+
+      bool is_in_matching_cell(const NodeId& id, const NodeId& other) const {
+        auto find_cell = [&] (const NodeId& id) {
+          auto node = m_document->find(id);
+          for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+            auto parent = find_rendered_node(*m_document, node->m_parent);
+            auto group = parent ? parent->get_group() : nullptr;
+            if(group && group->m_repeat_grid) {
+              return node;
+            }
+            node = m_document->find(node->m_parent);
+          }
+          return static_cast<const Node*>(nullptr);
+        };
+        auto cell = find_cell(id);
+        auto other_cell = find_cell(other);
+        if(!cell || !other_cell || cell->m_parent == other_cell->m_parent) {
+          return false;
+        }
+        auto get_index = [&] (const Node& cell) {
+          auto& cells = m_document->get(cell.m_parent).m_children;
+          return std::ranges::find(cells, cell.get_id()) - cells.begin();
+        };
+        return get_index(*cell) == get_index(*other_cell);
       }
 
       void record_cells(const Context& context, const NodeId& id,
@@ -5208,7 +5287,7 @@ namespace {
         if(id == context.m_root) {
           return;
         }
-        drop_kept(id, node, names);
+        auto unshared = drop_unshared(id, node, names);
         auto& cells = m_recorded_cells[context.m_root];
         auto known = cells.find(id);
         if(names.empty() || known != cells.end() &&
@@ -5228,11 +5307,17 @@ namespace {
             add_name(covered, name);
           }
           auto kept = names;
+          if(!unshared.empty() && !is_in_matching_cell(id, counterpart)) {
+            std::erase_if(kept, [&] (const auto& name) {
+              return contains(unshared, name);
+            });
+          }
           auto shape = target->get_shape();
           if(shape && !shape->m_repeat_fills.empty()) {
             std::erase(kept, "fill");
           }
-          if(!is_recorded(get_overrides(context), counterpart, kept)) {
+          if(!kept.empty() &&
+              !is_recorded(get_overrides(context), counterpart, kept)) {
             recorded.emplace_back(counterpart, std::move(kept));
           }
         }
