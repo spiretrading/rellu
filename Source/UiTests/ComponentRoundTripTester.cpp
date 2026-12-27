@@ -929,6 +929,79 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("own_text_in_grid_cell_of_copy_in_main") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto bar = NodeId();
+    auto room = NodeId();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(NodeId(), make_header("Bar"), Group());
+      transaction.append(bar, make_header("Frame"),
+        make_rectangle(500, 60, make_color(255, 255, 255)));
+      auto item = transaction.append(
+        bar, make_header("Item", make_translation(10, 10)), Group());
+      transaction.append(item, make_header("Dot"),
+        make_rectangle(20, 8, make_color(255, 0, 0)));
+      transaction.append(item, make_header("Value", make_translation(0, 24)),
+        make_label(u"One"));
+      room = transaction.append(
+        NodeId(), make_header("Room", make_translation(0, 200)), Group());
+      transaction.append(room, make_header("Floor"),
+        make_rectangle(520, 80, make_color(0, 255, 0)));
+      transaction.commit();
+    }
+    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{
+        document.get(bar).m_children.back()}))).get_grid();
+    auto size = document.get(grid).get_group()->m_repeat_grid->m_cell_size;
+    editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(3 * size.m_width + 60, size.m_height)));
+    auto make = [&] (NodeId& group) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      group = made.get_main();
+      return made.get_component();
+    };
+    auto inner = insert(editor, make(bar), room);
+    auto copy = insert(editor, make(room), NodeId());
+    auto get_value = [] (const Document& document, NodeId root, int cell) {
+      while(!find_rendered_node(document, root)->get_group()->m_repeat_grid) {
+        root = document.get(root).m_children.back();
+      }
+      auto id = document.get(root).m_children[cell];
+      return document.get(id).m_children.back();
+    };
+    auto set_text = [&] (Document& document, Editor& editor,
+        const NodeId& root, int cell, const std::u16string& text) {
+      auto value = get_value(document, root, cell);
+      execute(editor, value,
+        std::make_unique<EditTextCommand>(value, make_label(text)));
+    };
+    auto get_texts = [&] (const Document& document, const NodeId& root) {
+      auto texts = std::vector<std::u16string>();
+      for(auto cell = 0; cell != 3; ++cell) {
+        texts.push_back(*find_rendered_node(document,
+          get_value(document, root, cell))->get_text()->m_content);
+      }
+      return texts;
+    };
+    set_text(document, editor, inner, 1, u"Longer");
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto reopened_editor = Editor(reopened);
+    set_text(document, editor, bar, 0, u"Two");
+    set_text(reopened, reopened_editor, bar, 0, u"Two");
+    auto expected = std::vector<std::u16string>({u"Two", u"Longer", u"One"});
+    for(auto& root : {inner, copy}) {
+      REQUIRE(get_texts(document, root) == expected);
+      REQUIRE(get_texts(reopened, root) == expected);
+    }
+    require_round_trip(document);
+    require_round_trip(reopened);
+  }
+
   TEST_CASE("nested_own_changes_in_another_state") {
     auto document = Document();
     auto editor = Editor(document);

@@ -5186,8 +5186,16 @@ namespace {
         return entry->second;
       }
 
-      std::optional<Node> find_shown_original(const NodeId& id) {
-        auto shown = find_original(id);
+      const Node* find_former(const NodeId& id) {
+        index_unchanged();
+        if(auto entry = m_originals->find(id); entry != m_originals->end()) {
+          return entry->second;
+        }
+        return lookup_unchanged(id);
+      }
+
+      std::optional<Node> find_shown_original(const NodeId& id, auto find) {
+        auto shown = find(id);
         auto transform = std::optional<Matrix>();
         for(auto depth = 0; shown && shown->get_reference() &&
             depth != MAXIMUM_DEPTH; ++depth) {
@@ -5195,7 +5203,7 @@ namespace {
           if(!transform) {
             transform = reference.m_transform;
           }
-          shown = find_original(reference.m_source);
+          shown = find(reference.m_source);
           if(!shown) {
             shown = m_document->find(reference.m_source);
           }
@@ -5218,7 +5226,8 @@ namespace {
           return std::nullopt;
         }
         auto shown = node->get_reference() ?
-          resolve(*m_document, id) : find_shown_original(id);
+          resolve(*m_document, id) : find_shown_original(
+            id, [&] (const auto& id) { return find_original(id); });
         if(!shown) {
           return std::nullopt;
         }
@@ -5344,7 +5353,8 @@ namespace {
               name == "contentPadding" || name == "hasContentBackground" ||
               name == "stateId");
         });
-        auto original = find_shown_original(id);
+        auto original = find_shown_original(
+          id, [&] (const auto& id) { return find_former(id); });
         if(names.empty() || !original ||
             original->get_kind() != node.get_kind()) {
           return Names();
