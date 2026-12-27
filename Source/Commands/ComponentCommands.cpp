@@ -1278,6 +1278,94 @@ std::optional<std::vector<NodeId>>
   return m_selection;
 }
 
+namespace {
+  std::vector<NodeId> find_stored_instances(
+      const Document& document, const NodeId& id) {
+    auto instances = std::vector<NodeId>();
+    auto component = get_instance_role(document.get(id))->m_component;
+    for(auto ancestor = find_instance(document, document.get(id).m_parent);
+        !ancestor.is_nil();
+        ancestor = find_instance(document, document.get(ancestor).m_parent)) {
+      if(!get_instance_role(document.get(ancestor))->m_is_main) {
+        continue;
+      }
+      auto sources = find_sources(document, ancestor, std::vector{id});
+      auto source = sources.find(id);
+      auto node =
+        source == sources.end() ? nullptr : document.find(source->second);
+      auto role = node ? get_instance_role(*node) : nullptr;
+      if(role && !role->m_is_main && role->m_component == component) {
+        instances.push_back(source->second);
+      }
+    }
+    return instances;
+  }
+
+  void restore_ids(const Document& document, Transaction& transaction,
+      const NodeId& id, const std::unordered_map<NodeId, NodeId>& ids) {
+    auto node = document.find(id);
+    if(!node || !node->get_reference() ||
+        node->get_reference()->m_has_children) {
+      return;
+    }
+    auto reference = *node->get_reference();
+    auto sources = get_rendered_children(document, reference.m_source);
+    auto is_kept = std::ranges::any_of(sources, [&] (const auto& source) {
+      auto kept = ids.find(source);
+      return kept != ids.end() && !document.find(kept->second);
+    });
+    if(!is_kept) {
+      return;
+    }
+    auto nested = std::optional<ComponentInstance>();
+    if(auto source = find_rendered_node(document, reference.m_source)) {
+      if(auto role = get_instance_role(*source)) {
+        nested = *role;
+      }
+    }
+    reference.m_has_children = true;
+    transaction.replace_payload(id, std::move(reference));
+    auto sync_map = std::map<NodeId, NodeId>();
+    for(auto& source : sources) {
+      auto header = NodeHeader();
+      header.m_id = generate_node_id();
+      if(auto kept = ids.find(source);
+          kept != ids.end() && !document.find(kept->second)) {
+        header.m_id = kept->second;
+      }
+      auto child = header.m_id;
+      transaction.append(id, std::move(header), Reference(source));
+      auto mirrored = source;
+      if(nested) {
+        if(auto entry = nested->m_sync_map.find(source);
+            entry != nested->m_sync_map.end()) {
+          mirrored = entry->second;
+        }
+      }
+      sync_map.emplace(child, mirrored);
+      restore_ids(document, transaction, child, ids);
+    }
+    if(nested) {
+      materialize_reference(document, transaction, id);
+      auto group = *document.get(id).get_group();
+      group.m_component_instance->m_sync_map = std::move(sync_map);
+      transaction.replace_payload(id, std::move(group));
+    }
+  }
+
+  std::unordered_map<NodeId, NodeId> find_ids(
+      const Document& document, const NodeId& instance) {
+    auto nodes = std::vector<NodeId>();
+    collect(document, instance, nodes);
+    nodes.erase(nodes.begin());
+    auto ids = std::unordered_map<NodeId, NodeId>();
+    for(auto& entry : find_sources(document, instance, nodes)) {
+      ids.emplace(entry.second, entry.first);
+    }
+    return ids;
+  }
+}
+
 ResetOverridesCommand::ResetOverridesCommand(
   std::vector<NodeId> nodes) noexcept
   : m_nodes(std::move(nodes)) {}
@@ -1288,11 +1376,18 @@ std::string ResetOverridesCommand::get_label() const {
 
 void ResetOverridesCommand::apply(
     const Document& document, Transaction& transaction) {
+  auto instances = std::vector<std::pair<NodeId, bool>>();
   for(auto& id : get_instances(document, m_nodes)) {
-    auto role = *get_instance_role(document.get(id));
-    if(role.m_is_main) {
+    if(get_instance_role(document.get(id))->m_is_main) {
       continue;
     }
+    for(auto& stored : find_stored_instances(document, id)) {
+      instances.emplace_back(stored, true);
+    }
+    instances.emplace_back(id, false);
+  }
+  for(auto& [id, is_stored] : instances) {
+    auto role = *get_instance_role(document.get(id));
     auto names = std::vector<std::string>();
     if(auto entry = role.m_overrides.m_properties.find(id);
         entry != role.m_overrides.m_properties.end()) {
@@ -1300,7 +1395,14 @@ void ResetOverridesCommand::apply(
     }
     auto& component = get_component(document, role.m_component);
     auto has_custom_name = is_renamed(document.get(id));
+    auto ids = std::unordered_map<NodeId, NodeId>();
+    if(is_stored) {
+      ids = find_ids(document, id);
+    }
     rebuild(document, transaction, id, role.m_state, false);
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      restore_ids(document, transaction, child, ids);
+    }
     std::erase_if(names, [&] (const auto& name) {
       return name == "width" || name == "height" ||
         has_custom_name && is_name_property(name);

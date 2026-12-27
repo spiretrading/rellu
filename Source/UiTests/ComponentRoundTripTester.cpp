@@ -337,6 +337,74 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("reset_in_nested_main") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto frame = Artboard();
+    frame.m_frame = Rect(0, 0, 400, 300);
+    auto artboard = transaction.append(NodeId(), make_header("Home"), frame);
+    auto group = transaction.append(
+      artboard, make_header("Button", make_translation(20, 20)), Group());
+    for(auto& name : {"Background", "Dot", "Mark"}) {
+      transaction.append(group, make_header(name),
+        make_rectangle(80, 30, make_color(255, 0, 0)));
+    }
+    transaction.commit();
+    auto editor = Editor(document);
+    auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_selection().select(id);
+      return static_cast<const decltype(command)::element_type*>(
+        editor.execute(std::move(command)));
+    };
+    auto button = run(editor, group,
+      std::make_unique<MakeComponentCommand>(std::vector{group}))->
+        get_component();
+    auto copy = run(editor, group, std::make_unique<InsertInstanceCommand>(
+      button, artboard, make_translation(20, 100)))->get_instance();
+    run(editor, copy, std::make_unique<GroupCommand>(std::vector{copy}));
+    auto around = document.get(copy).m_parent;
+    auto made = run(editor, around,
+      std::make_unique<MakeComponentCommand>(std::vector{around}));
+    auto card = made->get_component();
+    auto main = made->get_main();
+    auto outer = run(editor, main, std::make_unique<InsertInstanceCommand>(
+      card, artboard, make_translation(200, 100)))->get_instance();
+    auto get_layers = [&] (const Document& document, const NodeId& root) {
+      return document.get(document.get(root).m_children.front()).m_children;
+    };
+    auto dot = get_layers(document, outer)[1];
+    run(editor, dot,
+      std::make_unique<SetOpacityCommand>(std::vector{dot}, 0.5));
+    dot = get_layers(document, main)[1];
+    run(editor, dot, std::make_unique<SetFillCommand>(
+      std::vector{dot}, Fill(SolidFill(make_color(0, 255, 0)))));
+    auto mark = get_layers(document, main)[2];
+    run(editor, mark, std::make_unique<DeleteCommand>(std::vector{mark}));
+    REQUIRE(get_layers(document, outer).size() == 2);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto check = [&] (Document& document, Editor& editor) {
+      copy = document.get(main).m_children.front();
+      run(editor, copy,
+        std::make_unique<ResetOverridesCommand>(std::vector{copy}));
+      for(auto& root : {main, outer}) {
+        auto layers = get_layers(document, root);
+        REQUIRE(layers.size() == 3);
+        auto resolution = resolve_reference(document.get_nodes(), layers[1]);
+        auto& node =
+          document.get(resolution ? resolution->m_source : layers[1]);
+        REQUIRE(node.get_shape()->m_style.m_fill ==
+          Fill(SolidFill(make_color(255, 0, 0))));
+        REQUIRE(node.m_header.m_opacity == (root == main ? 1 : 0.5));
+      }
+      require_round_trip(document);
+    };
+    check(document, editor);
+    auto reopened_editor = Editor(reopened);
+    check(reopened, reopened_editor);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

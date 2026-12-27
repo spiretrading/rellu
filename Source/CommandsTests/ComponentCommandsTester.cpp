@@ -1225,6 +1225,120 @@ TEST_SUITE("ComponentCommands") {
     require_text(u"No");
   }
 
+  TEST_CASE("reset_in_nested_main") {
+    for(auto is_deep : {false, true}) {
+      for(auto i = std::size_t(0); i != 5; ++i) {
+        CAPTURE(is_deep);
+        CAPTURE(i);
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto transaction = Transaction(document);
+        transaction.append(parts.m_group,
+          make_header("Dot", make_translation(60, 5)),
+          make_rectangle_shape(8, 8));
+        transaction.commit();
+        auto history = History(document);
+        auto icon = make_component(history, parts.m_group);
+        auto wrap = [&] (NodeId id) {
+          history.execute(make_instance_edit(document, std::vector{id},
+            std::make_unique<GroupCommand>(std::vector{id})));
+          id = document.get(id).m_parent;
+          auto component = make_component(history, id);
+          return std::pair(component, id);
+        };
+        auto button = wrap(
+          add_instance(history, icon, parts.m_artboard, 200, 20));
+        auto card = wrap(
+          add_instance(history, button.first, parts.m_artboard, 20, 100));
+        auto plain =
+          add_instance(history, button.first, parts.m_artboard, 20, 180);
+        auto outer =
+          add_instance(history, card.first, parts.m_artboard, 200, 100);
+        auto master =
+          document.get_resources().m_components.at(card.first).m_master;
+        auto get_inner = [&] (const NodeId& root) {
+          return document.get(root).m_children.front();
+        };
+        auto get_icon = [&] (const NodeId& root) {
+          return get_inner(get_inner(root));
+        };
+        auto get_layers = [&] (const NodeId& icon) {
+          auto layers = std::vector<Node>();
+          for(auto& child : document.get(icon).m_children) {
+            auto layer = resolve_node(document, child);
+            layer.m_header.m_id = NodeId();
+            layer.m_parent = NodeId();
+            layers.push_back(std::move(layer));
+          }
+          return layers;
+        };
+        auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+          history.execute(
+            make_instance_edit(document, std::vector{id}, std::move(command)));
+        };
+        auto change = [&] (const NodeId& icon) {
+          auto& children = document.get(icon).m_children;
+          auto id = children[i == 2 ? 1 : i > 2 ? 2 : 0];
+          if(i == 0) {
+            run(id, make_fill(id, make_color(0, 0, 255)));
+          } else if(i == 1) {
+            run(id,
+              std::make_unique<SetOpacityCommand>(std::vector{id}, 0.5));
+          } else if(i == 2) {
+            run(id, std::make_unique<EditTextCommand>(id, make_text(u"Own")));
+          } else if(i == 3) {
+            run(id, std::make_unique<DeleteCommand>(std::vector{id}));
+          } else {
+            run(id, std::make_unique<ArrangeCommand>(
+              std::vector{id}, Arrangement::SEND_TO_BACK));
+          }
+        };
+        auto start = get_layers(parts.m_group);
+        for(auto layer : {0, 1}) {
+          auto id = document.get(get_icon(outer)).m_children[layer];
+          run(id, std::make_unique<SetOpacityCommand>(std::vector{id}, 0.25));
+        }
+        auto own = get_layers(get_icon(outer));
+        REQUIRE(own != start);
+        change(get_icon(card.second));
+        auto edited = get_layers(get_icon(card.second));
+        auto edited_own = get_layers(get_icon(outer));
+        REQUIRE(edited != start);
+        auto require_layers = [&] (const auto& layers, const auto& own) {
+          REQUIRE(get_layers(get_icon(card.second)) == layers);
+          REQUIRE(get_layers(get_icon(master)) == layers);
+          REQUIRE(get_layers(get_icon(outer)) == own);
+          require_xd_form(document);
+        };
+        require_layers(edited, edited_own);
+        auto target =
+          is_deep ? get_icon(card.second) : get_inner(card.second);
+        run(target,
+          std::make_unique<ResetOverridesCommand>(std::vector{target}));
+        require_layers(start, own);
+        REQUIRE(history.undo());
+        require_layers(edited, edited_own);
+        REQUIRE(history.redo());
+        require_layers(start, own);
+        change(get_inner(plain));
+        REQUIRE(get_layers(get_inner(plain)) == edited);
+        auto resources = document.get_resources();
+        run(plain,
+          std::make_unique<ResetOverridesCommand>(std::vector{plain}));
+        REQUIRE(get_layers(get_inner(plain)) == start);
+        REQUIRE(document.get_resources().m_components ==
+          resources.m_components);
+        require_layers(start, own);
+        auto shape = document.get(parts.m_group).m_children.front();
+        run(shape, make_fill(shape, make_color(0, 255, 0)));
+        REQUIRE(get_fill(document, document.get(
+          get_icon(card.second)).m_children.front()) == make_color(0, 255, 0));
+        REQUIRE(get_fill(document, document.get(
+          get_icon(outer)).m_children.front()) == make_color(0, 255, 0));
+      }
+    }
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -7905,6 +8019,93 @@ TEST_SUITE("ComponentCommands") {
           layers, Arrangement::BRING_TO_FRONT)));
       REQUIRE(get_names(root) == std::vector(3, names));
       require_xd_form(document);
+    }
+  }
+
+  TEST_CASE("repeat_grid_reset_in_nested_main") {
+    for(auto is_reordered : {false, true}) {
+      CAPTURE(is_reordered);
+      auto grid = GridCopy(false);
+      auto& document = grid.m_document;
+      auto& history = grid.m_history;
+      auto get_cells = [&] (const NodeId& root) {
+        return document.get(document.get(root).m_children.back()).m_children;
+      };
+      auto artboard = document.get(grid.m_main).m_parent;
+      history.execute(make_instance_edit(document, std::vector{grid.m_copy},
+        std::make_unique<GroupCommand>(std::vector{grid.m_copy})));
+      auto around = document.get(grid.m_copy).m_parent;
+      auto component = make_component(history, around);
+      auto inner = document.get(around).m_children.front();
+      auto outer = add_instance(history, component, artboard, 20, 900);
+      auto master =
+        document.get_resources().m_components.at(component).m_master;
+      auto get_names = [&] (const NodeId& root) {
+        auto names = std::vector<std::vector<std::string>>();
+        for(auto& cell : get_cells(root)) {
+          names.emplace_back();
+          for(auto& child : document.get(cell).m_children) {
+            names.back().push_back(
+              resolve_node(document, child).m_header.m_name);
+          }
+        }
+        return names;
+      };
+      auto names = get_names(grid.m_main);
+      auto get_fills = [&] (const NodeId& root) {
+        auto fills = std::vector<Fill>();
+        for(auto& cell : get_cells(root)) {
+          for(auto i : {0, 1}) {
+            auto& children = document.get(cell).m_children;
+            auto id = std::ranges::find(children, i == 0 ? "Dot" : "Mark",
+              [&] (const auto& id) {
+                return resolve_node(document, id).m_header.m_name;
+              });
+            if(id != children.end()) {
+              fills.push_back(
+                resolve_node(document, *id).get_shape()->m_style.m_fill);
+            }
+          }
+        }
+        return fills;
+      };
+      auto mark = document.get(
+        get_cells(document.get(outer).m_children.front())[1]).m_children[1];
+      edit(history, mark, make_fill(mark, make_color(0, 255, 0)));
+      auto fills = get_fills(document.get(outer).m_children.front());
+      auto inner_fills = get_fills(inner);
+      REQUIRE(fills != inner_fills);
+      auto dot = document.get(get_cells(inner)[1]).m_children.front();
+      auto label = document.get(get_cells(inner)[1]).m_children[1];
+      edit(history, label, make_fill(label, make_color(0, 0, 255)));
+      if(is_reordered) {
+        edit(history, dot, std::make_unique<ArrangeCommand>(
+          std::vector{dot}, Arrangement::BRING_TO_FRONT));
+      } else {
+        edit(history, dot,
+          std::make_unique<DeleteCommand>(std::vector{dot}));
+      }
+      auto edited = get_names(inner);
+      REQUIRE(edited != names);
+      REQUIRE(get_names(document.get(outer).m_children.front()) == edited);
+      edit(history, inner,
+        std::make_unique<ResetOverridesCommand>(std::vector{inner}));
+      auto require_names = [&] (const auto& names) {
+        for(auto& root : {inner, document.get(master).m_children.front(),
+            document.get(outer).m_children.front()}) {
+          REQUIRE(get_names(root) == names);
+        }
+        REQUIRE(get_fills(inner) == inner_fills);
+        REQUIRE(get_fills(document.get(master).m_children.front()) ==
+          inner_fills);
+        REQUIRE(get_fills(document.get(outer).m_children.front()) == fills);
+        require_xd_form(document);
+      };
+      require_names(names);
+      REQUIRE(history.undo());
+      REQUIRE(get_names(document.get(outer).m_children.front()) == edited);
+      REQUIRE(history.redo());
+      require_names(names);
     }
   }
 
