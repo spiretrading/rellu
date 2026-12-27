@@ -6168,6 +6168,71 @@ namespace {
         }
       }
 
+      bool adopt_frame(const Context& context, const NodeId& id,
+          const NodeId& source, ChangeMask mask) {
+        if(context.m_kind == ContextKind::MAIN ||
+            !is_set(mask, LAYOUT_CHANGES) || !m_document->find(id) ||
+            !is_in_other_frame(context, id, source)) {
+          return false;
+        }
+        auto group = m_document->get(id).m_parent;
+        auto frame = m_document->get(source).m_parent;
+        if(!is_padded(group) || get_source(context, group) != frame ||
+            contains(get_overridden(context, group), "transform") ||
+            is_resized(context, group)) {
+          return false;
+        }
+        auto background = m_document->get(group).m_children.front();
+        auto content = std::vector<NodeId>(
+          m_document->get(group).m_children.begin() + 1,
+          m_document->get(group).m_children.end());
+        if(std::ranges::all_of(content, [&] (const auto& child) {
+              return m_document->get(child).get_reference() != nullptr;
+            })) {
+          return false;
+        }
+        index_unchanged();
+        auto is_adopted = true;
+        for(auto& child : content) {
+          is_adopted = adopt_place(context, child) && is_adopted;
+        }
+        auto background_source = get_source(context, background);
+        if(is_adopted) {
+          adopt_place(context, background);
+        } else if(id == background &&
+            !m_document->get(background).get_reference()) {
+          if(auto place = follow_framed_copy(background, background_source,
+              get_transform(*m_document, background_source))) {
+            follow_place(context, background, *place);
+          }
+        }
+        follow_place(context, group, get_transform(*m_document, frame));
+        return true;
+      }
+
+      bool adopt_place(const Context& context, const NodeId& id) {
+        auto source = get_source(context, id);
+        auto values =
+          source.is_nil() ? std::nullopt : resolve(*m_document, source);
+        if(!values || has_own_layout(context, id, *values)) {
+          return false;
+        }
+        follow_place(context, id, get_transform(*m_document, source));
+        return true;
+      }
+
+      void follow_place(
+          const Context& context, const NodeId& id, const Matrix& transform) {
+        if(get_transform(*m_document, id) == transform) {
+          return;
+        }
+        note_previous(id, ChangeMask::TRANSFORM);
+        set_place(id, transform);
+        if(context.m_kind == ContextKind::STATE) {
+          m_sources.push_back(Event(id, ChangeMask::TRANSFORM));
+        }
+      }
+
       void sync_copy(const Context& context, const NodeId& id,
           const NodeId& source, ChangeMask mask) {
         auto node = m_document->find(id);
@@ -6200,6 +6265,7 @@ namespace {
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
+        is_changed = adopt_frame(context, id, source, mask) || is_changed;
         if(is_changed && m_is_following_layouts &&
             context.m_kind != ContextKind::MAIN &&
             is_set(mask, LAYOUT_CHANGES | ChangeMask::TEXT)) {

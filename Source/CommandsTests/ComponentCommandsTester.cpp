@@ -8533,6 +8533,116 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("padded_group_of_copy_takes_main_frame") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(6, 6, 4, 6), true, true);
+      auto core = transaction.append(
+        bar, make_header("Core", make_translation(-12, 0)), payload);
+      transaction.append(core, make_header("Plate", make_translation(12, 0)),
+        make_rectangle_shape(52, 30));
+      transaction.append(core, make_header("Line", make_translation(18, 24)),
+        make_rectangle_shape(40, 2));
+      transaction.append(core, make_header("Tag", make_translation(18, 6)),
+        make_rectangle_shape(40, 12));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, bar);
+    auto plain = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto own = add_instance(history, component, parts.m_artboard, 20, 300);
+    auto placed = add_instance(history, component, parts.m_artboard, 20, 400);
+    auto get_core = [&] (const NodeId& root) {
+      return document.get(root).m_children.front();
+    };
+    auto get_layer = [&] (const NodeId& root, std::size_t index) {
+      return document.get(get_core(root)).m_children[index];
+    };
+    for(auto& root : {own, placed}) {
+      auto line = get_layer(root, 1);
+      edit(history, line, make_bounds_command(
+        document, line, Rect(0, 0, 48, 2), estimate_text_bounds));
+    }
+    auto core = get_core(placed);
+    edit(history, core, std::make_unique<TranslateCommand>(
+      std::vector{core}, Point(0, 9)));
+    {
+      auto transaction = Transaction(document);
+      auto place = [&] (const NodeId& id, double x, double y) {
+        auto header = document.get(id).m_header;
+        header.m_transform = make_translation(x, y);
+        transaction.replace_header(header);
+      };
+      for(auto& root : {own, placed}) {
+        materialize_reference(document, transaction, get_core(root));
+        for(auto i : {0, 1, 2}) {
+          materialize_reference(document, transaction, get_layer(root, i));
+        }
+        place(get_core(root), 0, root == placed ? 9 : 0);
+        place(get_layer(root, 0), 0, 0);
+        place(get_layer(root, 1), 6, 24);
+        place(get_layer(root, 2), 6, 6);
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto require_layers = [&] (const NodeId& root, Rect plate, Rect line,
+        Rect tag) {
+      auto frame = get_world_transform(document, root);
+      auto index = std::size_t(0);
+      for(auto& expected : {plate, line, tag}) {
+        CAPTURE(index);
+        auto bounds = *get_world_bounds(document, get_layer(root, index));
+        REQUIRE(bounds.m_x - frame.m_tx == doctest::Approx(expected.m_x));
+        REQUIRE(bounds.m_y - frame.m_ty == doctest::Approx(expected.m_y));
+        REQUIRE(bounds.get_size() == expected.get_size());
+        ++index;
+      }
+    };
+    auto require_unchanged = [&] {
+      for(auto& root : {bar, plain}) {
+        require_layers(root, Rect(0, 0, 52, 30), Rect(6, 24, 40, 2),
+          Rect(6, 6, 40, 12));
+      }
+      require_layers(own, Rect(0, 0, 60, 30), Rect(6, 24, 48, 2),
+        Rect(6, 6, 40, 12));
+    };
+    require_unchanged();
+    auto tag = get_layer(bar, 2);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{tag}, Point(5, 0)));
+    for(auto& root : {bar, plain}) {
+      require_layers(root, Rect(0, 0, 57, 30), Rect(6, 24, 40, 2),
+        Rect(11, 6, 40, 12));
+    }
+    require_layers(own, Rect(-12, 0, 69, 30), Rect(-6, 24, 48, 2),
+      Rect(11, 6, 40, 12));
+    REQUIRE(get_transform(document, get_core(placed)) ==
+      make_translation(0, 9));
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    require_unchanged();
+    auto plate = get_layer(bar, 0);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{plate}, Point(4, 0)));
+    for(auto& root : {bar, plain}) {
+      require_layers(root, Rect(4, 0, 52, 30), Rect(6, 24, 40, 2),
+        Rect(6, 6, 40, 12));
+    }
+    require_layers(own, Rect(-8, 0, 64, 30), Rect(-6, 24, 48, 2),
+      Rect(6, 6, 40, 12));
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    require_unchanged();
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
