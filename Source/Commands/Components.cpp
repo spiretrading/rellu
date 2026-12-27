@@ -2784,6 +2784,49 @@ namespace {
         }
       }
 
+      bool was_own(const NodeId& id) const {
+        auto node = lookup_unchanged(id);
+        return !is_inserted(id) && (!node || !node->get_reference());
+      }
+
+      std::unordered_set<NodeId> find_fitted(
+          std::vector<NodeId> backgrounds) {
+        index_unchanged();
+        auto fitted = std::unordered_set<NodeId>();
+        auto contexts = std::unordered_map<NodeId, std::vector<Context>>();
+        while(!backgrounds.empty()) {
+          auto background = backgrounds.back();
+          backgrounds.pop_back();
+          auto tree = find_tree(background);
+          if(!is_definition(tree)) {
+            continue;
+          }
+          auto entry = contexts.find(tree);
+          if(entry == contexts.end()) {
+            auto dependents = get_dependents(tree);
+            std::erase_if(dependents, [&] (const auto& dependent) {
+              return dependent.m_kind == ContextKind::MAIN ||
+                !has_own_layers(dependent.m_root);
+            });
+            prepare_materialized_copies(dependents);
+            entry = contexts.emplace(tree, std::move(dependents)).first;
+          }
+          auto& source = m_document->get(background);
+          for(auto& dependent : entry->second) {
+            for(auto& copy : get_materialized_copies(dependent, background)) {
+              auto node = m_document->find(copy);
+              if(node && !node->get_reference() && was_own(copy) &&
+                  is_padded(node->m_parent) &&
+                  !has_own_layout(dependent, copy, source) &&
+                  fitted.insert(node->m_parent).second) {
+                backgrounds.push_back(copy);
+              }
+            }
+          }
+        }
+        return fitted;
+      }
+
       void keep_own_paddings(bool is_kept) {
         m_is_padding_kept = is_kept;
       }
@@ -9437,6 +9480,40 @@ namespace {
       is_definition(document, find_root(document, change.m_id));
   }
 
+  bool is_fitted_background(
+      const Document& document, const NodeChange& change) {
+    if(!is_set(
+        change.m_mask, ChangeMask::TRANSFORM | ChangeMask::GEOMETRY)) {
+      return false;
+    }
+    auto node = document.find(change.m_id);
+    auto parent = node ? document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
+    return group && !group->m_stack && group->m_padding &&
+      group->m_padding->m_has_background &&
+      group->m_padding->m_is_content_aware &&
+      parent->m_children.front() == change.m_id &&
+      is_definition(document, find_root(document, change.m_id));
+  }
+
+  std::unordered_set<NodeId> find_edited_sources(
+      const Document& document, const std::unordered_set<NodeId>& edited) {
+    auto sources = edited;
+    for(auto& id : edited) {
+      auto node = document.find(id);
+      auto owner = node ? find_instance(document, node->m_parent) : NodeId();
+      if(owner.is_nil()) {
+        continue;
+      }
+      auto& role = *get_instance_role(document.get(owner));
+      auto source = role.m_sync_map.find(id);
+      if(role.m_is_main && source != role.m_sync_map.end()) {
+        sources.insert(source->second);
+      }
+    }
+    return sources;
+  }
+
   bool is_in_component_grid(const Document& document, const NodeId& id) {
     auto is_repeated = false;
     auto node = document.find(id);
@@ -9732,7 +9809,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
 bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     const std::unordered_set<NodeId>& stacks,
-    std::unordered_set<NodeId>& padded) {
+    std::unordered_set<NodeId>& padded, std::unordered_set<NodeId>& fitted) {
   if(document.get_resources().m_components.empty()) {
     return false;
   }
@@ -9746,6 +9823,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     std::back_inserter(repeated.m_moved), is_repeated);
   auto followed = std::vector<NodeChange>();
   auto placements = std::vector<NodeId>();
+  auto backgrounds = std::vector<NodeId>();
   auto is_padding_followed = false;
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
@@ -9765,11 +9843,23 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     } else if(is_own_padding_change(document, change, edited)) {
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     }
+    if(is_fitted_background(document, change) && !is_repeated(change.m_id)) {
+      backgrounds.push_back(change.m_id);
+    }
+  }
+  if(!backgrounds.empty()) {
+    auto sources = find_edited_sources(document, edited);
+    std::erase_if(backgrounds, [&] (const auto& id) {
+      return sources.contains(id);
+    });
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {
       Refresh(document, &transaction).follow_placements(placements, stacks);
     }));
+  if(!backgrounds.empty()) {
+    fitted = Refresh(document, nullptr).find_fitted(std::move(backgrounds));
+  }
   if(repeated.m_modified.empty() && followed.empty()) {
     return is_placed;
   }

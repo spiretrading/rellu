@@ -588,8 +588,10 @@ void History::follow_component_layouts(
     ChangeSet& laid_out, const std::unordered_set<NodeId>& stacks) {
   m_changes = ChangeSet();
   auto padded = std::unordered_set<NodeId>();
+  auto fitted = std::unordered_set<NodeId>();
   if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_measurer,
-      m_layout.m_edited, stacks, padded) && padded.empty()) {
+      m_layout.m_edited, stacks, padded, fitted) && padded.empty() &&
+      fitted.empty()) {
     return;
   }
   auto pushed = ChangeSet();
@@ -604,6 +606,10 @@ void History::follow_component_layouts(
     pushed.m_modified.push_back(
       NodeChange(id, ChangeMask::CHILDREN | ChangeMask::ROLES));
   }
+  for(auto& id : fitted) {
+    pushed.m_modified.push_back(NodeChange(id, ChangeMask::CHILDREN));
+  }
+  padded.merge(fitted);
   m_layout.m_padded = std::move(padded);
   auto is_laid_out = !pushed.m_modified.empty() &&
     refresh_layouts(*m_document, pushed, m_layout);
@@ -788,8 +794,9 @@ void History::finish(const std::vector<NodeId>& layouts) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   auto padded = std::unordered_set<NodeId>();
+  auto fitted = std::unordered_set<NodeId>();
   refresh_component_layouts(*m_document, changes, m_layout.m_measurer,
-    m_layout.m_edited, stacks, padded);
+    m_layout.m_edited, stacks, padded, fitted);
   m_changes = ChangeSet();
 }
 

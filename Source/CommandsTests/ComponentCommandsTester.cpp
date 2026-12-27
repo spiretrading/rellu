@@ -12474,6 +12474,135 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("own_background_fits_content_changed_in_main") {
+    enum class Edit {
+      HIDE,
+      HIDE_NESTED,
+      HIDE_GROUP,
+      MOVE
+    };
+    struct Setup {
+      Edit m_edit;
+      double m_top;
+      double m_height;
+    };
+    for(auto setup : {Setup(Edit::HIDE, 10, 34),
+        Setup(Edit::HIDE_NESTED, 0, 24), Setup(Edit::HIDE_GROUP, 0, 14),
+        Setup(Edit::MOVE, -8, 52)}) {
+      for(auto margin : {0, 3}) {
+        CAPTURE(static_cast<int>(setup.m_edit));
+        CAPTURE(margin);
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto panel = NodeId();
+        {
+          auto transaction = Transaction(document);
+          auto payload = Group();
+          payload.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+          panel = transaction.append(parts.m_artboard,
+            make_header("Panel", make_translation(20, 100)), payload);
+          transaction.append(
+            panel, make_header("Plate"), make_rectangle_shape(64, 44));
+          auto rows = transaction.append(
+            panel, make_header("Rows", make_translation(2, 12)), Group());
+          transaction.append(
+            rows, make_header("Row"), make_rectangle_shape(60, 10));
+          transaction.append(rows, make_header("Row", make_translation(0, 20)),
+            make_rectangle_shape(60, 10));
+          transaction.append(panel,
+            make_header("Title", make_translation(2, 2)),
+            make_rectangle_shape(60, 10));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto component = make_component(history, panel);
+        auto copy =
+          add_instance(history, component, parts.m_artboard, 200, 100);
+        auto filled =
+          add_instance(history, component, parts.m_artboard, 400, 100);
+        auto fill = document.get(filled).m_children.front();
+        edit(history, fill, make_fill(fill, Color(1, 0, 0, 1)));
+        auto sized =
+          add_instance(history, component, parts.m_artboard, 600, 100);
+        auto size = document.get(sized).m_children.front();
+        edit(history, size, make_bounds_command(
+          document, size, Rect(0, 0, 75, 44), estimate_text_bounds));
+        auto placed =
+          add_instance(history, component, parts.m_artboard, 800, 100);
+        auto place = document.get(placed).m_children.front();
+        edit(history, place, std::make_unique<TranslateCommand>(
+          std::vector{place}, Point(0, -5)));
+        auto state = static_cast<const AddStateCommand&>(*history.execute(
+          std::make_unique<AddStateCommand>(
+            component, "Second", StateKind::NEW))).get_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{panel}, StateId()));
+        auto stated =
+          add_instance(history, component, parts.m_artboard, 1000, 100);
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{stated}, state));
+        auto stated_fill = document.get(stated).m_children.front();
+        edit(history, stated_fill,
+          make_fill(stated_fill, Color(0, 0, 1, 1)));
+        {
+          auto own = document.get(copy).m_children.front();
+          auto transaction = Transaction(document);
+          materialize_reference(document, transaction, own);
+          auto header = document.get(own).m_header;
+          header.m_transform = make_translation(-margin, 0);
+          transaction.replace_header(header);
+          transaction.replace_payload(
+            own, make_rectangle_shape(64 + 2 * margin, 44));
+          transaction.commit();
+        }
+        auto rows = document.get(panel).m_children[1];
+        auto title = document.get(panel).m_children.back();
+        auto layer = title;
+        if(setup.m_edit == Edit::HIDE_NESTED) {
+          layer = document.get(rows).m_children.back();
+        } else if(setup.m_edit == Edit::HIDE_GROUP) {
+          layer = rows;
+        }
+        if(setup.m_edit == Edit::MOVE) {
+          require_undoable(history, std::make_unique<TranslateCommand>(
+            std::vector{layer}, Point(0, -8)));
+        } else {
+          require_undoable(history, std::make_unique<SetVisibilityCommand>(
+            std::vector{layer}, false));
+        }
+        auto require_plates = [&] (double top, double height) {
+          for(auto& root : {panel, copy, filled, stated}) {
+            auto reach = root == copy ? margin : 0;
+            auto frame = get_world_transform(document, root);
+            auto bounds = *get_world_bounds(
+              document, document.get(root).m_children.front());
+            REQUIRE(bounds.m_x - frame.m_tx == doctest::Approx(-reach));
+            REQUIRE(bounds.m_y - frame.m_ty == doctest::Approx(top));
+            REQUIRE(bounds.m_width == doctest::Approx(64 + 2 * reach));
+            REQUIRE(bounds.m_height == doctest::Approx(height));
+          }
+          for(auto& [root, own] : {std::pair(sized, Rect(0, 0, 75, 44)),
+              std::pair(placed, Rect(0, -5, 64, 44))}) {
+            auto frame = get_world_transform(document, root);
+            auto bounds = *get_world_bounds(
+              document, document.get(root).m_children.front());
+            REQUIRE(bounds.m_x - frame.m_tx == doctest::Approx(own.m_x));
+            REQUIRE(bounds.m_y - frame.m_ty == doctest::Approx(own.m_y));
+            REQUIRE(bounds.m_width == doctest::Approx(own.m_width));
+            REQUIRE(bounds.m_height == doctest::Approx(own.m_height));
+          }
+        };
+        require_plates(setup.m_top, setup.m_height);
+        if(setup.m_edit != Edit::MOVE) {
+          require_undoable(history, std::make_unique<SetVisibilityCommand>(
+            std::vector{layer}, true));
+          require_plates(0, 44);
+        }
+      }
+    }
+  }
+
   TEST_CASE("own_background_follows_main_placed_within_tolerance") {
     for(auto offset : {0.0, 0.0001}) {
       CAPTURE(offset);
