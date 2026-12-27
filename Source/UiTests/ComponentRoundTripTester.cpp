@@ -1424,6 +1424,109 @@ TEST_SUITE("ComponentRoundTrip") {
     check(reopened, reopened_editor);
   }
 
+  TEST_CASE("reset_in_nested_main_reaches_states") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto button = transaction.append(NodeId(), make_header("Button"), Group());
+    transaction.append(button, make_header("Background"),
+      make_rectangle(80, 30, make_color(255, 0, 0)));
+    auto icon = transaction.append(
+      button, make_header("Icon", make_translation(-70, -30)), Group());
+    transaction.append(icon, make_header("Plate", make_translation(70, 30)),
+      make_rectangle(16, 16, make_color(0, 0, 0)));
+    transaction.append(icon, make_header("Cross", make_translation(75, 35)),
+      make_rectangle(6, 6, make_color(0, 0, 255)));
+    auto header = make_header("Mark", make_translation(60, 5));
+    header.m_is_visible = false;
+    header.m_is_locked = true;
+    header.m_opacity = 0.5;
+    transaction.append(button, std::move(header),
+      make_rectangle(8, 8, make_color(0, 255, 0)));
+    auto card = transaction.append(
+      NodeId(), make_header("Card", make_translation(0, 100)), Group());
+    transaction.commit();
+    auto editor = Editor(document);
+    auto make = [&] (NodeId& group) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      group = made.get_main();
+      return made.get_component();
+    };
+    insert(editor, make(button), card);
+    auto component = make(card);
+    auto get_layers = [] (const Document& document, const NodeId& root) {
+      auto button = document.get(root).m_children.front();
+      auto icon = document.get(button).m_children[1];
+      return std::vector{icon, document.get(icon).m_children[0],
+        document.get(icon).m_children[1], document.get(button).m_children[2]};
+    };
+    auto layers = get_layers(document, card);
+    for(auto i = 0; i != 3; ++i) {
+      execute(editor, layers[i], std::make_unique<TranslateCommand>(
+        std::vector{layers[i]}, i == 0 ? Point(70, 30) : Point(-70, -30),
+        "Move"));
+    }
+    auto mark = std::vector{layers[3]};
+    execute(
+      editor, mark[0], std::make_unique<SetVisibilityCommand>(mark, true));
+    execute(editor, mark[0], std::make_unique<SetLockCommand>(mark, false));
+    execute(editor, mark[0], std::make_unique<SetOpacityCommand>(mark, 1));
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    auto show = [&] (const NodeId& instance, const StateId& state) {
+      editor.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{instance}, state));
+    };
+    show(card, state);
+    auto cross = get_layers(document, card)[2];
+    execute(editor, cross,
+      std::make_unique<SetOpacityCommand>(std::vector{cross}, 0.25));
+    show(card, StateId());
+    auto plain = insert(editor, component, NodeId());
+    auto shown = insert(editor, component, NodeId());
+    show(shown, state);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto require_layers = [&] (const Document& document, bool is_reset) {
+      auto offset = is_reset ? Point(70, 30) : Point(0, 0);
+      for(auto& root : {card, plain, shown}) {
+        auto layers = get_layers(document, root);
+        REQUIRE(get_transform(document, layers[0]) ==
+          make_translation(-offset.m_x, -offset.m_y));
+        REQUIRE(get_transform(document, layers[1]) ==
+          make_translation(offset.m_x, offset.m_y));
+        REQUIRE(get_transform(document, layers[2]) ==
+          make_translation(offset.m_x + 5, offset.m_y + 5));
+        REQUIRE(find_rendered_node(document, layers[2])->
+          m_header.m_opacity == (root == shown ? 0.25 : 1));
+        auto& header = find_rendered_node(document, layers[3])->m_header;
+        REQUIRE(header.m_is_visible == !is_reset);
+        REQUIRE(header.m_is_locked == is_reset);
+        REQUIRE(header.m_opacity == (is_reset ? 0.5 : 1));
+      }
+    };
+    auto check = [&] (const Document& document, Editor& editor) {
+      require_layers(document, false);
+      auto target = document.get(card).m_children.front();
+      execute(editor, target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      require_layers(document, true);
+      require_sync_maps(document);
+      require_round_trip(document);
+      auto saved = Document();
+      import_xd(XdPackage(write_xd(document)), saved);
+      require_layers(saved, true);
+      REQUIRE(editor.get_history().undo());
+      require_layers(document, false);
+      REQUIRE(editor.get_history().redo());
+      require_layers(document, true);
+    };
+    check(document, editor);
+    auto reopened_editor = Editor(reopened);
+    check(reopened, reopened_editor);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

@@ -2343,6 +2343,161 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!document.find(scene.m_state_tree));
   }
 
+  TEST_CASE("reset_in_nested_main_reaches_states") {
+    for(auto i = 0; i != 4; ++i) {
+      auto is_padded = i % 2 == 1;
+      auto is_changed = i / 2 == 1;
+      CAPTURE(is_padded);
+      CAPTURE(is_changed);
+      auto document = Document();
+      auto parts = build_parts(document);
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        if(is_padded) {
+          group.m_padding = Padding();
+          group.m_padding->m_is_content_aware = true;
+          group.m_padding->m_has_background = true;
+          group.m_padding->m_padding = Margins(5, 5, 5, 5);
+        }
+        auto layer = make_header("Icon", make_translation(-70, -30));
+        layer.m_is_isolated = true;
+        auto icon =
+          transaction.append(parts.m_group, std::move(layer), group);
+        transaction.append(icon, make_header("Plate",
+          make_translation(70, 30)), make_rectangle_shape(16, 16));
+        transaction.append(icon, make_header("Cross",
+          make_translation(75, 35)), make_rectangle_shape(6, 6));
+        auto header = make_header("Mark", make_translation(60, 5));
+        header.m_is_visible = false;
+        header.m_is_locked = true;
+        header.m_opacity = 0.5;
+        header.m_blend_mode = BlendMode::MULTIPLY;
+        header.m_is_marked_for_export = true;
+        header.m_aspect_lock = Size(8, 8);
+        transaction.append(
+          parts.m_group, std::move(header), make_rectangle_shape(8, 8));
+        auto note = make_header("Note", make_translation(10, 20));
+        note.m_is_visible = false;
+        transaction.append(parts.m_group, std::move(note), make_text(u"Old"));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto cell = make_component(history, parts.m_group);
+      auto row = add_instance(history, cell, parts.m_artboard, 200, 20);
+      run(row, std::make_unique<GroupCommand>(std::vector{row}));
+      row = document.get(row).m_parent;
+      auto component = make_component(history, row);
+      auto get_layers = [&] (const NodeId& root) {
+        auto cell = document.get(root).m_children.front();
+        auto icon = document.get(cell).m_children[2];
+        return std::vector{icon, document.get(icon).m_children[0],
+          document.get(icon).m_children[1], document.get(cell).m_children[3],
+          document.get(cell).m_children[4]};
+      };
+      auto start = get_layers(row);
+      run(start[0], std::make_unique<TranslateCommand>(
+        std::vector{start[0]}, Point(70, 30), "Move"));
+      for(auto& id : {start[1], start[2]}) {
+        run(id, std::make_unique<TranslateCommand>(
+          std::vector{id}, Point(-70, -30), "Move"));
+      }
+      run(start[0], std::make_unique<SetBlendModeCommand>(
+        std::vector{start[0]}, BlendMode::NORMAL, false));
+      auto mark = std::vector{start[3]};
+      run(mark[0], std::make_unique<SetVisibilityCommand>(mark, true));
+      run(mark[0], std::make_unique<SetLockCommand>(mark, false));
+      run(mark[0], std::make_unique<SetOpacityCommand>(mark, 1));
+      run(mark[0],
+        std::make_unique<SetBlendModeCommand>(mark, BlendMode::NORMAL));
+      run(mark[0], std::make_unique<SetExportMarkCommand>(mark, false));
+      run(mark[0], std::make_unique<SetAspectLockCommand>(mark, false));
+      auto note = std::vector{start[4]};
+      run(note[0], std::make_unique<SetVisibilityCommand>(note, true));
+      run(note[0],
+        std::make_unique<EditTextCommand>(note[0], make_text(u"New")));
+      auto state = static_cast<const AddStateCommand&>(*history.execute(
+        std::make_unique<AddStateCommand>(
+          component, "Hover", StateKind::HOVER))).get_state();
+      if(is_changed) {
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{row}, state));
+        for(auto index : {2, 3}) {
+          auto id = get_layers(row)[index];
+          run(id, std::make_unique<SetOpacityCommand>(std::vector{id}, 0.25));
+        }
+      }
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{row}, StateId()));
+      auto page = add_instance(history, component, parts.m_artboard, 20, 250);
+      run(page, std::make_unique<GroupCommand>(std::vector{page}));
+      page = document.get(page).m_parent;
+      auto pages = make_component(history, page);
+      auto& components = document.get_resources().m_components;
+      auto master = components.at(component).m_master;
+      auto tree = components.at(component).m_states.front().m_tree;
+      auto held =
+        document.get(components.at(pages).m_master).m_children.front();
+      {
+        auto transaction = Transaction(document);
+        materialize_references(
+          document, transaction, std::vector{master, tree, held});
+        transaction.commit();
+      }
+      auto plain = add_instance(history, component, parts.m_artboard, 20, 100);
+      auto hovered =
+        add_instance(history, component, parts.m_artboard, 20, 200);
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{hovered}, state));
+      auto require_layers = [&] (bool is_reset) {
+        for(auto& root : {row, master, tree, plain, hovered, held,
+            document.get(page).m_children.front()}) {
+          CAPTURE(is_reset);
+          CAPTURE(document.get(root).m_header.m_name);
+          auto layers = get_layers(root);
+          auto is_own = is_changed && (root == tree || root == hovered);
+          auto offset = is_reset ? Point(70, 30) : Point(0, 0);
+          REQUIRE(get_transform(document, layers[0]) ==
+            make_translation(-offset.m_x, -offset.m_y));
+          REQUIRE(resolve_node(document, layers[0]).m_header.m_is_isolated ==
+            is_reset);
+          REQUIRE(get_transform(document, layers[1]) ==
+            make_translation(offset.m_x, offset.m_y));
+          REQUIRE(get_transform(document, layers[2]) ==
+            make_translation(offset.m_x + 5, offset.m_y + 5));
+          REQUIRE(resolve_node(document, layers[2]).m_header.m_opacity ==
+            (is_own ? 0.25 : 1));
+          auto& header = resolve_node(document, layers[3]).m_header;
+          REQUIRE(header.m_is_visible == !is_reset);
+          REQUIRE(header.m_is_locked == is_reset);
+          REQUIRE(header.m_opacity == (is_own ? 0.25 : is_reset ? 0.5 : 1));
+          REQUIRE(header.m_blend_mode ==
+            (is_reset ? BlendMode::MULTIPLY : BlendMode::NORMAL));
+          REQUIRE(header.m_is_marked_for_export == is_reset);
+          REQUIRE(!header.m_aspect_lock == !is_reset);
+          auto& note = resolve_node(document, layers[4]);
+          REQUIRE(note.m_header.m_is_visible == !is_reset);
+          REQUIRE(
+            *note.get_text()->m_content == (is_reset ? u"Old" : u"New"));
+        }
+        require_xd_form(document);
+      };
+      require_layers(false);
+      auto target = document.get(row).m_children.front();
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      require_layers(true);
+      REQUIRE(history.undo());
+      require_layers(false);
+      REQUIRE(history.redo());
+      require_layers(true);
+    }
+  }
+
   TEST_CASE("reset_overrides") {
     auto document = Document();
     auto parts = build_parts(document);

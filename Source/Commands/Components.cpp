@@ -5209,17 +5209,24 @@ namespace {
       std::optional<ChangeMask> find_shown_changes(const NodeId& id) {
         auto node = m_document->find(id);
         auto original = find_original(id);
-        if(!node || !original || node->get_reference() ||
-            !original->get_reference()) {
+        if(!node || !original ||
+            !node->get_reference() == !original->get_reference()) {
           return std::nullopt;
         }
-        auto shown = find_shown_original(id);
+        auto shown = node->get_reference() ?
+          resolve(*m_document, id) : find_shown_original(id);
         if(!shown) {
           return std::nullopt;
         }
         auto previous = *node;
-        previous.m_header = std::move(shown->m_header);
-        return find_changes(previous, *node);
+        auto current = *node;
+        if(node->get_reference()) {
+          previous.m_header = original->m_header;
+          current.m_header = std::move(shown->m_header);
+        } else {
+          previous.m_header = std::move(shown->m_header);
+        }
+        return find_changes(previous, current);
       }
 
       void handle_edit(const NodeId& id, ChangeMask mask) {
