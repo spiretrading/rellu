@@ -2794,11 +2794,7 @@ namespace {
         }
         m_is_deferring = false;
         write_structures();
-        while(!m_sources.empty()) {
-          auto event = m_sources.front();
-          m_sources.pop_front();
-          propagate(event);
-        }
+        propagate_sources();
         place_created_grids();
         write_sync_maps();
         sync_interactions(changes);
@@ -2838,11 +2834,7 @@ namespace {
           for(auto& placement : placements) {
             lay_out(placement.first, placement.second, measurer);
           }
-          while(!m_sources.empty()) {
-            auto event = m_sources.front();
-            m_sources.pop_front();
-            propagate(event);
-          }
+          propagate_sources();
         }
         write_sync_maps();
       }
@@ -3260,6 +3252,7 @@ namespace {
       bool m_is_following_layouts = false;
       std::unordered_set<NodeId> m_followed_paddings;
       std::unordered_set<NodeId> m_padded;
+      std::vector<std::pair<Context, NodeId>> m_adoptions;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
@@ -6569,7 +6562,35 @@ namespace {
           }
         }
         follow_place(context, group, get_transform(*m_document, frame));
+        m_adoptions.emplace_back(context, group);
         return true;
+      }
+
+      void settle_adopted() {
+        for(auto& [context, group] : std::exchange(m_adoptions, {})) {
+          auto node = m_document->find(group);
+          if(!node || node->m_children.empty()) {
+            continue;
+          }
+          auto& children = node->m_children;
+          for(auto& child :
+              std::vector<NodeId>(children.begin() + 1, children.end())) {
+            if(!m_document->get(child).m_children.empty()) {
+              adopt_place(context, child);
+            }
+          }
+        }
+      }
+
+      void propagate_sources() {
+        while(!m_sources.empty() || !m_adoptions.empty()) {
+          while(!m_sources.empty()) {
+            auto event = m_sources.front();
+            m_sources.pop_front();
+            propagate(event);
+          }
+          settle_adopted();
+        }
       }
 
       bool adopt_place(const Context& context, const NodeId& id) {
@@ -6579,8 +6600,113 @@ namespace {
         if(!values || has_own_layout(context, id, *values)) {
           return false;
         }
-        follow_place(context, id, get_transform(*m_document, source));
+        auto offset = find_frame_offset(context, id, false, 0);
+        if(!offset) {
+          offset = find_frame_offset(context, id, true, 0);
+        }
+        if(!offset) {
+          offset = find_former_offset(id, source);
+        }
+        follow_place(context, id, get_transform(*m_document, source) *
+          make_translation(-offset->m_x, -offset->m_y));
         return true;
+      }
+
+      Matrix find_place(const NodeId& id, bool is_former) const {
+        return is_former ?
+          find_former_transform(id) : get_transform(*m_document, id);
+      }
+
+      NodeId find_first_item(const NodeId& id, bool is_former) const {
+        auto rendered = find_rendered_node(*m_document, id);
+        auto group = rendered ? rendered->get_group() : nullptr;
+        if(!group || !group->m_stack) {
+          return NodeId();
+        }
+        auto is_horizontal =
+          group->m_stack->m_orientation == Orientation::HORIZONTAL;
+        auto item = NodeId();
+        auto start = 0.0;
+        auto& children = m_document->get(id).m_children;
+        for(auto i = std::size_t(has_background(*group) ? 1 : 0);
+            i < children.size(); ++i) {
+          auto child = find_rendered_node(*m_document, children[i]);
+          if(!child || !child->m_header.m_is_visible) {
+            continue;
+          }
+          auto place = find_place(children[i], is_former);
+          auto position = is_horizontal ? place.m_tx : place.m_ty;
+          if(item.is_nil() || position < start) {
+            item = children[i];
+            start = position;
+          }
+        }
+        return item;
+      }
+
+      std::optional<Point> find_frame_offset(const Context& context,
+          const NodeId& id, bool is_former, int depth) const {
+        auto rendered = find_rendered_node(*m_document, id);
+        auto group = rendered ? rendered->get_group() : nullptr;
+        auto& children = m_document->get(id).m_children;
+        if(!group || children.empty() || depth == MAXIMUM_DEPTH) {
+          return Point();
+        }
+        auto layers = std::vector<NodeId>();
+        if(group->m_stack) {
+          auto item = find_first_item(id, is_former);
+          if(item.is_nil() || get_source(context, item) !=
+              find_first_item(get_source(context, id), is_former)) {
+            return std::nullopt;
+          }
+          layers.push_back(item);
+        } else {
+          layers.assign(
+            children.begin() + (has_background(*group) ? 1 : 0),
+            children.end());
+          if(group->m_repeat_grid && layers.size() > 1) {
+            layers.resize(1);
+          }
+        }
+        auto offset = std::optional<Point>();
+        for(auto& layer : layers) {
+          auto source = get_source(context, layer);
+          auto values =
+            source.is_nil() ? std::nullopt : resolve(*m_document, source);
+          if(!values || has_own_layout(context, layer, *values)) {
+            continue;
+          }
+          auto inner =
+            find_frame_offset(context, layer, is_former, depth + 1);
+          if(!inner) {
+            continue;
+          }
+          auto place = find_place(layer, is_former) *
+            make_translation(inner->m_x, inner->m_y);
+          auto source_place = find_place(source, is_former);
+          auto shift = Point(place.m_tx - source_place.m_tx,
+            place.m_ty - source_place.m_ty);
+          if(!offset) {
+            offset = shift;
+          } else if(!is_near(shift.m_x, offset->m_x) ||
+              !is_near(shift.m_y, offset->m_y)) {
+            return std::nullopt;
+          }
+        }
+        return offset;
+      }
+
+      Point find_former_offset(const NodeId& id, const NodeId& source) const {
+        auto& parent = m_document->get(id).m_parent;
+        auto& source_parent = m_document->get(source).m_parent;
+        auto inverse = Rellu::invert(
+          find_former_transform(parent) * find_former_transform(id));
+        if(!inverse) {
+          return Point();
+        }
+        auto offset = *inverse * find_former_transform(source_parent) *
+          find_former_transform(source);
+        return Point(offset.m_tx, offset.m_ty);
       }
 
       void follow_place(

@@ -511,6 +511,160 @@ namespace {
     }
   };
 
+  struct FramedCopy {
+    Document m_document;
+    int m_depth;
+    NodeId m_bar;
+    History m_history;
+    NodeId m_copy;
+
+    FramedCopy(Group payload, const std::vector<Rect>& dots, int depth)
+        : m_depth(depth),
+          m_bar(build(std::move(payload), dots)),
+          m_history(m_document) {
+      auto component = make_component(m_history, m_bar);
+      m_copy = add_instance(m_history, component,
+        m_document.get(m_bar).m_parent, 20, 300);
+      auto transaction = Transaction(m_document);
+      auto place = [&] (const NodeId& id, double x, double y) {
+        materialize_reference(m_document, transaction, id);
+        auto header = m_document.get(id).m_header;
+        header.m_transform = make_translation(x, y);
+        transaction.replace_header(header);
+      };
+      auto core = m_document.get(m_copy).m_children.front();
+      place(core, 0, 0);
+      place(get_plate(m_copy), 0, 0);
+      place(get_tag(m_copy), 6, 6);
+      auto badge = m_document.get(core).m_children.back();
+      place(badge, 6, 0);
+      if(m_depth == 2) {
+        place(m_document.get(badge).m_children.front(), -30, 0);
+      }
+      for(auto i = std::size_t(0); i != dots.size(); ++i) {
+        place(get_dots(m_copy)[i],
+          dots[i].m_x - (m_depth == 2 ? -24 : 6), dots[i].m_y);
+      }
+      transaction.commit();
+      m_document.clear_history();
+      for(auto& root : {m_bar, m_copy}) {
+        require_near(get_bounds(root, get_plate(root)), Rect(0, 0, 52, 30));
+        require_near(get_bounds(root, get_tag(root)), Rect(6, 6, 40, 18));
+        for(auto i = std::size_t(0); i != dots.size(); ++i) {
+          require_near(get_bounds(root, get_dots(root)[i]), dots[i]);
+        }
+      }
+    }
+
+    NodeId build(Group payload, const std::vector<Rect>& dots) {
+      auto parts = build_parts(m_document);
+      auto transaction = Transaction(m_document);
+      auto bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 100)), Group());
+      auto padded = Group();
+      padded.m_padding = Padding(Margins(6, 6, 6, 6), true, true);
+      auto core = transaction.append(
+        bar, make_header("Core", make_translation(-12, 0)), padded);
+      transaction.append(core, make_header("Plate", make_translation(12, 0)),
+        make_rectangle_shape(52, 30));
+      transaction.append(core, make_header("Tag", make_translation(18, 6)),
+        make_rectangle_shape(40, 18));
+      auto header = make_header("Badge", make_translation(-282, 0));
+      auto badge = transaction.append(
+        core, header, m_depth == 2 ? Group() : payload);
+      if(m_depth == 2) {
+        badge = transaction.append(
+          badge, make_header("Inner", make_translation(-50, 0)), payload);
+      }
+      for(auto& dot : dots) {
+        auto id = transaction.append(badge, make_header("Dot",
+          make_translation(dot.m_x + (m_depth == 2 ? 344 : 294), dot.m_y)),
+          make_rectangle_shape(dot.m_width, dot.m_height));
+        if(payload.m_stack && &dot != &dots.front()) {
+          payload.m_stack->m_spacing.emplace(id, 4);
+        }
+      }
+      transaction.replace_payload(badge, payload);
+      transaction.commit();
+      m_document.clear_history();
+      return bar;
+    }
+
+    NodeId get_plate(const NodeId& root) const {
+      auto& core = m_document.get(root).m_children.front();
+      return m_document.get(core).m_children[0];
+    }
+
+    NodeId get_tag(const NodeId& root) const {
+      auto& core = m_document.get(root).m_children.front();
+      return m_document.get(core).m_children[1];
+    }
+
+    std::vector<NodeId> get_dots(const NodeId& root) const {
+      auto& core = m_document.get(root).m_children.front();
+      auto badge = m_document.get(core).m_children.back();
+      if(m_depth == 2) {
+        badge = m_document.get(badge).m_children.front();
+      }
+      return m_document.get(badge).m_children;
+    }
+
+    Rect get_bounds(const NodeId& root, const NodeId& id) const {
+      auto frame = get_world_transform(m_document, root);
+      auto bounds = *get_world_bounds(m_document, id);
+      return Rect(bounds.m_x - frame.m_tx, bounds.m_y - frame.m_ty,
+        bounds.m_width, bounds.m_height);
+    }
+
+    void require_followed() {
+      auto collect = [&] (const NodeId& root) {
+        auto bounds = std::vector{get_bounds(root, get_plate(root)),
+          get_bounds(root, get_tag(root))};
+        for(auto& dot : get_dots(root)) {
+          bounds.push_back(get_bounds(root, dot));
+        }
+        return bounds;
+      };
+      auto before = std::vector{collect(m_bar), collect(m_copy)};
+      auto require_shift = [&] (double shift) {
+        for(auto i = std::size_t(0); i != before.size(); ++i) {
+          CAPTURE(i);
+          auto expected = before[i];
+          expected[1].m_x += shift;
+          auto content = expected[1];
+          auto& root = i == 0 ? m_bar : m_copy;
+          for(auto& dot : get_dots(root)) {
+            if(resolve_node(m_document, dot).m_header.m_is_visible) {
+              content = unite(content, get_bounds(root, dot));
+            }
+          }
+          expected[0] = inflate(content, 6);
+          auto bounds = collect(root);
+          REQUIRE(bounds.size() == expected.size());
+          for(auto j = std::size_t(0); j != bounds.size(); ++j) {
+            CAPTURE(j);
+            require_near(bounds[j], expected[j]);
+          }
+        }
+        require_xd_form(m_document);
+      };
+      auto tag = get_tag(m_bar);
+      for(auto shift : {5, 10}) {
+        m_history.execute(std::make_unique<TranslateCommand>(
+          std::vector{tag}, Point(5, 0)));
+        require_shift(shift);
+      }
+      for(auto shift : {5, 0}) {
+        REQUIRE(m_history.undo());
+        require_shift(shift);
+      }
+      for(auto shift : {5, 10}) {
+        REQUIRE(m_history.redo());
+        require_shift(shift);
+      }
+    }
+  };
+
   struct OwnChange {
     std::size_t m_layer;
     std::function<void (GridCopy&, const NodeId&, bool)> m_apply;
@@ -11285,6 +11439,104 @@ TEST_SUITE("ComponentCommands") {
           }
         }
         require_xd_form(document);
+      }
+    }
+  }
+
+  TEST_CASE("padded_group_of_copy_takes_main_frame_with_groups") {
+    enum class Own { NONE, FIRST, ALL };
+    for(auto depth : {1, 2}) {
+      for(auto count : {1, 2}) {
+        for(auto moved : {Own::NONE, Own::FIRST, Own::ALL}) {
+          CAPTURE(depth);
+          CAPTURE(count);
+          CAPTURE(static_cast<int>(moved));
+          auto dots = std::vector<Rect>();
+          for(auto i = 0; i != count; ++i) {
+            dots.push_back(Rect(6 + 12 * i, 10, 8, 8));
+          }
+          auto bar = FramedCopy(Group(), dots, depth);
+          if(moved != Own::NONE) {
+            auto own = bar.get_dots(bar.m_copy);
+            if(moved == Own::FIRST) {
+              own.resize(1);
+            }
+            edit(bar.m_history, own.front(),
+              std::make_unique<TranslateCommand>(own, Point(3, 4)));
+          }
+          bar.require_followed();
+        }
+      }
+    }
+  }
+
+  TEST_CASE("padded_group_of_copy_takes_main_frame_with_stacks") {
+    enum class Own { NONE, HIDDEN, RESIZED, REMOVED };
+    for(auto depth : {1, 2}) {
+      for(auto own : {Own::NONE, Own::HIDDEN, Own::RESIZED, Own::REMOVED}) {
+        CAPTURE(depth);
+        CAPTURE(static_cast<int>(own));
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::HORIZONTAL);
+        auto bar = FramedCopy(payload, std::vector{Rect(30, 10, 8, 8),
+          Rect(18, 10, 8, 8), Rect(6, 10, 8, 8)}, depth);
+        auto& document = bar.m_document;
+        auto dot = bar.get_dots(bar.m_copy).back();
+        auto count = std::size_t(3);
+        if(own == Own::HIDDEN) {
+          edit(bar.m_history, dot,
+            std::make_unique<SetVisibilityCommand>(std::vector{dot}, false));
+        } else if(own == Own::RESIZED) {
+          auto bounds = *get_world_bounds(document, dot);
+          auto target = Rect(bounds.m_x, bounds.m_y, 12, 8);
+          edit(bar.m_history, dot, std::make_unique<TransformCommand>(
+            std::vector{dot}, make_rect_mapping(bounds, target), "Resize"));
+        } else if(own == Own::REMOVED) {
+          edit(bar.m_history, dot,
+            std::make_unique<DeleteCommand>(std::vector{dot}));
+          count = 2;
+        }
+        REQUIRE(bar.get_dots(bar.m_copy).size() == count);
+        auto second = bar.get_bounds(bar.m_copy, bar.get_dots(bar.m_copy)[1]);
+        if(own == Own::RESIZED) {
+          REQUIRE(second.m_x == doctest::Approx(22));
+        } else if(own != Own::NONE) {
+          REQUIRE(bar.get_bounds(bar.m_copy,
+            bar.get_dots(bar.m_copy)[0]).m_x == doctest::Approx(18));
+        }
+        bar.require_followed();
+      }
+    }
+  }
+
+  TEST_CASE("padded_group_of_copy_takes_main_frame_with_layers_moved_at_once") {
+    for(auto depth : {1, 2}) {
+      for(auto is_dot_first : {false, true}) {
+        for(auto is_group : {false, true}) {
+          CAPTURE(depth);
+          CAPTURE(is_dot_first);
+          CAPTURE(is_group);
+          auto bar = FramedCopy(Group(), std::vector{Rect(6, 10, 8, 8)}, depth);
+          auto& document = bar.m_document;
+          auto layer = bar.get_dots(bar.m_bar).front();
+          if(is_group) {
+            layer = document.get(layer).m_parent;
+          }
+          auto layers = std::vector{bar.get_tag(bar.m_bar), layer};
+          if(is_dot_first) {
+            std::swap(layers[0], layers[1]);
+          }
+          bar.m_history.execute(
+            std::make_unique<TranslateCommand>(layers, Point(5, 0)));
+          for(auto& root : {bar.m_bar, bar.m_copy}) {
+            CAPTURE(root == bar.m_copy);
+            require_near(
+              bar.get_bounds(root, bar.get_tag(root)), Rect(11, 6, 40, 18));
+            require_near(bar.get_bounds(root, bar.get_dots(root).front()),
+              Rect(11, 10, 8, 8));
+          }
+          require_xd_form(document);
+        }
       }
     }
   }
