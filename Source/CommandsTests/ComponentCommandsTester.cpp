@@ -1676,6 +1676,154 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("reset_in_nested_main_keeps_own_texts") {
+    for(auto i = std::size_t(0); i != 16; ++i) {
+      auto is_doubled = i % 2 == 1;
+      auto is_changed = i / 2 % 2 == 1;
+      auto is_entry_doubled = i / 4 % 2 == 1;
+      auto is_missing = i / 8 == 1;
+      CAPTURE(is_doubled);
+      CAPTURE(is_changed);
+      CAPTURE(is_entry_doubled);
+      CAPTURE(is_missing);
+      auto document = Document();
+      auto parts = build_parts(document);
+      if(is_missing) {
+        auto transaction = Transaction(document);
+        auto header = make_header("Extra", make_translation(60, 5));
+        header.m_is_visible = false;
+        transaction.append(parts.m_group, header, make_text(u"Extra"));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto tag = make_component(history, parts.m_group);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto wrap = [&] (const std::vector<NodeId>& ids) {
+        history.execute(make_instance_edit(
+          document, ids, std::make_unique<GroupCommand>(ids)));
+        return document.get(ids.front()).m_parent;
+      };
+      auto set_text = [&] (const NodeId& id, const std::u16string& content) {
+        run(id, std::make_unique<EditTextCommand>(id, make_text(content)));
+      };
+      auto get_child = [&] (NodeId id, const std::vector<std::size_t>& path) {
+        for(auto index : path) {
+          id = document.get(id).m_children[index];
+        }
+        return id;
+      };
+      auto count = std::size_t(is_doubled ? 3 : 1);
+      auto tags = std::vector<NodeId>();
+      for(auto j = std::size_t(0); j != count; ++j) {
+        tags.push_back(wrap(
+          {add_instance(history, tag, parts.m_artboard, 20, 100 + 50 * j)}));
+      }
+      auto row = wrap(tags);
+      auto row_component = make_component(history, row);
+      if(is_changed) {
+        set_text(get_child(row, {0, 0, 1}), u"Row");
+      }
+      auto rows = std::vector<NodeId>();
+      for(auto y : {100, 200}) {
+        if(rows.empty() || is_entry_doubled) {
+          rows.push_back(
+            add_instance(history, row_component, parts.m_artboard, 150, y));
+        }
+      }
+      auto entry = wrap(rows);
+      auto entry_component = make_component(history, entry);
+      auto card = wrap({wrap(
+        {add_instance(history, entry_component, parts.m_artboard, 250, 100)})});
+      auto card_component = make_component(history, card);
+      auto copy =
+        add_instance(history, card_component, parts.m_artboard, 20, 300);
+      auto get_row = [&] (const NodeId& root) {
+        return get_child(root, {0, 0, 0});
+      };
+      auto get_label = [&] (const NodeId& root, std::size_t index) {
+        return get_child(get_row(root), {index, 0, 1});
+      };
+      auto get_texts = [&] (const NodeId& root) {
+        auto texts = std::vector<std::u16string>();
+        for(auto j = std::size_t(0); j != count; ++j) {
+          texts.push_back(*resolve_node(
+            document, get_label(root, j)).get_text()->m_content);
+        }
+        return texts;
+      };
+      if(is_missing) {
+        auto extra = get_child(get_row(card), {0, 0, 2});
+        run(extra, std::make_unique<DeleteCommand>(std::vector{extra}));
+        REQUIRE(document.get(
+          get_child(get_row(card), {0, 0})).m_children.size() == 2);
+        REQUIRE(document.get(
+          get_child(get_row(copy), {0, 0})).m_children.size() == 2);
+      }
+      auto get_records = [&] {
+        auto records = std::vector<std::vector<std::string>>();
+        for(auto j = std::size_t(0); j != count; ++j) {
+          auto label = get_label(copy, j);
+          for(auto id = document.get(label).m_parent; !id.is_nil();
+              id = document.get(id).m_parent) {
+            if(get_instance_role(document.get(id))) {
+              records.push_back(get_overridden(document, id, label));
+            }
+          }
+        }
+        return records;
+      };
+      auto records = get_records();
+      set_text(get_label(copy, 0), u"First");
+      if(is_doubled) {
+        set_text(get_label(copy, 1), u"Second");
+      }
+      REQUIRE(get_records() != records);
+      records = get_records();
+      auto main_texts = get_texts(card);
+      auto own_texts = get_texts(copy);
+      REQUIRE(own_texts != main_texts);
+      auto require_texts = [&] {
+        REQUIRE(get_texts(card) == main_texts);
+        REQUIRE(get_texts(copy) == own_texts);
+        REQUIRE(get_records() == records);
+        require_xd_form(document);
+      };
+      auto shape = get_child(get_row(card), {0, 0, 0});
+      auto fill = get_fill(document, shape);
+      run(shape, make_fill(shape, make_color(0, 0, 255)));
+      require_texts();
+      auto target = get_row(card);
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      REQUIRE(get_fill(
+        document, get_child(get_row(card), {0, 0, 0})) == fill);
+      require_texts();
+      REQUIRE(history.undo());
+      REQUIRE(get_fill(document, get_child(get_row(card), {0, 0, 0})) ==
+        make_color(0, 0, 255));
+      require_texts();
+      REQUIRE(history.redo());
+      REQUIRE(get_fill(
+        document, get_child(get_row(card), {0, 0, 0})) == fill);
+      require_texts();
+      set_text(parts.m_label, u"Later");
+      for(auto texts : {&main_texts, &own_texts}) {
+        std::ranges::replace(
+          *texts, std::u16string(u"OK"), std::u16string(u"Later"));
+      }
+      require_texts();
+      run(parts.m_rectangle,
+        make_fill(parts.m_rectangle, make_color(0, 255, 0)));
+      for(auto& root : {card, copy}) {
+        REQUIRE(get_fill(document, get_child(get_row(root), {0, 0, 0})) ==
+          make_color(0, 255, 0));
+      }
+    }
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);
