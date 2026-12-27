@@ -5442,6 +5442,55 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("group_laid_out_after_its_source_on_canvas") {
+    auto document = Document();
+    auto item = NodeId();
+    auto marker = NodeId();
+    auto surface = NodeId();
+    auto backdrop = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::HORIZONTAL);
+      stack.m_stack->m_has_background = true;
+      stack.m_stack->m_padding = Margins(6, 6, 6, 6);
+      auto body = transaction.append(NodeId(), make_header("Body"), stack);
+      surface = transaction.append(
+        body, make_header("Surface"), make_rectangle_shape(107, 40));
+      transaction.append(body, make_header("Item", make_translation(6, 6)),
+        make_rectangle_shape(60, 28));
+      item = transaction.append(body,
+        make_header("Item", make_translation(66, 6)),
+        make_rectangle_shape(35, 28));
+      auto holder =
+        transaction.append(NodeId(), make_header("Holder"), Group());
+      auto padded = Group();
+      padded.m_padding = Padding();
+      padded.m_padding->m_is_content_aware = true;
+      padded.m_padding->m_has_background = true;
+      auto panel = transaction.append(
+        holder, make_header("Panel", make_translation(320, 20)), padded);
+      backdrop = transaction.append(
+        panel, make_header("Backdrop"), make_rectangle_shape(107, 40));
+      transaction.append(panel, make_header("Body"), Reference(body));
+      marker = transaction.append(
+        panel, make_header("Marker"), make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto require_width = [&] (double width) {
+      REQUIRE(get_local_bounds(document, surface)->m_width == width);
+      REQUIRE(get_local_bounds(document, backdrop)->m_width == width);
+    };
+    require_width(107);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{item, marker}));
+    require_width(72);
+    REQUIRE(history.undo());
+    require_width(107);
+  }
+
   TEST_CASE("instance_laid_out_after_its_source") {
     auto is_first = false;
     auto is_last = false;
