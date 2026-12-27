@@ -1514,6 +1514,11 @@ TEST_SUITE("ComponentCommands") {
       require_dots(edited);
       REQUIRE(history.redo());
       require_dots(start);
+      auto source = get_dot(parts.m_group);
+      run(source, make_fill(source, make_color(0, 255, 0)));
+      require_dots(Fill(SolidFill(make_color(0, 255, 0))));
+      run(source, make_fill(source, make_color(0, 0, 255)));
+      require_dots(edited);
     }
   }
 

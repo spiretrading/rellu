@@ -718,6 +718,11 @@ TEST_SUITE("ComponentRoundTrip") {
     auto reopened_editor = Editor(reopened);
     reset(document, editor);
     reset(reopened, reopened_editor);
+    auto saved = Document();
+    import_xd(XdPackage(write_xd(document)), saved);
+    auto saved_editor = Editor(saved);
+    change(saved, saved_editor);
+    reset(saved, saved_editor);
   }
 
   TEST_CASE("deleted") {

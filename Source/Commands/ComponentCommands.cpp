@@ -1359,14 +1359,28 @@ namespace {
     return instances;
   }
 
+  using SourceMaps = std::map<NodeId, std::map<NodeId, NodeId>>;
+
+  NodeId find_mirrored(const Document& document, const NodeId& source) {
+    auto instance = find_instance(document, document.get(source).m_parent);
+    if(instance.is_nil()) {
+      return source;
+    }
+    auto& sync_map = get_instance_role(document.get(instance))->m_sync_map;
+    auto entry = sync_map.find(source);
+    return entry == sync_map.end() ? source : entry->second;
+  }
+
   void restore_ids(const Document& document, Transaction& transaction,
-      const NodeId& id, const std::unordered_map<NodeId, NodeId>& ids) {
+      const NodeId& id, const NodeId& holder,
+      const std::unordered_map<NodeId, NodeId>& ids, SourceMaps& maps) {
     auto node = document.find(id);
     if(!node) {
       return;
     } else if(!node->get_reference()) {
+      auto owner = get_instance_role(*node) ? id : holder;
       for(auto& child : std::vector<NodeId>(node->m_children)) {
-        restore_ids(document, transaction, child, ids);
+        restore_ids(document, transaction, child, owner, ids, maps);
       }
       return;
     } else if(node->get_reference()->m_has_children) {
@@ -1381,15 +1395,11 @@ namespace {
     if(!is_kept) {
       return;
     }
-    auto nested = std::optional<ComponentInstance>();
-    if(auto source = find_rendered_node(document, reference.m_source)) {
-      if(auto role = get_instance_role(*source)) {
-        nested = *role;
-      }
-    }
+    auto rendered = find_rendered_node(document, reference.m_source);
+    auto is_nested = rendered && get_instance_role(*rendered);
+    auto owner = is_nested ? id : holder;
     reference.m_has_children = true;
     transaction.replace_payload(id, std::move(reference));
-    auto sync_map = std::map<NodeId, NodeId>();
     for(auto& source : sources) {
       auto header = NodeHeader();
       header.m_id = generate_node_id();
@@ -1399,21 +1409,25 @@ namespace {
       }
       auto child = header.m_id;
       transaction.append(id, std::move(header), Reference(source));
-      auto mirrored = source;
-      if(nested) {
-        if(auto entry = nested->m_sync_map.find(source);
-            entry != nested->m_sync_map.end()) {
-          mirrored = entry->second;
-        }
-      }
-      sync_map.emplace(child, mirrored);
-      restore_ids(document, transaction, child, ids);
+      maps[owner].emplace(child, find_mirrored(document, source));
+      restore_ids(document, transaction, child, owner, ids, maps);
     }
-    if(nested) {
+    if(is_nested) {
       materialize_reference(document, transaction, id);
-      auto group = *document.get(id).get_group();
-      group.m_component_instance->m_sync_map = std::move(sync_map);
-      transaction.replace_payload(id, std::move(group));
+    }
+  }
+
+  void restore_ids(const Document& document, Transaction& transaction,
+      const NodeId& instance, const std::unordered_map<NodeId, NodeId>& ids) {
+    auto maps = SourceMaps();
+    restore_ids(document, transaction, instance, instance, ids, maps);
+    for(auto& [holder, sources] : maps) {
+      auto group = *document.get(holder).get_group();
+      auto& sync_map = group.m_component_instance->m_sync_map;
+      for(auto& [child, source] : sources) {
+        sync_map.insert_or_assign(child, source);
+      }
+      transaction.replace_payload(holder, std::move(group));
     }
   }
 
@@ -1464,8 +1478,8 @@ void ResetOverridesCommand::apply(
       ids = find_ids(document, id);
     }
     rebuild(document, transaction, id, role.m_state, false);
-    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
-      restore_ids(document, transaction, child, ids);
+    if(is_stored) {
+      restore_ids(document, transaction, id, ids);
     }
     std::erase_if(names, [&] (const auto& name) {
       return name == "width" || name == "height" ||
