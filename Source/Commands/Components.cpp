@@ -6711,12 +6711,13 @@ namespace {
         if(!values || has_own_layout(context, id, *values)) {
           return false;
         }
+        index_unchanged();
         auto offset = find_frame_offset(context, id, false, 0);
         if(!offset) {
           offset = find_frame_offset(context, id, true, 0);
         }
         if(!offset) {
-          offset = find_former_offset(id, source);
+          offset = find_former_offset(context, id, source);
         }
         follow_place(context, id, get_transform(*m_document, source) *
           make_translation(-offset->m_x, -offset->m_y));
@@ -6807,17 +6808,40 @@ namespace {
         return offset;
       }
 
-      Point find_former_offset(const NodeId& id, const NodeId& source) const {
-        auto& parent = m_document->get(id).m_parent;
-        auto& source_parent = m_document->get(source).m_parent;
-        auto inverse = Rellu::invert(
-          find_former_transform(parent) * find_former_transform(id));
+      Point find_former_offset(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto inverse = Rellu::invert(find_former_transform(id));
         if(!inverse) {
           return Point();
         }
-        auto offset = *inverse * find_former_transform(source_parent) *
-          find_former_transform(source);
+        auto offset = *inverse * find_former_frame(
+          context, m_document->get(id).m_parent,
+          m_document->get(source).m_parent) * find_former_transform(source);
         return Point(offset.m_tx, offset.m_ty);
+      }
+
+      Matrix find_former_frame(const Context& context, const NodeId& group,
+          const NodeId& source) const {
+        if(auto offset = find_frame_offset(context, group, true, 0)) {
+          return make_translation(offset->m_x, offset->m_y);
+        }
+        auto inverse = Rellu::invert(find_former_transform(group));
+        if(!inverse) {
+          return Matrix();
+        }
+        auto frame = *inverse * find_former_transform(source);
+        if(auto axis = find_stack_axis(group)) {
+          auto place = find_former_transform(
+            m_document->get(group).m_children.front());
+          auto source_place = find_former_transform(
+            m_document->get(source).m_children.front());
+          if(*axis == Orientation::HORIZONTAL) {
+            frame.m_tx = place.m_tx - source_place.m_tx;
+          } else {
+            frame.m_ty = place.m_ty - source_place.m_ty;
+          }
+        }
+        return frame;
       }
 
       void follow_place(
