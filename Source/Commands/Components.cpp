@@ -1168,7 +1168,10 @@ namespace {
       std::vector<NodeId>& nodes) {
     auto& node = document.get(id);
     auto reference = node.get_reference();
-    if(!reference || reference->m_transform || reference->m_has_children) {
+    if(!reference || reference->m_transform || reference->m_has_children &&
+        std::ranges::any_of(node.m_children, [&] (const auto& child) {
+          return !document.get(child).get_reference();
+        })) {
       nodes.push_back(id);
     }
     for(auto& child : node.m_children) {
