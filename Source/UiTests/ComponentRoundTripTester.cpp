@@ -245,6 +245,118 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("repeat_grid_own_changes_in_new_cells") {
+    auto document = Document();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(NodeId(), make_header("Row"), Group());
+      auto cell = transaction.append(row, make_header("Cell"), Group());
+      transaction.append(cell, make_header("Dot"),
+        make_rectangle(8, 8, make_color(255, 0, 0)));
+      transaction.append(cell, make_header("Label", make_translation(0, 30)),
+        make_label(u"One"));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{
+        document.get(row).m_children.front()}))).get_grid();
+    editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(130, 30)));
+    auto& make = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{row})));
+    auto component = make.get_component();
+    auto main = make.get_main();
+    auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, NodeId(), make_translation(0, 90)))).get_instance();
+    auto get_layers = [] (const Document& document, const NodeId& instance,
+        std::size_t index) {
+      auto layers = std::vector<NodeId>();
+      auto grid = document.get(instance).m_children.front();
+      for(auto& cell : document.get(grid).m_children) {
+        layers.push_back(document.get(cell).m_children[index]);
+      }
+      return layers;
+    };
+    auto execute = [] (Editor& editor, const NodeId& id,
+        std::unique_ptr<Command> command) {
+      editor.get_selection().select(id);
+      editor.execute(std::move(command));
+    };
+    auto change = [&] (Editor& editor, const NodeId& instance,
+        std::size_t index, const Color& color, Point offset, Size size,
+        double font_size) {
+      auto& document = editor.get_document();
+      auto get_layer = [&] (std::size_t layer) {
+        return get_layers(document, instance, layer)[index];
+      };
+      execute(editor, get_layer(0), std::make_unique<SetFillCommand>(
+        std::vector{get_layer(0)}, Fill(SolidFill(color))));
+      execute(editor, get_layer(0), std::make_unique<TranslateCommand>(
+        std::vector{get_layer(0)}, offset, "Move"));
+      execute(editor, get_layer(0), make_bounds_command(document,
+        get_layer(0), Rect(0, 0, size.m_width, size.m_height),
+        estimate_text_bounds));
+      auto style = TextStyleEdit();
+      style.m_size = font_size;
+      execute(editor, get_layer(1), std::make_unique<SetTextStyleCommand>(
+        std::vector{get_layer(1)}, style));
+      execute(editor, get_layer(0), std::make_unique<SetVisibilityCommand>(
+        std::vector{get_layer(0)}, false));
+    };
+    auto require_own = [&] (const Document& document) {
+      auto count = get_layers(document, main, 0).size();
+      for(auto& id : get_layers(document, copy, 0)) {
+        auto& node = *find_rendered_node(document, id);
+        REQUIRE(!node.m_header.m_is_visible);
+        REQUIRE(node.get_shape()->m_style.m_fill ==
+          Fill(SolidFill(make_color(0, 255, 0))));
+        REQUIRE(get_transform(document, id) == make_translation(3, 2));
+        REQUIRE(get_bounds(document, id, Matrix())->get_size() == Size(5, 6));
+        --count;
+      }
+      REQUIRE(count == 0);
+      for(auto& id : get_layers(document, copy, 1)) {
+        REQUIRE(find_rendered_node(document, id)->get_text()->
+          m_runs.front().m_style.m_font.m_size == 20);
+      }
+    };
+    change(
+      editor, copy, 1, make_color(0, 255, 0), Point(3, 2), Size(5, 6), 20);
+    require_own(document);
+    auto count = get_layers(document, main, 0).size();
+    editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+      document.get(main).m_children.front(), Size(300, 30)));
+    require_own(document);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto reopened_editor = Editor(reopened);
+    require_own(reopened);
+    auto cells = get_layers(reopened, main, 0).size();
+    REQUIRE(cells > count);
+    for(auto i = std::size_t(0); i != cells; ++i) {
+      change(reopened_editor, main, i, make_color(0, 0, 255), Point(1, 1),
+        Size(9 + i, 7), 11 + i);
+      require_own(reopened);
+    }
+    require_round_trip(reopened);
+    reopened_editor.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{copy}));
+    for(auto& id : get_layers(reopened, copy, 0)) {
+      auto& node = *find_rendered_node(reopened, id);
+      REQUIRE(node.get_shape()->m_style.m_fill ==
+        Fill(SolidFill(make_color(0, 0, 255))));
+      REQUIRE(get_bounds(reopened, id, Matrix())->get_size() ==
+        Size(8 + cells, 7));
+      auto place = get_transform(reopened, id);
+      REQUIRE(place.m_tx == doctest::Approx(cells));
+      REQUIRE(place.m_ty == doctest::Approx(cells));
+    }
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

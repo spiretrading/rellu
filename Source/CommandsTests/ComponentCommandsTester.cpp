@@ -7956,6 +7956,53 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_own_changes_in_new_cells") {
+    for(auto is_nested : {false, true}) {
+      for(auto& change : make_own_changes()) {
+        auto grid = GridCopy(is_nested);
+        auto& document = grid.m_document;
+        auto& history = grid.m_history;
+        auto get_count = [&] {
+          auto count = grid.get_layers(grid.m_main, change.m_layer).size();
+          REQUIRE(
+            grid.get_layers(grid.m_copy, change.m_layer).size() == count);
+          return count;
+        };
+        auto resize = [&] (const NodeId& id, Size size) {
+          auto count = get_count();
+          require_undoable(
+            history, std::make_unique<ResizeRepeatGridCommand>(id, size));
+          REQUIRE(get_count() > count);
+          require_xd_form(document);
+        };
+        change.m_apply(
+          grid, grid.get_layers(grid.m_copy, change.m_layer)[1], true);
+        auto outer = document.get(grid.m_main).m_children.back();
+        resize(outer, Size(700, 80));
+        require_own(grid, grid.m_copy, change, true);
+        require_own(grid, grid.m_main, change, false);
+        if(is_nested && change.m_layer == 0) {
+          auto cell = document.get(outer).m_children.front();
+          resize(document.get(cell).m_children.front(), Size(80, 8));
+          require_own(grid, grid.m_copy, change, true);
+          require_own(grid, grid.m_main, change, false);
+        }
+        auto count = get_count();
+        for(auto i = std::size_t(0); i != count; ++i) {
+          require_kept(grid, grid.m_copy, change, change.m_layer, i);
+        }
+        require_kept(grid, grid.m_copy, change, 1, 0);
+        history.execute(std::make_unique<ResetOverridesCommand>(
+          std::vector{grid.m_copy}));
+        require_own(grid, grid.m_copy, change, false);
+        require_xd_form(document);
+        change.m_apply(
+          grid, grid.get_layers(grid.m_main, change.m_layer)[1], true);
+        require_own(grid, grid.m_copy, change, true);
+      }
+    }
+  }
+
   TEST_CASE("repeat_grid_own_changes_in_state") {
     for(auto& change : make_own_changes()) {
       auto grid = GridCopy(false);
@@ -8041,6 +8088,7 @@ TEST_SUITE("ComponentCommands") {
     auto dot =
       document.get(document.get(instance).m_children.front()).m_children.back();
     edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    auto plain = add_instance(history, component, parts.m_artboard, 20, 300);
     auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
       std::make_unique<RepeatGridCommand>(std::vector{cell})));
     history.execute(std::make_unique<ResizeRepeatGridCommand>(
@@ -8062,7 +8110,7 @@ TEST_SUITE("ComponentCommands") {
     };
     history.execute(std::make_unique<TranslateCommand>(std::vector{
       document.get(get_groups(row)[0]).m_children.back()}, Point(7, 3)));
-    for(auto& root : {row, instance}) {
+    for(auto& root : {row, instance, plain}) {
       REQUIRE(get_groups(root).size() == 3);
       for(auto& group : get_groups(root)) {
         auto& children = document.get(group).m_children;
@@ -8072,7 +8120,11 @@ TEST_SUITE("ComponentCommands") {
           m_padding == Margins(5, 10, 5, 10));
       }
     }
-    for(auto& group : {get_groups(instance)[1], get_groups(instance)[2]}) {
+    for(auto& group : get_groups(instance)) {
+      REQUIRE(get_fill(document, document.get(group).m_children.back()) ==
+        make_color(0, 255, 0));
+    }
+    for(auto& group : get_groups(plain)) {
       for(auto& child : document.get(group).m_children) {
         REQUIRE(document.get(child).get_reference());
         REQUIRE(!document.get(child).get_reference()->m_transform);
@@ -9255,7 +9307,7 @@ TEST_SUITE("ComponentCommands") {
         REQUIRE(*resolve_node(document, label).get_text()->m_content ==
           (is_first ? first : second));
         auto place = get_world_transform(document, label);
-        auto shift = is_first && is_own ? Point(3, 5) : Point(0, 0);
+        auto shift = is_own ? Point(3, 5) : Point(0, 0);
         REQUIRE(place.m_tx - start.m_tx == doctest::Approx(
           4 + shift.m_x + static_cast<double>(i % 3) * pitch.m_x));
         REQUIRE(place.m_ty - start.m_ty == doctest::Approx(
@@ -9263,8 +9315,7 @@ TEST_SUITE("ComponentCommands") {
         auto dot = find_layer(cells[i], "Dot");
         REQUIRE(resolve_node(document, dot).m_header.m_opacity ==
           (is_own && !is_first ? 0.5 : 1));
-        REQUIRE(find_layer(cells[i], "Pin").is_nil() ==
-          (is_own && !is_first));
+        REQUIRE(find_layer(cells[i], "Pin").is_nil() == is_own);
       }
     };
     require_cells(board, u"Main", u"Main", false);
@@ -9294,7 +9345,7 @@ TEST_SUITE("ComponentCommands") {
       for(auto& cell : get_cells(root)) {
         REQUIRE(*resolve_node(document, find_layer(cell, "Label")).
           get_text()->m_content == u"First");
-        REQUIRE(!find_layer(cell, "Pin").is_nil());
+        REQUIRE(find_layer(cell, "Pin").is_nil());
       }
     }
     require_xd_form(document);
