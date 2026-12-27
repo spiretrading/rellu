@@ -2836,6 +2836,14 @@ namespace {
     });
   }
 
+  void drop_absent_margins(const Node& node, Stack& stack) {
+    auto children = std::unordered_set<NodeId>(
+      node.m_children.begin(), node.m_children.end());
+    std::erase_if(stack.m_spacing, [&] (const auto& entry) {
+      return !children.contains(entry.first);
+    });
+  }
+
   bool has_same_roles(const Document& document,
       const std::unordered_map<NodeId, const Node*>& originals,
       const Node& before, const Node& after) {
@@ -2853,6 +2861,14 @@ namespace {
     if(original->m_stack && copy.m_stack) {
       drop_kept_margins(
         document, originals, *original->m_stack, *copy.m_stack);
+      if(before.m_children != after.m_children) {
+        auto previous = *original;
+        for(auto& node : {&before, &after}) {
+          drop_absent_margins(*node, *previous.m_stack);
+          drop_absent_margins(*node, *copy.m_stack);
+        }
+        return copy == previous;
+      }
     }
     return copy == *original;
   }

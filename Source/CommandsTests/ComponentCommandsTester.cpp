@@ -5224,6 +5224,197 @@ TEST_SUITE("ComponentCommands") {
       make_translation(60 + offset, 0));
   }
 
+  TEST_CASE("stack_items_removed_in_main") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    auto offset = 0.0;
+    SUBCASE("without_background") {}
+    SUBCASE("with_background") {
+      offset = 5;
+    }
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      card = transaction.append(artboard,
+        make_header("Card", make_translation(20, 20)), Group());
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      if(offset != 0) {
+        group.m_stack->m_has_background = true;
+        group.m_stack->m_padding = Margins(offset, offset, offset, offset);
+      }
+      list = transaction.append(card, make_header("List"), group);
+      if(offset != 0) {
+        transaction.append(
+          list, make_header("Backdrop"), make_rectangle_shape(40, 102));
+      }
+      for(auto& place : {std::pair(72, 0), {47, 5}, {24, 3}, {0, 4}}) {
+        auto item = transaction.append(list, make_header(
+          "Item", make_translation(offset, offset + place.first)),
+          make_rectangle_shape(30, 20));
+        if(place.second != 0) {
+          group.m_stack->m_spacing.emplace(item, place.second);
+        }
+      }
+      auto payload = *document.get(list).get_group();
+      payload.m_stack = group.m_stack;
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Loose", make_translation(0, 120)),
+        make_rectangle_shape(30, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto instance = add_instance(history, component, artboard, 100, 20);
+    auto changed = add_instance(history, component, artboard, 200, 20);
+    auto recolored = document.get(
+      document.get(changed).m_children.front()).m_children[1];
+    edit(history, recolored, make_fill(recolored, make_color(0, 0, 255)));
+    SUBCASE("original_main") {}
+    SUBCASE("restored_main") {
+      history.execute(
+        std::make_unique<DeleteCommand>(std::vector{card}));
+      history.execute(std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(20, 150)));
+      card = find_main_component(document, component);
+      list = document.get(card).m_children.front();
+    }
+    auto get_items = [&] (const NodeId& root) {
+      auto children =
+        document.get(document.get(root).m_children.front()).m_children;
+      if(offset != 0) {
+        children.erase(children.begin());
+      }
+      std::ranges::reverse(children);
+      return children;
+    };
+    using Margin = std::optional<double>;
+    auto require_layout = [&] (const std::vector<double>& places,
+        const std::vector<Margin>& margins) {
+      for(auto& root : {card, master, instance, changed}) {
+        auto actual_places = std::vector<double>();
+        auto actual_margins = std::vector<Margin>();
+        for(auto& item : get_items(root)) {
+          actual_places.push_back(get_transform(document, item).m_ty - offset);
+          actual_margins.push_back(get_item_margin(document, item));
+        }
+        REQUIRE(actual_places == places);
+        REQUIRE(actual_margins == margins);
+        if(offset != 0) {
+          auto backdrop = document.get(
+            document.get(root).m_children.front()).m_children.front();
+          auto bounds = *get_local_bounds(document, backdrop);
+          REQUIRE(bounds.m_height == places.back() + 20 + 2 * offset);
+          REQUIRE(get_transform(document, backdrop).m_ty == 0);
+        }
+      }
+    };
+    auto places = std::vector<double>({0, 24, 47, 72});
+    auto margins = std::vector<Margin>({4, 3, 5, std::nullopt});
+    require_layout(places, margins);
+    auto execute = [&] (std::unique_ptr<Command> command,
+        const std::vector<double>& edited_places,
+        const std::vector<Margin>& edited_margins) {
+      edit(history, list, std::move(command));
+      require_layout(edited_places, edited_margins);
+      REQUIRE(history.undo());
+      require_layout(places, margins);
+      REQUIRE(history.redo());
+      require_layout(edited_places, edited_margins);
+    };
+    auto items = get_items(card);
+    auto remove = [&] (std::vector<NodeId> items) {
+      return std::make_unique<DeleteCommand>(std::move(items));
+    };
+    SUBCASE("first_item") {
+      execute(remove({items[0]}), {0, 23, 48}, {3, 5, std::nullopt});
+    }
+    SUBCASE("middle_item") {
+      execute(remove({items[1]}), {0, 24, 49}, {4, 5, std::nullopt});
+    }
+    SUBCASE("last_item") {
+      execute(remove({items[3]}), {0, 24, 47}, {4, 3, std::nullopt});
+    }
+    SUBCASE("all_but_last_item") {
+      execute(remove({items[0], items[1], items[2]}), {0}, {std::nullopt});
+    }
+    SUBCASE("moved_out") {
+      execute(std::make_unique<ReparentCommand>(
+        std::vector{items[0]}, card, 1), {0, 23, 48}, {3, 5, std::nullopt});
+    }
+    SUBCASE("moved_in") {
+      execute(std::make_unique<ReparentCommand>(
+        std::vector{document.get(card).m_children.back()}, list,
+        document.get(list).m_children.size()), {0, 24, 48, 71, 96},
+        {4, 4, 3, 5, std::nullopt});
+    }
+  }
+
+  TEST_CASE("stack_item_removed_from_nested_instance") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto row = NodeId();
+    auto table = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 600, 300);
+      artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::HORIZONTAL);
+      row = transaction.append(artboard, make_header("Row"), stack);
+      for(auto x : {90, 40, 0}) {
+        auto item = transaction.append(row,
+          make_header("Item", make_translation(x, 0)),
+          make_rectangle_shape(x == 40 ? 50 : 40, 20));
+        if(x != 90) {
+          stack.m_stack->m_spacing.emplace(item, 0);
+        }
+      }
+      transaction.replace_payload(row, stack);
+      table = transaction.append(
+        artboard, make_header("Table", make_translation(0, 50)), Group());
+      transaction.append(
+        table, make_header("Rule"), make_rectangle_shape(130, 1));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, row);
+    add_instance(history, inner, table, 0, 10);
+    auto outer = make_component(history, table);
+    auto master = document.get_resources().m_components.at(outer).m_master;
+    auto copy = add_instance(history, outer, artboard, 300, 50);
+    auto get_places = [&] (const NodeId& root) {
+      auto places = std::vector<double>();
+      for(auto& item :
+          document.get(document.get(root).m_children.back()).m_children) {
+        places.push_back(get_transform(document, item).m_tx);
+      }
+      return places;
+    };
+    auto require_places = [&] (const std::vector<double>& places) {
+      for(auto& root : {table, master, copy}) {
+        REQUIRE(get_places(root) == places);
+      }
+    };
+    require_places({90, 40, 0});
+    auto first =
+      document.get(document.get(table).m_children.back()).m_children.back();
+    edit(history, first, std::make_unique<DeleteCommand>(std::vector{first}));
+    require_places({50, 0});
+    REQUIRE(history.undo());
+    require_places({90, 40, 0});
+    REQUIRE(history.redo());
+    require_places({50, 0});
+  }
+
   TEST_CASE("stack_margins_of_changed_copy") {
     auto document = Document();
     auto artboard = NodeId();
