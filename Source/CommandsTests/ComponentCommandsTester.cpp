@@ -3337,6 +3337,61 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("interactions_in_another_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "On", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, state));
+    history.execute(std::make_unique<DeleteCommand>(
+      std::vector{document.get(parts.m_group).m_children.back()}));
+    command = history.execute(std::make_unique<InsertNodeCommand>(
+      "Rectangle", instance, make_header("Extra"),
+      make_rectangle_shape(4, 4)));
+    auto extra = static_cast<const InsertNodeCommand&>(*command).get_node();
+    auto children = document.get(instance).m_children;
+    REQUIRE(children.size() == 3);
+    auto added = std::vector<Interaction>();
+    {
+      auto transaction = Transaction(document);
+      for(auto& owner : {parts.m_artboard, children[0], extra, instance,
+          children[1], children[0]}) {
+        auto action = ArtboardTransition();
+        action.m_destination = parts.m_artboard;
+        added.push_back(Interaction(
+          generate_node_id(), owner, TapTrigger(), action));
+        transaction.add_interaction(added.back());
+      }
+      transaction.commit();
+    }
+    auto get_added = [&] {
+      auto interactions = std::vector<Interaction>();
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        if(std::ranges::contains(
+            added, interaction.m_id, &Interaction::m_id)) {
+          interactions.push_back(interaction);
+        }
+      }
+      return interactions;
+    };
+    REQUIRE(get_added() == added);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, state));
+    REQUIRE(document.get(instance).m_children ==
+      std::vector{children[0], extra});
+    REQUIRE(get_added() ==
+      std::vector{added[0], added[2], added[3], added[1], added[5]});
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, StateId()));
+    REQUIRE(get_added() ==
+      std::vector{added[0], added[2], added[3], added[1], added[5]});
+  }
+
   TEST_CASE("stored_state") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -3371,8 +3426,18 @@ TEST_SUITE("ComponentCommands") {
       record.m_overflow = Margins(2, 36, 18, 4);
       group.m_component_instance->m_states.push_back(record);
       transaction.replace_payload(instance, group);
+      for(auto& owner : {rectangle, tip, instance}) {
+        auto action = ArtboardTransition();
+        action.m_destination = parts.m_artboard;
+        transaction.add_interaction(Interaction(
+          generate_node_id(), owner, TapTrigger(), action));
+      }
       transaction.commit();
     }
+    auto count_interactions = [&] (const NodeId& owner) {
+      return std::ranges::count(document.get_prototype().m_interactions,
+        owner, &Interaction::m_owner);
+    };
     auto shown = document.get(instance).m_children;
     auto size = get_role(document, instance).m_size;
     auto transform = get_transform(document, instance);
@@ -3385,6 +3450,9 @@ TEST_SUITE("ComponentCommands") {
     auto shown_tip = document.get(instance).m_children.back();
     REQUIRE(document.get(shown_tip).m_header.m_name == "Tip");
     REQUIRE(role.m_overrides.m_added == std::vector{shown_tip});
+    REQUIRE(count_interactions(shown_tip) == 1);
+    REQUIRE(count_interactions(rectangle) == 1);
+    REQUIRE(count_interactions(instance) == 1);
     REQUIRE(get_transform(document, instance) ==
       transform * make_translation(-4, -2));
     REQUIRE(role.m_states.size() == 1);
@@ -3405,6 +3473,9 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(restored.m_states.size() == 1);
     REQUIRE(restored.m_states.front().m_id == state);
     REQUIRE(restored.m_states.front().m_tree == own);
+    REQUIRE(count_interactions(restored_rectangle) == 1);
+    REQUIRE(count_interactions(tip) == 1);
+    REQUIRE(count_interactions(instance) == 2);
     REQUIRE(document.get(document.get(own).m_children.back()).
       m_header.m_name == "Tip");
   }

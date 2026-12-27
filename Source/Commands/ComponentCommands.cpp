@@ -348,6 +348,13 @@ namespace {
     return node->m_children;
   }
 
+  void drop_kept(
+      const Document& document, std::vector<Interaction>& interactions) {
+    std::erase_if(interactions, [&] (const auto& interaction) {
+      return document.find(interaction.m_owner);
+    });
+  }
+
   class Rebuild {
     public:
       Rebuild(const Document& document, Transaction& transaction,
@@ -452,6 +459,7 @@ namespace {
             m_transaction->remove(child);
           }
         }
+        drop_kept(*m_document, m_interactions);
         m_role = role;
         m_role.m_sync_map.clear();
         m_role.m_overrides.m_properties.clear();
@@ -498,13 +506,8 @@ namespace {
         group.m_component_instance = m_role;
         keep_margins(m_instance, group);
         m_transaction->replace_payload(m_instance, std::move(group));
-        auto existing = std::unordered_set<InteractionId>();
-        for(auto& interaction : m_document->get_prototype().m_interactions) {
-          existing.insert(interaction.m_id);
-        }
         for(auto& interaction : m_interactions) {
-          if(!existing.contains(interaction.m_id) &&
-              m_document->find(interaction.m_owner)) {
+          if(m_document->find(interaction.m_owner)) {
             m_transaction->add_interaction(interaction);
           }
         }
@@ -892,6 +895,7 @@ namespace {
         std::vector<NodeId>(document.get(record.m_tree).m_children)) {
       transaction.remove(child);
     }
+    drop_kept(document, interactions);
     for(auto i = std::size_t(0); i != shown.size(); ++i) {
       put_layer(transaction, id, i, std::move(shown[i]));
     }
@@ -900,13 +904,8 @@ namespace {
         put_layer(transaction, record.m_tree, i, std::move(active[i]));
       }
     }
-    auto existing = std::unordered_set<InteractionId>();
-    for(auto& interaction : document.get_prototype().m_interactions) {
-      existing.insert(interaction.m_id);
-    }
     for(auto& interaction : interactions) {
-      if(!existing.contains(interaction.m_id) &&
-          document.find(interaction.m_owner)) {
+      if(document.find(interaction.m_owner)) {
         transaction.add_interaction(interaction);
       }
     }
