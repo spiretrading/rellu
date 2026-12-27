@@ -2546,6 +2546,87 @@ TEST_SUITE("ComponentRoundTrip") {
     check(reopened, reopened_editor);
   }
 
+  TEST_CASE("partly_styled_text") {
+    for(auto is_repeated : {false, true}) {
+      CAPTURE(is_repeated);
+      auto document = Document();
+      auto transaction = Transaction(document);
+      auto frame = Artboard();
+      frame.m_frame = Rect(0, 0, 400, 300);
+      auto artboard = transaction.append(NodeId(), make_header("Home"), frame);
+      auto group = transaction.append(
+        artboard, make_header("Button", make_translation(20, 20)), Group());
+      auto text = transaction.append(
+        group, make_header("Label"), make_label(u"One two"));
+      transaction.commit();
+      auto editor = Editor(document);
+      if(is_repeated) {
+        editor.get_selection().select(text);
+        auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{text}))).get_grid();
+        editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+          grid, Size(200, 100)));
+      }
+      editor.get_selection().select(group);
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      auto component = made.get_component();
+      group = made.get_main();
+      auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(
+          component, artboard, make_translation(200, 20)))).get_instance();
+      auto find_label = [] (const Document& document, NodeId id) {
+        while(!document.get(id).m_children.empty()) {
+          id = document.get(id).m_children.front();
+        }
+        return id;
+      };
+      auto label = find_label(document, copy);
+      auto style = TextStyleEdit();
+      style.m_size = 20;
+      execute(editor, label,
+        std::make_unique<SetTextStyleCommand>(label, TextRange(0, 2), style));
+      auto require_runs = [&] (const Document& document) {
+        auto& text = *document.get(label).get_text();
+        auto expected =
+          document.get(find_label(document, group)).get_text()->m_base_style;
+        REQUIRE(text.m_runs.size() == 2);
+        REQUIRE(text.m_runs[0].m_length == 2);
+        REQUIRE(text.m_runs[1].m_style == expected);
+        expected.m_font.m_size = 20;
+        REQUIRE(text.m_runs[0].m_style == expected);
+      };
+      auto change = [&] (Document& document, Editor& editor, bool is_set) {
+        auto main = find_label(document, group);
+        auto style = TextStyleEdit();
+        style.m_is_underlined = is_set;
+        execute(editor, main,
+          std::make_unique<SetTextStyleCommand>(std::vector{main}, style));
+        require_runs(document);
+        auto fill = SolidFill(make_color(is_set ? 255 : 0, 0, 255));
+        execute(editor, main,
+          std::make_unique<SetFillCommand>(std::vector{main}, fill));
+        require_runs(document);
+        auto text = *document.get(main).get_text();
+        text.m_content = Shared<std::u16string>(is_set ? u"One" : u"Another");
+        text.m_runs = std::vector{
+          TextRun(text.m_content->size(), text.m_base_style)};
+        text.m_layout = std::nullopt;
+        execute(editor, main, std::make_unique<EditTextCommand>(main, text));
+        REQUIRE(*document.get(label).get_text()->m_content == *text.m_content);
+        require_runs(document);
+      };
+      change(document, editor, true);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      REQUIRE(reopened.get(label).get_text()->m_runs ==
+        document.get(label).get_text()->m_runs);
+      auto reopened_editor = Editor(reopened);
+      change(reopened, reopened_editor, false);
+      require_round_trip(reopened);
+    }
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

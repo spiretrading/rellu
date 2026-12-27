@@ -1924,6 +1924,170 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("partly_styled_text") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto copy = find_copy(document, instance,
+      get_master_node(document, parts.m_group, parts.m_label));
+    auto style = TextStyleEdit();
+    style.m_size = 20;
+    style.m_color = make_color(0, 255, 0);
+    edit(history, copy,
+      std::make_unique<SetTextStyleCommand>(copy, TextRange(0, 1), style));
+    auto get_runs = [&] {
+      return document.get(copy).get_text()->m_runs;
+    };
+    auto runs = get_runs();
+    REQUIRE(runs.size() == 2);
+    REQUIRE(runs[0].m_style.m_font.m_size == 20);
+    REQUIRE(runs[0].m_style.m_color == make_color(0, 255, 0));
+    auto require_changed =
+      [&] (std::unique_ptr<Command> command, const auto& change) {
+        auto before = runs;
+        history.execute(std::move(command));
+        for(auto& run : runs) {
+          change(run.m_style);
+        }
+        REQUIRE(get_runs() == runs);
+        REQUIRE(history.undo());
+        REQUIRE(get_runs() == before);
+        REQUIRE(history.redo());
+        REQUIRE(get_runs() == runs);
+        require_xd_form(document);
+      };
+    auto apply = [&] (auto edit) {
+      return std::make_unique<SetTextStyleCommand>(
+        std::vector{parts.m_label}, edit);
+    };
+    auto underline = TextStyleEdit();
+    underline.m_is_underlined = true;
+    require_changed(apply(underline), [] (auto& style) {
+      style.m_is_underlined = true;
+    });
+    auto paragraph = ParagraphStyleEdit();
+    paragraph.m_line_height = 30.0;
+    require_changed(std::make_unique<SetParagraphStyleCommand>(
+      std::vector{parts.m_label}, paragraph), [] (auto&) {});
+    auto stroke = StrokeEdit();
+    stroke.m_width = 2;
+    require_changed(std::make_unique<SetStrokeCommand>(
+      std::vector{parts.m_label}, stroke), [] (auto&) {});
+    require_changed(
+      make_fill(parts.m_label, make_color(0, 0, 255)), [] (auto& style) {
+        style.m_color = make_color(0, 0, 255);
+      });
+    auto size =
+      document.get(parts.m_label).get_text()->m_base_style.m_font.m_size;
+    auto part = TextStyleEdit();
+    part.m_size = 30;
+    require_changed(std::make_unique<SetTextStyleCommand>(
+      parts.m_label, TextRange(1, 2), part), [] (auto&) {});
+    part.m_size = size;
+    require_changed(apply(part), [&] (auto& style) {
+      style.m_font.m_size = size;
+    });
+    edit(history, copy,
+      std::make_unique<SetTextStyleCommand>(copy, TextRange(0, 1), style));
+    runs = get_runs();
+    auto rewrite = [&] (const std::u16string& content) {
+      auto text = *document.get(parts.m_label).get_text();
+      text.m_content = Shared(content);
+      text.m_runs = std::vector{TextRun(content.size(), text.m_base_style)};
+      return std::make_unique<EditTextCommand>(parts.m_label, text);
+    };
+    auto require_length = [&] (std::size_t length) {
+      runs[1].m_length = length;
+      REQUIRE(get_runs() == runs);
+      require_xd_form(document);
+    };
+    history.execute(rewrite(u"Cancel"));
+    require_length(5);
+    REQUIRE(history.undo());
+    require_length(1);
+    REQUIRE(history.redo());
+    require_length(5);
+    history.seal();
+    history.execute(rewrite(u"B"));
+    REQUIRE(get_runs().size() == 1);
+    history.merge(rewrite(u"Back"));
+    require_length(3);
+    REQUIRE(history.undo());
+    require_length(5);
+    REQUIRE(history.redo());
+    require_length(3);
+  }
+
+  TEST_CASE("partly_styled_text_in_repeat_grid") {
+    auto grid = GridCopy(false);
+    auto& document = grid.m_document;
+    auto labels = grid.get_layers(grid.m_copy, 2);
+    auto style = TextStyleEdit();
+    style.m_size = 20;
+    edit(grid.m_history, labels[1],
+      std::make_unique<SetTextStyleCommand>(labels[1], TextRange(0, 1), style));
+    labels = grid.get_layers(grid.m_copy, 2);
+    auto main = grid.get_layers(grid.m_main, 2)[1];
+    auto collect_own = [&] {
+      auto own = std::vector<std::pair<bool, std::vector<std::string>>>();
+      for(auto& id : labels) {
+        own.emplace_back(!document.get(id).get_reference(),
+          get_overridden(document, grid.m_copy, id));
+      }
+      return own;
+    };
+    auto own = collect_own();
+    auto require_runs = [&] {
+      REQUIRE(grid.get_layers(grid.m_copy, 2) == labels);
+      REQUIRE(collect_own() == own);
+      auto mains = grid.get_layers(grid.m_main, 2);
+      for(auto i = std::size_t(0); i != labels.size(); ++i) {
+        CAPTURE(i);
+        auto text = *resolve_node(document, labels[i]).get_text();
+        auto main_text = *resolve_node(document, mains[i]).get_text();
+        REQUIRE(*text.m_content == *main_text.m_content);
+        REQUIRE(text.m_base_style == main_text.m_base_style);
+        REQUIRE(text.m_paragraph_style == main_text.m_paragraph_style);
+        if(i != 1) {
+          REQUIRE(text.m_runs == main_text.m_runs);
+          continue;
+        }
+        REQUIRE(text.m_runs.size() == 2);
+        REQUIRE(text.m_runs[0].m_length == 1);
+        REQUIRE(text.m_runs[1].m_length == text.m_content->size() - 1);
+        auto expected = main_text.m_base_style;
+        REQUIRE(text.m_runs[1].m_style == expected);
+        expected.m_font.m_size = 20;
+        REQUIRE(text.m_runs[0].m_style == expected);
+      }
+      require_xd_form(document);
+    };
+    require_runs();
+    auto paragraph = ParagraphStyleEdit();
+    paragraph.m_line_height = 30.0;
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    commands.push_back(make_fill(main, make_color(0, 0, 255)));
+    commands.push_back(std::make_unique<SetParagraphStyleCommand>(
+      std::vector{main}, paragraph));
+    auto text = *resolve_node(document, main).get_text();
+    text.m_content = Shared<std::u16string>(u"Longer");
+    text.m_base_style.m_color = make_color(0, 0, 255);
+    text.m_style.m_fill = SolidFill(text.m_base_style.m_color);
+    text.m_paragraph_style.m_line_height = 30.0;
+    text.m_runs.clear();
+    commands.push_back(std::make_unique<EditTextCommand>(main, text));
+    for(auto& command : commands) {
+      edit(grid.m_history, main, std::move(command));
+      require_runs();
+      REQUIRE(grid.m_history.undo());
+      require_runs();
+      REQUIRE(grid.m_history.redo());
+      require_runs();
+    }
+  }
+
   TEST_CASE("text_override") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -10267,9 +10431,6 @@ TEST_SUITE("ComponentCommands") {
         }
         REQUIRE(is_recorded[index]);
         require_xd_form(document);
-        if(change.m_property == "rangedStyles") {
-          continue;
-        }
         for(auto& id : grid.get_layers(grid.m_main, change.m_layer)) {
           change.m_apply(grid, id, false);
         }

@@ -994,6 +994,57 @@ namespace {
     return node.m_header != header || node.m_payload != payload;
   }
 
+  void keep_run_styles(Node& node, const Node& before, const Node* original,
+      const Node& source, const Node* previous) {
+    auto after = node.get_text();
+    auto text = before.get_text();
+    auto source_text = source.get_text();
+    if(!after || !text || !source_text) {
+      return;
+    }
+    auto is_rewritten = *after->m_content != *text->m_content;
+    if(is_rewritten && original && original->get_text()) {
+      text = original->get_text();
+    }
+    auto runs = text->m_runs;
+    fit_runs(runs, after->m_content->size());
+    if(runs.size() != text->m_runs.size() || runs == after->m_runs) {
+      return;
+    }
+    auto previous_text = previous ? previous->get_text() : nullptr;
+    auto keep = [&] (auto member) {
+      auto value = member(source_text->m_base_style);
+      auto is_styled = [&] (const auto& run) {
+        return is_same(member(run.m_style), value);
+      };
+      auto is_restyled = !is_rewritten && previous_text &&
+        std::ranges::all_of(source_text->m_runs, is_styled) &&
+        !std::ranges::all_of(previous_text->m_runs, is_styled);
+      if(!is_restyled &&
+          is_same(member(after->m_base_style), member(text->m_base_style))) {
+        return;
+      }
+      for(auto i = std::size_t(0); i != runs.size(); ++i) {
+        member(runs[i].m_style) = member(runs.size() == after->m_runs.size() ?
+          after->m_runs[i].m_style : after->m_base_style);
+      }
+    };
+    keep([] (auto& style) {
+      return std::tie(style.m_font.m_family, style.m_font.m_style,
+        style.m_font.m_postscript_name);
+    });
+    keep([] (auto& style) -> auto& { return style.m_font.m_size; });
+    keep([] (auto& style) -> auto& { return style.m_letter_spacing; });
+    keep([] (auto& style) -> auto& { return style.m_color; });
+    keep([] (auto& style) -> auto& { return style.m_is_underlined; });
+    keep([] (auto& style) -> auto& { return style.m_is_struck_through; });
+    keep([] (auto& style) -> auto& { return style.m_transform; });
+    keep([] (auto& style) -> auto& { return style.m_script; });
+    if(runs != after->m_runs) {
+      edit_text(node)->m_runs = std::move(runs);
+    }
+  }
+
   bool copy_mask(Node& node, const Node& source, const Node* previous,
       const Overrides* overrides) {
     auto group = std::get_if<Group>(&node.m_payload);
@@ -6477,6 +6528,10 @@ namespace {
         }
         auto is_assigned = values && assign(target, *values,
           mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+        if(is_assigned && contains(kept, "rangedStyles")) {
+          keep_run_styles(target, node, find_original(id), *values,
+            find_unchanged(source));
+        }
         if(is_assigned && is_set(mask, ChangeMask::TRANSFORM) &&
             m_is_following_layouts && !m_is_placing &&
             !node.get_reference() && is_background(source) &&
