@@ -124,6 +124,18 @@ namespace {
     return card;
   }
 
+  void require_sync_maps(const Document& document) {
+    document.get_nodes().for_each([&] (const auto& node) {
+      if(auto role = get_instance_role(node)) {
+        for(auto& entry : role->m_sync_map) {
+          auto layer = document.find(entry.first);
+          REQUIRE(layer);
+          REQUIRE(find_instance(document, layer->m_parent) == node.get_id());
+        }
+      }
+    });
+  }
+
   void require_round_trip(const Document& document) {
     auto imported = Document();
     auto report = import_xd(XdPackage(write_xd(document)), imported);
@@ -635,6 +647,7 @@ TEST_SUITE("ComponentRoundTrip") {
           Fill(SolidFill(make_color(255, 0, 0))));
         REQUIRE(node.m_header.m_opacity == (root == main ? 1 : 0.5));
       }
+      require_sync_maps(document);
       require_round_trip(document);
     };
     check(document, editor);
@@ -700,6 +713,7 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(node.get_shape()->m_style.m_fill == Fill(SolidFill(color)));
         REQUIRE(node.m_header.m_opacity == (root == main ? 1 : 0.5));
       }
+      require_sync_maps(document);
       require_round_trip(document);
     };
     change(document, editor);
