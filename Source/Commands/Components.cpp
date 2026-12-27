@@ -7413,16 +7413,18 @@ namespace {
 
       bool match_layers(const NodeId& id, const NodeId& other,
           std::unordered_map<NodeId, NodeId>& matches) const {
-        auto& node = m_document->get(id);
-        auto& counterpart = m_document->get(other);
-        if(node.m_payload.index() != counterpart.m_payload.index() ||
-            node.m_children.size() != counterpart.m_children.size()) {
+        auto node = find_rendered_node(*m_document, id);
+        auto counterpart = find_rendered_node(*m_document, other);
+        auto children = get_source_children(*m_document, id);
+        auto counterparts = get_source_children(*m_document, other);
+        if(!node || !counterpart || !children || !counterparts ||
+            node->get_kind() != counterpart->get_kind() ||
+            children->size() != counterparts->size()) {
           return false;
         }
         matches.emplace(id, other);
-        for(auto i = std::size_t(0); i != node.m_children.size(); ++i) {
-          if(!match_layers(
-              node.m_children[i], counterpart.m_children[i], matches)) {
+        for(auto i = std::size_t(0); i != children->size(); ++i) {
+          if(!match_layers((*children)[i], (*counterparts)[i], matches)) {
             return false;
           }
         }

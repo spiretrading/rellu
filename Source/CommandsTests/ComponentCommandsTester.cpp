@@ -8348,6 +8348,191 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("own_values_in_cells_added_to_repeat_grid_of_copy") {
+    enum class Value { PLACE, CONTENT, NAME, SIZE, PADDING, STATE };
+    for(auto value : {Value::PLACE, Value::CONTENT, Value::NAME, Value::SIZE,
+        Value::PADDING, Value::STATE}) {
+      for(auto index : {0, 1}) {
+        CAPTURE(static_cast<int>(value));
+        CAPTURE(index);
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto badge = NodeId();
+        auto row = NodeId();
+        auto cell = NodeId();
+        {
+          auto transaction = Transaction(document);
+          auto payload = Group();
+          payload.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+          badge = transaction.append(parts.m_artboard,
+            make_header("Badge", make_translation(5, 5)), payload);
+          transaction.append(
+            badge, make_header("Plate"), make_rectangle_shape(24, 14));
+          auto core = transaction.append(
+            badge, make_header("Core", make_translation(2, 2)), Group());
+          transaction.append(core, make_header("Dot"),
+            make_rectangle_shape(20, 10));
+          row = transaction.append(parts.m_artboard,
+            make_header("Row", make_translation(20, 100)), Group());
+          cell = transaction.append(row, make_header("Cell"), Group());
+          transaction.append(
+            cell, make_header("Mat"), make_rectangle_shape(60, 40));
+          transaction.append(cell, make_header("Label", make_translation(4, 4)),
+            make_text(u"Main"));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto badge_component = make_component(history, badge);
+        auto add_state = [&] {
+          return static_cast<const AddStateCommand&>(*history.execute(
+            std::make_unique<AddStateCommand>(
+              badge_component, "State", StateKind::HOVER))).get_state();
+        };
+        auto state = add_state();
+        auto main_state = add_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{badge}, badge_component));
+        add_instance(history, badge_component, cell, 30, 20);
+        auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{cell})));
+        auto grid = made.get_grid();
+        history.execute(
+          std::make_unique<ResizeRepeatGridCommand>(grid, Size(220, 40)));
+        auto component = make_component(history, row);
+        auto copy = add_instance(history, component, parts.m_artboard, 20, 300);
+        auto get_cells = [&] (const NodeId& root) {
+          return document.get(
+            document.get(root).m_children.front()).m_children;
+        };
+        auto get_child = [&] (const NodeId& root, std::size_t index,
+            std::size_t child) {
+          auto cell = get_cells(root)[index];
+          while(document.get(cell).m_children.size() == 1) {
+            cell = document.get(cell).m_children.front();
+          }
+          REQUIRE(document.get(cell).m_children.size() == 3);
+          return document.get(cell).m_children[child];
+        };
+        auto get_layer = [&] (const NodeId& root, std::size_t index) {
+          if(value == Value::PLACE) {
+            return get_cells(root)[index];
+          }
+          return get_child(root, index,
+            value == Value::CONTENT || value == Value::NAME ? 1 : 2);
+        };
+        auto is_own = [&] (std::size_t index) {
+          auto id = get_layer(copy, index);
+          auto main = get_layer(row, index);
+          auto node = resolve_node(document, id);
+          auto source = resolve_node(document, main);
+          if(value == Value::PLACE) {
+            return !(get_transform(document, id) ==
+              get_transform(document, main));
+          } else if(value == Value::CONTENT) {
+            return *node.get_text()->m_content != *source.get_text()->m_content;
+          } else if(value == Value::NAME) {
+            return node.m_header.m_name != source.m_header.m_name;
+          } else if(value == Value::SIZE) {
+            return get_bounds(document, id, Matrix())->get_size() !=
+              get_bounds(document, main, Matrix())->get_size();
+          } else if(value == Value::PADDING) {
+            return node.get_group()->m_padding->m_padding !=
+              source.get_group()->m_padding->m_padding;
+          }
+          return get_instance_role(node)->m_state !=
+            get_instance_role(source)->m_state;
+        };
+        auto change = [&] (const NodeId& root, std::size_t index,
+            bool is_copy) {
+          auto id = get_layer(root, index);
+          auto command = std::unique_ptr<Command>();
+          if(value == Value::PLACE) {
+            command = std::make_unique<TranslateCommand>(
+              std::vector{id}, is_copy ? Point(0, 5) : Point(0, 1));
+          } else if(value == Value::CONTENT) {
+            command = std::make_unique<EditTextCommand>(
+              id, make_text(is_copy ? u"Own" : u"New"));
+          } else if(value == Value::NAME) {
+            command =
+              std::make_unique<RenameCommand>(id, is_copy ? "Own" : "New");
+          } else if(value == Value::SIZE) {
+            auto place = get_world_transform(document, id);
+            auto size = is_copy ? Size(40, 20) : Size(30, 15);
+            command = make_bounds_command(document, id, Rect(place.m_tx,
+              place.m_ty, size.m_width, size.m_height), estimate_text_bounds);
+          } else if(value == Value::PADDING) {
+            command = std::make_unique<SetPaddingValueCommand>(std::vector{id},
+              PaddingSide::LEFT, is_copy ? 9 : 5, estimate_text_bounds);
+          } else {
+            command = std::make_unique<SetInstanceStateCommand>(
+              std::vector{id}, is_copy ? state : main_state);
+          }
+          edit(history, id, std::move(command));
+        };
+        auto name = [&] {
+          if(value == Value::PLACE) {
+            return "transform";
+          } else if(value == Value::CONTENT) {
+            return "text";
+          } else if(value == Value::NAME) {
+            return "name";
+          } else if(value == Value::SIZE) {
+            return "width";
+          } else if(value == Value::PADDING) {
+            return "contentPadding";
+          }
+          return "stateId";
+        }();
+        auto is_recorded = [&] (std::size_t index) {
+          auto& properties = get_instance_role(
+            document.get(copy))->m_overrides.m_properties;
+          auto names = properties.find(get_layer(copy, index));
+          return names != properties.end() &&
+            std::ranges::contains(names->second, name);
+        };
+        change(copy, index, true);
+        REQUIRE(is_own(index));
+        require_undoable(history,
+          std::make_unique<ResizeRepeatGridCommand>(grid, Size(400, 40)));
+        auto count = get_cells(row).size();
+        REQUIRE(count == 4);
+        REQUIRE(get_cells(copy).size() == count);
+        for(auto i = std::size_t(0); i != count; ++i) {
+          CAPTURE(i);
+          REQUIRE(is_own(i) == is_recorded(i));
+          if(i > 1) {
+            REQUIRE(is_own(i) == is_own(1));
+          }
+        }
+        REQUIRE(is_own(index));
+        require_xd_form(document);
+        for(auto i = std::size_t(0); i != count; ++i) {
+          change(row, i, false);
+        }
+        for(auto i = std::size_t(0); i != count; ++i) {
+          CAPTURE(i);
+          REQUIRE(is_own(i) == is_recorded(i));
+        }
+        REQUIRE(is_own(index));
+        for(auto i = std::size_t(0); i != count; ++i) {
+          CAPTURE(i);
+          auto get_plate = [&] (const NodeId& root) {
+            return document.get(get_child(root, i, 2)).m_children.front();
+          };
+          auto plate = get_plate(row);
+          edit(history, plate, make_fill(plate, make_color(10, 20, 30)));
+          REQUIRE(get_fill(document, get_plate(row)) == make_color(10, 20, 30));
+          if(!is_own(i) || value != Value::STATE) {
+            REQUIRE(
+              get_fill(document, get_plate(copy)) == make_color(10, 20, 30));
+          }
+        }
+        require_xd_form(document);
+      }
+    }
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
