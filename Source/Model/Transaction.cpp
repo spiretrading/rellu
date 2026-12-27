@@ -407,6 +407,16 @@ namespace {
         inserted.insert(entry.first);
       }
     }
+    auto relisted = std::unordered_map<NodeId, bool>();
+    auto is_relisted = [&] (const NodeId& parent) {
+      auto [entry, is_new] = relisted.try_emplace(parent, false);
+      if(is_new) {
+        auto original = originals.find(parent);
+        entry->second = original != originals.end() &&
+          original->second->m_children != document.get_children(parent);
+      }
+      return entry->second;
+    };
     auto is_moved = [&] (const NodeId& id) {
       auto& parent = nodes.get(id).m_parent;
       if(auto original = originals.find(id); original != originals.end() &&
@@ -417,9 +427,7 @@ namespace {
         return revision.m_canvas &&
           *revision.m_canvas != document.get_canvas();
       }
-      auto original = originals.find(parent);
-      return original != originals.end() &&
-        original->second->m_children != document.get_children(parent);
+      return is_relisted(parent);
     };
     auto listed = std::unordered_set<NodeId>();
     for(auto& id : moved) {
