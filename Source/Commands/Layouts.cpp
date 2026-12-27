@@ -2039,10 +2039,48 @@ namespace {
     }
   }
 
-  void copy_changes(Context& context, const Originals& originals,
-      const NodeId& source_id, const NodeId& target_id, ChangeMask mask,
-      bool is_nested) {
+  const Node* find_counterpart_record(const Context& context,
+      const Analysis& analysis, const Originals& originals,
+      const NodeId& id) {
+    auto entry = originals.m_records.find(id);
+    if(entry == originals.m_records.end() || analysis.m_masks.contains(id)) {
+      return nullptr;
+    }
+    return find_original_source(context, originals, entry->second);
+  }
+
+  void restore_header(
+      const NodeHeader& record, ChangeMask mask, NodeHeader& header) {
+    auto restore = [&] (auto member, ChangeMask property) {
+      if(is_set(mask, property)) {
+        header.*member = record.*member;
+      }
+    };
+    restore(&NodeHeader::m_is_locked, ChangeMask::LOCK);
+    restore(&NodeHeader::m_opacity, ChangeMask::OPACITY);
+    restore(&NodeHeader::m_blend_mode, ChangeMask::BLEND_MODE);
+    restore(&NodeHeader::m_is_isolated, ChangeMask::ISOLATION);
+    restore(&NodeHeader::m_constraints, ChangeMask::CONSTRAINTS);
+    restore(&NodeHeader::m_is_marked_for_export, ChangeMask::EXPORT);
+  }
+
+  void restore_text(const Text& record, ChangeMask mask, Text& text) {
+    if(is_set(mask, ChangeMask::STYLE)) {
+      text.m_style = record.m_style;
+    }
+    if(is_set(mask, ChangeMask::TEXT) &&
+        *record.m_content == *text.m_content) {
+      text.m_base_style = record.m_base_style;
+      text.m_paragraph_style = record.m_paragraph_style;
+      text.m_runs = record.m_runs;
+    }
+  }
+
+  void copy_changes(Context& context, const Analysis& analysis,
+      const Originals& originals, const NodeId& source_id,
+      const NodeId& target_id, ChangeMask mask, bool is_nested) {
     auto& document = *context.m_document;
+    auto edited = mask;
     auto record = static_cast<const Node*>(nullptr);
     if(auto entry = originals.m_records.find(source_id);
         entry != originals.m_records.end()) {
@@ -2055,6 +2093,8 @@ namespace {
         mask = drop_kept_properties(*record, document.get(source_id), mask);
       }
     }
+    auto original =
+      find_counterpart_record(context, analysis, originals, target_id);
     if(static_cast<bool>(document.get(source_id).get_reference()) !=
         static_cast<bool>(document.get(target_id).get_reference())) {
       if(context.m_is_followed || (mask & CELL_CHANGES) == ChangeMask::NONE) {
@@ -2073,6 +2113,9 @@ namespace {
       return;
     }
     auto header = target.m_header;
+    if(original) {
+      restore_header(original->m_header, edited, header);
+    }
     auto& from = source.m_header;
     auto is_copied = is_nested || is_inserted(originals, source_id);
     if(is_set(mask, ChangeMask::NAME) && (is_copied || !(source.get_text() &&
@@ -2119,14 +2162,18 @@ namespace {
       if(is_set(mask, ChangeMask::GEOMETRY)) {
         copy.m_geometry = shape->m_geometry;
       }
+      auto fill = copy.m_style.m_fill;
+      if(is_set(edited, ChangeMask::STYLE) &&
+          original && original->get_shape()) {
+        copy.m_style = original->get_shape()->m_style;
+      }
       if(is_set(mask, ChangeMask::STYLE)) {
         auto before = record ? record->get_shape() : nullptr;
-        auto fill = copy.m_style.m_fill;
         copy_changes(
           before ? &before->m_style : nullptr, shape->m_style, copy.m_style);
-        if(!copy.m_repeat_fills.empty()) {
-          copy.m_style.m_fill = std::move(fill);
-        }
+      }
+      if(!copy.m_repeat_fills.empty()) {
+        copy.m_style.m_fill = std::move(fill);
       }
       if(!(copy == *current.get_shape())) {
         payload = Payload(Box<Shape>(std::move(copy)));
@@ -2134,6 +2181,9 @@ namespace {
     } else if(auto text = updated.get_text()) {
       auto copy = *current.get_text();
       auto before = record ? record->get_text() : nullptr;
+      if(original && original->get_text()) {
+        restore_text(*original->get_text(), edited, copy);
+      }
       if(is_set(mask, ChangeMask::GEOMETRY)) {
         copy.m_frame = text->m_frame;
       }
@@ -2198,6 +2248,10 @@ namespace {
       auto before = record ? record->get_group() : nullptr;
       if(before && before->m_repeat_grid && group->m_repeat_grid &&
           copy.m_repeat_grid) {
+        auto start = original ? original->get_group() : nullptr;
+        if(start && start->m_repeat_grid) {
+          copy.m_repeat_grid = start->m_repeat_grid;
+        }
         copy_changes(*before->m_repeat_grid, *group->m_repeat_grid,
           *copy.m_repeat_grid);
       }
@@ -2587,8 +2641,8 @@ namespace {
       context, analysis, originals, sync, source, target, depth);
     if(auto mask = analysis.m_masks.find(source);
         mask != analysis.m_masks.end()) {
-      copy_changes(context, originals, source, target, mask->second,
-        sync.m_is_nested ||
+      copy_changes(context, analysis, originals, source, target,
+        mask->second, sync.m_is_nested ||
           is_nested(*context.m_document, source, sync.m_source));
     }
   }

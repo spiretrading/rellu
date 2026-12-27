@@ -575,6 +575,165 @@ namespace {
     }
     require_own(grid, root, change, true);
   }
+
+  struct MergedEdit {
+    std::string m_name;
+    std::size_t m_layer;
+    std::function<std::unique_ptr<Command> (
+      const Document&, const NodeId&, double)> m_make;
+  };
+
+  std::vector<MergedEdit> make_merged_edits() {
+    auto edits = std::vector<MergedEdit>();
+    edits.emplace_back("place", 0,
+      [last = 0.0] (const auto& document, const auto& id, auto value) mutable {
+        auto distance = value - std::exchange(last, value);
+        return std::make_unique<TranslateCommand>(
+          std::vector{id}, Point(distance, 0));
+      });
+    edits.emplace_back("size", 0,
+      [] (const auto& document, const auto& id, auto value) {
+        return make_bounds_command(
+          document, id, Rect(0, 0, 8 + value, 8), estimate_text_bounds);
+      });
+    edits.emplace_back("rotation", 0,
+      [last = 0.0] (const auto& document, const auto& id, auto value) mutable {
+        auto angle = (value - std::exchange(last, value)) / 10;
+        auto place = get_world_transform(document, id) * make_translation(4, 4);
+        return std::make_unique<TransformCommand>(std::vector{id},
+          make_rotation(angle, Point(place.m_tx, place.m_ty)), "Rotate",
+          TransformMode::ROTATE);
+      });
+    edits.emplace_back("opacity", 0,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<SetOpacityCommand>(
+          std::vector{id}, 1 - value / 10);
+      });
+    edits.emplace_back("fill", 0,
+      [] (const auto& document, const auto& id, auto value) {
+        return make_fill(id, make_color(255, static_cast<int>(20 * value), 0));
+      });
+    edits.emplace_back("stroke", 0,
+      [] (const auto& document, const auto& id, auto value) {
+        auto edit = StrokeEdit();
+        edit.m_width = 1 + value;
+        return std::make_unique<SetStrokeCommand>(std::vector{id}, edit);
+      });
+    edits.emplace_back("spacing", 1,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<SetStackSpacingCommand>(
+          std::vector{id}, 2 + value, estimate_text_bounds);
+      });
+    edits.emplace_back("margin", 1,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<SetStackSpacingCommand>(id,
+          document.get(id).m_children[1], 2 + value,
+          estimate_text_bounds);
+      });
+    edits.emplace_back("padding", 2,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<SetPaddingValueCommand>(std::vector{id},
+          PaddingSide::LEFT, 5 + value, estimate_text_bounds);
+      });
+    edits.emplace_back("text size", 3,
+      [] (const auto& document, const auto& id, auto value) {
+        auto style = TextStyleEdit();
+        style.m_size = 14 + value;
+        return std::make_unique<SetTextStyleCommand>(std::vector{id}, style);
+      });
+    edits.emplace_back("inner grid", 4,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<ResizeRepeatGridCommand>(
+          id, Size(6 + 5 * value, 4 + 3 * value));
+      });
+    edits.emplace_back("inner spacing", 4,
+      [] (const auto& document, const auto& id, auto value) {
+        return std::make_unique<SetRepeatGridSpacingCommand>(
+          std::vector{id}, Orientation::HORIZONTAL, 20 + value);
+      });
+    return edits;
+  }
+
+  std::vector<NodeId> build_tiles(Document& document) {
+    auto parts = build_parts(document);
+    auto transaction = Transaction(document);
+    auto row = transaction.append(parts.m_artboard,
+      make_header("Row", make_translation(20, 100)), Group());
+    auto cell = transaction.append(row, make_header("Cell"), Group());
+    transaction.append(cell, make_header("Plate"),
+      make_rectangle_shape(120, 160));
+    transaction.append(cell, make_header("Dot", make_translation(5, 5)),
+      make_rectangle_shape(8, 8));
+    auto stack = transaction.append(cell, make_header("Stack"), Group());
+    for(auto x : {0, 8, 16}) {
+      transaction.append(stack, make_header("Item", make_translation(x, 30)),
+        make_rectangle_shape(6, 6));
+    }
+    auto pill = transaction.append(cell, make_header("Pill"), Group());
+    transaction.append(pill, make_header("Background",
+      make_translation(5, 50)), make_rectangle_shape(30, 20));
+    transaction.append(pill, make_header("Content", make_translation(10, 55)),
+      make_rectangle_shape(20, 10));
+    transaction.append(cell, make_header("Label", make_translation(5, 75)),
+      make_text(u"One"));
+    auto mark = transaction.append(cell,
+      make_header("Mark", make_translation(5, 120)),
+      make_rectangle_shape(6, 4));
+    transaction.commit();
+    document.clear_history();
+    return std::vector{row, cell, stack, pill, mark};
+  }
+
+  struct Appearance {
+    Matrix m_transform;
+    double m_opacity;
+    std::optional<Shape> m_shape;
+    std::optional<std::vector<TextRun>> m_runs;
+    OptionalBox<Padding> m_padding;
+    std::vector<std::optional<double>> m_margins;
+    OptionalBox<RepeatGrid> m_grid;
+
+    bool operator ==(const Appearance&) const = default;
+  };
+
+  double round_appearance(double value) {
+    return std::round(value * 1000000) / 1000000;
+  }
+
+  void collect_appearances(const Document& document, const NodeId& id,
+      std::vector<Appearance>& appearances) {
+    auto node = resolve_node(document, id);
+    auto appearance = Appearance();
+    auto transform = get_transform(document, id);
+    appearance.m_transform = Matrix(round_appearance(transform.m_a),
+      round_appearance(transform.m_b), round_appearance(transform.m_c),
+      round_appearance(transform.m_d), round_appearance(transform.m_tx),
+      round_appearance(transform.m_ty));
+    appearance.m_opacity = node.m_header.m_opacity;
+    if(auto shape = node.get_shape()) {
+      appearance.m_shape = *shape;
+    } else if(auto text = node.get_text()) {
+      appearance.m_runs = text->m_runs;
+    } else if(auto group = node.get_group()) {
+      appearance.m_padding = group->m_padding;
+      if(appearance.m_padding) {
+        auto& margins = appearance.m_padding->m_padding;
+        margins = Margins(
+          round_appearance(margins.m_top), round_appearance(margins.m_right),
+          round_appearance(margins.m_bottom), round_appearance(margins.m_left));
+      }
+      appearance.m_grid = group->m_repeat_grid;
+      for(auto& child : document.get(id).m_children) {
+        if(group->m_stack) {
+          appearance.m_margins.push_back(get_item_margin(document, child));
+        }
+      }
+    }
+    appearances.push_back(std::move(appearance));
+    for(auto& child : document.get(id).m_children) {
+      collect_appearances(document, child, appearances);
+    }
+  }
 }
 
 TEST_SUITE("ComponentCommands") {
@@ -7779,6 +7938,73 @@ TEST_SUITE("ComponentCommands") {
           CAPTURE(j);
           REQUIRE(change.m_is_same(
             nodes[j], is_recorded[j] ? after[j] : main[j]));
+        }
+        require_xd_form(document);
+      }
+    }
+  }
+
+  TEST_CASE("repeat_grid_edit_back_to_start") {
+    for(auto is_copy : {false, true}) {
+      for(auto& edit : make_merged_edits()) {
+        CAPTURE(is_copy);
+        CAPTURE(edit.m_name);
+        auto document = Document();
+        auto tiles = build_tiles(document);
+        auto history = History(document);
+        auto repeat = [&] (const NodeId& id, Size size) {
+          auto& made = dynamic_cast<const RepeatGridCommand&>(
+            *history.execute(
+              std::make_unique<RepeatGridCommand>(std::vector{id})));
+          auto grid = made.get_grid();
+          history.execute(
+            std::make_unique<ResizeRepeatGridCommand>(grid, size));
+          return grid;
+        };
+        history.execute(std::make_unique<SetStackCommand>(
+          std::vector{tiles[2]}, Orientation::HORIZONTAL,
+          estimate_text_bounds));
+        history.execute(std::make_unique<SetPaddingCommand>(
+          std::vector{tiles[3]}, true, estimate_text_bounds));
+        repeat(tiles[4], Size(6, 4));
+        auto root = document.get(repeat(tiles[1], Size(420, 160))).m_parent;
+        if(is_copy) {
+          auto component = make_component(history, root);
+          root = add_instance(
+            history, component, document.get(root).m_parent, 20, 400);
+        }
+        auto get_cells = [&] {
+          auto grid = document.get(root).m_children.front();
+          auto cells = document.get(grid).m_children;
+          REQUIRE(cells.size() == 3);
+          return cells;
+        };
+        auto get_appearances = [&] {
+          auto appearances = std::vector<std::vector<Appearance>>();
+          for(auto& cell : get_cells()) {
+            appearances.emplace_back();
+            for(auto& child : document.get(cell).m_children) {
+              collect_appearances(document, child, appearances.back());
+            }
+          }
+          return appearances;
+        };
+        auto make = [&] (double value) {
+          auto id =
+            document.get(get_cells()[1]).m_children[edit.m_layer + 1];
+          return make_instance_edit(
+            document, std::vector{id}, edit.m_make(document, id, value));
+        };
+        history.execute(make(0));
+        history.seal();
+        auto before = get_appearances();
+        for(auto value : {6, 3, 0}) {
+          CAPTURE(value);
+          history.merge(make(value));
+          auto after = get_appearances();
+          REQUIRE(after[0] == after[1]);
+          REQUIRE(after[2] == after[1]);
+          REQUIRE((after == before) == (value == 0));
         }
         require_xd_form(document);
       }
