@@ -448,6 +448,80 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("item_after_grid_spaced_in_main") {
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      auto is_vertical = orientation == Orientation::VERTICAL;
+      CAPTURE(is_vertical);
+      auto document = Document();
+      auto main = NodeId();
+      auto copy = NodeId();
+      {
+        auto editor = Editor(document);
+        auto note = NodeId();
+        auto list = NodeId();
+        auto cell = NodeId();
+        {
+          auto transaction = Transaction(document);
+          note = transaction.append(NodeId(), make_header("Note"), Group());
+          list = transaction.append(note, make_header("List"), Group());
+          transaction.append(list, make_header("Line",
+            is_vertical ? make_translation(0, 40) : make_translation(60, 0)),
+            make_rectangle(50, 30, make_color(0, 0, 255)));
+          cell = transaction.append(list, make_header("Cell"),
+            make_rectangle(50, 30, make_color(255, 0, 0)));
+          transaction.commit();
+        }
+        execute(editor, list, std::make_unique<SetStackCommand>(
+          std::vector{list}, orientation, estimate_text_bounds));
+        execute(editor, cell,
+          std::make_unique<RepeatGridCommand>(std::vector{cell}));
+        auto grid = document.get(list).m_children.back();
+        execute(editor, grid, std::make_unique<ResizeRepeatGridCommand>(
+          grid, is_vertical ? Size(50, 150) : Size(250, 30)));
+        auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{note})));
+        main = made.get_main();
+        copy = insert(editor, made.get_component(), NodeId());
+        auto line = find_layer(document, copy, "Line");
+        execute(editor, line, std::make_unique<TranslateCommand>(
+          std::vector{line}, is_vertical ? Point(4, 0) : Point(0, 4)));
+      }
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      auto get_gap = [&] (const Document& document, const NodeId& root) {
+        auto line = find_layer(document, root, "Line");
+        auto& items =
+          document.get(document.get(line).m_parent).m_children;
+        auto grid = *get_world_bounds(document, items.back());
+        auto bounds = *get_world_bounds(document, line);
+        return is_vertical ? bounds.get_top() - grid.get_bottom() :
+          bounds.get_left() - grid.get_right();
+      };
+      auto gap = get_gap(reopened, copy);
+      REQUIRE(gap == doctest::Approx(get_gap(reopened, main)));
+      auto editor = Editor(reopened);
+      auto grid = reopened.get(reopened.get(
+        find_layer(reopened, main, "Line")).m_parent).m_children.back();
+      auto& repetition =
+        *find_rendered_node(reopened, grid)->get_group()->m_repeat_grid;
+      auto spacing =
+        is_vertical ? repetition.m_row_spacing : repetition.m_column_spacing;
+      auto extent = *get_world_bounds(reopened, grid);
+      execute(editor, grid, std::make_unique<SetRepeatGridSpacingCommand>(
+        std::vector{grid}, orientation, spacing + 9));
+      REQUIRE(*get_world_bounds(reopened, grid) != extent);
+      REQUIRE(get_gap(reopened, main) == doctest::Approx(gap));
+      REQUIRE(get_gap(reopened, copy) == doctest::Approx(gap));
+      require_round_trip(reopened);
+      auto again = Document();
+      import_xd(XdPackage(write_xd(reopened)), again);
+      REQUIRE(get_gap(again, main) == doctest::Approx(gap));
+      REQUIRE(get_gap(again, copy) == doctest::Approx(gap));
+      REQUIRE(editor.undo());
+      REQUIRE(get_gap(reopened, copy) == doctest::Approx(gap));
+    }
+  }
+
   TEST_CASE("layer_with_another_origin_wrapped_in_main") {
     enum class Kind { FRAMED_COPY, FRAMED_MAIN, WIDER_COPY, TURNED_LINE };
     auto make_words = [] (const std::u16string& content,

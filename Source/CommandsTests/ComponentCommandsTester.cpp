@@ -12626,6 +12626,121 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("items_after_grid_spaced_in_main") {
+    enum class Kind { PLAIN, FILLED, MOVED, RESIZED, EXTENDED, ORDERED };
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      for(auto kind : {Kind::PLAIN, Kind::FILLED, Kind::MOVED, Kind::RESIZED,
+          Kind::EXTENDED, Kind::ORDERED}) {
+        auto is_vertical = orientation == Orientation::VERTICAL;
+        CAPTURE(is_vertical);
+        CAPTURE(static_cast<int>(kind));
+        auto along = [&] (double value) {
+          return is_vertical ? Point(0, value) : Point(value, 0);
+        };
+        auto place = [&] (double value) {
+          return make_translation(along(value).m_x, along(value).m_y);
+        };
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto card = NodeId();
+        auto list = NodeId();
+        auto cell = NodeId();
+        auto items = std::vector<NodeId>();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(parts.m_artboard,
+            make_header("Card", make_translation(20, 20)), Group());
+          list = transaction.append(card, make_header("List"), Group());
+          for(auto i : {2, 1}) {
+            items.push_back(transaction.append(list,
+              make_header("Item", place(30 * i)),
+              make_rectangle_shape(26, 22)));
+          }
+          cell = transaction.append(list, make_header("Cell"), Group());
+          transaction.append(
+            cell, make_header("Box"), make_rectangle_shape(26, 22));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        history.execute(std::make_unique<SetStackCommand>(
+          std::vector{list}, orientation, estimate_text_bounds));
+        auto component = make_component(history, card);
+        auto instance =
+          add_instance(history, component, parts.m_artboard, 400, 20);
+        auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{cell}))).get_grid();
+        history.execute(std::make_unique<ResizeRepeatGridCommand>(
+          grid, is_vertical ? Size(26, 110) : Size(120, 22)));
+        auto find = [&] (const NodeId& id) {
+          return find_copy(
+            document, instance, get_master_node(document, card, id));
+        };
+        auto item = find(items.back());
+        if(kind == Kind::FILLED) {
+          edit(history, item, make_fill(item, Color(1, 0, 0, 1)));
+        } else if(kind == Kind::MOVED) {
+          edit(history, item, std::make_unique<TranslateCommand>(
+            std::vector{item}, is_vertical ? Point(3, 0) : Point(0, 3)));
+        } else if(kind == Kind::RESIZED) {
+          edit(history, item, make_bounds_command(document, item,
+            Rect(0, 0, 40, 40), estimate_text_bounds));
+        } else if(kind == Kind::EXTENDED) {
+          auto parent = document.get(find(grid)).m_parent;
+          edit(history, parent, std::make_unique<InsertNodeCommand>("Insert",
+            parent, make_header("Own"), make_rectangle_shape(6, 6)));
+          auto own = document.get(parent).m_children.back();
+          edit(history, own, std::make_unique<ArrangeCommand>(
+            std::vector{own}, Arrangement::SEND_TO_BACK));
+        } else if(kind == Kind::ORDERED) {
+          edit(history, item, std::make_unique<ArrangeCommand>(
+            std::vector{item}, Arrangement::SEND_TO_BACK));
+        }
+        auto copy = find(grid);
+        refer(document, copy);
+        document.clear_history();
+        auto editing = History(document);
+        auto get_spans = [&] (const NodeId& id) {
+          auto spans = std::vector<std::pair<double, double>>();
+          auto children = document.get(document.get(id).m_parent).m_children;
+          std::ranges::reverse(children);
+          for(auto& child : children) {
+            auto bounds = *get_world_bounds(document, child);
+            spans.push_back(is_vertical ?
+              std::pair(bounds.get_top(), bounds.get_bottom()) :
+              std::pair(bounds.get_left(), bounds.get_right()));
+          }
+          return spans;
+        };
+        auto shown = get_spans(grid);
+        auto spans = get_spans(copy);
+        auto& repetition =
+          *find_rendered_node(document, grid)->get_group()->m_repeat_grid;
+        auto spacing = is_vertical ?
+          repetition.m_row_spacing : repetition.m_column_spacing;
+        require_undoable(
+          editing, std::make_unique<SetRepeatGridSpacingCommand>(
+            std::vector{grid}, orientation, spacing + 8));
+        auto grown = get_spans(grid);
+        auto growth = (grown.back().second - grown.front().first) -
+          (shown.back().second - shown.front().first);
+        REQUIRE(growth > 8);
+        auto followed = get_spans(copy);
+        auto offset = 0.;
+        auto& siblings = document.get(document.get(copy).m_parent).m_children;
+        for(auto i = std::size_t(0); i != spans.size(); ++i) {
+          REQUIRE(followed[i].first ==
+            doctest::Approx(spans[i].first + offset));
+          if(siblings[siblings.size() - i - 1] == copy) {
+            offset = growth;
+          }
+          REQUIRE(followed[i].second ==
+            doctest::Approx(spans[i].second + offset));
+        }
+      }
+    }
+  }
+
   TEST_CASE("own_background_fits_content_changed_in_main") {
     enum class Edit {
       HIDE,

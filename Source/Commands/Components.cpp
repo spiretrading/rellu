@@ -2570,6 +2570,10 @@ namespace {
         return m_padded;
       }
 
+      const std::unordered_set<NodeId>& get_fitted() const {
+        return m_fitted;
+      }
+
       bool has_own_layers(const NodeId& root) const {
         auto pending = std::vector<NodeId>(m_document->get(root).m_children);
         while(!pending.empty()) {
@@ -2734,6 +2738,7 @@ namespace {
         struct Job {
           const Context* m_context;
           std::vector<std::pair<NodeId, Node>> m_targets;
+          std::vector<NodeId> m_fitted;
           std::exception_ptr m_error;
         };
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2760,9 +2765,19 @@ namespace {
                         *job.m_context, parent,
                         m_document->get(id).m_parent)).first;
                   }
-                  if(!stack->second || is_placed_alike(copy, id) ||
+                  if(!stack->second) {
+                    if(!laid_out.contains(parent) &&
+                        is_moved_along_stack(copy, id)) {
+                      job.m_fitted.push_back(parent);
+                    }
+                    continue;
+                  }
+                  if(is_placed_alike(copy, id) ||
                       is_padded(parent) && !was_placed_alike(copy, id)) {
                     continue;
+                  }
+                  if(is_kept_along_stack(*job.m_context, copy, id)) {
+                    job.m_fitted.push_back(parent);
                   }
                   if(auto target = make_placed(*job.m_context, copy, id)) {
                     job.m_targets.emplace_back(copy, std::move(*target));
@@ -2779,6 +2794,7 @@ namespace {
           }
         }
         for(auto& job : jobs) {
+          m_fitted.insert(job.m_fitted.begin(), job.m_fitted.end());
           for(auto& [id, target] : job.m_targets) {
             auto& current = m_document->get(id);
             if(current.m_header == target.m_header &&
@@ -2792,6 +2808,30 @@ namespace {
             }
           }
         }
+      }
+
+      bool is_moved_along_stack(
+          const NodeId& id, const NodeId& source) const {
+        auto axis = find_stack_axis(id);
+        auto previous = lookup_unchanged(source);
+        if(!axis || !previous || previous->get_reference()) {
+          return false;
+        }
+        auto& moved = previous->m_header.m_transform;
+        auto place = get_transform(*m_document, source);
+        return *axis == Orientation::HORIZONTAL ?
+          !is_near(place.m_tx, moved.m_tx) : !is_near(place.m_ty, moved.m_ty);
+      }
+
+      bool is_kept_along_stack(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto reference = m_document->get(id).get_reference();
+        if(reference && !reference->m_transform ||
+            !is_moved_along_stack(id, source)) {
+          return false;
+        }
+        return reference && !lookup_unchanged(id) ||
+          has_own_layout(context, id, m_document->get(source));
       }
 
       bool was_own(const NodeId& id) const {
@@ -3334,6 +3374,7 @@ namespace {
       bool m_is_padding_kept = false;
       bool m_is_following_layouts = false;
       std::unordered_set<NodeId> m_followed_paddings;
+      std::unordered_set<NodeId> m_fitted;
       std::unordered_set<NodeId> m_padded;
       std::unordered_set<NodeId> m_adopted_frames;
       std::vector<Adoption> m_adoptions;
@@ -9986,10 +10027,13 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {
-      Refresh(document, &transaction).follow_placements(placements, stacks);
+      auto refresh = Refresh(document, &transaction);
+      refresh.follow_placements(placements, stacks);
+      fitted = refresh.get_fitted();
     }));
   if(!backgrounds.empty()) {
-    fitted = Refresh(document, nullptr).find_fitted(std::move(backgrounds));
+    fitted.merge(
+      Refresh(document, nullptr).find_fitted(std::move(backgrounds)));
   }
   if(repeated.m_modified.empty() && followed.empty()) {
     return is_placed;
