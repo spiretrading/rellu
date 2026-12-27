@@ -480,6 +480,149 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("layer_in_copy_with_another_frame_wrapped_in_main") {
+    enum class Kind { TURNED_LINE, AREA_TEXT, EMPTY_TEXT };
+    for(auto is_restored : {false, true}) {
+      for(auto kind : {Kind::TURNED_LINE, Kind::AREA_TEXT, Kind::EMPTY_TEXT}) {
+        auto document = Document();
+        auto editor = Editor(document);
+        auto note = NodeId();
+        {
+          auto transaction = Transaction(document);
+          note = transaction.append(NodeId(), make_header("Note"), Group());
+          auto padded = Group();
+          padded.m_padding = Padding(Margins(6, 6, 6, 6), true, true);
+          auto core = transaction.append(
+            note, make_header("Core", make_translation(-12, 0)), padded);
+          transaction.append(core,
+            make_header("Plate", make_translation(12, 0)),
+            make_rectangle(92, 72, make_color(255, 255, 255)));
+          transaction.append(core, make_header("Tag", make_translation(18, 6)),
+            make_rectangle(80, 60, make_color(0, 255, 0)));
+          if(kind == Kind::TURNED_LINE) {
+            transaction.append(core,
+              make_header("Item", Matrix(0, -1, 1, 0, 40, 50)),
+              make_rectangle(40, 3, make_color(255, 0, 0)));
+          } else {
+            transaction.append(core,
+              make_header("Item", make_translation(40, 26)),
+              make_label(u"Fern"));
+          }
+          transaction.commit();
+        }
+        auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{note})));
+        auto component = made.get_component();
+        note = made.get_main();
+        auto alike = insert(editor, component, NodeId());
+        auto copy = insert(editor, component, NodeId());
+        auto item = find_layer(document, copy, "Item");
+        if(kind == Kind::TURNED_LINE) {
+          auto box = *get_bounds(
+            document, item, get_world_transform(document, item));
+          execute(editor, item, std::make_unique<TransformCommand>(
+            std::vector{item}, make_rect_mapping(
+              box, Rect(box.m_x, box.m_y, 3, 28)), "Resize"));
+        } else {
+          auto text = make_label(u"Moss");
+          if(kind == Kind::EMPTY_TEXT) {
+            text.m_content = Shared(std::u16string());
+            text.m_runs.clear();
+          }
+          text.m_frame = AreaFrame(Size(40, 24));
+          execute(editor, item, std::make_unique<EditTextCommand>(item, text));
+          if(kind == Kind::AREA_TEXT) {
+            execute(editor, item, std::make_unique<TranslateCommand>(
+              std::vector{item}, Point(4, -7)));
+          }
+        }
+        {
+          auto transaction = Transaction(document);
+          auto core = find_layer(document, copy, "Core");
+          auto shift = [&] (const NodeId& id, double x) {
+            materialize_reference(document, transaction, id);
+            auto header = document.get(id).m_header;
+            header.m_transform = make_translation(x, 0) * header.m_transform;
+            transaction.replace_header(header);
+          };
+          shift(core, 12);
+          for(auto& id : std::vector(document.get(core).m_children)) {
+            shift(id, -12);
+          }
+          transaction.commit();
+        }
+        if(is_restored) {
+          execute(editor, note,
+            std::make_unique<DeleteCommand>(std::vector{note}));
+          note = static_cast<const RestoreMainComponentCommand&>(
+            *editor.execute(std::make_unique<RestoreMainComponentCommand>(
+              component, Matrix()))).get_main();
+        }
+        auto master =
+          document.get_resources().m_components.at(component).m_master;
+        auto get_corners = [&] (const Document& document) {
+          auto corners = std::vector<Point>();
+          for(auto& root : {note, master, alike, copy}) {
+            for(auto& name : {"Plate", "Tag", "Item"}) {
+              auto id = find_layer(document, root, name);
+              auto transform = get_world_transform(document, id);
+              auto bounds = get_bounds(document, id, transform);
+              if(bounds) {
+                corners.push_back(Point(bounds->m_x, bounds->m_y));
+                corners.push_back(Point(bounds->m_x + bounds->m_width,
+                  bounds->m_y + bounds->m_height));
+              } else {
+                corners.push_back(transform.map(Point(0, 0)));
+              }
+            }
+          }
+          return corners;
+        };
+        auto expected = get_corners(document);
+        auto require_corners = [&] (const Document& document) {
+          auto corners = get_corners(document);
+          REQUIRE(corners.size() == expected.size());
+          for(auto i = std::size_t(0); i != corners.size(); ++i) {
+            REQUIRE(corners[i].m_x == doctest::Approx(expected[i].m_x));
+            REQUIRE(corners[i].m_y == doctest::Approx(expected[i].m_y));
+          }
+        };
+        auto require_grids = [&] (const Document& document) {
+          for(auto& root : {note, master, alike, copy}) {
+            auto id = find_layer(document, root, "Item");
+            auto grid = document.get(document.get(id).m_parent).m_parent;
+            REQUIRE(find_rendered_node(document, grid)->get_group()->
+              m_repeat_grid);
+            auto transform = get_world_transform(document, id);
+            auto corner = transform.map(Point(0, 0));
+            if(auto bounds = get_bounds(document, id, transform)) {
+              corner = Point(bounds->m_x, bounds->m_y);
+            }
+            auto origin =
+              get_world_transform(document, grid).map(Point(0, 0));
+            REQUIRE(origin.m_x == doctest::Approx(corner.m_x));
+            REQUIRE(origin.m_y == doctest::Approx(corner.m_y));
+          }
+        };
+        auto edited = find_layer(document, note, "Item");
+        execute(editor, edited,
+          std::make_unique<RepeatGridCommand>(std::vector{edited}));
+        require_corners(document);
+        require_grids(document);
+        require_round_trip(document);
+        auto reopened = Document();
+        import_xd(XdPackage(write_xd(document)), reopened);
+        require_corners(reopened);
+        require_grids(reopened);
+        REQUIRE(editor.undo());
+        require_corners(document);
+        REQUIRE(editor.redo());
+        require_corners(document);
+        require_grids(document);
+      }
+    }
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();
