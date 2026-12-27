@@ -89,6 +89,27 @@ namespace Rellu {
    */
   int count_repeat_cells(double size, double cell, double spacing);
 
+  /** The numbers of columns and rows of a repeat grid. */
+  struct RepeatCounts {
+
+    /** The number of columns. */
+    int m_columns = 1;
+
+    /** The number of rows. */
+    int m_rows = 1;
+
+    bool operator ==(const RepeatCounts&) const = default;
+  };
+
+  /**
+   * Limits the cells a repeat grid is given as Adobe XD does, to 800 columns,
+   * 800 rows and 20,000 cells. Past 20,000 cells the columns give way to the
+   * rows the grid already has, and the other rows to the columns.
+   * @param counts The columns and rows filling the grid's new size.
+   * @param rows The number of rows the grid already has.
+   */
+  RepeatCounts limit_repeat_cells(RepeatCounts counts, int rows);
+
   /**
    * Returns the extent of a run of cells of a repeat grid.
    * @param count The number of cells.

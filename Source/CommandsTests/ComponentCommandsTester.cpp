@@ -6186,6 +6186,63 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(names[1].starts_with("Button"));
   }
 
+  TEST_CASE("renumbered_copies") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto shapes = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != 2; ++i) {
+        shapes.push_back(transaction.append(parts.m_artboard,
+          make_header("Shape"), make_rectangle_shape(10, 10)));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto make = [&] (std::vector<NodeId> layers) {
+      auto command = history.execute(
+        std::make_unique<MakeComponentCommand>(std::move(layers)));
+      return static_cast<const MakeComponentCommand&>(*command).
+        get_component();
+    };
+    auto first = make({parts.m_rectangle, parts.m_label});
+    auto second = make(shapes);
+    auto instances = std::vector<NodeId>();
+    for(auto& component : {first, first, first, second}) {
+      instances.push_back(
+        add_instance(history, component, parts.m_artboard, 200, 20));
+    }
+    auto get_names = [&] (const std::vector<NodeId>& nodes) {
+      auto names = std::string();
+      for(auto& node : nodes) {
+        names += document.get(node).m_header.m_name + "\n";
+      }
+      return names;
+    };
+    history.execute(std::make_unique<RenameCommand>(
+      instances[1], "Component 1 \xE2\x80\x93 2"));
+    history.execute(std::make_unique<RenameCommand>(
+      instances[2], "Component 1 \xE2\x80\x93 9"));
+    auto originals = get_names(instances);
+    auto copies = *history.execute(
+      std::make_unique<DuplicateCommand>(instances))->get_selection();
+    auto names = get_names(copies);
+    REQUIRE(names ==
+      "Component 1 \xE2\x80\x93 10\nComponent 1 \xE2\x80\x93 11\n"
+      "Component 1 \xE2\x80\x93 11\nComponent 2 \xE2\x80\x93 3\n");
+    REQUIRE(get_names(instances) == originals);
+    history.undo();
+    REQUIRE(!document.find(copies.front()));
+    REQUIRE(get_names(instances) == originals);
+    history.redo();
+    REQUIRE(get_names(copies) == names);
+    auto others = *history.execute(
+      std::make_unique<DuplicateCommand>(copies))->get_selection();
+    REQUIRE(get_names(others) ==
+      "Component 1 \xE2\x80\x93 12\nComponent 1 \xE2\x80\x93 13\n"
+      "Component 1 \xE2\x80\x93 13\nComponent 2 \xE2\x80\x93 4\n");
+  }
+
   TEST_CASE("nested_mains") {
     auto document = Document();
     auto parts = build_parts(document);

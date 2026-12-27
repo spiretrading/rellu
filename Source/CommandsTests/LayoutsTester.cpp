@@ -187,6 +187,21 @@ TEST_SUITE("Layouts") {
     REQUIRE(get_repeat_extent(3, 40, 10) == 140);
   }
 
+  TEST_CASE("cell_limits") {
+    auto limit = [] (int columns, int rows, int old_rows) {
+      return limit_repeat_cells(RepeatCounts(columns, rows), old_rows);
+    };
+    REQUIRE(limit(200, 100, 1) == RepeatCounts(200, 100));
+    REQUIRE(limit(801, 1, 1) == RepeatCounts(800, 1));
+    REQUIRE(limit(1, 100000, 1) == RepeatCounts(1, 800));
+    REQUIRE(limit(201, 100, 100) == RepeatCounts(200, 100));
+    REQUIRE(limit(200, 101, 100) == RepeatCounts(200, 100));
+    REQUIRE(limit(300, 120, 90) == RepeatCounts(222, 90));
+    REQUIRE(limit(300, 120, 200) == RepeatCounts(166, 120));
+    REQUIRE(limit(100000, 100000, 1) == RepeatCounts(800, 25));
+    REQUIRE(limit(0, 0, 0) == RepeatCounts(1, 1));
+  }
+
   TEST_CASE("stack_items") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL, true);

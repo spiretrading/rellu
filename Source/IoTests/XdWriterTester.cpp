@@ -1018,6 +1018,35 @@ TEST_SUITE("XdWriter") {
       "rawText"_L1) == "Text"_L1);
   }
 
+  TEST_CASE("repeat_grid_past_cell_limit") {
+    auto document = Document();
+    auto grid = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_repeat_grid =
+        RepeatGrid(Size(20, 10), 10, 10, 900, 1, Size(26990, 10));
+      grid = transaction.append(
+        NodeId(), make_header("Repeat Grid 1"), payload);
+      for(auto i = 0; i != 900; ++i) {
+        auto header = make_header("");
+        header.m_is_naming_disabled = true;
+        header.m_transform = make_translation(i * 30, 0);
+        transaction.append(grid, header, make_rectangle_shape(20, 10));
+      }
+      transaction.commit();
+    }
+    auto imported = Document();
+    import_package(write_xd(document), imported);
+    REQUIRE(join(filter(find_differences(document, imported))) == "");
+    REQUIRE(imported.get(grid).m_children.size() == 900);
+    REQUIRE(imported.get(grid).get_group()->m_repeat_grid ==
+      document.get(grid).get_group()->m_repeat_grid);
+    auto rewritten = Document();
+    import_package(write_xd(imported), rewritten);
+    REQUIRE(join(find_differences(imported, rewritten)) == "");
+  }
+
   TEST_CASE("main_component") {
     auto document = Document();
     auto built = build(document);

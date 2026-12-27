@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -49,6 +50,8 @@ namespace {
       std::unordered_map<NodeId, bool>();
     std::unordered_set<NodeId> m_failed = std::unordered_set<NodeId>();
     std::unordered_set<NodeId> m_sources = std::unordered_set<NodeId>();
+    std::unordered_map<NodeId, std::int64_t> m_cell_layers =
+      std::unordered_map<NodeId, std::int64_t>();
   };
 
   struct Context {
@@ -68,6 +71,7 @@ namespace {
     std::unordered_map<NodeId, std::shared_ptr<const Node>> m_originals =
       std::unordered_map<NodeId, std::shared_ptr<const Node>>();
     mutable bool m_is_source_touched = false;
+    std::int64_t m_remaining_layers = MAXIMUM_CREATED_LAYERS;
   };
 
   struct Span {
@@ -1262,6 +1266,13 @@ namespace {
       shrink(final, padding), group_origin, depth);
   }
 
+  double get_growth_ratio(double start, double size, double limit) {
+    if(size > start && limit < size) {
+      return (limit - start) / (size - start);
+    }
+    return 1;
+  }
+
   void resize_grid(Context& context, const NodeId& id, const Matrix& local) {
     auto& document = *context.m_document;
     auto bounds = get_local(context, id);
@@ -1269,21 +1280,38 @@ namespace {
       return;
     }
     auto target = normalize(local.map(*bounds));
+    auto offset =
+      Point(target.m_x - bounds->m_x, target.m_y - bounds->m_y);
+    auto start = document.get(id).get_group()->m_repeat_grid->m_size;
+    auto size = Size(start.m_width + target.m_width - bounds->m_width,
+      start.m_height + target.m_height - bounds->m_height);
+    if(!is_near(size.m_width, start.m_width) ||
+        !is_near(size.m_height, start.m_height)) {
+      touch(context, id, true);
+      auto command =
+        ResizeRepeatGridCommand(id, size, context.m_remaining_layers);
+      if(context.m_memo) {
+        if(auto layers = context.m_memo->m_cell_layers.find(id);
+            layers != context.m_memo->m_cell_layers.end()) {
+          command.set_cell_layers(layers->second);
+        }
+      }
+      command.apply(document, *context.m_transaction);
+      if(auto layers = command.get_cell_layers(); layers && context.m_memo) {
+        context.m_memo->m_cell_layers.emplace(id, *layers);
+      }
+      context.m_remaining_layers -= command.get_created_layers();
+      auto limit = document.get(id).get_group()->m_repeat_grid->m_size;
+      offset.m_x *=
+        get_growth_ratio(start.m_width, size.m_width, limit.m_width);
+      offset.m_y *=
+        get_growth_ratio(start.m_height, size.m_height, limit.m_height);
+    }
     auto transform = get_transform(document, id);
-    auto shifted = transform * make_translation(
-      target.m_x - bounds->m_x, target.m_y - bounds->m_y);
+    auto shifted = transform * make_translation(offset.m_x, offset.m_y);
     if(shifted != transform) {
       touch(context, id, false);
       set_transform(document, *context.m_transaction, id, shifted);
-    }
-    auto& grid = *document.get(id).get_group()->m_repeat_grid;
-    auto size = Size(grid.m_size.m_width + target.m_width - bounds->m_width,
-      grid.m_size.m_height + target.m_height - bounds->m_height);
-    if(!is_near(size.m_width, grid.m_size.m_width) ||
-        !is_near(size.m_height, grid.m_size.m_height)) {
-      touch(context, id, true);
-      ResizeRepeatGridCommand(id, size).apply(
-        document, *context.m_transaction);
     }
   }
 
@@ -1584,9 +1612,10 @@ namespace {
   void resize(const Document& document, Transaction& transaction,
       const std::vector<NodeId>& nodes, const Matrix& mapping,
       ResizeRule rule, bool is_pixel_aligned, const TextMeasurer& measurer,
-      Memo* memo) {
+      std::int64_t maximum, Memo* memo) {
     auto context =
       Context(&document, &transaction, &measurer, rule, is_pixel_aligned);
+    context.m_remaining_layers = maximum;
     context.m_memo = memo;
     auto mirrored = std::vector<std::pair<NodeId, std::pair<bool, bool>>>();
     for(auto& id : nodes) {
@@ -1678,15 +1707,17 @@ void ResizeMemo::clear() {
 
 void Rellu::resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
-    bool is_pixel_aligned, const TextMeasurer& measurer) {
+    bool is_pixel_aligned, const TextMeasurer& measurer,
+    std::int64_t maximum) {
   resize(document, transaction, nodes, mapping, rule, is_pixel_aligned,
-    measurer, nullptr);
+    measurer, maximum, nullptr);
 }
 
 void Rellu::resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
-    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo) {
+    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo,
+    std::int64_t maximum) {
   validate(*memo.m_state, document);
   resize(document, transaction, nodes, mapping, rule, is_pixel_aligned,
-    measurer, memo.m_state.get());
+    measurer, maximum, memo.m_state.get());
 }

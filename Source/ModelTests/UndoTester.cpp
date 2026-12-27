@@ -299,6 +299,50 @@ TEST_SUITE("Undo") {
     REQUIRE(take_snapshot(document) == after);
   }
 
+  TEST_CASE("amend_removing_inserted") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto before = take_snapshot(document);
+    auto count = document.get_undo_count();
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      added = transaction.append(
+        sample.m_artboard, make_header("Added"), Group());
+      transaction.append(added, make_header("Child"), Group());
+      REQUIRE(transaction.commit());
+    }
+    auto size = document.get_original_records().size();
+    auto header = document.get(added).m_header;
+    for(auto i = 0; i != 3; ++i) {
+      auto transaction = Transaction(document);
+      transaction.remove(added);
+      added = transaction.append(
+        sample.m_artboard, make_header("Added"), Group());
+      transaction.append(added, make_header("Child"), Group());
+      REQUIRE(transaction.amend());
+      REQUIRE(document.get_original_records().size() == size);
+    }
+    {
+      auto transaction = Transaction(document);
+      transaction.append(sample.m_artboard, header, Group());
+      REQUIRE(transaction.amend());
+    }
+    auto after = take_snapshot(document);
+    REQUIRE(document.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.redo());
+    REQUIRE(take_snapshot(document) == after);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(added);
+      transaction.remove(header.m_id);
+      REQUIRE(!transaction.amend());
+    }
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.get_undo_count() == count);
+  }
+
   TEST_CASE("amend_purpose") {
     auto document = Document();
     auto sample = build_sample(document);

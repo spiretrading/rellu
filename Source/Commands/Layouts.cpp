@@ -30,6 +30,8 @@ namespace {
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
+  constexpr auto MAXIMUM_REPEAT_LINES = 800;
+  constexpr auto MAXIMUM_REPEAT_CELLS = 20000;
   constexpr auto DEFAULT_MARGIN = 10.0;
   constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 3>(
@@ -2221,9 +2223,9 @@ namespace {
     }
   }
 
-  void drop_inserted(Context& context, const Originals& originals,
-      const std::vector<NodeId>& children, std::vector<NodeId>& previous,
-      std::vector<NodeId>& counterparts) {
+  void drop_inserted(Context& context, const Analysis& analysis,
+      const Originals& originals, const std::vector<NodeId>& children,
+      std::vector<NodeId>& previous, std::vector<NodeId>& counterparts) {
     auto is_new = [&] (const auto& id) {
       return is_inserted(originals, id);
     };
@@ -2240,6 +2242,14 @@ namespace {
     std::erase_if(copies, [&] (const auto& id) {
       return !is_new(id);
     });
+    auto is_earlier = [&] (const auto& id) {
+      return !analysis.m_arrived.contains(id);
+    };
+    if(inserted.size() != copies.size() &&
+        std::ranges::is_partitioned(children, is_earlier)) {
+      inserted.erase(std::ranges::find_if_not(inserted, is_earlier),
+        inserted.end());
+    }
     if(inserted.size() == copies.size()) {
       previous.insert(previous.end(), inserted.begin(), inserted.end());
       kept.insert(kept.end(), copies.begin(), copies.end());
@@ -2282,7 +2292,8 @@ namespace {
     }
     auto counterparts = target_node->m_children;
     if(is_restructured && counterparts.size() != previous.size()) {
-      drop_inserted(context, originals, children, previous, counterparts);
+      drop_inserted(
+        context, analysis, originals, children, previous, counterparts);
     }
     if(counterparts.size() != previous.size()) {
       return;
@@ -3143,6 +3154,18 @@ int Rellu::count_repeat_cells(double size, double cell, double spacing) {
   }
   auto count = std::floor((size - TOLERANCE) / pitch) + 1;
   return static_cast<int>(std::clamp(count, 1.0, double(MAXIMUM_CELLS)));
+}
+
+RepeatCounts Rellu::limit_repeat_cells(RepeatCounts counts, int rows) {
+  counts.m_columns = std::clamp(counts.m_columns, 1, MAXIMUM_REPEAT_LINES);
+  counts.m_rows = std::clamp(counts.m_rows, 1, MAXIMUM_REPEAT_LINES);
+  if(counts.m_columns * counts.m_rows > MAXIMUM_REPEAT_CELLS) {
+    counts.m_columns = std::min(counts.m_columns,
+      MAXIMUM_REPEAT_CELLS / std::clamp(rows, 1, counts.m_rows));
+    counts.m_rows =
+      std::min(counts.m_rows, MAXIMUM_REPEAT_CELLS / counts.m_columns);
+  }
+  return counts;
 }
 
 double Rellu::get_repeat_extent(int count, double cell, double spacing) {

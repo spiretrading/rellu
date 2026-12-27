@@ -407,6 +407,16 @@ namespace {
         inserted.insert(entry.first);
       }
     }
+    auto relisted = std::unordered_map<NodeId, bool>();
+    auto is_relisted = [&] (const NodeId& parent) {
+      auto [entry, is_new] = relisted.try_emplace(parent, false);
+      if(is_new) {
+        auto original = originals.find(parent);
+        entry->second = original != originals.end() &&
+          original->second->m_children != document.get_children(parent);
+      }
+      return entry->second;
+    };
     auto is_moved = [&] (const NodeId& id) {
       auto& parent = nodes.get(id).m_parent;
       if(auto original = originals.find(id); original != originals.end() &&
@@ -417,9 +427,7 @@ namespace {
         return revision.m_canvas &&
           *revision.m_canvas != document.get_canvas();
       }
-      auto original = originals.find(parent);
-      return original != originals.end() &&
-        original->second->m_children != document.get_children(parent);
+      return is_relisted(parent);
     };
     auto listed = std::unordered_set<NodeId>();
     for(auto& id : moved) {
@@ -935,14 +943,20 @@ bool Transaction::amend() {
     return record();
   }
   remove_dangling_interactions();
+  auto has_removals = !m_removed.empty();
   auto changes = make_change_set(document, m_revision, m_moved,
-    !m_removed.empty(), !m_moved.empty());
+    has_removals, !m_moved.empty());
   finish();
   if(changes.is_empty()) {
     return true;
   }
   auto& revision = document.m_undo.back();
   merge_revisions(revision, m_revision);
+  if(has_removals) {
+    std::erase_if(revision.m_nodes, [&] (const auto& entry) {
+      return !entry.second && !document.m_nodes.contains(entry.first);
+    });
+  }
   auto moved = std::vector<NodeId>();
   if(revision.m_deferred_moves) {
     moved = std::move(*revision.m_deferred_moves);

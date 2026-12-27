@@ -225,21 +225,18 @@ namespace {
         const std::vector<NodeId>& nodes, const PropertyValue& value) ->
         std::unique_ptr<Command> {
       auto commands = std::vector<std::unique_ptr<Command>>();
+      auto grids = std::vector<NodeId>();
       auto others = std::vector<NodeId>();
-      auto number = get_number(value);
       for(auto& id : nodes) {
-        if(!is_repeat_grid(document, id)) {
+        if(is_repeat_grid(document, id)) {
+          grids.push_back(id);
+        } else {
           others.push_back(id);
-        } else if(number) {
-          auto size = document.get(id).get_group()->m_repeat_grid->m_size;
-          if(is_width) {
-            size.m_width = *number;
-          } else {
-            size.m_height = *number;
-          }
-          commands.push_back(
-            std::make_unique<ResizeRepeatGridCommand>(id, size));
         }
+      }
+      if(auto number = get_number(value)) {
+        commands = make_repeat_grid_resizes(document, grids,
+          is_width ? Orientation::HORIZONTAL : Orientation::VERTICAL, *number);
       }
       if(!others.empty() && setter) {
         if(auto command = setter(document, others, value)) {

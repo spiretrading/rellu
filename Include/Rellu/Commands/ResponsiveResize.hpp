@@ -1,8 +1,10 @@
 #ifndef RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
 #define RELLU_COMMANDS_RESPONSIVE_RESIZE_HPP
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Model/Document.hpp"
 #include "Rellu/Model/NodeHeader.hpp"
@@ -78,8 +80,8 @@ namespace Rellu {
 
   /**
    * Remembers the bounds that resizing measures in a document, reusing each
-   * while the nodes it covers are unchanged. Text must be measured alike
-   * throughout.
+   * while the nodes it covers are unchanged, and the number of layers another
+   * cell of each repeat grid creates. Text must be measured alike throughout.
    */
   class ResizeMemo {
     public:
@@ -97,7 +99,7 @@ namespace Rellu {
       friend void resize_nodes(const Document& document,
         Transaction& transaction, const std::vector<NodeId>& nodes,
         const Matrix& mapping, ResizeRule rule, bool is_pixel_aligned,
-        const TextMeasurer& measurer, ResizeMemo& memo);
+        const TextMeasurer& measurer, ResizeMemo& memo, std::int64_t maximum);
       std::unique_ptr<State> m_state;
 
       ResizeMemo(const ResizeMemo&) = delete;
@@ -119,11 +121,13 @@ namespace Rellu {
    *        whole pixels are kept on whole pixels, as Adobe XD does while
    *        handles are dragged.
    * @param measurer The function measuring text.
+   * @param maximum The most layers created by making repeat grids larger.
    */
   void resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
     bool is_pixel_aligned,
-    const TextMeasurer& measurer = estimate_text_bounds);
+    const TextMeasurer& measurer = estimate_text_bounds,
+    std::int64_t maximum = MAXIMUM_CREATED_LAYERS);
 
   /**
    * Resizes nodes as resize_nodes does, reusing the bounds a memo remembers.
@@ -136,10 +140,12 @@ namespace Rellu {
    *        whole pixels are kept on whole pixels.
    * @param measurer The function measuring text.
    * @param memo The memo remembering the bounds measured.
+   * @param maximum The most layers created by making repeat grids larger.
    */
   void resize_nodes(const Document& document, Transaction& transaction,
     const std::vector<NodeId>& nodes, const Matrix& mapping, ResizeRule rule,
-    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo);
+    bool is_pixel_aligned, const TextMeasurer& measurer, ResizeMemo& memo,
+    std::int64_t maximum = MAXIMUM_CREATED_LAYERS);
 }
 
 #endif

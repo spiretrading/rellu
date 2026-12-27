@@ -3,9 +3,11 @@
 #include <string>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Fixture.hpp"
 
@@ -657,6 +659,116 @@ TEST_SUITE("ResponsiveResize") {
     REQUIRE(document.get(grid).get_group()->m_repeat_grid->m_size ==
       Size(600, 40));
     require_bounds(document, grid, Rect(0, 0, 600, 40));
+  }
+
+  TEST_CASE("repeat_grid_past_layer_limit") {
+    auto document = Document();
+    auto grids = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 2, 1, Size(40, 20));
+      for(auto i = 0; i != 2; ++i) {
+        auto grid = transaction.append(NodeId(),
+          make_header("Grid", make_translation(100, 40 * i)), role);
+        for(auto j = 0; j != 2; ++j) {
+          transaction.append(grid, make_header("", make_translation(20 * j, 0)),
+            make_rectangle_shape(20, 20));
+        }
+        grids.push_back(grid);
+      }
+      transaction.commit();
+    }
+    auto resize = [&] (const std::vector<NodeId>& nodes, const Rect& start,
+        const Rect& end, std::int64_t maximum) {
+      auto transaction = Transaction(document);
+      resize_nodes(document, transaction, nodes, make_rect_mapping(start, end),
+        ResizeRule::RESPONSIVE, false, estimate_text_bounds, maximum);
+      transaction.commit();
+    };
+    resize({grids[0]}, Rect(100, 0, 40, 20), Rect(-900, 0, 1040, 20), 3);
+    require_bounds(document, grids[0], Rect(40, 0, 100, 20));
+    REQUIRE(document.get(grids[0]).m_children.size() == 5);
+    document.undo();
+    resize({grids[0]}, Rect(100, 0, 40, 20), Rect(-380, 0, 1000, 20), 4);
+    require_bounds(document, grids[0], Rect(60, 0, 120, 20));
+    document.undo();
+    resize(grids, Rect(100, 0, 40, 60), Rect(100, 0, 1040, 60), 5);
+    REQUIRE(document.get(grids[0]).m_children.size() +
+      document.get(grids[1]).m_children.size() == 9);
+  }
+
+  TEST_CASE("remembered_layer_limit") {
+    auto document = Document();
+    auto grid = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 1, 1, Size(20, 20));
+      grid = transaction.append(NodeId(), make_header("Grid"), role);
+      transaction.append(
+        grid, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto memo = ResizeMemo();
+    auto count_cells = [&] {
+      {
+        auto transaction = Transaction(document);
+        resize_nodes(document, transaction, {grid},
+          make_rect_mapping(Rect(0, 0, 20, 20), Rect(0, 0, 1000, 20)),
+          ResizeRule::RESPONSIVE, false, estimate_text_bounds, memo, 12);
+        transaction.commit();
+      }
+      auto count = document.get(grid).m_children.size();
+      document.undo();
+      return count;
+    };
+    REQUIRE(count_cells() == 7);
+    REQUIRE(count_cells() == 7);
+    history.execute(std::make_unique<DuplicateCommand>(
+      std::vector{main}, Point(0, 100)));
+    REQUIRE(count_cells() == 7);
+    memo.clear();
+    REQUIRE(count_cells() == 5);
+  }
+
+  TEST_CASE("remembered_layers_of_changed_cell") {
+    auto document = Document();
+    auto grid = NodeId();
+    auto cell = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto role = Group();
+      role.m_repeat_grid = RepeatGrid(Size(20, 20), 0, 0, 1, 1, Size(20, 20));
+      grid = transaction.append(NodeId(), make_header("Grid"), role);
+      cell = transaction.append(grid, make_header("Cell"), Group());
+      transaction.append(cell, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto memo = ResizeMemo();
+    auto count_cells = [&] {
+      {
+        auto transaction = Transaction(document);
+        resize_nodes(document, transaction, {grid},
+          make_rect_mapping(Rect(0, 0, 20, 20), Rect(0, 0, 1000, 20)),
+          ResizeRule::RESPONSIVE, false, estimate_text_bounds, memo, 12);
+        transaction.commit();
+      }
+      auto count = document.get(grid).m_children.size();
+      document.undo();
+      return count;
+    };
+    REQUIRE(count_cells() == 7);
+    REQUIRE(count_cells() == 7);
+    {
+      auto transaction = Transaction(document);
+      transaction.append(cell, make_header(""), make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    REQUIRE(count_cells() == 5);
   }
 
   TEST_CASE("aspect_lock") {
