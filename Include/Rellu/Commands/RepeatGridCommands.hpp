@@ -48,6 +48,17 @@ namespace Rellu {
     const RepeatGrid& grid, Size size, int rows, std::int64_t cells);
 
   /**
+   * Gives the texts and shapes of a repeat grid's cell that have a series of
+   * contents or fills the ones for the cell's position.
+   * @param document The document holding the cell.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param cell The cell's id.
+   * @param index The cell's position among the grid's cells.
+   */
+  void continue_series(const Document& document, Transaction& transaction,
+    const NodeId& cell, std::size_t index);
+
+  /**
    * Turns nodes into a repeat grid of one cell, labelled Make Repeat Grid,
    * named Repeat Grid with the next free number. Hidden nodes are shown. A
    * single group, stacked or padded or not, other than a component

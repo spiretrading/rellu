@@ -55,6 +55,12 @@ namespace Rellu {
      * Adobe XD counts every layer an alignment sets.
      */
     std::unordered_set<NodeId> m_edited;
+
+    /**
+     * The padded groups laid out by the padding they hold, whatever the
+     * padding of the main whose background was edited.
+     */
+    std::unordered_set<NodeId> m_padded;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

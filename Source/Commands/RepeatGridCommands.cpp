@@ -63,47 +63,6 @@ namespace {
     }
   }
 
-  void continue_series(const Document& document, Transaction& transaction,
-      const NodeId& cell, std::size_t index) {
-    auto pending = std::vector<NodeId>({cell});
-    while(!pending.empty()) {
-      auto id = pending.back();
-      pending.pop_back();
-      auto& node = document.get(id);
-      pending.insert(
-        pending.end(), node.m_children.begin(), node.m_children.end());
-      if(auto shape = node.get_shape();
-          shape && !shape->m_repeat_fills.empty()) {
-        auto& fill =
-          shape->m_repeat_fills[index % shape->m_repeat_fills.size()];
-        if(shape->m_style.m_fill != fill) {
-          auto copy = *shape;
-          copy.m_style.m_fill = fill;
-          transaction.replace_payload(id, Box<Shape>(std::move(copy)));
-        }
-        continue;
-      }
-      auto text = node.get_text();
-      if(!text || text->m_repeat_data.empty()) {
-        continue;
-      }
-      auto& value = text->m_repeat_data[index % text->m_repeat_data.size()];
-      if(*text->m_content == value) {
-        continue;
-      }
-      auto copy = *text;
-      copy.m_content = Shared<std::u16string>(value);
-      if(!copy.m_runs.empty()) {
-        auto run = copy.m_runs.front();
-        run.m_length = value.size();
-        copy.m_runs = std::vector{run};
-      }
-      copy.m_layout = std::nullopt;
-      transaction.replace_payload(id, Box<Text>(std::move(copy)));
-      name_after_content(document, transaction, id, value);
-    }
-  }
-
   struct Counterpart {
     NodeId m_node;
     std::size_t m_index;
@@ -405,6 +364,47 @@ Size Rellu::limit_repeat_size(
   auto limit = approach(start, size);
   limit = approach(limit, Size(size.m_width, limit.m_height));
   return approach(limit, Size(limit.m_width, size.m_height));
+}
+
+void Rellu::continue_series(const Document& document,
+    Transaction& transaction, const NodeId& cell, std::size_t index) {
+  auto pending = std::vector<NodeId>({cell});
+  while(!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    auto& node = document.get(id);
+    pending.insert(
+      pending.end(), node.m_children.begin(), node.m_children.end());
+    if(auto shape = node.get_shape();
+        shape && !shape->m_repeat_fills.empty()) {
+      auto& fill =
+        shape->m_repeat_fills[index % shape->m_repeat_fills.size()];
+      if(shape->m_style.m_fill != fill) {
+        auto copy = *shape;
+        copy.m_style.m_fill = fill;
+        transaction.replace_payload(id, Box<Shape>(std::move(copy)));
+      }
+      continue;
+    }
+    auto text = node.get_text();
+    if(!text || text->m_repeat_data.empty()) {
+      continue;
+    }
+    auto& value = text->m_repeat_data[index % text->m_repeat_data.size()];
+    if(*text->m_content == value) {
+      continue;
+    }
+    auto copy = *text;
+    copy.m_content = Shared<std::u16string>(value);
+    if(!copy.m_runs.empty()) {
+      auto run = copy.m_runs.front();
+      run.m_length = value.size();
+      copy.m_runs = std::vector{run};
+    }
+    copy.m_layout = std::nullopt;
+    transaction.replace_payload(id, Box<Text>(std::move(copy)));
+    name_after_content(document, transaction, id, value);
+  }
 }
 
 RepeatGridCommand::RepeatGridCommand(

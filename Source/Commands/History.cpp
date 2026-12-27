@@ -586,7 +586,9 @@ void History::synchronize() {
 
 void History::follow_component_layouts(ChangeSet& laid_out) {
   m_changes = ChangeSet();
-  if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_edited)) {
+  auto padded = std::unordered_set<NodeId>();
+  if(!refresh_component_layouts(
+      *m_document, laid_out, m_layout.m_edited, padded) && padded.empty()) {
     return;
   }
   auto pushed = ChangeSet();
@@ -594,10 +596,18 @@ void History::follow_component_layouts(ChangeSet& laid_out) {
     if(is_set(change.m_mask, ChangeMask::ROLES) &&
         !is_in_main_or_grid(*m_document, change.m_id)) {
       pushed.m_modified.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
+      padded.erase(change.m_id);
     }
   }
-  if(!pushed.m_modified.empty() &&
-      refresh_layouts(*m_document, pushed, m_layout)) {
+  for(auto& id : padded) {
+    pushed.m_modified.push_back(
+      NodeChange(id, ChangeMask::CHILDREN | ChangeMask::ROLES));
+  }
+  m_layout.m_padded = std::move(padded);
+  auto is_laid_out = !pushed.m_modified.empty() &&
+    refresh_layouts(*m_document, pushed, m_layout);
+  m_layout.m_padded.clear();
+  if(is_laid_out) {
     auto again = std::exchange(m_changes, ChangeSet());
     refresh_compounds(*m_document, again, m_filter, m_outliner);
     append(laid_out, again);
@@ -770,7 +780,9 @@ void History::finish(const std::vector<NodeId>& layouts) {
   if(refresh_layouts(*m_document, changes, m_layout)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
-  refresh_component_layouts(*m_document, changes, m_layout.m_edited);
+  auto padded = std::unordered_set<NodeId>();
+  refresh_component_layouts(
+    *m_document, changes, m_layout.m_edited, padded);
   m_changes = ChangeSet();
 }
 
