@@ -1367,65 +1367,72 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("ungroup_stack_item") {
-    for(auto position : {0, 1, 2}) {
-      CAPTURE(position);
-      auto document = Document();
-      auto parts = build_parts(document);
-      auto history = History(document);
-      auto list = NodeId();
-      {
-        auto transaction = Transaction(document);
-        auto stack = Group();
-        stack.m_stack = Stack();
-        list = transaction.append(parts.m_group, make_header("List"), stack);
-        for(auto i = 0; i != 3; ++i) {
-          auto header =
-            make_header("Item", make_translation(0, 100 - 50 * i));
-          auto item = NodeId();
-          if(i == position) {
-            item = transaction.append(list, header, Group());
-            transaction.append(
-              item, make_header("Box"), make_rectangle_shape(40, 20));
-            transaction.append(item, make_header("Mark",
-              make_translation(8, 25)), make_rectangle_shape(10, 15));
-          } else {
-            item =
-              transaction.append(list, header, make_rectangle_shape(40, 40));
+    for(auto is_root : {false, true}) {
+      CAPTURE(is_root);
+      for(auto position : {0, 1, 2}) {
+        CAPTURE(position);
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto history = History(document);
+        auto list = NodeId();
+        {
+          auto transaction = Transaction(document);
+          auto stack = Group();
+          stack.m_stack = Stack();
+          list = transaction.append(parts.m_group, make_header("List"), stack);
+          for(auto i = 0; i != 3; ++i) {
+            auto header =
+              make_header("Item", make_translation(0, 100 - 50 * i));
+            auto item = NodeId();
+            if(i == position) {
+              item = transaction.append(list, header, Group());
+              transaction.append(
+                item, make_header("Box"), make_rectangle_shape(40, 20));
+              transaction.append(item, make_header("Mark",
+                make_translation(8, 25)), make_rectangle_shape(10, 15));
+            } else {
+              item =
+                transaction.append(list, header, make_rectangle_shape(40, 40));
+            }
+            if(i != 0) {
+              stack.m_stack->m_spacing.emplace(item, 10);
+            }
           }
-          if(i != 0) {
-            stack.m_stack->m_spacing.emplace(item, 10);
-          }
+          transaction.replace_payload(list, stack);
+          transaction.commit();
         }
-        transaction.replace_payload(list, stack);
-        transaction.commit();
+        auto group = is_root ? list : parts.m_group;
+        auto component = make_component(history, group);
+        history.execute(
+          std::make_unique<DeleteCommand>(std::vector{group}));
+        history.execute(std::make_unique<RestoreMainComponentCommand>(
+          component, make_translation(20, 20)));
+        auto main = find_main_component(document, component);
+        auto find_list = [&] (const NodeId& root) {
+          return is_root ? root : document.get(root).m_children.back();
+        };
+        list = find_list(main);
+        REQUIRE((is_root || document.get(list).get_reference()));
+        auto item = document.get(list).m_children[position];
+        REQUIRE(document.get(item).get_reference());
+        history.execute(
+          std::make_unique<UngroupCommand>(std::vector{item}));
+        auto get_places = [&] (const NodeId& root) {
+          auto places = std::vector<Rect>();
+          for(auto& child : document.get(find_list(root)).m_children) {
+            auto bounds = *get_local_bounds(document, child);
+            places.push_back(get_transform(document, child).map(bounds));
+          }
+          return places;
+        };
+        auto places = get_places(main);
+        REQUIRE(places.size() == 4);
+        REQUIRE(places[position] == Rect(8, 125 - 50 * position, 10, 15));
+        REQUIRE(places[position + 1] ==
+          Rect(0, 100 - 50 * position, 40, 20));
+        REQUIRE(places == get_places(
+          document.get_resources().m_components.at(component).m_master));
       }
-      auto component = make_component(history, parts.m_group);
-      history.execute(
-        std::make_unique<DeleteCommand>(std::vector{parts.m_group}));
-      history.execute(std::make_unique<RestoreMainComponentCommand>(
-        component, make_translation(20, 20)));
-      auto main = find_main_component(document, component);
-      list = document.get(main).m_children.back();
-      REQUIRE(document.get(list).get_reference());
-      auto item = document.get(list).m_children[position];
-      history.execute(
-        std::make_unique<UngroupCommand>(std::vector{item}));
-      auto get_places = [&] (const NodeId& root) {
-        auto places = std::vector<Rect>();
-        for(auto& child :
-            document.get(document.get(root).m_children.back()).m_children) {
-          auto bounds = *get_local_bounds(document, child);
-          places.push_back(get_transform(document, child).map(bounds));
-        }
-        return places;
-      };
-      auto places = get_places(main);
-      REQUIRE(places.size() == 4);
-      REQUIRE(places[position] == Rect(8, 125 - 50 * position, 10, 15));
-      REQUIRE(places[position + 1] ==
-        Rect(0, 100 - 50 * position, 40, 20));
-      REQUIRE(places == get_places(
-        document.get_resources().m_components.at(component).m_master));
     }
   }
 

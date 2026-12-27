@@ -5924,6 +5924,19 @@ namespace {
         });
       }
 
+      std::optional<double> get_own_margin(const NodeId& id) const {
+        auto& node = m_document->get(id);
+        auto parent = m_document->find(node.m_parent);
+        auto group = parent ? parent->get_group() : nullptr;
+        if(group && group->m_stack) {
+          auto& spacing = group->m_stack->m_spacing;
+          if(auto entry = spacing.find(id); entry != spacing.end()) {
+            return entry->second;
+          }
+        }
+        return node.m_header.m_stack_margin;
+      }
+
       void push_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         if(auto reference = m_document->get(id).get_reference();
@@ -5973,7 +5986,7 @@ namespace {
             note_previous(child_source, ChangeMask::TRANSFORM);
             m_transaction->move(child_source, source,
               m_document->get(source).m_children.size());
-            if(auto margin = m_document->get(child).m_header.m_stack_margin) {
+            if(auto margin = get_own_margin(child)) {
               auto header = m_document->get(child_source).m_header;
               header.m_stack_margin = margin;
               m_transaction->replace_header(std::move(header));
