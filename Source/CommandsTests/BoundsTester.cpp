@@ -378,6 +378,125 @@ TEST_SUITE("Bounds") {
     REQUIRE(measure() == Rect(0, 0, 120, 30));
   }
 
+  TEST_CASE("memo_strokes") {
+    auto open = Path();
+    open.move_to(Point(0, 0));
+    open.line_to(Point(50, 0));
+    open.line_to(Point(0, 20));
+    auto closed = open;
+    closed.close();
+    auto moved = Path();
+    moved.move_to(Point(0, 0));
+    moved.line_to(Point(60, 0));
+    moved.line_to(Point(0, 20));
+    auto joined = open;
+    joined.line_to(Point(70, 45));
+    auto split = Path();
+    split.move_to(Point(0, 0));
+    split.line_to(Point(50, 0));
+    split.move_to(Point(0, 20));
+    split.line_to(Point(70, 45));
+    auto document = Document();
+    auto nodes = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto add = [&] (const Path& path, auto change) {
+        auto shape = Shape();
+        shape.m_geometry = PathShape(Shared(path));
+        shape.m_style.m_stroke = Stroke(make_color(0, 0, 0), 4);
+        change(*shape.m_style.m_stroke);
+        nodes.push_back(
+          transaction.append(NodeId(), make_header("Path"), shape));
+      };
+      add(open, [] (auto&) {});
+      add(open, [] (auto& stroke) { stroke.m_width = 6; });
+      add(open, [] (auto& stroke) { stroke.m_cap = StrokeCap::SQUARE; });
+      add(open, [] (auto& stroke) { stroke.m_join = StrokeJoin::ROUND; });
+      add(open, [] (auto& stroke) { stroke.m_miter_limit = 10; });
+      add(moved, [] (auto&) {});
+      add(joined, [] (auto&) {});
+      add(split, [] (auto&) {});
+      add(closed, [] (auto&) {});
+      add(closed, [] (auto& stroke) {
+        stroke.m_alignment = StrokeAlignment::OUTSIDE;
+      });
+      transaction.commit();
+    }
+    auto measure = [&] {
+      auto bounds = std::vector<Rect>();
+      for(auto& node : nodes) {
+        bounds.push_back(
+          *get_world_bounds(document, node, BoundsType::DRAW));
+      }
+      return bounds;
+    };
+    auto expected = measure();
+    for(auto i = std::size_t(0); i != expected.size(); ++i) {
+      for(auto j = std::size_t(0); j != i; ++j) {
+        REQUIRE(expected[i] != expected[j]);
+      }
+    }
+    auto memo = BoundsMemo(document);
+    REQUIRE(measure() == expected);
+    {
+      auto transaction = Transaction(document);
+      for(auto& node : nodes) {
+        auto header = document.get(node).m_header;
+        header.m_transform = make_translation(8, 16);
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+    }
+    for(auto& bounds : expected) {
+      bounds.m_x += 8;
+      bounds.m_y += 16;
+    }
+    auto bounds = measure();
+    for(auto i = std::size_t(0); i != expected.size(); ++i) {
+      require_near(bounds[i], expected[i]);
+    }
+  }
+
+  TEST_CASE("cache_edited_strokes") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto cache = BoundsCache();
+    auto measured = std::vector<Rect>();
+    auto measure = [&] {
+      auto bounds =
+        *get_world_bounds(document, scene.m_rectangle, BoundsType::DRAW);
+      auto memo = BoundsMemo(document, cache);
+      REQUIRE(get_world_bounds(
+        document, scene.m_rectangle, BoundsType::DRAW) == bounds);
+      return bounds;
+    };
+    auto edit = [&] (auto change) {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(scene.m_rectangle).get_shape();
+      change(shape);
+      transaction.replace_payload(scene.m_rectangle, shape);
+      transaction.commit();
+    };
+    measured.push_back(measure());
+    edit([] (auto& shape) { shape.m_style.m_stroke->m_width = 10; });
+    measured.push_back(measure());
+    edit([] (auto& shape) {
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::OUTSIDE;
+    });
+    measured.push_back(measure());
+    edit([] (auto& shape) {
+      shape.m_geometry = RectangleShape(Rect(0, 0, 40, 25));
+    });
+    measured.push_back(measure());
+    for(auto i = std::size_t(1); i != measured.size(); ++i) {
+      REQUIRE(measured[i] != measured[i - 1]);
+    }
+    for(auto i = measured.size() - 1; i != 0; --i) {
+      document.undo();
+      REQUIRE(measure() == measured[i - 1]);
+    }
+  }
+
   TEST_CASE("cache_structure") {
     auto document = Document();
     auto scene = build_scene(document);

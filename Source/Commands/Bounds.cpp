@@ -22,6 +22,7 @@ namespace {
   constexpr auto VIEWPORT_EXTENT = 1e9;
   constexpr auto CACHE_CAPACITY = std::size_t(1) << 21;
   constexpr auto DIRTY_CAPACITY = std::size_t(1) << 14;
+  constexpr auto OUTLINE_CAPACITY = std::size_t(1) << 17;
   constexpr auto ENTRY_LIMIT = std::size_t(4);
   constexpr auto CHAIN_LIMIT = 1024;
 
@@ -65,6 +66,8 @@ namespace Rellu {
     bool m_has_reference;
     bool m_is_probing;
 
+    static std::optional<Rect> measure_stroke(const Path& path,
+      const StrokeGeometry& stroke, const Matrix& matrix);
     BoundsMeasurement(const Document& document, BoundsType type,
       const TextMeasurer& measurer, BoundsCache* cache);
     void note_reference(const NodeId& id);
@@ -137,13 +140,33 @@ namespace {
     if(!stroke.m_is_enabled || !(stroke.m_width > 0)) {
       return std::nullopt;
     }
-    auto outline = outline_stroke(path, StrokeGeometry(stroke.m_width,
-      stroke.m_alignment, stroke.m_cap, stroke.m_join, stroke.m_miter_limit,
-      {}, 0), STROKE_TOLERANCE);
-    if(outline.is_empty()) {
-      return std::nullopt;
+    return BoundsMeasurement::measure_stroke(path, StrokeGeometry(
+      stroke.m_width, stroke.m_alignment, stroke.m_cap, stroke.m_join,
+      stroke.m_miter_limit, {}, 0), matrix);
+  }
+
+  std::vector<std::uint64_t> make_outline_key(
+      const Path& path, const StrokeGeometry& stroke) {
+    auto key = std::vector<std::uint64_t>({
+      static_cast<std::uint64_t>(path.get_fill_rule()),
+      std::bit_cast<std::uint64_t>(stroke.m_width),
+      static_cast<std::uint64_t>(stroke.m_alignment),
+      static_cast<std::uint64_t>(stroke.m_cap),
+      static_cast<std::uint64_t>(stroke.m_join),
+      std::bit_cast<std::uint64_t>(stroke.m_miter_limit),
+      std::bit_cast<std::uint64_t>(stroke.m_dash_offset),
+      static_cast<std::uint64_t>(stroke.m_dashes.size())});
+    for(auto& dash : stroke.m_dashes) {
+      key.push_back(std::bit_cast<std::uint64_t>(dash));
     }
-    return get_bounds(outline, matrix);
+    for(auto& segment : path.get_segments()) {
+      key.push_back(static_cast<std::uint64_t>(segment.m_type));
+      for(auto& point : segment.m_points) {
+        key.push_back(std::bit_cast<std::uint64_t>(point.m_x));
+        key.push_back(std::bit_cast<std::uint64_t>(point.m_y));
+      }
+    }
+    return key;
   }
 
   void add_styled(Accumulator& accumulator, BoundsType type,
@@ -223,6 +246,34 @@ namespace {
       std::bit_cast<std::uint64_t>(matrix.m_tx),
       std::bit_cast<std::uint64_t>(matrix.m_ty)});
   }
+}
+
+std::optional<Rect> BoundsMeasurement::measure_stroke(const Path& path,
+    const StrokeGeometry& stroke, const Matrix& matrix) {
+  auto measure = [&] (const auto& outline) -> std::optional<Rect> {
+    if(outline.is_empty()) {
+      return std::nullopt;
+    }
+    return get_bounds(outline, matrix);
+  };
+  if(!active_memo) {
+    return measure(outline_stroke(path, stroke, STROKE_TOLERANCE));
+  }
+  auto& cache = *active_memo->m_cache;
+  auto key = make_outline_key(path, stroke);
+  auto entry = cache.m_outlines.find(key);
+  if(entry == cache.m_outlines.end()) {
+    auto outline = outline_stroke(path, stroke, STROKE_TOLERANCE);
+    auto size = path.get_segments().size() + outline.get_segments().size();
+    if(cache.m_outline_size + size > OUTLINE_CAPACITY) {
+      cache.m_outlines.clear();
+      cache.m_outline_size = 0;
+    }
+    cache.m_outline_size += size;
+    entry =
+      cache.m_outlines.emplace(std::move(key), std::move(outline)).first;
+  }
+  return measure(entry->second);
 }
 
 BoundsMeasurement::BoundsMeasurement(const Document& document,
@@ -605,9 +656,16 @@ std::optional<Rect> Rellu::get_world_bounds(const Document& document,
 BoundsCache::BoundsCache()
   : m_document(nullptr),
     m_position(0),
-    m_size(0) {}
+    m_size(0),
+    m_outline_size(0) {}
 
 void BoundsCache::clear() {
+  clear_measurements();
+  m_outlines.clear();
+  m_outline_size = 0;
+}
+
+void BoundsCache::clear_measurements() {
   m_document = nullptr;
   m_position = 0;
   m_entries.clear();
@@ -625,7 +683,7 @@ void BoundsCache::synchronize(const Document& document) {
   auto modified = m_document == &document ?
     document.get_modified_since(m_position) : std::nullopt;
   if(!modified) {
-    clear();
+    clear_measurements();
     m_document = &document;
     m_position = count;
     return;
