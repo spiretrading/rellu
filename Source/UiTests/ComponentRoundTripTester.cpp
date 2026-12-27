@@ -154,6 +154,79 @@ TEST_SUITE("ComponentRoundTrip") {
       m_states.size() == 1);
   }
 
+  TEST_CASE("nested_own_changes_in_another_state") {
+    auto document = Document();
+    auto button = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      button = transaction.append(NodeId(),
+        make_header("Button", make_translation(0, 200)), Group());
+      transaction.append(button, make_header("Background"),
+        make_rectangle(80, 30, make_color(255, 0, 0)));
+      transaction.append(button,
+        make_header("Label", make_translation(10, 20)), make_label(u"OK"));
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card, make_header("Edge", make_translation(0, 40)),
+        make_rectangle(90, 2, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto execute = [] (Editor& editor, const NodeId& id,
+        std::unique_ptr<Command> command) {
+      editor.get_selection().select(id);
+      editor.execute(std::move(command));
+    };
+    auto make = [&] (NodeId& group) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      group = made.get_main();
+      return made.get_component();
+    };
+    auto insert = [&] (const ComponentId& component, const NodeId& parent) {
+      auto& inserted = static_cast<const InsertInstanceCommand&>(
+        *editor.execute(std::make_unique<InsertInstanceCommand>(
+          component, parent, make_translation(0, 0))));
+      return inserted.get_instance();
+    };
+    insert(make(button), card);
+    auto component = make(card);
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
+    auto copy = insert(component, NodeId());
+    auto get_layers = [&] (const Document& document) {
+      return document.get(
+        document.get(copy).m_children.back()).m_children;
+    };
+    auto green = Fill(SolidFill(make_color(0, 255, 0)));
+    auto background = get_layers(document)[0];
+    execute(editor, background,
+      std::make_unique<SetFillCommand>(std::vector{background}, green));
+    auto label = get_layers(document)[1];
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Cancel")));
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, state));
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto reopened_editor = Editor(reopened);
+    auto layers = reopened.get(button).m_children;
+    execute(reopened_editor, layers[0], std::make_unique<SetFillCommand>(
+      std::vector{layers[0]}, Fill(SolidFill(make_color(0, 0, 255)))));
+    execute(reopened_editor, layers[1],
+      std::make_unique<EditTextCommand>(layers[1], make_label(u"Apply")));
+    layers = get_layers(reopened);
+    REQUIRE(find_rendered_node(
+      reopened, layers[0])->get_shape()->m_style.m_fill == green);
+    REQUIRE(*find_rendered_node(
+      reopened, layers[1])->get_text()->m_content == u"Cancel");
+    require_round_trip(reopened);
+  }
+
   TEST_CASE("repeat_grid_cell_edits") {
     auto document = Document();
     auto row = NodeId();

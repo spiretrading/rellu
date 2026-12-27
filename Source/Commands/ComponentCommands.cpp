@@ -517,6 +517,7 @@ namespace {
       std::unordered_set<NodeId> m_overridden;
       std::unordered_set<NodeId> m_removed;
       std::vector<Interaction> m_interactions;
+      std::vector<std::map<NodeId, std::vector<std::string>>> m_nested_names;
 
       std::vector<std::string> find_names(const NodeId& id) const {
         auto names = std::vector<std::string>();
@@ -610,6 +611,9 @@ namespace {
             instance.m_overflow = role->m_overflow;
           }
           m_role.m_overrides.m_properties.emplace(id, *names);
+          for(auto& nested_names : m_nested_names) {
+            nested_names.emplace(id, *names);
+          }
         }
         auto nested = std::optional<ComponentInstance>();
         if(auto group = std::get_if<Group>(&node.m_payload);
@@ -627,6 +631,9 @@ namespace {
         m_transaction->insert(parent, index, std::move(node.m_header),
           std::move(node.m_payload));
         m_role.m_sync_map.emplace(id, source);
+        if(nested) {
+          m_nested_names.emplace_back();
+        }
         auto child_index = std::size_t(0);
         auto sync_map = std::map<NodeId, NodeId>();
         for(auto& child : get_rendered_children(*m_document, source)) {
@@ -647,6 +654,9 @@ namespace {
         if(nested) {
           auto group = *m_document->get(id).get_group();
           group.m_component_instance->m_sync_map = std::move(sync_map);
+          group.m_component_instance->m_overrides.m_properties.merge(
+            m_nested_names.back());
+          m_nested_names.pop_back();
           m_transaction->replace_payload(id, std::move(group));
         }
         return true;

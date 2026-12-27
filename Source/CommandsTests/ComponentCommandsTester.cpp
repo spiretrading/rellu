@@ -3037,6 +3037,134 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(role.m_overrides.m_properties.contains(label));
   }
 
+  TEST_CASE("nested_own_changes_in_another_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto rows = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto dot = make_header("Dot", make_translation(60, 5));
+      transaction.append(parts.m_group, dot, make_rectangle_shape(6, 6));
+      for(auto i : {1, 2}) {
+        auto row = transaction.append(parts.m_artboard,
+          make_header("Row", make_translation(20, 80 * i)), Group());
+        transaction.append(row, make_header("Edge", make_translation(0, 40)),
+          make_rectangle_shape(90, 2));
+        rows.push_back(row);
+      }
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    for(auto& row : rows) {
+      add_instance(history, component, row, 0, 0);
+      component = make_component(history, row);
+    }
+    auto main = rows.back();
+    auto& added = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(component, "On", StateKind::NEW)));
+    auto state = added.get_state();
+    auto get_layers = [&] (const NodeId& root) {
+      auto button = document.get(document.get(root).m_children.back()).
+        m_children.back();
+      return document.get(button).m_children;
+    };
+    auto shown_dot = get_layers(main)[2];
+    edit(history, shown_dot, make_fill(shown_dot, make_color(1, 2, 3)));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto copy =
+      add_instance(history, component, parts.m_artboard, 200, 20);
+    auto rectangle = get_layers(copy)[0];
+    edit(history, rectangle,
+      make_fill(rectangle, make_color(0, 255, 0)));
+    edit(history, rectangle, make_bounds_command(
+      document, rectangle, Rect(0, 0, 50, 20), estimate_text_bounds));
+    auto label = get_layers(copy)[1];
+    edit(history, label,
+      std::make_unique<EditTextCommand>(label, make_text(u"Cancel")));
+    edit(history, label, std::make_unique<TranslateCommand>(
+      std::vector{label}, Point(7, 3), "Move"));
+    edit(history, label,
+      std::make_unique<SetVisibilityCommand>(std::vector{label}, false));
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{copy}))).get_grid();
+    auto settings = *document.get(grid).get_group()->m_repeat_grid;
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(grid,
+      Size(2 * settings.m_cell_size.m_width + settings.m_column_spacing,
+        settings.m_cell_size.m_height)));
+    auto get_copies = [&] {
+      auto copies = std::vector<NodeId>();
+      for(auto& cell : document.get(grid).m_children) {
+        copies.push_back(find_nested(document, cell, component));
+      }
+      REQUIRE(copies.size() == 2);
+      return copies;
+    };
+    auto get_names = [&] {
+      auto names =
+        std::vector<std::map<NodeId, std::vector<std::string>>>();
+      for(auto& copy : get_copies()) {
+        auto row = document.get(copy).m_children.back();
+        for(auto& instance :
+            {copy, row, document.get(row).m_children.back()}) {
+          names.push_back(
+            get_role(document, instance).m_overrides.m_properties);
+        }
+      }
+      return names;
+    };
+    auto require_own_changes = [&] (const Color& dot) {
+      for(auto& copy : get_copies()) {
+        auto layers = get_layers(copy);
+        REQUIRE(get_fill(document, layers[0]) == make_color(0, 255, 0));
+        REQUIRE(get_bounds(document, layers[0], Matrix())->get_size() ==
+          Size(50, 20));
+        auto& label = resolve_node(document, layers[1]);
+        REQUIRE(*label.get_text()->m_content == u"Cancel");
+        REQUIRE(!label.m_header.m_is_visible);
+        REQUIRE(get_transform(document, layers[1]) ==
+          make_translation(17, 8));
+        REQUIRE(get_fill(document, layers[2]) == dot);
+      }
+    };
+    auto names = get_names();
+    for(auto& entry : names) {
+      REQUIRE(entry.size() == 2);
+    }
+    auto black = get_fill(document, get_layers(get_copies()[0])[2]);
+    require_own_changes(black);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{get_copies()[1]}, state));
+    REQUIRE(get_names() == names);
+    require_own_changes(make_color(1, 2, 3));
+    auto main_layers = document.get(parts.m_group).m_children;
+    history.execute(make_fill(main_layers[0], make_color(0, 0, 255)));
+    history.execute(make_bounds_command(
+      document, main_layers[0], Rect(0, 0, 70, 35), estimate_text_bounds));
+    history.execute(std::make_unique<EditTextCommand>(
+      main_layers[1], make_text(u"Apply")));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{main_layers[1]}, Point(1, 1), "Move"));
+    require_own_changes(make_color(1, 2, 3));
+    REQUIRE(get_names() == names);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{get_copies()[0]}, StateId()));
+    REQUIRE(get_names() == names);
+    require_own_changes(black);
+    history.execute(std::make_unique<ResetOverridesCommand>(get_copies()));
+    for(auto& entry : get_names()) {
+      REQUIRE(entry.empty());
+    }
+    for(auto& copy : get_copies()) {
+      auto layers = get_layers(copy);
+      REQUIRE(get_fill(document, layers[0]) == make_color(0, 0, 255));
+      REQUIRE(*resolve_node(document, layers[1]).get_text()->m_content ==
+        u"Apply");
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("stored_state") {
     auto document = Document();
     auto parts = build_parts(document);
