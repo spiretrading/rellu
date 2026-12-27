@@ -2545,6 +2545,92 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(!document.find(converted));
   }
 
+  TEST_CASE("stacks_kept_by_making_component") {
+    for(auto name : {"Middle", "Stack", "Holder"}) {
+      CAPTURE(name);
+      auto document = Document();
+      auto editor = Editor(document);
+      auto holder = NodeId();
+      auto neighbour = NodeId();
+      {
+        auto transaction = Transaction(document);
+        holder = transaction.append(NodeId(), make_header("Holder"), Group());
+        auto stack = transaction.append(holder,
+          make_header("Stack", make_translation(10, 10)), Group());
+        auto group = Group();
+        group.m_stack = Stack();
+        group.m_stack->m_orientation = Orientation::VERTICAL;
+        auto position = 60;
+        for(auto item : {"Last", "Middle", "First"}) {
+          auto padded = Group();
+          padded.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+          auto id = transaction.append(stack,
+            make_header(item, make_translation(0, position)),
+            std::move(padded));
+          auto background = make_header("Background");
+          background.m_is_visible = false;
+          transaction.append(id, std::move(background),
+            make_rectangle(26, 22, make_color(200, 200, 200)));
+          transaction.append(id, make_header("Swatch", make_translation(2, 2)),
+            make_rectangle(22, 18, make_color(255, 0, 0)));
+          group.m_stack->m_spacing.emplace(id, 0);
+          neighbour = id;
+          position -= 22;
+        }
+        transaction.replace_payload(stack, std::move(group));
+        transaction.append(holder, make_header("Below",
+          make_translation(0, 120)), make_rectangle(40, 4, Color()));
+        transaction.commit();
+      }
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto item : {"First", "Middle", "Last"}) {
+          auto swatch = find_layer(document,
+            find_layer(document, document.get_children(NodeId()).front(), item),
+            "Swatch");
+          boxes.push_back(*get_bounds(
+            document, swatch, get_world_transform(document, swatch)));
+        }
+        return boxes;
+      };
+      auto expected = get_boxes(document);
+      auto nudge = [&] {
+        execute(editor, neighbour, std::make_unique<TranslateCommand>(
+          std::vector{neighbour}, Point(3, 0)));
+        auto boxes = get_boxes(document);
+        REQUIRE(editor.undo());
+        return boxes;
+      };
+      auto nudged = nudge();
+      REQUIRE(nudged != expected);
+      REQUIRE(get_boxes(document) == expected);
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(
+          std::vector{find_layer(document, holder, name)})));
+      auto component = made.get_component();
+      REQUIRE(get_boxes(document) == expected);
+      auto swatch = find_layer(document,
+        document.get_resources().m_components.at(component).m_master,
+        "Swatch");
+      auto main_swatch = find_layer(document, made.get_main(), "Swatch");
+      auto get_place = [&] (const NodeId& root, const NodeId& id) {
+        return *invert(get_world_transform(document, root)) *
+          get_world_transform(document, id);
+      };
+      REQUIRE(get_place(
+        document.get_resources().m_components.at(component).m_master, swatch) ==
+          get_place(made.get_main(), main_swatch));
+      REQUIRE(nudge() == nudged);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      REQUIRE(get_boxes(reopened) == expected);
+      REQUIRE(editor.undo());
+      REQUIRE(get_boxes(document) == expected);
+      REQUIRE(editor.redo());
+      REQUIRE(get_boxes(document) == expected);
+    }
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

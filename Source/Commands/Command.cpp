@@ -18,6 +18,10 @@ std::vector<NodeId> Command::get_kept_interiors() const {
   return {};
 }
 
+std::vector<NodeId> Command::get_placed() const {
+  return {};
+}
+
 std::vector<NodeId> Command::get_edited() const {
   return {};
 }

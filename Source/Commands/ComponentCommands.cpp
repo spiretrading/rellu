@@ -1203,9 +1203,11 @@ void MakeComponentCommand::apply(
   if(!is_named) {
     name = make_node_name(document, get_prefix("Component"));
   }
+  m_placed.clear();
   if(nodes.size() == 1 && is_plain_group(document.get(nodes.front())) &&
       !has_visual_styles(document.get(nodes.front()))) {
     m_main = renew(document, transaction, nodes.front());
+    m_placed.push_back(m_main);
   } else {
     if(constraints) {
       auto header = document.get(nodes.front()).m_header;
@@ -1233,6 +1235,9 @@ void MakeComponentCommand::apply(
   }
   auto mapping = std::unordered_map<NodeId, NodeId>();
   auto master = clone_tree(document, transaction, m_main, mapping);
+  if(!m_placed.empty()) {
+    m_placed.push_back(master);
+  }
   auto master_header = document.get(master).m_header;
   master_header.m_name = name;
   master_header.m_transform = Matrix();
@@ -1288,6 +1293,10 @@ void MakeComponentCommand::apply(
 
 std::optional<std::vector<NodeId>> MakeComponentCommand::get_selection() const {
   return std::vector{m_main};
+}
+
+std::vector<NodeId> MakeComponentCommand::get_placed() const {
+  return m_placed;
 }
 
 UngroupComponentCommand::UngroupComponentCommand(

@@ -58,6 +58,13 @@ namespace Rellu {
       virtual std::vector<NodeId> get_kept_interiors() const;
 
       /**
+       * Returns the groups the last application left where they are shown
+       * with all their layers, so that neither they nor the layers around
+       * them are laid out again.
+       */
+      virtual std::vector<NodeId> get_placed() const;
+
+      /**
        * Returns the nodes the last application set, whether or not their
        * values changed, which layouts treat as edited.
        */
