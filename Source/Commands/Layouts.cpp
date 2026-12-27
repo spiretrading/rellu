@@ -98,6 +98,10 @@ namespace {
         }
       }
 
+      std::size_t get_size() const {
+        return m_size;
+      }
+
       template<typename F>
       void for_each(F f) const {
         for(auto& id : m_slots) {
@@ -187,6 +191,7 @@ namespace {
   };
 
   struct Entry {
+    NodeId m_root;
     int m_depth = 0;
     bool m_is_changed = false;
     bool m_is_measured = false;
@@ -3135,12 +3140,32 @@ namespace {
     });
   }
 
-  void drop_absent_margins(const Node& node, Stack& stack) {
-    auto children = std::unordered_set<NodeId>(
-      node.m_children.begin(), node.m_children.end());
-    std::erase_if(stack.m_spacing, [&] (const auto& entry) {
-      return !children.contains(entry.first);
-    });
+  void restore_absent_margins(const Node& before, const Node& after,
+      const Stack& original, Stack& stack) {
+    auto [first, other_first] = std::ranges::mismatch(
+      before.m_children, after.m_children);
+    auto last = before.m_children.end();
+    auto other_last = after.m_children.end();
+    while(last != first && other_last != other_first &&
+        *std::prev(last) == *std::prev(other_last)) {
+      --last;
+      --other_last;
+    }
+    auto left = std::vector<NodeId>(first, last);
+    auto right = std::vector<NodeId>(other_first, other_last);
+    std::ranges::sort(left);
+    std::ranges::sort(right);
+    auto absent = std::vector<NodeId>();
+    std::ranges::set_symmetric_difference(
+      left, right, std::back_inserter(absent));
+    for(auto& id : absent) {
+      auto entry = original.m_spacing.find(id);
+      if(entry != original.m_spacing.end()) {
+        stack.m_spacing[id] = entry->second;
+      } else {
+        stack.m_spacing.erase(id);
+      }
+    }
   }
 
   bool has_same_roles(const Document& document,
@@ -3160,14 +3185,8 @@ namespace {
     if(original->m_stack && copy.m_stack) {
       drop_kept_margins(
         document, originals, *original->m_stack, *copy.m_stack);
-      if(before.m_children != after.m_children) {
-        auto previous = *original;
-        for(auto& node : {&before, &after}) {
-          drop_absent_margins(*node, *previous.m_stack);
-          drop_absent_margins(*node, *copy.m_stack);
-        }
-        return copy == previous;
-      }
+      restore_absent_margins(
+        before, after, *original->m_stack, *copy.m_stack);
     }
     return copy == *original;
   }
@@ -3464,6 +3483,7 @@ namespace {
         node = document.find(node->m_parent);
         ++depth;
       }
+      entry.second.m_root = node ? node->get_id() : NodeId();
       entry.second.m_depth = depth;
     }
     return analysis;
@@ -3485,6 +3505,13 @@ namespace {
             }
             return left.second < right.second;
           });
+        m_groups.reserve(entries.size());
+        if(!has_sources()) {
+          for(auto& entry : entries) {
+            m_groups.push_back(entry.second);
+          }
+          return;
+        }
         for(auto& entry : entries) {
           auto& node = document.get(entry.second);
           m_nested[find_holder(node)].push_back(entry.second);
@@ -3498,7 +3525,6 @@ namespace {
             follow(*node, find_holder(*node));
           }
         });
-        m_groups.reserve(entries.size());
         for(auto& entry : entries) {
           visit(entry.second, 0);
         }
@@ -3515,6 +3541,21 @@ namespace {
       std::unordered_map<NodeId, std::vector<NodeId>> m_followed;
       std::unordered_map<NodeId, bool> m_visited;
       std::vector<NodeId> m_groups;
+
+      bool has_sources() const {
+        if(m_analysis->m_entries.size() < 2) {
+          return false;
+        }
+        auto roots = IdSet();
+        for(auto& entry : m_analysis->m_entries) {
+          roots.insert(entry.second.m_root);
+        }
+        auto& canvas = m_document->get_canvas();
+        return roots.get_size() > static_cast<std::size_t>(std::count_if(
+          canvas.begin(), canvas.end(), [&] (const auto& id) {
+            return roots.contains(id);
+          }));
+      }
 
       NodeId find_holder(const Node& node) const {
         auto id = node.m_parent;
