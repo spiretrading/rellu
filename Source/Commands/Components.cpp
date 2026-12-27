@@ -75,6 +75,7 @@ namespace {
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
+  constexpr auto PLACE_PRECISION = 1e-9;
   constexpr auto PADDING_PROPERTIES = std::array<std::string_view, 3>({
     "contentPadding", "hasContentBackground", "isContentAware"});
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
@@ -199,6 +200,15 @@ namespace {
       is_near(SCALE * left.m_b, SCALE * right.m_b) &&
       is_near(SCALE * left.m_c, SCALE * right.m_c) &&
       is_near(SCALE * left.m_d, SCALE * right.m_d);
+  }
+
+  bool is_near(const Matrix& left, const Matrix& right, double tolerance) {
+    auto is_close = [&] (double left, double right) {
+      return std::abs(left - right) <= tolerance;
+    };
+    return is_close(left.m_a, right.m_a) && is_close(left.m_b, right.m_b) &&
+      is_close(left.m_c, right.m_c) && is_close(left.m_d, right.m_d) &&
+      is_close(left.m_tx, right.m_tx) && is_close(left.m_ty, right.m_ty);
   }
 
   bool is_near(const ShapeGeometry& left, const ShapeGeometry& right) {
@@ -2611,6 +2621,10 @@ namespace {
         return m_padded;
       }
 
+      const std::unordered_set<NodeId>& get_fitted() const {
+        return m_fitted;
+      }
+
       bool has_own_layers(const NodeId& root) const {
         auto pending = std::vector<NodeId>(m_document->get(root).m_children);
         while(!pending.empty()) {
@@ -2801,6 +2815,7 @@ namespace {
         struct Job {
           const Context* m_context;
           std::vector<std::pair<NodeId, Node>> m_targets;
+          std::vector<NodeId> m_fitted;
           std::exception_ptr m_error;
         };
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2827,9 +2842,19 @@ namespace {
                         *job.m_context, parent,
                         m_document->get(id).m_parent)).first;
                   }
-                  if(!stack->second || is_placed_alike(copy, id) ||
+                  if(!stack->second) {
+                    if(!laid_out.contains(parent) &&
+                        is_moved_along_stack(copy, id)) {
+                      job.m_fitted.push_back(parent);
+                    }
+                    continue;
+                  }
+                  if(is_placed_alike(copy, id) ||
                       is_padded(parent) && !was_placed_alike(copy, id)) {
                     continue;
+                  }
+                  if(is_kept_along_stack(*job.m_context, copy, id)) {
+                    job.m_fitted.push_back(parent);
                   }
                   if(auto target = make_placed(*job.m_context, copy, id)) {
                     job.m_targets.emplace_back(copy, std::move(*target));
@@ -2846,6 +2871,7 @@ namespace {
           }
         }
         for(auto& job : jobs) {
+          m_fitted.insert(job.m_fitted.begin(), job.m_fitted.end());
           for(auto& [id, target] : job.m_targets) {
             auto& current = m_document->get(id);
             if(current.m_header == target.m_header &&
@@ -2859,6 +2885,73 @@ namespace {
             }
           }
         }
+      }
+
+      bool is_moved_along_stack(
+          const NodeId& id, const NodeId& source) const {
+        auto axis = find_stack_axis(id);
+        auto previous = lookup_unchanged(source);
+        if(!axis || !previous || previous->get_reference()) {
+          return false;
+        }
+        auto& moved = previous->m_header.m_transform;
+        auto place = get_transform(*m_document, source);
+        return *axis == Orientation::HORIZONTAL ?
+          !is_near(place.m_tx, moved.m_tx) : !is_near(place.m_ty, moved.m_ty);
+      }
+
+      bool is_kept_along_stack(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto reference = m_document->get(id).get_reference();
+        if(reference && !reference->m_transform ||
+            !is_moved_along_stack(id, source)) {
+          return false;
+        }
+        return reference && !lookup_unchanged(id) ||
+          has_own_layout(context, id, m_document->get(source));
+      }
+
+      bool was_own(const NodeId& id) const {
+        auto node = lookup_unchanged(id);
+        return !is_inserted(id) && (!node || !node->get_reference());
+      }
+
+      std::unordered_set<NodeId> find_fitted(
+          std::vector<NodeId> backgrounds) {
+        index_unchanged();
+        auto fitted = std::unordered_set<NodeId>();
+        auto contexts = std::unordered_map<NodeId, std::vector<Context>>();
+        while(!backgrounds.empty()) {
+          auto background = backgrounds.back();
+          backgrounds.pop_back();
+          auto tree = find_tree(background);
+          if(!is_definition(tree)) {
+            continue;
+          }
+          auto entry = contexts.find(tree);
+          if(entry == contexts.end()) {
+            auto dependents = get_dependents(tree);
+            std::erase_if(dependents, [&] (const auto& dependent) {
+              return dependent.m_kind == ContextKind::MAIN ||
+                !has_own_layers(dependent.m_root);
+            });
+            prepare_materialized_copies(dependents);
+            entry = contexts.emplace(tree, std::move(dependents)).first;
+          }
+          auto& source = m_document->get(background);
+          for(auto& dependent : entry->second) {
+            for(auto& copy : get_materialized_copies(dependent, background)) {
+              auto node = m_document->find(copy);
+              if(node && !node->get_reference() && was_own(copy) &&
+                  is_padded(node->m_parent) &&
+                  !has_own_layout(dependent, copy, source) &&
+                  fitted.insert(node->m_parent).second) {
+                backgrounds.push_back(copy);
+              }
+            }
+          }
+        }
+        return fitted;
       }
 
       void keep_own_paddings(bool is_kept) {
@@ -3358,6 +3451,7 @@ namespace {
       bool m_is_padding_kept = false;
       bool m_is_following_layouts = false;
       std::unordered_set<NodeId> m_followed_paddings;
+      std::unordered_set<NodeId> m_fitted;
       std::unordered_set<NodeId> m_padded;
       std::unordered_set<NodeId> m_adopted_frames;
       std::vector<Adoption> m_adoptions;
@@ -5879,6 +5973,15 @@ namespace {
           auto target = m_document->get(source);
           auto is_assigned = values && assign(target, *values,
             mask & PROPERTY_CHANGES, is_root, Names(), false);
+          if(values && is_set(mask, ChangeMask::TRANSFORM)) {
+            index_unchanged();
+            if(auto place = follow_plain(context, id, source,
+                values->m_header.m_transform, true)) {
+              target.m_header.m_transform = *place;
+              is_assigned = is_assigned ||
+                *place != m_document->get(source).m_header.m_transform;
+            }
+          }
           if(values && is_set(mask, ChangeMask::ROLES) &&
               copy_mask(target, *values, find_unchanged(id), nullptr)) {
             is_assigned = true;
@@ -6437,10 +6540,14 @@ namespace {
             has_own_layout(context, id, *values)) {
           return std::nullopt;
         }
-        auto followed = is_in_other_frame(context, id, source) &&
-            is_in_padding(id) ?
-          follow_framed(id, source, values->m_header.m_transform) :
-          follow_stacked(id, source, values->m_header.m_transform);
+        auto followed =
+          follow_plain(context, id, source, values->m_header.m_transform);
+        if(!followed) {
+          followed = is_in_other_frame(context, id, source) &&
+              is_in_padding(id) ?
+            follow_framed(id, source, values->m_header.m_transform) :
+            follow_stacked(id, source, values->m_header.m_transform);
+        }
         if(!followed) {
           return std::nullopt;
         }
@@ -6530,6 +6637,15 @@ namespace {
         if(is_assigned && contains(kept, "rangedStyles")) {
           keep_run_styles(target, node, find_original(id), *values,
             find_unchanged(source));
+        }
+        if(values && is_set(mask, ChangeMask::TRANSFORM) &&
+            !contains(kept, "transform")) {
+          index_unchanged();
+          if(auto place = follow_plain(
+              context, id, source, values->m_header.m_transform)) {
+            target.m_header.m_transform = *place;
+            is_assigned = is_assigned || *place != node.m_header.m_transform;
+          }
         }
         if(is_assigned && is_set(mask, ChangeMask::TRANSFORM) &&
             m_is_following_layouts && !m_is_placing &&
@@ -7423,6 +7539,105 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      bool is_in_plain_group(const NodeId& id) const {
+        auto parent =
+          find_rendered_node(*m_document, m_document->get(id).m_parent);
+        return parent && is_plain_group(*parent);
+      }
+
+      static bool is_plain_group(const Node& node) {
+        auto group = node.get_group();
+        return group && !group->m_stack && !group->m_repeat_grid && (
+          !group->m_padding || !group->m_padding->m_is_content_aware);
+      }
+
+      NodeId find_former_parent(const NodeId& id) const {
+        auto former = find_former(id);
+        return (former ? former : &m_document->get(id))->m_parent;
+      }
+
+      bool is_alike(const Context& context, const NodeId& id,
+          const Point& offset) const {
+        auto current = id;
+        auto place = find_former_transform(id) *
+          make_translation(offset.m_x, offset.m_y);
+        auto source = get_source(context, id);
+        auto source_place = find_former_transform(source);
+        while(!is_near(place, source_place)) {
+          auto values = resolve(*m_document, source);
+          if(!values) {
+            return false;
+          } else if(has_own_layout(context, current, *values)) {
+            return true;
+          }
+          current = m_document->get(current).m_parent;
+          source = m_document->get(source).m_parent;
+          if(current == context.m_root || current.is_nil() ||
+              get_source(context, current) != source) {
+            return false;
+          }
+          place = find_former_transform(current) * place;
+          source_place = find_former_transform(source) * source_place;
+        }
+        return true;
+      }
+
+      Point find_content_offset(
+          const Context& context, const NodeId& id) const {
+        auto source = get_source(context, id);
+        auto rendered = find_rendered_node(*m_document, id);
+        if(id == context.m_root || !m_document->find(source) || !rendered ||
+            !is_plain_group(*rendered) || get_instance_role(*rendered)) {
+          return Point();
+        }
+        auto& children = m_document->get(id).m_children;
+        if(children.empty()) {
+          return Point();
+        }
+        auto layer = get_source(context, children.front());
+        if(m_document->find(layer) && is_near(
+            find_former_transform(id), find_former_transform(source)) &&
+            is_near(find_former_transform(children.front()),
+              find_former_transform(layer))) {
+          return Point();
+        }
+        auto offset = find_frame_offset(context, id, true, 0);
+        if(!offset || !is_alike(context, id, *offset)) {
+          return Point();
+        }
+        return *offset;
+      }
+
+      std::optional<Matrix> follow_plain(const Context& context,
+          const NodeId& id, const NodeId& source, const Matrix& transform,
+          bool is_pushed = false) const {
+        if(id == context.m_root || !is_in_plain_group(id) ||
+            is_inserted(id) || is_inserted(source)) {
+          return std::nullopt;
+        }
+        auto parent = m_document->get(id).m_parent;
+        auto source_parent = m_document->get(source).m_parent;
+        if(get_source(context, parent) != source_parent ||
+            find_former_parent(id) != parent ||
+            find_former_parent(source) != source_parent) {
+          return std::nullopt;
+        }
+        auto outer = find_content_offset(context, parent);
+        auto inner = find_content_offset(context, id);
+        if(is_near(outer.m_x, 0) && is_near(outer.m_y, 0) &&
+            is_near(inner.m_x, 0) && is_near(inner.m_y, 0)) {
+          return std::nullopt;
+        }
+        if(is_pushed) {
+          outer = -outer;
+          inner = -inner;
+        }
+        auto place = make_translation(outer.m_x, outer.m_y) * transform *
+          make_translation(-inner.m_x, -inner.m_y);
+        auto current = get_transform(*m_document, is_pushed ? source : id);
+        return is_near(place, current, PLACE_PRECISION) ? current : place;
       }
 
       bool is_background(const NodeId& id) const {
@@ -9522,6 +9737,40 @@ namespace {
       is_definition(document, find_root(document, change.m_id));
   }
 
+  bool is_fitted_background(
+      const Document& document, const NodeChange& change) {
+    if(!is_set(
+        change.m_mask, ChangeMask::TRANSFORM | ChangeMask::GEOMETRY)) {
+      return false;
+    }
+    auto node = document.find(change.m_id);
+    auto parent = node ? document.find(node->m_parent) : nullptr;
+    auto group = parent ? parent->get_group() : nullptr;
+    return group && !group->m_stack && group->m_padding &&
+      group->m_padding->m_has_background &&
+      group->m_padding->m_is_content_aware &&
+      parent->m_children.front() == change.m_id &&
+      is_definition(document, find_root(document, change.m_id));
+  }
+
+  std::unordered_set<NodeId> find_edited_sources(
+      const Document& document, const std::unordered_set<NodeId>& edited) {
+    auto sources = edited;
+    for(auto& id : edited) {
+      auto node = document.find(id);
+      auto owner = node ? find_instance(document, node->m_parent) : NodeId();
+      if(owner.is_nil()) {
+        continue;
+      }
+      auto& role = *get_instance_role(document.get(owner));
+      auto source = role.m_sync_map.find(id);
+      if(role.m_is_main && source != role.m_sync_map.end()) {
+        sources.insert(source->second);
+      }
+    }
+    return sources;
+  }
+
   bool is_in_component_grid(const Document& document, const NodeId& id) {
     auto is_repeated = false;
     auto node = document.find(id);
@@ -9817,7 +10066,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
 bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     const std::unordered_set<NodeId>& stacks,
-    std::unordered_set<NodeId>& padded) {
+    std::unordered_set<NodeId>& padded, std::unordered_set<NodeId>& fitted) {
   if(document.get_resources().m_components.empty()) {
     return false;
   }
@@ -9831,6 +10080,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     std::back_inserter(repeated.m_moved), is_repeated);
   auto followed = std::vector<NodeChange>();
   auto placements = std::vector<NodeId>();
+  auto backgrounds = std::vector<NodeId>();
   auto is_padding_followed = false;
   for(auto& change : changes.m_modified) {
     if(is_repeated(change.m_id)) {
@@ -9850,11 +10100,26 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     } else if(is_own_padding_change(document, change, edited)) {
       followed.push_back(NodeChange(change.m_id, ChangeMask::ROLES));
     }
+    if(is_fitted_background(document, change) && !is_repeated(change.m_id)) {
+      backgrounds.push_back(change.m_id);
+    }
+  }
+  if(!backgrounds.empty()) {
+    auto sources = find_edited_sources(document, edited);
+    std::erase_if(backgrounds, [&] (const auto& id) {
+      return sources.contains(id);
+    });
   }
   auto is_placed = !placements.empty() &&
     append(changes, amend(document, [&] (auto& transaction) {
-      Refresh(document, &transaction).follow_placements(placements, stacks);
+      auto refresh = Refresh(document, &transaction);
+      refresh.follow_placements(placements, stacks);
+      fitted = refresh.get_fitted();
     }));
+  if(!backgrounds.empty()) {
+    fitted.merge(
+      Refresh(document, nullptr).find_fitted(std::move(backgrounds)));
+  }
   if(repeated.m_modified.empty() && followed.empty()) {
     return is_placed;
   }

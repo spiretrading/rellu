@@ -1243,18 +1243,17 @@ namespace {
     };
     auto followed = std::unordered_map<NodeId, Rect>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
-      if(auto bounds = measure(*i, Following::NONE)) {
+      auto bounds = measure(*i, Following::NONE);
+      auto original = is_recorded(context, originals, *i) ?
+        measure(*i, Following::DIRECT) : bounds;
+      if(bounds) {
         baseline.m_bounds.emplace(*i, *bounds);
         baseline.m_order.push_back(*i);
-        if(is_recorded(context, originals, *i)) {
-          auto original = measure(*i, Following::DIRECT);
-          if(original && !is_near(*original, *bounds)) {
-            followed.emplace(*i, *original);
-            bounds = original;
-          }
+        if(original && !is_near(*original, *bounds)) {
+          followed.emplace(*i, *original);
         }
-        baseline.m_content = unite(baseline.m_content, bounds);
       }
+      baseline.m_content = unite(baseline.m_content, original);
     }
     auto is_even = std::ranges::all_of(baseline.m_order,
       [&] (const auto& child) {

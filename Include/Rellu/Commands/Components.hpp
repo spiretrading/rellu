@@ -374,12 +374,16 @@ namespace Rellu {
    *        the places the layout gave them.
    * @param padded The padded groups of instances holding layers of their own
    *        whose sources the layout changed are added to this set.
+   * @param fitted Set to the padded groups of instances and states holding
+   *        a background of their own whose source the layout changed, and to
+   *        their stacks holding items that can't take the places the layout
+   *        gave their sources.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_component_layouts(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     const std::unordered_set<NodeId>& stacks,
-    std::unordered_set<NodeId>& padded);
+    std::unordered_set<NodeId>& padded, std::unordered_set<NodeId>& fitted);
 
   /**
    * Lays out the component instances and states of a size other than the one

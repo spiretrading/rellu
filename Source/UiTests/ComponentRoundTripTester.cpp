@@ -385,6 +385,177 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("layer_changed_in_group_in_another_frame") {
+    enum class Edit { MOVE, RESIZE, ROTATE, MOVE_GROUP };
+    for(auto edit : {
+        Edit::MOVE, Edit::RESIZE, Edit::ROTATE, Edit::MOVE_GROUP}) {
+      CAPTURE(static_cast<int>(edit));
+      auto document = Document();
+      auto editor = Editor(document);
+      auto note = NodeId();
+      {
+        auto transaction = Transaction(document);
+        note = transaction.append(NodeId(), make_header("Note"), Group());
+        transaction.append(note, make_header("Mat"),
+          make_rectangle(300, 90, make_color(255, 255, 255)));
+        auto words = transaction.append(
+          note, make_header("Words", make_translation(130, 10)), Group());
+        transaction.append(words, make_header("Title", make_translation(0, 5)),
+          make_rectangle(50, 18, make_color(255, 0, 0)));
+        transaction.append(words, make_header("Line", make_translation(0, 40)),
+          make_rectangle(140, 12, make_color(0, 0, 255)));
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{note})));
+      auto component = made.get_component();
+      note = made.get_main();
+      auto framed = insert(editor, component, NodeId());
+      auto following = insert(editor, component, NodeId());
+      auto get_words = [&] (const NodeId& root) {
+        return document.get(root).m_children.back();
+      };
+      {
+        auto transaction = Transaction(document);
+        auto words = get_words(framed);
+        auto layers = document.get(words).m_children;
+        layers.push_back(words);
+        for(auto& layer : layers) {
+          auto offset = make_translation(400, 320);
+          auto reference = *document.get(layer).get_reference();
+          reference.m_transform = (layer == words ?
+            *invert(offset) : offset) * get_transform(document, layer);
+          transaction.replace_payload(layer, reference);
+        }
+        transaction.commit();
+      }
+      auto get_places = [&] (const Document& document, const NodeId& root) {
+        auto places = std::vector<Rect>();
+        auto frame = *invert(get_world_transform(document, root));
+        for(auto name : {"Title", "Line"}) {
+          auto layer = find_layer(document, root, name);
+          places.push_back(*get_bounds(
+            document, layer, frame * get_world_transform(document, layer)));
+        }
+        return places;
+      };
+      auto require_places = [&] (const Document& document,
+          const std::vector<Rect>& expected) {
+        for(auto& root : {note, framed, following}) {
+          auto places = get_places(document, root);
+          for(auto i = std::size_t(0); i != places.size(); ++i) {
+            REQUIRE(places[i].m_x == doctest::Approx(expected[i].m_x));
+            REQUIRE(places[i].m_y == doctest::Approx(expected[i].m_y));
+            REQUIRE(places[i].m_width == doctest::Approx(expected[i].m_width));
+            REQUIRE(
+              places[i].m_height == doctest::Approx(expected[i].m_height));
+          }
+        }
+      };
+      auto before = get_places(document, note);
+      require_places(document, before);
+      auto title = document.get(get_words(note)).m_children.front();
+      if(edit == Edit::MOVE) {
+        execute(editor, title, std::make_unique<TranslateCommand>(
+          std::vector{title}, Point(7, 3)));
+      } else if(edit == Edit::RESIZE) {
+        execute(editor, title,
+          make_bounds_command(document, title, Rect(-6, -4, 60, 30)));
+      } else if(edit == Edit::ROTATE) {
+        execute(editor, title, make_rotate_command(std::vector{title}, 0.5,
+          get_world_bounds(document, title)->get_center()));
+      } else {
+        execute(editor, get_words(note), std::make_unique<TranslateCommand>(
+          std::vector{get_words(note)}, Point(7, 3)));
+      }
+      auto after = get_places(document, note);
+      REQUIRE(after != before);
+      require_places(document, after);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_places(reopened, after);
+      REQUIRE(editor.undo());
+      require_places(document, before);
+      REQUIRE(editor.redo());
+      require_places(document, after);
+    }
+  }
+
+  TEST_CASE("item_after_grid_spaced_in_main") {
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      auto is_vertical = orientation == Orientation::VERTICAL;
+      CAPTURE(is_vertical);
+      auto document = Document();
+      auto main = NodeId();
+      auto copy = NodeId();
+      {
+        auto editor = Editor(document);
+        auto note = NodeId();
+        auto list = NodeId();
+        auto cell = NodeId();
+        {
+          auto transaction = Transaction(document);
+          note = transaction.append(NodeId(), make_header("Note"), Group());
+          list = transaction.append(note, make_header("List"), Group());
+          transaction.append(list, make_header("Line",
+            is_vertical ? make_translation(0, 40) : make_translation(60, 0)),
+            make_rectangle(50, 30, make_color(0, 0, 255)));
+          cell = transaction.append(list, make_header("Cell"),
+            make_rectangle(50, 30, make_color(255, 0, 0)));
+          transaction.commit();
+        }
+        execute(editor, list, std::make_unique<SetStackCommand>(
+          std::vector{list}, orientation, estimate_text_bounds));
+        execute(editor, cell,
+          std::make_unique<RepeatGridCommand>(std::vector{cell}));
+        auto grid = document.get(list).m_children.back();
+        execute(editor, grid, std::make_unique<ResizeRepeatGridCommand>(
+          grid, is_vertical ? Size(50, 150) : Size(250, 30)));
+        auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{note})));
+        main = made.get_main();
+        copy = insert(editor, made.get_component(), NodeId());
+        auto line = find_layer(document, copy, "Line");
+        execute(editor, line, std::make_unique<TranslateCommand>(
+          std::vector{line}, is_vertical ? Point(4, 0) : Point(0, 4)));
+      }
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      auto get_gap = [&] (const Document& document, const NodeId& root) {
+        auto line = find_layer(document, root, "Line");
+        auto& items =
+          document.get(document.get(line).m_parent).m_children;
+        auto grid = *get_world_bounds(document, items.back());
+        auto bounds = *get_world_bounds(document, line);
+        return is_vertical ? bounds.get_top() - grid.get_bottom() :
+          bounds.get_left() - grid.get_right();
+      };
+      auto gap = get_gap(reopened, copy);
+      REQUIRE(gap == doctest::Approx(get_gap(reopened, main)));
+      auto editor = Editor(reopened);
+      auto grid = reopened.get(reopened.get(
+        find_layer(reopened, main, "Line")).m_parent).m_children.back();
+      auto& repetition =
+        *find_rendered_node(reopened, grid)->get_group()->m_repeat_grid;
+      auto spacing =
+        is_vertical ? repetition.m_row_spacing : repetition.m_column_spacing;
+      auto extent = *get_world_bounds(reopened, grid);
+      execute(editor, grid, std::make_unique<SetRepeatGridSpacingCommand>(
+        std::vector{grid}, orientation, spacing + 9));
+      REQUIRE(*get_world_bounds(reopened, grid) != extent);
+      REQUIRE(get_gap(reopened, main) == doctest::Approx(gap));
+      REQUIRE(get_gap(reopened, copy) == doctest::Approx(gap));
+      require_round_trip(reopened);
+      auto again = Document();
+      import_xd(XdPackage(write_xd(reopened)), again);
+      REQUIRE(get_gap(again, main) == doctest::Approx(gap));
+      REQUIRE(get_gap(again, copy) == doctest::Approx(gap));
+      REQUIRE(editor.undo());
+      REQUIRE(get_gap(reopened, copy) == doctest::Approx(gap));
+    }
+  }
+
   TEST_CASE("layer_with_another_origin_wrapped_in_main") {
     enum class Kind { FRAMED_COPY, FRAMED_MAIN, WIDER_COPY, TURNED_LINE };
     auto make_words = [] (const std::u16string& content,
