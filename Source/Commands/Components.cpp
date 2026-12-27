@@ -7972,18 +7972,34 @@ namespace {
       Matrix find_corner(const NodeId& id, const NodeId& source,
           const TextMeasurer& measurer) const {
         auto resolved = resolve(*m_document, id);
-        auto group = resolved ? resolved->get_group() : nullptr;
-        if(resolved && !group) {
-          return find_layer_corner(id, source, measurer);
-        }
-        if(!group || !group->m_padding || !group->m_padding->m_has_background) {
+        if(!resolved) {
           return Matrix();
+        }
+        auto group = resolved->get_group();
+        if(!group || !group->m_padding || !group->m_padding->m_has_background) {
+          return find_layer_corner(id, source, measurer);
         }
         auto children = get_source_children(*m_document, id);
         if(!children || children->empty()) {
           return Matrix();
         }
         return get_transform(*m_document, children->front());
+      }
+
+      std::pair<Matrix, Matrix> find_corners(const Context& context,
+          const NodeId& id, const NodeId& source,
+          const TextMeasurer& measurer) const {
+        auto resolved = resolve(*m_document, source);
+        auto group = resolved ? resolved->get_group() : nullptr;
+        if(group && (!group->m_padding ||
+            !group->m_padding->m_has_background)) {
+          if(auto offset = find_frame_offset(context, id, true, 0)) {
+            return std::pair(
+              make_translation(offset->m_x, offset->m_y), Matrix());
+          }
+        }
+        return std::pair(find_corner(id, source, measurer),
+          find_corner(source, source, measurer));
       }
 
       Matrix find_layer_corner(const NodeId& id, const NodeId& source,
@@ -8104,14 +8120,14 @@ namespace {
           }
           auto place = get_transform(*m_document, layer_source);
           if(!is_placed) {
+            auto corners = find_corners(context, layer, layer_source, measurer);
             auto corner = Rellu::invert(grid *
-              find_frame(layer_source, source) * place *
-              find_corner(layer_source, layer_source, measurer));
+              find_frame(layer_source, source) * place * corners.second);
             if(!corner) {
               return;
             }
-            auto shift = find_former_transform(layer) *
-              find_corner(layer, layer_source, measurer) * *corner;
+            auto shift =
+              find_former_transform(layer) * corners.first * *corner;
             if(!is_near(shift, Matrix())) {
               grid = shift * grid;
             }

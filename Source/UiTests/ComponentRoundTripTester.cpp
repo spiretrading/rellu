@@ -855,6 +855,139 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_grid(document, moved) == get_grid(document, plain));
   }
 
+  TEST_CASE("group_with_other_content_in_copy_wrapped_in_main") {
+    for(auto is_frame_moved : {false, true}) {
+      CAPTURE(is_frame_moved);
+      auto document = Document();
+      auto editor = Editor(document);
+      auto note = NodeId();
+      {
+        auto transaction = Transaction(document);
+        note = transaction.append(NodeId(), make_header("Note"), Group());
+        transaction.append(note, make_header("Plate"),
+          make_rectangle(120, 80, make_color(255, 255, 255)));
+        auto badge = transaction.append(
+          note, make_header("Badge", make_translation(20, 10)), Group());
+        transaction.append(badge, make_header("Face"),
+          make_rectangle(18, 14, make_color(255, 0, 0)));
+        transaction.append(badge, make_header("Pin", make_translation(5, 4)),
+          make_rectangle(4, 4, make_color(0, 0, 0)));
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{note})));
+      auto component = made.get_component();
+      note = made.get_main();
+      auto alike = insert(editor, component, NodeId());
+      auto copy = insert(editor, component, NodeId());
+      auto extended = insert(editor, component, NodeId());
+      editor.execute(std::make_unique<InsertNodeCommand>(
+        "Rectangle", find_layer(document, extended, "Badge"),
+        make_header("Mark", make_translation(-9, -6)),
+        make_rectangle(40, 30, make_color(0, 0, 255))));
+      auto reduced = insert(editor, component, NodeId());
+      auto removed = find_layer(document, reduced, "Face");
+      execute(editor, removed,
+        std::make_unique<DeleteCommand>(std::vector{removed}));
+      auto roots = std::vector{note, alike, copy, extended, reduced};
+      auto content = std::vector{
+        find_layer(document, copy, "Face"), find_layer(document, copy, "Pin")};
+      if(is_frame_moved) {
+        auto transaction = Transaction(document);
+        auto shift = [&] (const NodeId& id, double x) {
+          materialize_reference(document, transaction, id);
+          auto header = document.get(id).m_header;
+          header.m_transform = make_translation(x, 0) * header.m_transform;
+          transaction.replace_header(header);
+        };
+        shift(find_layer(document, copy, "Badge"), -30);
+        for(auto& id : content) {
+          shift(id, 30);
+        }
+        transaction.commit();
+      } else {
+        editor.get_selection().select(content);
+        editor.execute(
+          std::make_unique<TranslateCommand>(content, Point(30, 9)));
+      }
+      auto get_box = [] (const Document& document, const NodeId& id) {
+        auto bounds =
+          get_bounds(document, id, get_world_transform(document, id));
+        REQUIRE(bounds);
+        return *bounds;
+      };
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto& root : roots) {
+          for(auto& name : {"Face", "Pin", "Plate", "Mark"}) {
+            if(auto id = find_layer(document, root, name); !id.is_nil()) {
+              boxes.push_back(get_box(document, id));
+            }
+          }
+        }
+        return boxes;
+      };
+      auto expected = get_boxes(document);
+      auto pins = std::vector<Rect>();
+      for(auto& root : roots) {
+        pins.push_back(get_box(document, find_layer(document, root, "Pin")));
+      }
+      auto require_boxes = [&] (const Document& document) {
+        auto boxes = get_boxes(document);
+        REQUIRE(boxes.size() == expected.size());
+        for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+          CAPTURE(i);
+          REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+          REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+          REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+          REQUIRE(boxes[i].m_height == doctest::Approx(expected[i].m_height));
+        }
+      };
+      auto require_grids = [&] (const Document& document) {
+        for(auto& root : roots) {
+          auto grid = find_layer(document, root, "Badge");
+          auto group = find_rendered_node(document, grid)->get_group();
+          REQUIRE(group->m_repeat_grid);
+          auto corner =
+            get_world_transform(document, grid).map(Point(0, 0));
+          auto box = get_box(document, find_layer(document, root, "Pin"));
+          REQUIRE(corner.m_x == doctest::Approx(box.m_x - 5));
+          REQUIRE(corner.m_y == doctest::Approx(box.m_y - 4));
+          REQUIRE(group->m_repeat_grid->m_size == Size(18, 14));
+        }
+      };
+      auto badge = find_layer(document, note, "Badge");
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{badge}))).get_grid();
+      require_boxes(document);
+      require_grids(document);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_boxes(reopened);
+      require_grids(reopened);
+      REQUIRE(editor.undo());
+      require_boxes(document);
+      REQUIRE(editor.redo());
+      require_boxes(document);
+      require_grids(document);
+      execute(editor, grid,
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(56, 14)));
+      for(auto& root : roots) {
+        auto& cells = document.get(
+          find_layer(document, root, "Badge")).m_children;
+        REQUIRE(cells.size() == 2);
+        auto first = get_box(document, find_layer(document, cells[0], "Pin"));
+        auto second = get_box(document, find_layer(document, cells[1], "Pin"));
+        auto& pin = pins[&root - roots.data()];
+        REQUIRE(first.m_x == doctest::Approx(pin.m_x));
+        REQUIRE(first.m_y == doctest::Approx(pin.m_y));
+        REQUIRE(second.m_x == doctest::Approx(pin.m_x + 38));
+        REQUIRE(second.m_y == doctest::Approx(pin.m_y));
+      }
+    }
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();
