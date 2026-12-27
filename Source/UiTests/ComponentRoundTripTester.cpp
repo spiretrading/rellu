@@ -1188,6 +1188,202 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("own_layout_kept_by_grid_in_resized_copy") {
+    for(auto kind : {"label", "bar", "pinned", "line"}) {
+      CAPTURE(std::string(kind));
+      auto is_label = kind == std::string_view("label");
+      auto is_bar = kind == std::string_view("bar");
+      auto is_pinned = kind == std::string_view("pinned");
+      auto document = Document();
+      auto editor = Editor(document);
+      auto strip = NodeId();
+      {
+        auto transaction = Transaction(document);
+        strip = transaction.append(NodeId(), make_header("Strip"), Group());
+        transaction.append(strip, make_header("Plate"),
+          make_rectangle(120, 26, make_color(255, 255, 255)));
+        auto header = make_header("Mark", make_translation(8, 6));
+        if(is_label) {
+          auto text = make_label(u"Quantity");
+          text.m_frame = AreaFrame(Size(44, 14));
+          transaction.append(strip, std::move(header), std::move(text));
+        } else if(is_bar) {
+          header.m_constraints.m_is_custom = true;
+          header.m_constraints.m_left = true;
+          header.m_constraints.m_right = true;
+          transaction.append(strip, std::move(header),
+            make_rectangle(100, 14, make_color(255, 0, 0)));
+        } else if(is_pinned) {
+          header.m_constraints.m_is_custom = true;
+          header.m_constraints.m_left = true;
+          header.m_constraints.m_width = true;
+          header.m_constraints.m_height = true;
+          auto mark = transaction.append(strip, std::move(header), Group());
+          transaction.append(mark, make_header("Face"),
+            make_rectangle(35, 14, make_color(255, 0, 0)));
+          transaction.append(mark, make_header("Pin", make_translation(3, 3)),
+            make_rectangle(4, 4, make_color(0, 0, 0)));
+        } else {
+          auto shape = Shape();
+          shape.m_geometry = LineShape(Point(0, 0), Point(60, 0));
+          shape.m_style.m_stroke = Stroke();
+          transaction.append(strip, std::move(header), std::move(shape));
+        }
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{strip})));
+      auto component = made.get_component();
+      auto main = made.get_main();
+      auto alike = insert(editor, component, NodeId());
+      auto copy = insert(editor, component, NodeId());
+      auto resize = [&] (double width, double target) {
+        execute(editor, copy, std::make_unique<TransformCommand>(
+          std::vector{copy}, make_rect_mapping(
+            Rect(0, 0, width, 26), Rect(0, 0, target, 26)), "Resize",
+          TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+      };
+      resize(120, 80);
+      {
+        auto transaction = Transaction(document);
+        auto mark = find_layer(document, copy, "Mark");
+        materialize_reference(document, transaction, mark);
+        auto header = document.get(mark).m_header;
+        header.m_transform = make_translation(20, 6);
+        auto names = std::vector<std::string>();
+        if(is_label) {
+          auto text = *document.get(mark).get_text();
+          text.m_content = Shared(std::u16string(u"Qty"));
+          text.m_runs.front().m_length = 3;
+          text.m_frame = AreaFrame(Size(23, 14));
+          transaction.replace_payload(mark, std::move(text));
+          names = {"text", "transform"};
+        } else if(is_bar) {
+          names = {"transform"};
+        } else if(is_pinned) {
+          header.m_constraints.m_left = false;
+          header.m_constraints.m_right = true;
+          names = {"constraintLeft", "constraintRight"};
+        } else {
+          auto shape = *document.get(mark).get_shape();
+          shape.m_geometry = LineShape(Point(0, 0), Point(48, 0));
+          transaction.replace_payload(mark, std::move(shape));
+          names = {"startX"};
+        }
+        transaction.replace_header(std::move(header));
+        auto group = *document.get(copy).get_group();
+        group.m_component_instance->m_overrides.m_properties[mark] = names;
+        transaction.replace_payload(copy, std::move(group));
+        transaction.commit();
+      }
+      auto roots = std::vector{main, alike, copy};
+      auto find_mark = [&] (const Document& document, const NodeId& root) {
+        if(is_pinned) {
+          return find_layer(document, root, "Face");
+        }
+        auto id = find_layer(document, root, "Mark");
+        while(!document.get(id).m_children.empty()) {
+          id = document.get(id).m_children.front();
+        }
+        return id;
+      };
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto& root : roots) {
+          auto plate = find_layer(document, root, "Plate");
+          for(auto& id : {plate, find_mark(document, root)}) {
+            auto bounds =
+              get_bounds(document, id, get_world_transform(document, id));
+            REQUIRE(bounds);
+            boxes.push_back(*bounds);
+          }
+        }
+        return boxes;
+      };
+      auto require_boxes = [&] (
+          const Document& document, const std::vector<Rect>& expected) {
+        auto boxes = get_boxes(document);
+        for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+          CAPTURE(i);
+          REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+          REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+          REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+          REQUIRE(boxes[i].m_height == doctest::Approx(expected[i].m_height));
+        }
+      };
+      auto require_grids = [&] (const Document& document) {
+        auto size = std::optional<Size>();
+        for(auto& root : roots) {
+          auto id = find_mark(document, root);
+          auto group = std::optional<Group>();
+          while(!group || !group->m_repeat_grid) {
+            id = document.get(id).m_parent;
+            REQUIRE(id != root);
+            group = *find_rendered_node(document, id)->get_group();
+          }
+          if(!size) {
+            size = group->m_repeat_grid->m_size;
+          }
+          REQUIRE(group->m_repeat_grid->m_size == *size);
+        }
+      };
+      auto get_records = [&] {
+        return get_instance_role(document.get(copy))->m_overrides.m_properties;
+      };
+      auto expected = get_boxes(document);
+      auto records = get_records();
+      REQUIRE(expected[5].m_x == doctest::Approx(20));
+      auto mark = find_layer(document, main, "Mark");
+      resize(80, 100);
+      auto widened = get_boxes(document);
+      REQUIRE(editor.undo());
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{mark}))).get_grid();
+      require_boxes(document, expected);
+      require_grids(document);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_boxes(reopened, expected);
+      require_grids(reopened);
+      REQUIRE(editor.undo());
+      require_boxes(document, expected);
+      REQUIRE(editor.redo());
+      require_boxes(document, expected);
+      require_grids(document);
+      if(!is_bar) {
+        resize(80, 100);
+        require_boxes(document, widened);
+        REQUIRE(editor.undo());
+      }
+      auto plate = find_layer(document, main, "Plate");
+      execute(editor, plate, std::make_unique<TranslateCommand>(
+        std::vector{plate}, Point(0, -2)));
+      auto shifted = get_boxes(document);
+      REQUIRE(shifted[5].m_x == doctest::Approx(20));
+      REQUIRE(shifted[5].m_width == doctest::Approx(expected[5].m_width));
+      REQUIRE(editor.undo());
+      execute(editor, grid,
+        std::make_unique<UngroupGridCommand>(std::vector{grid}));
+      require_boxes(document, expected);
+      REQUIRE(get_records() == records);
+      REQUIRE(editor.undo());
+      require_boxes(document, expected);
+      execute(editor, copy,
+        std::make_unique<ResetOverridesCommand>(std::vector{copy}));
+      auto reset = std::vector(expected);
+      reset[4] = expected[0];
+      reset[5] = expected[1];
+      require_boxes(document, reset);
+      require_grids(document);
+      REQUIRE(get_records().empty());
+      execute(editor, grid,
+        std::make_unique<UngroupGridCommand>(std::vector{grid}));
+      require_boxes(document, reset);
+      REQUIRE(get_records().empty());
+    }
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();
