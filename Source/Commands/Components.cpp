@@ -91,6 +91,10 @@ namespace {
     "constraintHeight", "contentPadding", "isContentAware",
     "hasContentBackground", "contentStackType", "repeatGridStructure"});
 
+  constexpr auto STRUCTURE_PROPERTIES = std::array<std::string_view, 9>({
+    "width", "height", "paddingX", "paddingY", "columns", "rows", "cellWidth",
+    "cellHeight", "repeatGridStructure"});
+
   const auto JOINT_PROPERTIES =
     std::to_array<std::vector<std::string_view>>({
       {"name", "isCustomNameInherited"},
@@ -6413,8 +6417,11 @@ namespace {
         }
         if(is_set(mask, LAYOUT_CHANGES) && has_own_bounds(context) &&
             values && has_own_layout(context, id, *values)) {
+          auto is_structured = has_own_structure(context, id, source, mask);
           for(auto& name : LAYOUT_PROPERTIES) {
-            add_name(kept, name);
+            if(is_structured || name != "repeatGridStructure") {
+              add_name(kept, name);
+            }
           }
           is_laid_out = true;
         } else if(is_set(mask, LAYOUT_CHANGES) && is_resized(context, id)) {
@@ -7172,6 +7179,17 @@ namespace {
         auto original_role = get_instance_role(original);
         return role && original_role &&
           role->m_overflow != original_role->m_overflow;
+      }
+
+      bool has_own_structure(const Context& context, const NodeId& id,
+          const NodeId& source, ChangeMask mask) {
+        auto group = m_document->get(id).get_group();
+        return !group || !group->m_repeat_grid ||
+          std::ranges::any_of(get_overridden(context, id),
+            [] (const auto& name) {
+              return std::ranges::contains(STRUCTURE_PROPERTIES, name);
+            }) ||
+          contains(find_own_layout(id, source, mask), "repeatGridStructure");
       }
 
       static Payload place_content(

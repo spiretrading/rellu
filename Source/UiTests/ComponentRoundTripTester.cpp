@@ -735,6 +735,126 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("moved_grid_in_resized_copy_follows_main_structure") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto panel = NodeId();
+    auto face = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(NodeId(), make_header("Panel"), Group());
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(240, 90, make_color(200, 200, 200)));
+      face = transaction.append(panel,
+        make_header("Face", make_translation(20, 8)),
+        make_rectangle(11, 12, make_color(255, 0, 0)));
+      transaction.commit();
+    }
+    execute(editor, face,
+      std::make_unique<RepeatGridCommand>(std::vector{face}));
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto plain = insert(editor, component, NodeId());
+    auto moved = insert(editor, component, NodeId());
+    auto sized = insert(editor, component, NodeId());
+    auto spaced = insert(editor, component, NodeId());
+    auto find_grid = [] (const Document& document, const NodeId& root) {
+      auto id = find_layer(document, root, "Face");
+      while(!find_rendered_node(document, id)->get_group() ||
+          !find_rendered_node(document, id)->get_group()->m_repeat_grid) {
+        id = document.get(id).m_parent;
+      }
+      return id;
+    };
+    auto get_grid = [&] (const Document& document, const NodeId& root) {
+      return *find_rendered_node(document, find_grid(document, root))->
+        get_group()->m_repeat_grid;
+    };
+    auto get_corner = [&] (const Document& document, const NodeId& root) {
+      return get_world_transform(
+        document, find_grid(document, root)).map(Point(0, 0));
+    };
+    auto resize = [&] (const NodeId& root, double width, double target) {
+      execute(editor, root, std::make_unique<TransformCommand>(
+        std::vector{root}, make_rect_mapping(
+          Rect(0, 0, width, 90), Rect(0, 0, target, 90)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    };
+    for(auto& root : {plain, moved, sized, spaced}) {
+      resize(root, 240, 200);
+    }
+    REQUIRE(get_grid(document, plain) == get_grid(document, main));
+    for(auto& root : {moved, sized, spaced}) {
+      auto grid = find_grid(document, root);
+      execute(editor, grid, std::make_unique<TranslateCommand>(
+        std::vector{grid}, Point(30, 15)));
+    }
+    auto grid = find_grid(document, sized);
+    execute(editor, grid,
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(11, 44)));
+    grid = find_grid(document, spaced);
+    execute(editor, grid, std::make_unique<SetRepeatGridSpacingCommand>(
+      std::vector{grid}, Orientation::HORIZONTAL, 7));
+    auto corner = get_corner(document, moved);
+    auto single = get_grid(document, main);
+    auto sized_grid = get_grid(document, sized);
+    auto spaced_grid = get_grid(document, spaced);
+    REQUIRE(sized_grid.m_row_count == 2);
+    REQUIRE(spaced_grid.m_column_spacing == 7);
+    auto require_grids = [&] (
+        const Document& document, const RepeatGrid& expected) {
+      REQUIRE(get_grid(document, main) == expected);
+      REQUIRE(get_grid(document, plain) == expected);
+      REQUIRE(get_grid(document, moved) == expected);
+      REQUIRE(get_corner(document, moved) == corner);
+      auto& cells = document.get(find_grid(document, moved)).m_children;
+      REQUIRE(std::ssize(cells) == expected.m_column_count);
+      for(auto i = std::size_t(0); i != cells.size(); ++i) {
+        auto box = *get_bounds(
+          document, cells[i], get_world_transform(document, cells[i]));
+        REQUIRE(box.m_x == doctest::Approx(corner.m_x + 31 * i));
+        REQUIRE(box.m_y == doctest::Approx(corner.m_y));
+      }
+      REQUIRE(get_grid(document, sized) == sized_grid);
+      REQUIRE(get_corner(document, sized) == corner);
+      REQUIRE(get_grid(document, spaced) == spaced_grid);
+      REQUIRE(get_corner(document, spaced) == corner);
+    };
+    require_grids(document, single);
+    auto opened = Document();
+    import_xd(XdPackage(write_xd(document)), opened);
+    auto& properties =
+      get_instance_role(opened.get(moved))->m_overrides.m_properties;
+    REQUIRE(properties.size() == 1);
+    REQUIRE(properties.at(find_grid(opened, moved)) ==
+      std::vector<std::string>{"transform"});
+    grid = find_grid(opened, main);
+    auto opened_editor = Editor(opened);
+    execute(opened_editor, grid,
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(42, 12)));
+    REQUIRE(get_grid(opened, main).m_column_count == 2);
+    require_grids(opened, get_grid(opened, main));
+    grid = find_grid(document, main);
+    execute(editor, grid,
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(42, 12)));
+    auto pair = get_grid(document, main);
+    REQUIRE(pair.m_column_count == 2);
+    require_grids(document, pair);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_grids(reopened, pair);
+    REQUIRE(editor.undo());
+    require_grids(document, single);
+    REQUIRE(editor.redo());
+    require_grids(document, pair);
+    resize(plain, 200, 220);
+    resize(moved, 200, 220);
+    REQUIRE(get_grid(document, moved) == get_grid(document, plain));
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();
