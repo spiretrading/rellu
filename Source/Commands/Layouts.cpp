@@ -2087,6 +2087,40 @@ namespace {
     return static_cast<ChangeMask>(static_cast<std::uint32_t>(mask) & ~kept);
   }
 
+  const Style* find_style(const Node& node) {
+    if(auto shape = node.get_shape()) {
+      return &shape->m_style;
+    } else if(auto text = node.get_text()) {
+      return &text->m_style;
+    }
+    return nullptr;
+  }
+
+  ChangeMask drop_unshared_changes(
+      const Node& before, const Node& after, ChangeMask mask) {
+    auto dropped = static_cast<std::uint32_t>(ChangeMask::NONE);
+    auto style = find_style(before);
+    auto edited_style = find_style(after);
+    if(style && edited_style) {
+      auto copy = *style;
+      copy_changes(style, *edited_style, copy);
+      if(copy == *style) {
+        dropped |= static_cast<std::uint32_t>(ChangeMask::STYLE);
+      }
+    }
+    auto text = before.get_text();
+    auto edited_text = after.get_text();
+    if(text && edited_text) {
+      auto copy = *text;
+      copy_changes(*text, *edited_text, copy);
+      if(copy == *text) {
+        dropped |= static_cast<std::uint32_t>(ChangeMask::TEXT);
+      }
+    }
+    return static_cast<ChangeMask>(
+      static_cast<std::uint32_t>(mask) & ~dropped);
+  }
+
   bool place_counterpart(Context& context, const NodeId& source,
       const NodeId& target) {
     auto& document = *context.m_document;
@@ -2181,6 +2215,9 @@ namespace {
       find_counterpart_record(context, analysis, originals, target_id);
     if(static_cast<bool>(document.get(source_id).get_reference()) !=
         static_cast<bool>(document.get(target_id).get_reference())) {
+      if(record && !is_nested && !is_inserted(originals, source_id)) {
+        mask = drop_unshared_changes(*record, document.get(source_id), mask);
+      }
       if(context.m_is_followed || (mask & CELL_CHANGES) == ChangeMask::NONE) {
         return;
       } else if((mask & CELL_CHANGES) == ChangeMask::TRANSFORM &&
