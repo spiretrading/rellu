@@ -1351,9 +1351,18 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_boxes(document, expected);
       require_grids(document);
-      if(!is_bar) {
-        resize(80, 100);
-        require_boxes(document, widened);
+      if(is_bar) {
+        widened[5] = Rect(40, expected[5].m_y, 60, 14);
+      }
+      resize(80, 100);
+      require_boxes(document, widened);
+      REQUIRE(editor.undo());
+      if(is_pinned || kind == std::string_view("line")) {
+        auto size = document.get(grid).get_group()->m_repeat_grid->m_size;
+        execute(editor, grid, std::make_unique<ResizeRepeatGridCommand>(
+          grid, Size(size.m_width + 10, size.m_height)));
+        require_boxes(document, expected);
+        require_grids(document);
         REQUIRE(editor.undo());
       }
       auto plate = find_layer(document, main, "Plate");
@@ -1381,6 +1390,72 @@ TEST_SUITE("ComponentRoundTrip") {
         std::make_unique<UngroupGridCommand>(std::vector{grid}));
       require_boxes(document, reset);
       REQUIRE(get_records().empty());
+    }
+  }
+
+  TEST_CASE("own_place_kept_by_grid_of_several_layers") {
+    for(auto name : {"Knob", "Dial"}) {
+      CAPTURE(std::string(name));
+      auto document = Document();
+      auto editor = Editor(document);
+      auto panel = NodeId();
+      {
+        auto transaction = Transaction(document);
+        panel = transaction.append(NodeId(), make_header("Panel"), Group());
+        transaction.append(panel, make_header("Plate"),
+          make_rectangle(140, 70, make_color(255, 255, 255)));
+        transaction.append(panel, make_header("Knob", make_translation(50, 17)),
+          make_rectangle(21, 12, make_color(255, 0, 0)));
+        transaction.append(panel, make_header("Dial", make_translation(80, 20)),
+          make_rectangle(10, 9, make_color(0, 0, 255)));
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{panel})));
+      auto main = made.get_main();
+      auto copy = insert(editor, made.get_component(), NodeId());
+      auto moved = find_layer(document, copy, name);
+      execute(editor, moved, std::make_unique<TranslateCommand>(
+        std::vector{moved}, Point(13, 5)));
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto& root : {main, copy}) {
+          for(auto layer : {"Knob", "Dial"}) {
+            auto id = find_layer(document, root, layer);
+            auto bounds =
+              get_bounds(document, id, get_world_transform(document, id));
+            REQUIRE(bounds);
+            boxes.push_back(*bounds);
+          }
+        }
+        return boxes;
+      };
+      auto get_records = [&] {
+        return get_instance_role(document.get(copy))->m_overrides.m_properties;
+      };
+      auto expected = get_boxes(document);
+      auto records = get_records();
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(
+          std::vector{find_layer(document, main, "Knob"),
+            find_layer(document, main, "Dial")}))).get_grid();
+      REQUIRE(get_boxes(document) == expected);
+      REQUIRE(get_records() == records);
+      require_round_trip(document);
+      execute(editor, grid,
+        std::make_unique<UngroupGridCommand>(std::vector{grid}));
+      auto dissolved = expected;
+      auto index = name == std::string_view("Knob") ? 0 : 1;
+      dissolved[index + 2] = expected[index];
+      REQUIRE(get_boxes(document) == dissolved);
+      REQUIRE(editor.undo());
+      REQUIRE(get_boxes(document) == expected);
+      execute(editor, grid, std::make_unique<TranslateCommand>(
+        std::vector{grid}, Point(4, 2)));
+      for(auto& box : expected) {
+        box = Rect(box.m_x + 4, box.m_y + 2, box.m_width, box.m_height);
+      }
+      REQUIRE(get_boxes(document) == expected);
     }
   }
 

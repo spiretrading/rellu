@@ -8115,6 +8115,12 @@ namespace {
             place_grid_around(reference->m_source, measurer);
           }
         }
+        auto anchor = std::ranges::find_if(wrapped, [&] (const auto& layer) {
+          return !has_any(get_recorded(context, layer), PLACED_PROPERTIES);
+        });
+        if(anchor != wrapped.end()) {
+          std::rotate(wrapped.begin(), anchor, anchor + 1);
+        }
         auto grid = get_transform(*m_document, source);
         auto is_placed = false;
         for(auto& layer : wrapped) {
