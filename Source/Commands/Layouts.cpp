@@ -1845,13 +1845,20 @@ namespace {
   std::optional<OriginalCell> get_original_cell(const Context& context,
       const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
-    auto group = record ? record->get_group() : nullptr;
-    if(!group || !group->m_repeat_grid || record->m_children.empty()) {
+    auto source = find_original_source(context, originals, record);
+    auto group = source ? source->get_group() : nullptr;
+    if(!group || !group->m_repeat_grid) {
+      return std::nullopt;
+    }
+    if(record->m_children.empty()) {
+      record = source;
+    }
+    if(record->m_children.empty()) {
       return std::nullopt;
     }
     auto extent = get_cell_extent(record->m_children, [&] (const auto& cell) {
       return get_original_child_bounds(
-        context, originals, id, cell, BoundsType::DRAW);
+        context, originals, record->get_id(), cell, BoundsType::DRAW);
     });
     if(!extent) {
       return std::nullopt;

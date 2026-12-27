@@ -350,6 +350,80 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("cell_of_grid_measured_after_border_in_component") {
+    for(auto is_main : {true, false}) {
+      auto document = Document();
+      auto editor = Editor(document);
+      auto board = NodeId();
+      auto plate = NodeId();
+      {
+        auto transaction = Transaction(document);
+        board = transaction.append(NodeId(), make_header("Board"), Group());
+        transaction.append(board, make_header("Mat"),
+          make_rectangle(200, 160, make_color(255, 255, 255)));
+        plate = transaction.append(board,
+          make_header("Plate", make_translation(30, 20)),
+          make_rectangle(70, 24, make_color(255, 0, 0)));
+        transaction.commit();
+      }
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{plate}))).get_grid();
+      editor.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{board})));
+      auto component = made.get_component();
+      board = made.get_main();
+      execute(editor, board,
+        std::make_unique<DeleteCommand>(std::vector{board}));
+      board = static_cast<const RestoreMainComponentCommand&>(
+        *editor.execute(std::make_unique<RestoreMainComponentCommand>(
+          component, make_translation(0, 0)))).get_main();
+      auto copy = insert(editor, component, NodeId());
+      auto master = document.get_resources().m_components.at(
+        component).m_master;
+      auto roots = is_main ? std::vector{board, master, copy} :
+        std::vector{copy};
+      auto get_grid = [&] (const Document& document, const NodeId& root) {
+        return *find_rendered_node(document,
+          document.get(root).m_children.back())->get_group()->m_repeat_grid;
+      };
+      auto before = get_grid(document, copy);
+      REQUIRE(before.m_row_count == 3);
+      auto expected = before;
+      expected.m_cell_size = Size(before.m_cell_size.m_width + 6,
+        before.m_cell_size.m_height + 6);
+      expected.m_column_spacing -= 6;
+      expected.m_row_spacing -= 6;
+      auto edited = document.get(is_main ? board : copy).m_children.back();
+      REQUIRE(document.get(edited).get_reference());
+      edited = document.get(edited).m_children[1];
+      edited = document.get(edited).m_children.front();
+      auto border = StrokeEdit();
+      border.m_is_enabled = true;
+      border.m_width = 3;
+      border.m_alignment = StrokeAlignment::OUTSIDE;
+      border.m_color = make_color(0, 0, 0);
+      execute(editor, edited,
+        std::make_unique<SetStrokeCommand>(std::vector{edited}, border));
+      auto require_grids = [&] (
+          const Document& document, const RepeatGrid& grid) {
+        for(auto& root : roots) {
+          REQUIRE(get_grid(document, root) == grid);
+        }
+      };
+      require_grids(document, expected);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_grids(reopened, expected);
+      REQUIRE(editor.undo());
+      require_grids(document, before);
+      REQUIRE(editor.redo());
+      require_grids(document, expected);
+    }
+  }
+
   TEST_CASE("nested_own_changes_in_another_state") {
     auto document = Document();
     auto editor = Editor(document);
