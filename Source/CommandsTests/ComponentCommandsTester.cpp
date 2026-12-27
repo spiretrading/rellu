@@ -13822,4 +13822,77 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_role(document, static_cast<const InsertInstanceCommand&>(
       *inserted).get_instance()).m_size == Size(210, 55));
   }
+
+  TEST_CASE("layer_removed_from_group_wrapped_in_main") {
+    for(auto is_ungrouped : {false, true}) {
+      auto document = Document();
+      auto artboard = NodeId();
+      auto card = NodeId();
+      auto item = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto frame = Artboard();
+        frame.m_frame = Rect(0, 0, 600, 300);
+        artboard =
+          transaction.append(NodeId(), make_header("Artboard"), frame);
+        card = transaction.append(artboard,
+          make_header("Card", make_translation(20, 20)), Group());
+        transaction.append(
+          card, make_header("Base"), make_rectangle_shape(90, 90));
+        item = transaction.append(card, make_header("Item"), Group());
+        transaction.append(
+          item, make_header("Dot"), make_rectangle_shape(20, 20));
+        transaction.append(item,
+          make_header("Status", make_translation(5, 5)),
+          make_rectangle_shape(10, 10));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto make_grid = [&] (const NodeId& id) {
+        return dynamic_cast<const RepeatGridCommand&>(*require_undoable(
+          history, std::make_unique<RepeatGridCommand>(
+            std::vector{id}))).get_grid();
+      };
+      auto grid = NodeId();
+      if(is_ungrouped) {
+        grid = make_grid(item);
+      }
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, artboard, 300, 20);
+      auto get_item = [&] {
+        auto id = document.get(copy).m_children.back();
+        while(document.get(id).m_children.size() == 1 && !document.get(
+            document.get(id).m_children.front()).m_children.empty()) {
+          id = document.get(id).m_children.front();
+        }
+        return id;
+      };
+      auto dot = document.get(get_item()).m_children.front();
+      auto source = find_sources(document, copy, std::vector{dot}).at(dot);
+      edit(history, dot, std::make_unique<DeleteCommand>(std::vector{dot}));
+      auto require_removed = [&] {
+        auto group = get_item();
+        auto& children = document.get(group).m_children;
+        REQUIRE(resolve_node(document, children.front()).m_header.m_name ==
+          "Status");
+        auto& overrides = get_role(document, copy).m_overrides;
+        REQUIRE(overrides.m_removed == std::vector{source});
+        REQUIRE(overrides.m_owners ==
+          std::map<NodeId, NodeId>{{source, group}});
+        require_xd_form(document);
+      };
+      require_removed();
+      if(is_ungrouped) {
+        require_undoable(history,
+          std::make_unique<UngroupGridCommand>(std::vector{grid}));
+      } else {
+        make_grid(document.get(card).m_children.back());
+      }
+      require_removed();
+      history.execute(std::make_unique<ResetOverridesCommand>(
+        std::vector{copy}));
+      REQUIRE(document.get(get_item()).m_children.size() == 2);
+    }
+  }
 }

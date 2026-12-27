@@ -8394,7 +8394,11 @@ namespace {
           return;
         }
         auto list = *children;
-        auto cleared = [&] (const auto& child) {
+        auto is_cleared = [&] (const Context& scope,
+            const Overrides& overrides, const NodeId& child) {
+          if(find_recorder(scope, overrides, child) != id) {
+            return false;
+          }
           auto removed = std::unordered_set<NodeId>({child});
           mark_mirrored(removed, list);
           return std::any_of(list.begin(), list.end(),
@@ -8403,11 +8407,13 @@ namespace {
         for(auto scope = find_context(id); scope;
             scope = find_outer_context(*scope)) {
           if(auto overrides = get_overrides(*scope); overrides &&
-              std::any_of(overrides->m_removed.begin(),
-                overrides->m_removed.end(), cleared)) {
+              std::ranges::any_of(overrides->m_removed,
+                [&] (const auto& child) {
+                  return is_cleared(*scope, *overrides, child);
+                })) {
             edit_overrides(*scope, [&] (auto& overrides) {
               std::erase_if(overrides.m_removed, [&] (const auto& child) {
-                return cleared(child);
+                return is_cleared(*scope, overrides, child);
               });
               drop_owners(overrides);
             });

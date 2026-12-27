@@ -2440,6 +2440,51 @@ TEST_SUITE("ComponentRoundTrip") {
     check(reopened, reopened_editor);
   }
 
+  TEST_CASE("layer_removed_from_group_wrapped_in_main") {
+    auto document = Document();
+    auto card = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card, make_header("Base"),
+        make_rectangle(90, 90, make_color(0, 0, 0)));
+      item = transaction.append(card, make_header("Item"), Group());
+      transaction.append(item, make_header("Dot"),
+        make_rectangle(20, 20, make_color(255, 0, 0)));
+      transaction.append(item, make_header("Status"),
+        make_rectangle(10, 10, make_color(0, 255, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    card = made.get_main();
+    auto copy = insert(editor, made.get_component(), NodeId());
+    auto dot = find_layer(document, copy, "Dot");
+    execute(
+      editor, dot, std::make_unique<DeleteCommand>(std::vector{dot}));
+    item = document.get(card).m_children.back();
+    execute(
+      editor, item, std::make_unique<RepeatGridCommand>(std::vector{item}));
+    auto require_removed = [&] (const Document& document) {
+      REQUIRE(!find_layer(document, card, "Dot").is_nil());
+      REQUIRE(find_layer(document, copy, "Dot").is_nil());
+      auto status = find_layer(document, copy, "Status");
+      REQUIRE(!status.is_nil());
+      auto& overrides =
+        get_instance_role(document.get(copy))->m_overrides;
+      REQUIRE(overrides.m_removed.size() == 1);
+      REQUIRE(overrides.m_owners.at(overrides.m_removed.front()) ==
+        document.get(status).m_parent);
+    };
+    require_removed(document);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_removed(reopened);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();
