@@ -2223,9 +2223,9 @@ namespace {
     }
   }
 
-  void drop_inserted(Context& context, const Originals& originals,
-      const std::vector<NodeId>& children, std::vector<NodeId>& previous,
-      std::vector<NodeId>& counterparts) {
+  void drop_inserted(Context& context, const Analysis& analysis,
+      const Originals& originals, const std::vector<NodeId>& children,
+      std::vector<NodeId>& previous, std::vector<NodeId>& counterparts) {
     auto is_new = [&] (const auto& id) {
       return is_inserted(originals, id);
     };
@@ -2242,6 +2242,14 @@ namespace {
     std::erase_if(copies, [&] (const auto& id) {
       return !is_new(id);
     });
+    auto is_earlier = [&] (const auto& id) {
+      return !analysis.m_arrived.contains(id);
+    };
+    if(inserted.size() != copies.size() &&
+        std::ranges::is_partitioned(children, is_earlier)) {
+      inserted.erase(std::ranges::find_if_not(inserted, is_earlier),
+        inserted.end());
+    }
     if(inserted.size() == copies.size()) {
       previous.insert(previous.end(), inserted.begin(), inserted.end());
       kept.insert(kept.end(), copies.begin(), copies.end());
@@ -2284,7 +2292,8 @@ namespace {
     }
     auto counterparts = target_node->m_children;
     if(is_restructured && counterparts.size() != previous.size()) {
-      drop_inserted(context, originals, children, previous, counterparts);
+      drop_inserted(
+        context, analysis, originals, children, previous, counterparts);
     }
     if(counterparts.size() != previous.size()) {
       return;
