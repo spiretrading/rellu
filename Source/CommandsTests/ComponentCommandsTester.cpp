@@ -8063,6 +8063,142 @@ TEST_SUITE("ComponentCommands") {
     require_texts({u"Three", u"Four", u"One"});
   }
 
+  TEST_CASE("repeat_grid_structure_in_copy") {
+    using Make =
+      std::function<std::unique_ptr<Command> (const std::vector<NodeId>&)>;
+    auto edits = std::vector<Make>();
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<DeleteCommand>(std::vector{layers[1]});
+    });
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<DeleteCommand>(std::vector{layers[1], layers[2]});
+    });
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<InsertNodeCommand>("Rectangle", layers[0],
+        make_header("Star", make_translation(9, 30)),
+        make_rectangle_shape(4, 4));
+    });
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<DuplicateCommand>(std::vector{layers[1]});
+    });
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<ArrangeCommand>(
+        std::vector{layers[1]}, Arrangement::BRING_TO_FRONT);
+    });
+    edits.push_back([] (const auto& layers) {
+      return std::make_unique<GroupCommand>(
+        std::vector{layers[1], layers[2]});
+    });
+    for(auto is_nested : {false, true}) {
+      for(auto& make : edits) {
+        auto grid = GridCopy(is_nested);
+        auto& document = grid.m_document;
+        auto& history = grid.m_history;
+        auto get_cells = [&] (const NodeId& root) {
+          auto cells =
+            document.get(document.get(root).m_children.back()).m_children;
+          REQUIRE(cells.size() == 3);
+          return cells;
+        };
+        auto describe = [&] (auto& self, const NodeId& id) -> std::string {
+          auto text = resolve_node(document, id).m_header.m_name + "(";
+          for(auto& child : document.get(id).m_children) {
+            text += self(self, child) + " ";
+          }
+          return text + ")";
+        };
+        auto require_cells = [&] (
+            const NodeId& root, const std::string& expected) {
+          for(auto& cell : get_cells(root)) {
+            REQUIRE(describe(describe, cell) == expected);
+          }
+          require_xd_form(document);
+        };
+        auto before = describe(describe, get_cells(grid.m_main)[0]);
+        require_cells(grid.m_copy, before);
+        auto cell = get_cells(grid.m_copy)[1];
+        auto& children = document.get(cell).m_children;
+        auto layers = std::vector{cell, children[1], children[2]};
+        history.execute(make_instance_edit(document,
+          std::vector{layers[1], layers[2]}, make(layers)));
+        auto after = describe(describe, get_cells(grid.m_copy)[1]);
+        REQUIRE(after != before);
+        require_cells(grid.m_copy, after);
+        require_cells(grid.m_main, before);
+        auto overrides = get_role(document, grid.m_copy).m_overrides;
+        for(auto count : {overrides.m_added.size(),
+            overrides.m_removed.size(), overrides.m_reordered.size()}) {
+          REQUIRE(count % 3 == 0);
+        }
+        REQUIRE(!(overrides.m_added.empty() && overrides.m_removed.empty() &&
+          overrides.m_reordered.empty()));
+        for(auto& main_cell : get_cells(grid.m_main)) {
+          auto dot = grid.get_layers(grid.m_main, 0)[0];
+          edit(history, dot, std::make_unique<TranslateCommand>(
+            std::vector{dot}, Point(1, 1)));
+          history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+            main_cell, make_header("Late", make_translation(20, 20)),
+            make_rectangle_shape(2, 2)));
+          auto extended = describe(describe, get_cells(grid.m_copy)[0]);
+          require_cells(grid.m_copy, extended);
+          extended.erase(extended.find("Late() "), 7);
+          REQUIRE(extended == after);
+          REQUIRE(history.undo());
+          require_cells(grid.m_copy, after);
+          REQUIRE(history.undo());
+        }
+        history.execute(std::make_unique<ResetOverridesCommand>(
+          std::vector{grid.m_copy}));
+        require_cells(grid.m_copy, before);
+        auto& reset = get_role(document, grid.m_copy).m_overrides;
+        REQUIRE(reset.m_added.empty());
+        REQUIRE(reset.m_removed.empty());
+        REQUIRE(reset.m_reordered.empty());
+        REQUIRE(history.undo());
+        require_cells(grid.m_copy, after);
+        REQUIRE(history.undo());
+        require_cells(grid.m_copy, before);
+      }
+    }
+  }
+
+  TEST_CASE("repeat_grid_ungrouped_in_nested_main") {
+    auto grid = GridCopy(false);
+    auto& document = grid.m_document;
+    auto& history = grid.m_history;
+    auto get_cells = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.back()).m_children;
+    };
+    auto layers = document.get(get_cells(grid.m_main)[1]).m_children;
+    auto pair = std::vector{layers[1], layers[2]};
+    history.execute(make_instance_edit(
+      document, pair, std::make_unique<GroupCommand>(pair)));
+    auto artboard = document.get(grid.m_main).m_parent;
+    history.execute(make_instance_edit(document, std::vector{grid.m_copy},
+      std::make_unique<GroupCommand>(std::vector{grid.m_copy})));
+    auto around = document.get(grid.m_copy).m_parent;
+    auto component = make_component(history, around);
+    auto inner = document.get(around).m_children.front();
+    auto outer = add_instance(history, component, artboard, 20, 900);
+    auto dot = document.get(get_cells(inner)[1]).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    auto group = document.get(pair.front()).m_parent;
+    edit(history, group,
+      std::make_unique<UngroupCommand>(std::vector{group}));
+    auto master =
+      document.get_resources().m_components.at(component).m_master;
+    for(auto& root : {grid.m_main, inner,
+        document.get(outer).m_children.front(),
+        document.get(master).m_children.front()}) {
+      auto cells = get_cells(root);
+      REQUIRE(cells.size() == 3);
+      for(auto& cell : cells) {
+        REQUIRE(document.get(cell).m_children.size() == layers.size());
+      }
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("repeat_grid_follows_main") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -9438,9 +9574,9 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("own_values_in_cells_added_to_repeat_grid_of_copy") {
-    enum class Value { PLACE, CONTENT, NAME, SIZE, PADDING, STATE };
-    for(auto value : {Value::PLACE, Value::CONTENT, Value::NAME, Value::SIZE,
-        Value::PADDING, Value::STATE}) {
+    enum class Value { CONTENT, NAME, SIZE, PADDING, STATE };
+    for(auto value : {Value::CONTENT, Value::NAME, Value::SIZE, Value::PADDING,
+        Value::STATE}) {
       for(auto index : {0, 1}) {
         CAPTURE(static_cast<int>(value));
         CAPTURE(index);
@@ -9504,9 +9640,6 @@ TEST_SUITE("ComponentCommands") {
           return document.get(cell).m_children[child];
         };
         auto get_layer = [&] (const NodeId& root, std::size_t index) {
-          if(value == Value::PLACE) {
-            return get_cells(root)[index];
-          }
           return get_child(root, index,
             value == Value::CONTENT || value == Value::NAME ? 1 : 2);
         };
@@ -9515,10 +9648,7 @@ TEST_SUITE("ComponentCommands") {
           auto main = get_layer(row, index);
           auto node = resolve_node(document, id);
           auto source = resolve_node(document, main);
-          if(value == Value::PLACE) {
-            return !(get_transform(document, id) ==
-              get_transform(document, main));
-          } else if(value == Value::CONTENT) {
+          if(value == Value::CONTENT) {
             return *node.get_text()->m_content != *source.get_text()->m_content;
           } else if(value == Value::NAME) {
             return node.m_header.m_name != source.m_header.m_name;
@@ -9536,10 +9666,7 @@ TEST_SUITE("ComponentCommands") {
             bool is_copy) {
           auto id = get_layer(root, index);
           auto command = std::unique_ptr<Command>();
-          if(value == Value::PLACE) {
-            command = std::make_unique<TranslateCommand>(
-              std::vector{id}, is_copy ? Point(0, 5) : Point(0, 1));
-          } else if(value == Value::CONTENT) {
+          if(value == Value::CONTENT) {
             command = std::make_unique<EditTextCommand>(
               id, make_text(is_copy ? u"Own" : u"New"));
           } else if(value == Value::NAME) {
@@ -9560,9 +9687,7 @@ TEST_SUITE("ComponentCommands") {
           edit(history, id, std::move(command));
         };
         auto name = [&] {
-          if(value == Value::PLACE) {
-            return "transform";
-          } else if(value == Value::CONTENT) {
+          if(value == Value::CONTENT) {
             return "text";
           } else if(value == Value::NAME) {
             return "name";

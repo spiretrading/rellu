@@ -7,6 +7,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -17,6 +18,7 @@
 #include "Rellu/Model/DocumentComparison.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
+#include "Rellu/Ui/Clipboard.hpp"
 
 using namespace Rellu;
 
@@ -354,6 +356,96 @@ TEST_SUITE("ComponentRoundTrip") {
       auto place = get_transform(reopened, id);
       REQUIRE(place.m_tx == doctest::Approx(cells));
       REQUIRE(place.m_ty == doctest::Approx(cells));
+    }
+  }
+
+  TEST_CASE("repeat_grid_cell_structure") {
+    for(auto is_pasted : {false, true}) {
+      auto document = Document();
+      auto row = NodeId();
+      {
+        auto transaction = Transaction(document);
+        row = transaction.append(NodeId(), make_header("Row"), Group());
+        auto cell = transaction.append(row, make_header("Cell"), Group());
+        transaction.append(cell, make_header("Dot"),
+          make_rectangle(8, 8, make_color(255, 0, 0)));
+        transaction.append(cell, make_header("Mark", make_translation(0, 10)),
+          make_rectangle(6, 4, make_color(0, 0, 255)));
+        transaction.append(cell, make_header("Bar", make_translation(0, 16)),
+          make_rectangle(6, 2, make_color(0, 0, 0)));
+        transaction.commit();
+      }
+      auto editor = Editor(document);
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{
+          document.get(row).m_children.front()}))).get_grid();
+      editor.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 18)));
+      auto& make = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{row})));
+      auto main = make.get_main();
+      auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(make.get_component(),
+          NodeId(), make_translation(0, 50)))).get_instance();
+      auto get_cells = [] (const Document& document, const NodeId& instance) {
+        auto grid = document.get(instance).m_children.front();
+        auto cells = document.get(grid).m_children;
+        REQUIRE(cells.size() == 3);
+        return cells;
+      };
+      auto require_names = [&] (const Document& document,
+          const NodeId& instance, const std::vector<std::string>& expected) {
+        for(auto& cell : get_cells(document, instance)) {
+          auto names = std::vector<std::string>();
+          for(auto& child : document.get(cell).m_children) {
+            names.push_back(
+              find_rendered_node(document, child)->m_header.m_name);
+          }
+          REQUIRE(names == expected);
+        }
+      };
+      auto cell = get_cells(document, copy)[1];
+      auto dot = document.get(cell).m_children.front();
+      editor.get_selection().select(dot);
+      auto expected = std::vector<std::string>({"Mark", "Bar"});
+      if(is_pasted) {
+        auto clipboard = Clipboard();
+        REQUIRE(clipboard.copy(document, std::vector{dot}));
+        auto target = PasteTarget();
+        target.m_selection = std::vector{dot};
+        target.m_container = cell;
+        editor.execute(clipboard.make_paste_command(target));
+        expected = std::vector<std::string>({"Dot", "Mark", "Bar", "Dot"});
+      } else {
+        editor.execute(std::make_unique<DeleteCommand>(std::vector{dot}));
+      }
+      require_names(document, copy, expected);
+      auto require_recorded = [&] (const Document& document) {
+        auto& overrides = document.get(
+          copy).get_group()->m_component_instance->m_overrides;
+        REQUIRE(overrides.m_added.size() == (is_pasted ? 3 : 0));
+        REQUIRE(overrides.m_removed.size() == (is_pasted ? 0 : 3));
+      };
+      require_recorded(document);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_recorded(reopened);
+      auto reopened_editor = Editor(reopened);
+      for(auto& cell : get_cells(reopened, main)) {
+        for(auto& layer :
+            std::vector<NodeId>(reopened.get(cell).m_children)) {
+          reopened_editor.get_selection().select(layer);
+          reopened_editor.execute(std::make_unique<TranslateCommand>(
+            std::vector{layer}, Point(1, 0), "Move"));
+          require_names(reopened, copy, expected);
+        }
+      }
+      require_round_trip(reopened);
+      reopened_editor.execute(std::make_unique<ResetOverridesCommand>(
+        std::vector{copy}));
+      require_names(reopened, copy, {"Dot", "Mark", "Bar"});
+      require_round_trip(reopened);
     }
   }
 
