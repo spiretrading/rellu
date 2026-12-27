@@ -5364,6 +5364,81 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("instance_laid_out_after_its_source") {
+    auto is_first = false;
+    auto is_last = false;
+    while(!is_first || !is_last) {
+      auto document = Document();
+      auto artboard = NodeId();
+      auto panel = NodeId();
+      auto item = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto frame = Artboard();
+        frame.m_frame = Rect(0, 0, 800, 300);
+        artboard = transaction.append(NodeId(), make_header("Artboard"), frame);
+        auto padded = Group();
+        padded.m_padding = Padding();
+        padded.m_padding->m_is_content_aware = true;
+        padded.m_padding->m_has_background = true;
+        panel = transaction.append(
+          artboard, make_header("Panel", make_translation(20, 20)), padded);
+        transaction.append(
+          panel, make_header("Backdrop"), make_rectangle_shape(102, 40));
+        auto body = Group();
+        body.m_stack = Stack(Orientation::VERTICAL);
+        body.m_stack->m_has_background = true;
+        body.m_stack->m_padding = Margins(6, 6, 6, 6);
+        auto content = transaction.append(panel, make_header("Body"), body);
+        transaction.append(
+          content, make_header("Surface"), make_rectangle_shape(102, 40));
+        auto bar = Group();
+        bar.m_stack = Stack(Orientation::HORIZONTAL);
+        auto list = transaction.append(
+          content, make_header("Bar", make_translation(6, 6)), bar);
+        auto last = transaction.append(list,
+          make_header("Item", make_translation(65, 0)),
+          make_rectangle_shape(25, 28));
+        item = transaction.append(list,
+          make_header("Item", make_translation(30, 0)),
+          make_rectangle_shape(30, 28));
+        auto first = transaction.append(
+          list, make_header("Item"), make_rectangle_shape(25, 28));
+        bar.m_stack->m_spacing = {{first, 5}, {item, 5}};
+        transaction.replace_payload(list, bar);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, panel);
+      auto master =
+        document.get_resources().m_components.at(component).m_master;
+      auto instance = add_instance(history, component, artboard, 300, 20);
+      auto copy = find_copy(
+        document, instance, get_master_node(document, panel, item));
+      edit(history, copy, make_fill(copy, make_color(0, 0, 255)));
+      (instance < document.get(master).m_children.back() ?
+        is_first : is_last) = true;
+      auto require_width = [&] (double width) {
+        for(auto& root : {panel, master, instance}) {
+          auto backdrop = document.get(root).m_children.front();
+          REQUIRE(get_local_bounds(document, backdrop)->m_width == width);
+          auto surface = document.get(
+            document.get(root).m_children.back()).m_children.front();
+          REQUIRE(get_local_bounds(document, surface)->m_width == width);
+        }
+      };
+      require_width(102);
+      history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{item}));
+      require_width(137);
+      REQUIRE(history.undo());
+      require_width(102);
+      REQUIRE(history.redo());
+      require_width(137);
+    }
+  }
+
   TEST_CASE("stack_item_removed_from_nested_instance") {
     auto document = Document();
     auto artboard = NodeId();

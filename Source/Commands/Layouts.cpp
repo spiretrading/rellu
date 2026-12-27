@@ -91,6 +91,15 @@ namespace {
         }
       }
 
+      template<typename F>
+      void for_each(F f) const {
+        for(auto& id : m_slots) {
+          if(!id.is_nil()) {
+            f(id);
+          }
+        }
+      }
+
       bool contains(const NodeId& id) const {
         if(id.is_nil()) {
           return m_has_nil;
@@ -3136,6 +3145,105 @@ namespace {
     }
     return analysis;
   }
+
+  class LayoutOrder {
+    public:
+      LayoutOrder(const Document& document, const Analysis& analysis)
+          : m_document(&document),
+            m_analysis(&analysis) {
+        auto entries = std::vector<std::pair<int, NodeId>>();
+        for(auto& entry : analysis.m_entries) {
+          entries.emplace_back(entry.second.m_depth, entry.first);
+        }
+        std::sort(entries.begin(), entries.end(),
+          [] (const auto& left, const auto& right) {
+            if(left.first != right.first) {
+              return left.first > right.first;
+            }
+            return left.second < right.second;
+          });
+        for(auto& entry : entries) {
+          auto& node = document.get(entry.second);
+          m_nested[find_holder(node)].push_back(entry.second);
+          for(auto& child : node.m_children) {
+            follow(document.get(child), entry.second);
+          }
+        }
+        analysis.m_containing.for_each([&] (const auto& id) {
+          auto node = document.find(id);
+          if(node && node->get_reference()) {
+            follow(*node, find_holder(*node));
+          }
+        });
+        m_groups.reserve(entries.size());
+        for(auto& entry : entries) {
+          visit(entry.second, 0);
+        }
+      }
+
+      const std::vector<NodeId>& get_groups() const {
+        return m_groups;
+      }
+
+    private:
+      const Document* m_document;
+      const Analysis* m_analysis;
+      std::unordered_map<NodeId, std::vector<NodeId>> m_nested;
+      std::unordered_map<NodeId, std::vector<NodeId>> m_followed;
+      std::unordered_map<NodeId, bool> m_visited;
+      std::vector<NodeId> m_groups;
+
+      NodeId find_holder(const Node& node) const {
+        auto id = node.m_parent;
+        for(auto depth = 0; !id.is_nil() && depth != MAXIMUM_DEPTH; ++depth) {
+          if(m_analysis->m_entries.contains(id)) {
+            return id;
+          }
+          auto parent = m_document->find(id);
+          if(!parent) {
+            break;
+          }
+          id = parent->m_parent;
+        }
+        return NodeId();
+      }
+
+      void follow(const Node& node, const NodeId& holder) {
+        if(!node.get_reference() || holder.is_nil()) {
+          return;
+        }
+        auto resolution =
+          resolve_reference(m_document->get_nodes(), node.get_id());
+        if(resolution &&
+            m_analysis->m_entries.contains(resolution->m_source)) {
+          m_followed[holder].push_back(resolution->m_source);
+        }
+      }
+
+      bool visit(const NodeId& id, int depth) {
+        auto [entry, is_new] = m_visited.emplace(id, false);
+        if(!is_new) {
+          return entry->second;
+        }
+        if(auto nested = m_nested.find(id); nested != m_nested.end()) {
+          for(auto& child : nested->second) {
+            if(!visit(child, depth)) {
+              m_visited.erase(id);
+              return false;
+            }
+          }
+        }
+        if(auto followed = m_followed.find(id);
+            followed != m_followed.end() && depth != MAXIMUM_DEPTH) {
+          for(auto& source : followed->second) {
+            visit(source, depth + 1);
+          }
+        }
+        m_groups.push_back(id);
+        m_visited[id] = true;
+        return true;
+      }
+  };
 }
 
 bool Rellu::can_be_background(const Node& node) {
@@ -3429,17 +3537,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
   if(analysis.m_entries.empty() && cleared.empty()) {
     return false;
   }
-  auto groups = std::vector<std::pair<int, NodeId>>();
-  for(auto& entry : analysis.m_entries) {
-    groups.emplace_back(entry.second.m_depth, entry.first);
-  }
-  std::sort(groups.begin(), groups.end(),
-    [] (const auto& left, const auto& right) {
-      if(left.first != right.first) {
-        return left.first > right.first;
-      }
-      return left.second < right.second;
-    });
+  auto groups = LayoutOrder(document, analysis).get_groups();
   auto originals = make_originals(document);
   auto floating = std::unordered_set<NodeId>(
     options.m_floating.begin(), options.m_floating.end());
@@ -3458,8 +3556,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     auto baselines = std::unordered_map<NodeId, Baseline>();
     auto shifted = std::vector<NodeId>();
     auto cells = std::unordered_map<NodeId, OriginalCell>();
-    for(auto& group : groups) {
-      auto& id = group.second;
+    for(auto& id : groups) {
       auto node = document.find(id);
       if(!node || !node->get_group()) {
         continue;
@@ -3483,8 +3580,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
         }
       }
     }
-    for(auto& group : groups) {
-      auto& id = group.second;
+    for(auto& id : groups) {
       auto& entry = analysis.m_entries.at(id);
       if(entry.m_reshaped.empty() &&
           is_recloned(document, options.m_recloned, id)) {
