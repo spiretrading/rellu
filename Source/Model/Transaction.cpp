@@ -710,6 +710,40 @@ void Transaction::replace_payload(const NodeId& id, Payload payload) {
   nodes.edit_slot(slot).m_payload = std::move(payload);
 }
 
+void Transaction::replace_node(NodeHeader header, Payload payload) {
+  check_open();
+  auto& nodes = m_document->m_nodes;
+  auto id = header.m_id;
+  auto slot = nodes.find_slot(id);
+  if(slot == NodeStore::NONE) {
+    throw make_error("Unknown node", id);
+  }
+  auto node = nodes.m_slots[slot].m_record.get();
+  auto kind = get_kind(payload);
+  if(kind == NodeKind::ARTBOARD && !m_document->is_on_canvas(id)) {
+    throw make_error("An artboard must be on the canvas", id);
+  }
+  if(!node->m_parent.is_nil() &&
+      !can_contain(nodes.get(node->m_parent).m_payload, kind)) {
+    throw make_error("Parent does not accept the node", id);
+  }
+  validate_payload(payload);
+  for(auto& child : node->m_children) {
+    if(!can_contain(payload, nodes.get(child).get_kind())) {
+      throw make_error("Payload does not accept the node's children", id);
+    }
+  }
+  fit_header(header);
+  touch(slot);
+  for(auto& child : node->m_children) {
+    touch(find_slot(child));
+  }
+  m_document->modify(id);
+  auto& record = nodes.edit_slot(slot);
+  record.m_header = std::move(header);
+  record.m_payload = std::move(payload);
+}
+
 ComponentId Transaction::add_component(Component component) {
   check_open();
   if(component.m_id.is_nil()) {

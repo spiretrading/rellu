@@ -120,6 +120,15 @@ namespace Rellu {
       void replace_payload(const NodeId& id, Payload payload);
 
       /**
+       * Replaces a node's header and payload, whose kind may differ from the
+       * node's. The node keeps its position, its children and the interactions
+       * it owns.
+       * @param header The new header, with the id of the node to replace.
+       * @param payload The new payload.
+       */
+      void replace_node(NodeHeader header, Payload payload);
+
+      /**
        * Adds a component whose master and state trees are unused roots.
        * @param component The component, whose id is generated if nil.
        * @return The component's id.
