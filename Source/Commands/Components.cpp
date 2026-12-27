@@ -5186,14 +5186,6 @@ namespace {
         return entry->second;
       }
 
-      const Node* find_former(const NodeId& id) {
-        index_unchanged();
-        if(auto entry = m_originals->find(id); entry != m_originals->end()) {
-          return entry->second;
-        }
-        return lookup_unchanged(id);
-      }
-
       std::optional<Node> find_shown_original(const NodeId& id, auto find) {
         auto shown = find(id);
         auto transform = std::optional<Matrix>();
@@ -5353,6 +5345,7 @@ namespace {
               name == "contentPadding" || name == "hasContentBackground" ||
               name == "stateId");
         });
+        index_unchanged();
         auto original = find_shown_original(
           id, [&] (const auto& id) { return find_former(id); });
         if(names.empty() || !original ||
