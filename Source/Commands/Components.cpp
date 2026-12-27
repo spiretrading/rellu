@@ -7047,9 +7047,10 @@ namespace {
       }
 
       std::size_t find_wrapped_index(const Context& context,
-          const NodeId& parent, const NodeId& source, std::size_t position) {
+          const NodeId& parent, const std::vector<NodeId>& sources,
+          std::size_t position, std::size_t index) {
         auto nodes = std::vector<NodeId>();
-        collect_subtree(*m_document, source, nodes);
+        collect_subtree(*m_document, sources[position], nodes);
         auto layers = std::unordered_set<NodeId>();
         for(auto i = std::size_t(1); i < nodes.size(); ++i) {
           auto& copies = get_copies(context, nodes[i]);
@@ -7058,14 +7059,18 @@ namespace {
           }
         }
         auto& children = m_document->get(parent).m_children;
+        auto siblings =
+          std::unordered_set<NodeId>(sources.begin(), sources.end());
+        auto count = std::size_t(0);
         for(auto i = std::size_t(0); i != children.size(); ++i) {
           if(layers.contains(children[i])) {
             continue;
           }
-          if(position == 0) {
+          if(i >= index && (count >= position ||
+              siblings.contains(get_source(context, children[i])))) {
             return i;
           }
-          --position;
+          ++count;
         }
         return children.size();
       }
@@ -7164,7 +7169,9 @@ namespace {
       }
 
       NodeId relocate(const Context& context, const NodeId& id,
-          const NodeId& source, std::size_t index, std::size_t position) {
+          const std::vector<NodeId>& source_children, std::size_t position,
+          std::size_t index) {
+        auto& source = source_children[position];
         auto copies = get_copies(context, source);
         if(copies.size() == 1) {
           auto copy = copies.front();
@@ -7191,7 +7198,7 @@ namespace {
         header.m_id = generate_node_id();
         auto payload = node.m_payload;
         auto copy = m_transaction->insert(id,
-          find_wrapped_index(context, id, source, position),
+          find_wrapped_index(context, id, source_children, position, index),
           std::move(header), std::move(payload));
         m_created.insert(copy);
         if(m_document->get(copy).get_group()->m_repeat_grid) {
@@ -7784,7 +7791,7 @@ namespace {
           }
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
-          auto copy = relocate(context, id, child, index, i);
+          auto copy = relocate(context, id, source_children, i, index);
           auto is_cloned = false;
           if(copy.is_nil() && former_cells) {
             auto cell = copies.find(

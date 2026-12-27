@@ -8728,6 +8728,53 @@ TEST_SUITE("ComponentCommands") {
     require_unchanged();
   }
 
+  TEST_CASE("layer_grouped_behind_own_layers_of_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto column = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_stack = Stack();
+      column = transaction.append(parts.m_artboard,
+        make_header("Column", make_translation(20, 100)), payload);
+      for(auto i = 0; i != 5; ++i) {
+        auto row = transaction.append(column,
+          make_header("Row", make_translation(0, 80 - 20 * i)), Group());
+        transaction.append(row, make_header("Bar"),
+          make_rectangle_shape(50, 10 + i));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, column);
+    auto instance =
+      add_instance(history, component, parts.m_artboard, 200, 100);
+    for(auto index : {0, 2}) {
+      history.execute(std::make_unique<DuplicateCommand>(
+        std::vector{document.get(instance).m_children[index]}));
+    }
+    auto rows = document.get(instance).m_children;
+    REQUIRE(rows.size() == 7);
+    auto places = std::vector<std::optional<Rect>>();
+    for(auto& row : rows) {
+      places.push_back(get_world_bounds(document, row));
+    }
+    require_undoable(history, std::make_unique<GroupCommand>(
+      std::vector{document.get(column).m_children[3]}));
+    auto children = document.get(instance).m_children;
+    REQUIRE(children.size() == rows.size());
+    REQUIRE(document.get(children[5]).m_children == std::vector{rows[5]});
+    children[5] = rows[5];
+    REQUIRE(children == rows);
+    for(auto i = std::size_t(0); i != rows.size(); ++i) {
+      CAPTURE(i);
+      REQUIRE(get_world_bounds(document, rows[i]) == places[i]);
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
