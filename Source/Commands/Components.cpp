@@ -2701,6 +2701,23 @@ namespace {
         write_sync_maps();
       }
 
+      bool is_left_behind(const NodeId& id, const NodeId& source) const {
+        auto& node = m_document->get(id);
+        auto parent = m_document->find(node.m_parent);
+        auto previous = lookup_unchanged(source);
+        if(!parent || !parent->get_reference() || !previous) {
+          return false;
+        }
+        auto original = lookup_unchanged(id);
+        if(!original) {
+          original = &node;
+        }
+        auto reference = original->get_reference();
+        auto place = reference ? reference->m_transform :
+          std::optional(original->m_header.m_transform);
+        return place && is_near(*place, previous->m_header.m_transform);
+      }
+
       void keep_shown_placements(
           const Context& main, std::vector<NodeId>& placed) {
         auto indices = std::unordered_map<NodeId, std::size_t>();
@@ -2708,6 +2725,15 @@ namespace {
           indices.try_emplace(id, indices.size());
         }
         auto copies = find_placed_copies(main, indices);
+        index_unchanged();
+        for(auto& id : placed) {
+          auto transform = m_document->get(id).m_header.m_transform;
+          for(auto& copy : copies[indices.at(id)]) {
+            if(is_left_behind(copy, id)) {
+              follow_place(main, copy, transform);
+            }
+          }
+        }
         std::erase_if(placed, [&] (const auto& id) {
           auto& node = m_document->get(id);
           return std::ranges::any_of(copies[indices.at(id)],

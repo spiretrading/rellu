@@ -299,7 +299,8 @@ namespace {
     auto parent = document.get(id).m_parent;
     auto index = get_index(document, id);
     auto children = document.get(id).m_children;
-    auto spacing = document.get(id).get_group()->m_stack->m_spacing;
+    auto& stack = document.get(id).get_group()->m_stack;
+    auto spacing = stack ? stack->m_spacing : std::map<NodeId, double>();
     auto header = NodeHeader();
     header.m_id = id;
     auto reference = Reference(
@@ -7311,6 +7312,112 @@ TEST_SUITE("ComponentCommands") {
       make_rect_mapping(bounds, target), "Resize", TransformMode::RESIZE,
       ResizeRule::RESPONSIVE, estimate_text_bounds), 20);
     require_edit(std::make_unique<SetOpacityCommand>(item, 0.5), 0);
+  }
+
+  TEST_CASE("nested_instance_beside_resized_stack_item") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto tag = make_component(history, parts.m_group);
+    auto card = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(10, 100)), Group());
+      row = transaction.append(
+        card, make_header("Row", make_translation(5, 5)), Group());
+      transaction.commit();
+    }
+    auto add_cell = [&] (double x) {
+      auto transaction = Transaction(document);
+      auto cell = transaction.append(
+        row, make_header("Cell", make_translation(x, 0)), Group());
+      transaction.append(cell, make_header("Body"),
+        make_rectangle_shape(40, 30));
+      transaction.append(cell, make_header("Edge", make_translation(40, 0)),
+        make_rectangle_shape(20, 30));
+      transaction.commit();
+      return cell;
+    };
+    auto right = add_cell(175);
+    auto label = add_instance(history, tag, row, 70, 0);
+    auto left = add_cell(0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, card);
+    auto master = document.get_resources().m_components.at(component).m_master;
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{label}, Point(0, 6)));
+    auto copy = add_instance(history, component, parts.m_artboard, 10, 200);
+    auto other = add_instance(history, component, parts.m_artboard, 10, 250);
+    auto refer_layers = [&] (const NodeId& id, auto& self) -> void {
+      if(document.get(id).get_reference() ||
+          get_instance_role(document.get(id))) {
+        return;
+      }
+      auto children = document.get(id).m_children;
+      if(children.empty()) {
+        refer(document, id);
+        return;
+      }
+      for(auto& child : children) {
+        self(child, self);
+      }
+      refer_with_layers(document, id);
+    };
+    for(auto& root : {card, copy, other}) {
+      refer_layers(document.get(root).m_children.front(), refer_layers);
+    }
+    {
+      auto offset = document.get(other).m_children.front();
+      auto transaction = Transaction(document);
+      auto reference = *document.get(offset).get_reference();
+      reference.m_transform = make_translation(12, 9);
+      transaction.replace_payload(offset, reference);
+      transaction.commit();
+    }
+    auto require_places = [&] (double middle, double last) {
+      for(auto& root : {card, master, copy, other}) {
+        auto& items =
+          document.get(document.get(root).m_children.front()).m_children;
+        REQUIRE(get_transform(document, items[2]) == Matrix());
+        REQUIRE(
+          get_transform(document, items[1]) == make_translation(middle, 6));
+        REQUIRE(get_transform(document, items[0]) == make_translation(last, 0));
+      }
+    };
+    auto require_edit = [&] (std::unique_ptr<Command> command, double change,
+        const NodeId& cell) {
+      auto middle = 70 + (cell == left ? change : 0);
+      REQUIRE(document.get(row).get_reference());
+      require_places(70, 175);
+      history.execute(std::move(command));
+      REQUIRE(get_local_bounds(document, cell)->m_width == 60 + change);
+      require_places(middle, middle + 105);
+      REQUIRE(history.undo());
+      require_places(70, 175);
+      REQUIRE(history.redo());
+      require_places(middle, middle + 105);
+      REQUIRE(history.undo());
+    };
+    for(auto& cell : {left, right}) {
+      auto edge = std::vector{document.get(cell).m_children.back()};
+      auto bounds = *get_world_bounds(document, edge.front());
+      auto make_resize = [&] (double width) {
+        return std::make_unique<TransformCommand>(edge,
+          make_rect_mapping(
+            bounds, Rect(bounds.m_x, bounds.m_y, width, bounds.m_height)),
+          "Resize", TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+          estimate_text_bounds);
+      };
+      require_edit(std::make_unique<DeleteCommand>(edge), -20, cell);
+      require_edit(make_resize(35), 15, cell);
+      require_edit(make_resize(5), -15, cell);
+      require_edit(std::make_unique<InsertNodeCommand>("Rectangle", cell,
+        make_header("Added", make_translation(60, 0)),
+        make_rectangle_shape(15, 30)), 15, cell);
+    }
   }
 
   TEST_CASE("stack_item_removed_from_nested_instance") {

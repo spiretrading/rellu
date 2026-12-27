@@ -2440,6 +2440,112 @@ TEST_SUITE("ComponentRoundTrip") {
     check(reopened, reopened_editor);
   }
 
+  TEST_CASE("nested_instance_beside_resized_stack_item") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto tag = NodeId();
+    auto card = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(
+        NodeId(), make_header("Tag", make_translation(0, 200)), Group());
+      transaction.append(tag, make_header("Plate"),
+        make_rectangle(80, 30, make_color(255, 0, 0)));
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      row = transaction.append(
+        card, make_header("Row", make_translation(5, 5)), Group());
+      transaction.commit();
+    }
+    auto add_cell = [&] (double x) {
+      auto transaction = Transaction(document);
+      auto cell = transaction.append(
+        row, make_header("Cell", make_translation(x, 0)), Group());
+      transaction.append(cell, make_header("Body"),
+        make_rectangle(40, 30, make_color(0, 255, 0)));
+      transaction.append(cell, make_header("Edge", make_translation(40, 0)),
+        make_rectangle(20, 30, make_color(0, 0, 255)));
+      transaction.commit();
+    };
+    auto make = [&] (const NodeId& id) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{id})));
+      return std::pair(made.get_component(), made.get_main());
+    };
+    add_cell(175);
+    auto label = insert(editor, make(tag).first, row);
+    execute(editor, label, std::make_unique<TranslateCommand>(
+      std::vector{label}, Point(70, 0)));
+    add_cell(0);
+    execute(editor, row, std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto [component, main] = make(card);
+    execute(
+      editor, main, std::make_unique<DeleteCommand>(std::vector{main}));
+    main = static_cast<const RestoreMainComponentCommand&>(*editor.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(0, 0)))).get_main();
+    auto copy = insert(editor, component, NodeId());
+    auto master =
+      document.get_resources().m_components.at(component).m_master;
+    for(auto& root : {main, copy}) {
+      auto id = document.get(root).m_children.front();
+      REQUIRE(document.get(id).get_group());
+      auto spacing = document.get(id).get_group()->m_stack->m_spacing;
+      auto children = document.get(id).m_children;
+      auto header = NodeHeader();
+      header.m_id = id;
+      auto reference = Reference(document.get(master).m_children.front());
+      reference.m_has_children = true;
+      auto transaction = Transaction(document);
+      for(auto& child : children) {
+        transaction.move(child, root, 0);
+      }
+      transaction.remove(id);
+      transaction.insert(root, 0, header, reference);
+      for(auto& child : children) {
+        transaction.move(child, id, document.get(id).m_children.size());
+        if(auto entry = spacing.find(child); entry != spacing.end()) {
+          auto header = document.get(child).m_header;
+          header.m_stack_margin = entry->second;
+          transaction.replace_header(std::move(header));
+        }
+      }
+      transaction.commit();
+    }
+    auto require_places = [&] (
+        const Document& document, double middle, double last) {
+      for(auto& root : {main, master, copy}) {
+        auto& items =
+          document.get(document.get(root).m_children.front()).m_children;
+        REQUIRE(get_transform(document, items[1]).m_tx == middle);
+        REQUIRE(get_transform(document, items[0]).m_tx == last);
+      }
+      require_round_trip(document);
+    };
+    auto check = [&] (Document& document, Editor& editor) {
+      require_places(document, 70, 175);
+      auto& row = document.get(document.get(main).m_children.front());
+      REQUIRE(row.get_reference());
+      auto edge = document.get(row.m_children.back()).m_children.back();
+      execute(
+        editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
+      require_places(document, 50, 155);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_places(reopened, 50, 155);
+      REQUIRE(editor.undo());
+      require_places(document, 70, 175);
+      REQUIRE(editor.redo());
+      require_places(document, 50, 155);
+    };
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    check(document, editor);
+    auto reopened_editor = Editor(reopened);
+    check(reopened, reopened_editor);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();
