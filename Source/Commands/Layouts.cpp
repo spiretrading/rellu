@@ -2315,6 +2315,20 @@ namespace {
     return record ? record->m_children : node.m_children;
   }
 
+  const std::vector<NodeId>& find_unsorted_children(const Analysis& analysis,
+      const Originals& originals, const Node& node) {
+    auto mask = analysis.m_masks.find(node.get_id());
+    auto record = originals.m_records.find(node.get_id());
+    if(mask == analysis.m_masks.end() ||
+        !is_set(mask->second, ChangeMask::CHILDREN) ||
+        record == originals.m_records.end() || !record->second ||
+        !std::ranges::is_permutation(
+          record->second->m_children, node.m_children)) {
+      return node.m_children;
+    }
+    return record->second->m_children;
+  }
+
   void match_cells(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source, const NodeId& target,
       int depth, CellSync& sync) {
@@ -2337,12 +2351,14 @@ namespace {
     }
     auto& children = is_restructured ? node->m_children :
       find_pass_children(context, *node);
-    if(children.size() != target_node->m_children.size()) {
+    auto& counterparts =
+      find_unsorted_children(analysis, originals, *target_node);
+    if(children.size() != counterparts.size()) {
       return;
     }
     for(auto i = std::size_t(0); i != children.size(); ++i) {
       auto& child = children[i];
-      auto& counterpart = target_node->m_children[i];
+      auto& counterpart = counterparts[i];
       sync.m_counterparts.emplace(child, counterpart);
       if(analysis.m_containing.contains(child) || !document.find(child)) {
         match_cells(context, analysis, originals, child, counterpart,
@@ -2536,7 +2552,8 @@ namespace {
         previous = children;
       }
     }
-    auto counterparts = target_node->m_children;
+    auto counterparts =
+      find_unsorted_children(analysis, originals, *target_node);
     if(is_restructured && counterparts.size() != previous.size()) {
       drop_inserted(context, originals, children, previous, counterparts);
     }

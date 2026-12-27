@@ -7877,6 +7877,37 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_restacked_in_cells") {
+    auto grid = GridCopy(false);
+    auto& document = grid.m_document;
+    auto get_names = [&] (const NodeId& root) {
+      auto names = std::vector<std::vector<std::string>>();
+      auto& children = document.get(root).m_children;
+      for(auto& cell : document.get(children.back()).m_children) {
+        names.emplace_back();
+        for(auto& child : document.get(cell).m_children) {
+          names.back().push_back(
+            resolve_node(document, child).m_header.m_name);
+        }
+      }
+      return names;
+    };
+    for(auto& root : {grid.m_main, grid.m_copy}) {
+      auto layers = std::vector<NodeId>();
+      auto& children = document.get(root).m_children;
+      for(auto& cell : document.get(children.back()).m_children) {
+        layers.push_back(document.get(cell).m_children.front());
+      }
+      auto names = get_names(root).front();
+      std::rotate(names.begin(), names.begin() + 1, names.end());
+      grid.m_history.execute(make_instance_edit(document, layers,
+        std::make_unique<ArrangeCommand>(
+          layers, Arrangement::BRING_TO_FRONT)));
+      REQUIRE(get_names(root) == std::vector(3, names));
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("repeat_grid_shared_properties") {
     for(auto is_nested : {false, true}) {
       for(auto i = std::size_t(0); i != 7; ++i) {
