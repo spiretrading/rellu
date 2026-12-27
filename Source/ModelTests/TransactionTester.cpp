@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Model/Transaction.hpp"
@@ -183,6 +184,78 @@ TEST_SUITE("Transaction") {
     transaction.replace_payload(sample.m_stack, group);
     REQUIRE(!document.get(sample.m_stack).get_group()->m_stack);
     transaction.commit();
+  }
+
+  TEST_CASE("replace_node") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto setup = Transaction(document);
+    auto child =
+      setup.append(sample.m_stack, NodeHeader(), Reference(sample.m_line));
+    auto interaction = setup.add_interaction(Interaction(
+      NodeId(), sample.m_stack, TapTrigger(), PreviousArtboard()));
+    setup.add_interaction(Interaction(
+      NodeId(), sample.m_text, TapTrigger(), PreviousArtboard()));
+    setup.commit();
+    auto published = std::vector<ChangeSet>();
+    auto subscription = document.subscribe([&] (const auto& changes) {
+      published.push_back(changes);
+    });
+    auto snapshot = take_snapshot(document);
+    auto siblings = document.get_children(sample.m_artboard);
+    auto shape_header = make_header("Shape");
+    shape_header.m_id = child;
+    auto shape = make_rectangle_shape(30, 40);
+    auto reinsertion = Transaction(document);
+    reinsertion.remove(child);
+    reinsertion.insert(sample.m_stack, 2, shape_header, shape);
+    reinsertion.commit();
+    auto reinserted = take_snapshot(document);
+    document.undo();
+    document.redo();
+    document.undo();
+    auto expected = std::exchange(published, std::vector<ChangeSet>());
+    auto replacement = Transaction(document);
+    replacement.replace_node(shape_header, shape);
+    replacement.commit();
+    REQUIRE(take_snapshot(document) == reinserted);
+    document.undo();
+    REQUIRE(take_snapshot(document) == snapshot);
+    document.redo();
+    REQUIRE(take_snapshot(document) == reinserted);
+    document.undo();
+    REQUIRE(published == expected);
+    published.clear();
+    auto header = make_header("Copy");
+    header.m_id = sample.m_stack;
+    auto reference = Reference(sample.m_scroll_group);
+    reference.m_has_children = true;
+    auto transaction = Transaction(document);
+    transaction.replace_node(header, reference);
+    auto originals = std::vector<NodeId>();
+    for(auto& entry : transaction.get_original_records()) {
+      REQUIRE(entry.second);
+      originals.push_back(entry.first);
+    }
+    REQUIRE(originals == std::vector<NodeId>(
+      {sample.m_stack, sample.m_rectangle, sample.m_ellipse, child}));
+    transaction.commit();
+    auto& node = document.get(sample.m_stack);
+    REQUIRE(node.m_header.m_name == "Copy");
+    REQUIRE(*node.get_reference() == reference);
+    REQUIRE(node.m_parent == sample.m_artboard);
+    REQUIRE(node.m_children ==
+      std::vector<NodeId>({sample.m_rectangle, sample.m_ellipse, child}));
+    REQUIRE(document.get_children(sample.m_artboard) == siblings);
+    auto& interactions = document.get_prototype().m_interactions;
+    REQUIRE(interactions.size() == 3);
+    REQUIRE(interactions[1].m_id == interaction);
+    auto changes = ChangeSet();
+    changes.m_modified.push_back(
+      NodeChange(sample.m_stack, published.front().m_modified.front().m_mask));
+    REQUIRE(published == std::vector<ChangeSet>({changes}));
+    document.undo();
+    REQUIRE(take_snapshot(document) == snapshot);
   }
 
   TEST_CASE("commit_unrecorded") {
@@ -550,6 +623,19 @@ TEST_SUITE("Transaction") {
       auto text = make_text(u"Hello");
       text.m_runs[0].m_length = 6;
       transaction.replace_payload(sample.m_text, text);
+    });
+    auto header = make_header("Replacement");
+    require_invalid(document, [&] (auto& transaction) {
+      header.m_id = unknown;
+      transaction.replace_node(header, Group());
+    });
+    require_invalid(document, [&] (auto& transaction) {
+      header.m_id = sample.m_stack;
+      transaction.replace_node(header, make_rectangle_shape(1, 1));
+    });
+    require_invalid(document, [&] (auto& transaction) {
+      header.m_id = sample.m_stack;
+      transaction.replace_node(header, Artboard());
     });
   }
 

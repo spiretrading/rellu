@@ -1622,7 +1622,6 @@ std::vector<NodeId> Rellu::materialize_reference(
   auto own = reference.m_has_children ? node->m_children :
     std::vector<NodeId>();
   auto parent = node->m_parent;
-  auto index = get_index(document, id);
   auto margin = get_item_margin(document, id);
   auto source = document.get(resolution->m_source);
   auto is_compound = source.get_shape() &&
@@ -1707,30 +1706,7 @@ std::vector<NodeId> Rellu::materialize_reference(
   if(is_stacked) {
     header.m_stack_margin = std::nullopt;
   }
-  auto holder = NodeId();
-  if(!own.empty()) {
-    holder = transaction.insert(parent, index + 1, NodeHeader(), Group());
-    for(auto i = std::size_t(0); i != own.size(); ++i) {
-      transaction.move(own[i], holder, i);
-    }
-  }
-  auto interactions = std::vector<Interaction>();
-  for(auto& interaction : document.get_prototype().m_interactions) {
-    if(interaction.m_owner == id) {
-      interactions.push_back(interaction);
-    }
-  }
-  transaction.remove(id);
-  transaction.insert(parent, index, std::move(header), std::move(payload));
-  for(auto& interaction : interactions) {
-    transaction.add_interaction(std::move(interaction));
-  }
-  if(!holder.is_nil()) {
-    for(auto i = std::size_t(0); i != own.size(); ++i) {
-      transaction.move(own[i], id, i);
-    }
-    transaction.remove(holder);
-  }
+  transaction.replace_node(std::move(header), std::move(payload));
   auto mapping = std::unordered_map<NodeId, NodeId>();
   for(auto i = std::size_t(0); i != sources.size(); ++i) {
     if(is_compound) {
