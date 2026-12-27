@@ -99,6 +99,24 @@ namespace {
     return removed;
   }
 
+  void remove_placed(const Document& document,
+      const std::vector<NodeId>& roots, ChangeSet& changes) {
+    remove_interiors(document, roots, changes);
+    auto placed = std::unordered_set<NodeId>();
+    for(auto& root : roots) {
+      if(auto node = document.find(root)) {
+        placed.insert(root);
+        placed.insert(node->m_parent);
+      }
+    }
+    std::erase_if(changes.m_inserted, [&] (const auto& id) {
+      return placed.contains(id);
+    });
+    std::erase_if(changes.m_modified, [&] (const auto& change) {
+      return placed.contains(change.m_id);
+    });
+  }
+
   void without_roots(ChangeSet& changes,
       const std::unordered_set<NodeId>& roots, auto refresh) {
     if(roots.empty()) {
@@ -310,6 +328,7 @@ const Command* History::execute(std::unique_ptr<Command> command) {
     return nullptr;
   }
   m_kept = command->get_kept_interiors();
+  m_placed = command->get_placed();
   auto edited = command->get_edited();
   m_layout.m_edited.insert(edited.begin(), edited.end());
   auto is_settled = refresh();
@@ -632,11 +651,20 @@ bool History::refresh() {
   m_layout.m_components = find_edited_components(*m_document, changes);
   refresh_components(
     *m_document, changes, m_layout.m_measurer, m_layout.m_recloned);
+  auto placed_groups = std::exchange(m_placed, std::vector<NodeId>());
   auto kept = std::exchange(m_kept, std::vector<NodeId>());
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
   auto interior = remove_interiors(*m_document, kept, changes);
   m_layout.m_recloned.insert(kept.begin(), kept.end());
   m_layout.m_kept = roots;
+  auto with_placed = [&] (auto refresh) {
+    if(placed_groups.empty()) {
+      return refresh(changes);
+    }
+    auto remaining = changes;
+    remove_placed(*m_document, placed_groups, remaining);
+    return refresh(remaining);
+  };
   auto recording = Guard(m_is_recording);
   if(refresh_compounds(*m_document, changes, m_filter, m_outliner)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
@@ -647,8 +675,9 @@ bool History::refresh() {
     return false;
   }
   auto stacks = std::unordered_set<NodeId>();
-  auto is_laid_out =
-    refresh_layouts(*m_document, changes, m_layout, stacks);
+  auto is_laid_out = with_placed([&] (const auto& changes) {
+    return refresh_layouts(*m_document, changes, m_layout, stacks);
+  });
   m_layout.m_recloned.clear();
   m_layout.m_kept.clear();
   if(is_laid_out) {
@@ -714,7 +743,9 @@ bool History::refresh() {
   if(!m_settle_hold && is_reverted()) {
     return false;
   }
-  auto layouts = get_changed_layouts(*m_document, changes);
+  auto layouts = with_placed([&] (const auto& changes) {
+    return get_changed_layouts(*m_document, changes);
+  });
   auto nodes = get_settled_nodes(*m_document, changes);
   if(m_settle_hold) {
     m_pending_layouts.insert(layouts.begin(), layouts.end());

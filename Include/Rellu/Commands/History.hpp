@@ -290,6 +290,7 @@ namespace Rellu {
         m_measured;
       LayoutOptions m_layout;
       std::vector<NodeId> m_kept;
+      std::vector<NodeId> m_placed;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
       std::optional<Point> m_pointer;

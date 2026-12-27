@@ -8,6 +8,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -237,8 +238,14 @@ TEST_SUITE("ComponentRoundTrip") {
   }
 
   TEST_CASE("layer_wrapped_in_main_with_master_in_another_frame") {
-    enum class Wrapper { GRID, GROUP, STACK };
-    for(auto wrapper : {Wrapper::GRID, Wrapper::GROUP, Wrapper::STACK}) {
+    enum class Wrapper {
+      GRID, GROUP, STACK, HORIZONTAL_SCROLL, VERTICAL_SCROLL, SCROLL
+    };
+    for(auto wrapper : {Wrapper::GRID, Wrapper::GROUP, Wrapper::STACK,
+        Wrapper::HORIZONTAL_SCROLL, Wrapper::VERTICAL_SCROLL,
+        Wrapper::SCROLL}) {
+      auto is_scrolled = wrapper == Wrapper::HORIZONTAL_SCROLL ||
+        wrapper == Wrapper::VERTICAL_SCROLL || wrapper == Wrapper::SCROLL;
       auto document = Document();
       auto editor = Editor(document);
       auto note = NodeId();
@@ -317,6 +324,24 @@ TEST_SUITE("ComponentRoundTrip") {
             REQUIRE(find_rendered_node(document, grid)->get_group()->
               m_repeat_grid->m_size == Size(50, 18));
           }
+          if(is_wrapped && is_scrolled) {
+            auto title = find_layer(document, root, "Title");
+            auto group = document.get(title).m_parent;
+            auto main_group =
+              document.get(find_layer(document, note, "Title")).m_parent;
+            REQUIRE(find_rendered_node(document, group)->get_group()->
+              m_scroll_group);
+            auto shown = *get_bounds(
+              document, group, *invert(frame) *
+                get_world_transform(document, group));
+            auto main_shown = *get_bounds(document, main_group,
+              *invert(get_world_transform(document, note)) *
+                get_world_transform(document, main_group));
+            REQUIRE(shown.m_x == doctest::Approx(main_shown.m_x));
+            REQUIRE(shown.m_y == doctest::Approx(main_shown.m_y));
+            REQUIRE(shown.m_width == doctest::Approx(main_shown.m_width));
+            REQUIRE(shown.m_height == doctest::Approx(main_shown.m_height));
+          }
         }
       };
       require_places(document, false);
@@ -325,6 +350,15 @@ TEST_SUITE("ComponentRoundTrip") {
       if(wrapper == Wrapper::GRID) {
         execute(editor, title,
           std::make_unique<RepeatGridCommand>(std::vector{title}));
+      } else if(is_scrolled) {
+        auto direction = ScrollDirection::PANNING;
+        if(wrapper == Wrapper::HORIZONTAL_SCROLL) {
+          direction = ScrollDirection::HORIZONTAL;
+        } else if(wrapper == Wrapper::VERTICAL_SCROLL) {
+          direction = ScrollDirection::VERTICAL;
+        }
+        execute(editor, title, std::make_unique<ScrollGroupCommand>(
+          std::vector{title}, direction));
       } else {
         auto layers = std::vector{title};
         if(wrapper == Wrapper::STACK) {
@@ -1184,6 +1218,23 @@ TEST_SUITE("ComponentRoundTrip") {
       while(editor.get_history().get_undo_count() > count) {
         REQUIRE(editor.undo());
       }
+      require_boxes(get_all(document), expected);
+      auto scroll = static_cast<const ScrollGroupCommand&>(*editor.execute(
+        std::make_unique<ScrollGroupCommand>(
+          std::vector{edited}, ScrollDirection::VERTICAL))).get_group();
+      require_boxes(get_all(document), expected);
+      REQUIRE(has_own_place(document, find_grid(document, narrow)));
+      REQUIRE(!has_own_place(document, find_knob(document, narrow)));
+      execute(editor, dot, std::make_unique<TranslateCommand>(
+        std::vector{dot}, Point(0, 2)));
+      REQUIRE(get_boxes(document, narrow)[2] == expected[20]);
+      REQUIRE(editor.undo());
+      execute(editor, scroll,
+        std::make_unique<UngroupCommand>(std::vector{scroll}));
+      require_boxes(get_all(document), expected);
+      REQUIRE(has_own_place(document, find_knob(document, narrow)));
+      REQUIRE(editor.undo());
+      REQUIRE(editor.undo());
       require_boxes(get_all(document), expected);
     }
   }
@@ -2679,6 +2730,92 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(document.find(group));
     REQUIRE(get_instance_role(document.get(group))->m_component == inner);
     REQUIRE(!document.find(converted));
+  }
+
+  TEST_CASE("stacks_kept_by_making_component") {
+    for(auto name : {"Middle", "Stack", "Holder"}) {
+      CAPTURE(name);
+      auto document = Document();
+      auto editor = Editor(document);
+      auto holder = NodeId();
+      auto neighbour = NodeId();
+      {
+        auto transaction = Transaction(document);
+        holder = transaction.append(NodeId(), make_header("Holder"), Group());
+        auto stack = transaction.append(holder,
+          make_header("Stack", make_translation(10, 10)), Group());
+        auto group = Group();
+        group.m_stack = Stack();
+        group.m_stack->m_orientation = Orientation::VERTICAL;
+        auto position = 60;
+        for(auto item : {"Last", "Middle", "First"}) {
+          auto padded = Group();
+          padded.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+          auto id = transaction.append(stack,
+            make_header(item, make_translation(0, position)),
+            std::move(padded));
+          auto background = make_header("Background");
+          background.m_is_visible = false;
+          transaction.append(id, std::move(background),
+            make_rectangle(26, 22, make_color(200, 200, 200)));
+          transaction.append(id, make_header("Swatch", make_translation(2, 2)),
+            make_rectangle(22, 18, make_color(255, 0, 0)));
+          group.m_stack->m_spacing.emplace(id, 0);
+          neighbour = id;
+          position -= 22;
+        }
+        transaction.replace_payload(stack, std::move(group));
+        transaction.append(holder, make_header("Below",
+          make_translation(0, 120)), make_rectangle(40, 4, Color()));
+        transaction.commit();
+      }
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto item : {"First", "Middle", "Last"}) {
+          auto swatch = find_layer(document,
+            find_layer(document, document.get_children(NodeId()).front(), item),
+            "Swatch");
+          boxes.push_back(*get_bounds(
+            document, swatch, get_world_transform(document, swatch)));
+        }
+        return boxes;
+      };
+      auto expected = get_boxes(document);
+      auto nudge = [&] {
+        execute(editor, neighbour, std::make_unique<TranslateCommand>(
+          std::vector{neighbour}, Point(3, 0)));
+        auto boxes = get_boxes(document);
+        REQUIRE(editor.undo());
+        return boxes;
+      };
+      auto nudged = nudge();
+      REQUIRE(nudged != expected);
+      REQUIRE(get_boxes(document) == expected);
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(
+          std::vector{find_layer(document, holder, name)})));
+      auto component = made.get_component();
+      REQUIRE(get_boxes(document) == expected);
+      auto swatch = find_layer(document,
+        document.get_resources().m_components.at(component).m_master,
+        "Swatch");
+      auto main_swatch = find_layer(document, made.get_main(), "Swatch");
+      auto get_place = [&] (const NodeId& root, const NodeId& id) {
+        return *invert(get_world_transform(document, root)) *
+          get_world_transform(document, id);
+      };
+      REQUIRE(get_place(
+        document.get_resources().m_components.at(component).m_master, swatch) ==
+          get_place(made.get_main(), main_swatch));
+      REQUIRE(nudge() == nudged);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      REQUIRE(get_boxes(reopened) == expected);
+      REQUIRE(editor.undo());
+      REQUIRE(get_boxes(document) == expected);
+      REQUIRE(editor.redo());
+      REQUIRE(get_boxes(document) == expected);
+    }
   }
 
   TEST_CASE("ungrouped") {
