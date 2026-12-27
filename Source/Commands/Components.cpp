@@ -2087,6 +2087,18 @@ namespace {
     NodeId m_source;
   };
 
+  struct FormerCells {
+    std::vector<NodeId> m_cells;
+    std::unordered_set<NodeId> m_index;
+    std::size_t m_former_columns;
+    std::size_t m_columns;
+  };
+
+  struct ClonedCell {
+    std::unordered_map<NodeId, NodeId> m_layers;
+    std::unordered_map<NodeId, NodeId> m_sources;
+  };
+
   struct LayoutJob {
     const Context* m_context;
     std::pair<double, double> m_growth;
@@ -2467,6 +2479,10 @@ namespace {
 
       const std::unordered_set<NodeId>& get_recloned() const {
         return m_recloned;
+      }
+
+      const std::unordered_set<NodeId>& get_padded() const {
+        return m_padded;
       }
 
       bool has_own_layers(const NodeId& root) const {
@@ -3148,6 +3164,8 @@ namespace {
       std::unordered_set<NodeId> m_removed;
       bool m_is_padding_kept = false;
       bool m_is_following_layouts = false;
+      std::unordered_set<NodeId> m_followed_paddings;
+      std::unordered_set<NodeId> m_padded;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
@@ -5862,6 +5880,10 @@ namespace {
             sync_copy(dependent, copy, event.m_id, event.m_mask);
           }
         }
+        if(m_is_following_layouts &&
+            is_set(event.m_mask, LAYOUT_CHANGES | ChangeMask::TEXT)) {
+          note_padded(event.m_id);
+        }
       }
 
       void index_unchanged() {
@@ -6091,6 +6113,61 @@ namespace {
         return target;
       }
 
+      bool is_padded(const NodeId& id) const {
+        auto resolution = resolve_reference(m_document->get_nodes(), id);
+        auto source =
+          m_document->find(resolution ? resolution->m_source : id);
+        auto group = source ? source->get_group() : nullptr;
+        return group && !group->m_stack && group->m_padding &&
+          group->m_padding->m_has_background &&
+          group->m_padding->m_is_content_aware;
+      }
+
+      template<typename F>
+      void for_each_padded(const NodeId& id, F&& f) const {
+        auto current = id;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto node = m_document->find(current);
+          if(!node) {
+            return;
+          }
+          if(is_padded(current)) {
+            f(current);
+          }
+          current = node->m_parent;
+        }
+      }
+
+      void note_padded(const NodeId& id) {
+        auto pending = std::vector<NodeId>();
+        for_each_padded(id, [&] (const auto& padded) {
+          pending.push_back(padded);
+        });
+        while(!pending.empty()) {
+          auto padded = pending.back();
+          pending.pop_back();
+          auto tree = find_tree(padded);
+          if(!m_followed_paddings.insert(padded).second ||
+              !is_definition(tree)) {
+            continue;
+          }
+          for(auto& dependent : get_dependents(tree)) {
+            if(dependent.m_kind == ContextKind::MAIN) {
+              continue;
+            }
+            for(auto& child : m_document->get(padded).m_children) {
+              for(auto& copy : get_materialized_copies(dependent, child)) {
+                auto node = m_document->find(copy);
+                if(node && is_padded(node->m_parent) &&
+                    m_padded.insert(node->m_parent).second) {
+                  pending.push_back(node->m_parent);
+                }
+              }
+            }
+          }
+        }
+      }
+
       void sync_copy(const Context& context, const NodeId& id,
           const NodeId& source, ChangeMask mask) {
         auto node = m_document->find(id);
@@ -6122,6 +6199,14 @@ namespace {
         }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
+        }
+        if(is_changed && m_is_following_layouts &&
+            context.m_kind != ContextKind::MAIN &&
+            is_set(mask, LAYOUT_CHANGES | ChangeMask::TEXT)) {
+          for_each_padded(id, [&] (const auto& padded) {
+            m_padded.insert(padded);
+          });
+          note_padded(id);
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
@@ -7277,6 +7362,195 @@ namespace {
         }
       }
 
+      std::optional<FormerCells> find_former_cells(const NodeId& source) {
+        auto group = m_document->get(source).get_group();
+        if(!group || !group->m_repeat_grid) {
+          return std::nullopt;
+        }
+        index_unchanged();
+        auto former = find_former(source);
+        auto former_group = former ? former->get_group() : nullptr;
+        if(!former_group || !former_group->m_repeat_grid ||
+            former->m_children.empty()) {
+          return std::nullopt;
+        }
+        auto cells = FormerCells();
+        cells.m_cells = former->m_children;
+        cells.m_index.insert(cells.m_cells.begin(), cells.m_cells.end());
+        cells.m_former_columns = static_cast<std::size_t>(
+          std::max(former_group->m_repeat_grid->m_column_count, 1));
+        cells.m_columns = static_cast<std::size_t>(
+          std::max(group->m_repeat_grid->m_column_count, 1));
+        return cells;
+      }
+
+      NodeId find_former_cell(const FormerCells& cells, const NodeId& cell,
+          std::size_t position) const {
+        if(cells.m_index.contains(cell)) {
+          return NodeId();
+        }
+        auto count = cells.m_cells.size();
+        auto rows =
+          (count + cells.m_former_columns - 1) / cells.m_former_columns;
+        auto row = std::min(position / cells.m_columns, rows - 1);
+        auto column =
+          std::min(position % cells.m_columns, cells.m_former_columns - 1);
+        return cells.m_cells[
+          std::min(row * cells.m_former_columns + column, count - 1)];
+      }
+
+      bool is_shown_as_source(const NodeId& id) const {
+        auto& node = m_document->get(id);
+        auto reference = node.get_reference();
+        return reference && !reference->m_transform && std::ranges::all_of(
+          node.m_children, [&] (const auto& child) {
+            return is_shown_as_source(child);
+          });
+      }
+
+      bool match_layers(const NodeId& id, const NodeId& other,
+          std::unordered_map<NodeId, NodeId>& matches) const {
+        auto& node = m_document->get(id);
+        auto& counterpart = m_document->get(other);
+        if(node.m_payload.index() != counterpart.m_payload.index() ||
+            node.m_children.size() != counterpart.m_children.size()) {
+          return false;
+        }
+        matches.emplace(id, other);
+        for(auto i = std::size_t(0); i != node.m_children.size(); ++i) {
+          if(!match_layers(
+              node.m_children[i], counterpart.m_children[i], matches)) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      NodeId clone_cell(const Context& context, const NodeId& id,
+          std::size_t index, const NodeId& cell, const NodeId& cell_source,
+          const NodeId& source, std::vector<ClonedCell>& cloned,
+          std::map<NodeId, NodeId>& inserted) {
+        if(is_shown_as_source(cell)) {
+          return NodeId();
+        }
+        auto clone = ClonedCell();
+        if(!match_layers(cell_source, source, clone.m_sources)) {
+          return NodeId();
+        }
+        auto former_transform = get_transform(*m_document, cell_source);
+        auto inverse = Rellu::invert(former_transform);
+        if(!inverse) {
+          return NodeId();
+        }
+        auto offset = get_transform(*m_document, source) * *inverse;
+        auto sources = get_sources(context, cell);
+        for(auto& entry : sources) {
+          if(get_nested_role(entry.first)) {
+            write_sync_map(entry.first);
+          }
+        }
+        auto copy = clone_subtree(
+          *m_document, *m_transaction, cell, id, index, clone.m_layers);
+        for(auto& entry : sources) {
+          auto match = clone.m_sources.find(entry.second);
+          if(match == clone.m_sources.end()) {
+            continue;
+          }
+          auto& layer = clone.m_layers.at(entry.first);
+          if(auto reference = m_document->get(layer).get_reference()) {
+            auto target = *reference;
+            target.m_source = match->second;
+            m_transaction->replace_payload(layer, std::move(target));
+          }
+          auto owner = find_instance(
+            *m_document, m_document->get(layer).m_parent);
+          if(owner.is_nil() || !is_ancestor(*m_document, copy, owner)) {
+            inserted.emplace(layer, match->second);
+            add_copy(context, layer, match->second);
+          }
+        }
+        for(auto& entry : clone.m_layers) {
+          if(get_nested_role(entry.second)) {
+            edit_role(*m_document, *m_transaction, entry.second,
+              [&] (auto& role) {
+                for(auto& mapped : role.m_sync_map) {
+                  remap(mapped.second, clone.m_sources);
+                }
+                remap_sources(role.m_overrides, clone.m_sources);
+              });
+          }
+        }
+        set_place(copy, offset * get_transform(*m_document, cell));
+        cloned.push_back(std::move(clone));
+        return copy;
+      }
+
+      void remap_sources(Overrides& overrides,
+          const std::unordered_map<NodeId, NodeId>& sources) const {
+        for(auto& id : overrides.m_removed) {
+          remap(id, sources);
+        }
+        remap_keys(overrides.m_reordered, sources);
+        remap_keys(overrides.m_owners, sources);
+      }
+
+      void keep_cloned_overrides(
+          const NodeId& id, const std::vector<ClonedCell>& cloned) {
+        if(cloned.empty()) {
+          return;
+        }
+        for(auto scope = find_context(id); scope;
+            scope = find_outer_context(*scope)) {
+          auto overrides = get_overrides(*scope);
+          if(!overrides) {
+            continue;
+          }
+          auto copied = *overrides;
+          auto added = std::unordered_set<NodeId>(
+            overrides->m_added.begin(), overrides->m_added.end());
+          auto removed = std::unordered_set<NodeId>(
+            overrides->m_removed.begin(), overrides->m_removed.end());
+          for(auto& cell : cloned) {
+            auto copy_entries = [&] (const auto& entries, auto& copies,
+                const NodeId& layer, const NodeId& copy) {
+              if(auto entry = entries.find(layer); entry != entries.end()) {
+                auto match = entry->second;
+                remap(match, cell.m_layers);
+                remap(match, cell.m_sources);
+                copies.insert_or_assign(copy, match);
+              }
+            };
+            for(auto& [layer, copy] : cell.m_layers) {
+              if(auto names = overrides->m_properties.find(layer);
+                  names != overrides->m_properties.end()) {
+                copied.m_properties.insert_or_assign(copy, names->second);
+              }
+              if(added.contains(layer)) {
+                copied.m_added.push_back(copy);
+              }
+            }
+            for(auto& [layer, copy] : cell.m_sources) {
+              if(removed.contains(layer)) {
+                copied.m_removed.push_back(copy);
+              }
+            }
+            for(auto layers : {&cell.m_layers, &cell.m_sources}) {
+              for(auto& [layer, copy] : *layers) {
+                copy_entries(
+                  overrides->m_reordered, copied.m_reordered, layer, copy);
+                copy_entries(
+                  overrides->m_owners, copied.m_owners, layer, copy);
+              }
+            }
+          }
+          if(copied != *overrides) {
+            edit_overrides(*scope, [&] (auto& overrides) {
+              overrides = copied;
+            });
+          }
+        }
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -7324,8 +7598,11 @@ namespace {
           }
         }
         auto inserted = std::map<NodeId, NodeId>();
+        auto former_cells = find_former_cells(source);
+        auto cloned = std::vector<ClonedCell>();
         auto previous = NodeId();
-        for(auto& child : source_children) {
+        for(auto i = std::size_t(0); i != source_children.size(); ++i) {
+          auto& child = source_children[i];
           if(auto copy = copies.find(child); copy != copies.end()) {
             previous = copy->second;
             continue;
@@ -7345,6 +7622,18 @@ namespace {
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
           auto copy = relocate(context, id, child, index);
+          auto is_cloned = false;
+          if(copy.is_nil() && former_cells) {
+            auto cell = copies.find(find_former_cell(*former_cells, child, i));
+            if(cell != copies.end()) {
+              copy = clone_cell(context, id, index, cell->second, cell->first,
+                child, cloned, inserted);
+              is_cloned = !copy.is_nil();
+              if(is_cloned) {
+                continue_series(*m_document, *m_transaction, copy, i);
+              }
+            }
+          }
           if(copy.is_nil()) {
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
@@ -7362,7 +7651,7 @@ namespace {
             }
             inserted.emplace(copy, child);
           }
-          if(is_moved && !m_created.contains(id) &&
+          if(is_moved && !is_cloned && !m_created.contains(id) &&
               !m_created.contains(copy)) {
             resync(context, copy);
           }
@@ -7399,6 +7688,7 @@ namespace {
         if(!inserted.empty() || is_changed) {
           update_sync_map(context, inserted, false);
         }
+        keep_cloned_overrides(id, cloned);
         auto& children = m_document->get(id).m_children;
         auto is_ordered = previous_children != m_previous_children.end() &&
           previous_children->second == source_children;
@@ -8100,7 +8390,8 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
 }
 
 bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
-    const std::unordered_set<NodeId>& edited) {
+    const std::unordered_set<NodeId>& edited,
+    std::unordered_set<NodeId>& padded) {
   if(document.get_resources().m_components.empty()) {
     return false;
   }
@@ -8151,6 +8442,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
     refresh.run(repeated);
+    padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
   }))) {
     return is_placed;
   }

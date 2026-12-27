@@ -7455,6 +7455,330 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_cell_with_own_width") {
+    for(auto is_referenced : {false, true}) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto bar = NodeId();
+      {
+        auto transaction = Transaction(document);
+        bar = transaction.append(parts.m_artboard,
+          make_header("Bar", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+        auto card = transaction.append(bar,
+          make_header("Card", make_translation(-15, 0)), payload);
+        transaction.append(card,
+          make_header("Background", make_translation(15, 0)),
+          make_rectangle_shape(60, 30));
+        transaction.append(card, make_header("Dot", make_translation(25, 5)),
+          make_rectangle_shape(40, 20));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, bar);
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 200);
+      {
+        auto transaction = Transaction(document);
+        auto card = document.get(copy).m_children.front();
+        if(is_referenced) {
+          auto reference = *document.get(card).get_reference();
+          reference.m_transform = Matrix();
+          transaction.replace_payload(card, reference);
+        } else {
+          materialize_reference(document, transaction, card);
+          auto header = document.get(card).m_header;
+          header.m_transform = Matrix();
+          transaction.replace_header(header);
+        }
+        auto children = document.get(card).m_children;
+        REQUIRE(children.size() == 2);
+        auto reshape = [&] (const NodeId& id, double x, double y,
+            double width, double height) {
+          if(document.get(id).get_reference()) {
+            materialize_reference(document, transaction, id);
+          }
+          auto header = document.get(id).m_header;
+          header.m_transform = make_translation(x, y);
+          transaction.replace_header(header);
+          transaction.replace_payload(id, make_rectangle_shape(width, height));
+        };
+        reshape(children[0], 0, 0, 70, 30);
+        reshape(children[1], 10, 5, 50, 20);
+        transaction.commit();
+      }
+      auto repeat = [&] {
+        auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(
+            document.get(bar).m_children)));
+        history.execute(std::make_unique<ResizeRepeatGridCommand>(
+          made.get_grid(), Size(220, 30)));
+      };
+      repeat();
+      auto get_cards = [&] (const NodeId& root) {
+        return document.get(document.get(root).m_children.front()).m_children;
+      };
+      auto get_local = [&] (const NodeId& card, const NodeId& child) {
+        auto bounds = *get_bounds(
+          document, child, get_world_transform(document, child));
+        auto frame = get_world_transform(document, card);
+        return Rect(bounds.m_x - frame.m_tx, bounds.m_y - frame.m_ty,
+          bounds.m_width, bounds.m_height);
+      };
+      auto require_cards = [&] (
+          Margins padding, double width, double copy_width) {
+        for(auto& root : {bar, copy}) {
+          auto cards = get_cards(root);
+          REQUIRE(cards.size() == 3);
+          for(auto& card : cards) {
+            auto& children = document.get(card).m_children;
+            REQUIRE(resolve_node(document, card).get_group()->m_padding->
+              m_padding == padding);
+            auto background = get_local(card, children[0]);
+            auto content = get_local(card, children[1]);
+            REQUIRE(background == Rect(content.m_x - padding.m_left,
+              content.m_y - padding.m_top,
+              content.m_width + padding.m_left + padding.m_right,
+              content.m_height + padding.m_top + padding.m_bottom));
+          }
+          REQUIRE(get_local(cards[1],
+            document.get(cards[1]).m_children.front()).m_width ==
+              (root == bar ? width : copy_width));
+        }
+      };
+      require_cards(Margins(5, 10, 5, 10), 60, 70);
+      for(auto index : {0, 1}) {
+        auto background =
+          document.get(get_cards(bar)[index]).m_children.front();
+        history.execute(make_bounds_command(
+          document, background, Rect(0, 0, 70, 30), estimate_text_bounds));
+        require_cards(Margins(5, 20, 5, 10), 70, 80);
+        REQUIRE(history.undo());
+        require_cards(Margins(5, 10, 5, 10), 60, 70);
+      }
+      REQUIRE(history.undo());
+      REQUIRE(history.undo());
+      auto dot = get_cards(copy).back();
+      history.execute(make_bounds_command(
+        document, dot, Rect(0, 0, 60, 20), estimate_text_bounds));
+      repeat();
+      require_cards(Margins(5, 10, 5, 10), 60, 80);
+      for(auto index : {0, 1}) {
+        history.execute(make_bounds_command(document, get_cards(bar)[index],
+          Rect(15, 0, 90, 30), estimate_text_bounds));
+        require_cards(Margins(5, 10, 5, 10), 90, 80);
+        REQUIRE(history.undo());
+        require_cards(Margins(5, 10, 5, 10), 60, 80);
+      }
+    }
+  }
+
+  TEST_CASE("repeat_grid_cell_with_own_padding") {
+    struct Setup {
+      bool m_is_repeated;
+      bool m_is_background;
+      bool m_is_resized;
+    };
+    for(auto setup : {Setup(false, false, false), Setup(false, false, true),
+        Setup(true, false, false), Setup(true, true, false),
+        Setup(true, false, true), Setup(true, true, true)}) {
+      CAPTURE(setup.m_is_repeated);
+      CAPTURE(setup.m_is_background);
+      CAPTURE(setup.m_is_resized);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto bar = NodeId();
+      {
+        auto transaction = Transaction(document);
+        bar = transaction.append(parts.m_artboard,
+          make_header("Bar", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+        auto card = transaction.append(bar, make_header("Card"), payload);
+        transaction.append(
+          card, make_header("Background"), make_rectangle_shape(60, 30));
+        transaction.append(card, make_header("Dot", make_translation(10, 5)),
+          make_rectangle_shape(40, 20));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, bar);
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 200);
+      if(setup.m_is_resized) {
+        history.execute(make_bounds_command(
+          document, copy, Rect(0, 0, 120, 30), estimate_text_bounds));
+      }
+      auto own = document.get(copy).m_children.front();
+      if(setup.m_is_background) {
+        auto background = document.get(own).m_children.front();
+        edit(history, background, make_bounds_command(document, background,
+          Rect(0, 0, setup.m_is_resized ? 150 : 90, 30),
+          estimate_text_bounds));
+      } else {
+        edit(history, own, std::make_unique<SetPaddingValueCommand>(
+          std::vector{own}, PaddingSide::RIGHT, 40, estimate_text_bounds));
+      }
+      if(setup.m_is_repeated) {
+        auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(
+            document.get(bar).m_children)));
+        history.execute(std::make_unique<ResizeRepeatGridCommand>(
+          made.get_grid(), Size(220, 30)));
+      }
+      auto get_cards = [&] (const NodeId& root) {
+        auto child = document.get(root).m_children.front();
+        return setup.m_is_repeated ?
+          document.get(child).m_children : std::vector{child};
+      };
+      auto require_padding = [&] (const NodeId& root, Margins padding) {
+        auto cards = get_cards(root);
+        REQUIRE(cards.size() == (setup.m_is_repeated ? 3 : 1));
+        for(auto& card : cards) {
+          REQUIRE(resolve_node(document, card).get_group()->m_padding->
+            m_padding == padding);
+          auto& children = document.get(card).m_children;
+          auto background = *get_bounds(document, children[0],
+            get_world_transform(document, children[0]));
+          auto content = *get_bounds(document, children[1],
+            get_world_transform(document, children[1]));
+          REQUIRE(content.m_x - background.m_x ==
+            doctest::Approx(padding.m_left));
+          REQUIRE(content.m_y - background.m_y ==
+            doctest::Approx(padding.m_top));
+          REQUIRE(background.m_width - content.m_width ==
+            doctest::Approx(padding.m_left + padding.m_right));
+          REQUIRE(background.m_height - content.m_height ==
+            doctest::Approx(padding.m_top + padding.m_bottom));
+        }
+      };
+      require_padding(bar, Margins(5, 10, 5, 10));
+      require_padding(copy, Margins(5, 40, 5, 10));
+      auto card = get_cards(bar).front();
+      auto background = document.get(card).m_children.front();
+      auto dot = document.get(card).m_children.back();
+      history.execute(make_bounds_command(
+        document, background, Rect(0, 0, 75, 30), estimate_text_bounds));
+      require_padding(bar, Margins(5, 25, 5, 10));
+      require_padding(copy, Margins(5, 40, 5, 10));
+      history.execute(make_bounds_command(
+        document, dot, Rect(0, 0, 44, 20), estimate_text_bounds));
+      require_padding(bar, Margins(5, 25, 5, 10));
+      require_padding(copy, Margins(5, 40, 5, 10));
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{dot}, Point(3, 0)));
+      require_padding(bar, Margins(5, 25, 5, 10));
+      require_padding(copy, Margins(5, 40, 5, 10));
+      if(!setup.m_is_resized) {
+        history.execute(std::make_unique<SetPaddingValueCommand>(
+          std::vector{card}, PaddingSide::LEFT, 16, estimate_text_bounds));
+        require_padding(bar, Margins(5, 25, 5, 16));
+        require_padding(copy, Margins(5, 40, 5, 10));
+      }
+    }
+  }
+
+  TEST_CASE("repeat_grid_cell_with_own_text_in_nested_copies") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto bar = NodeId();
+    auto room = NodeId();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      auto card = transaction.append(bar, make_header("Card"), payload);
+      auto text = make_text(u"Main");
+      text.m_frame = PositionedFrame();
+      auto bounds = estimate_text_bounds(text);
+      transaction.append(card, make_header("Background"),
+        make_rectangle_shape(bounds.m_width + 20, bounds.m_height + 10));
+      transaction.append(card, make_header("Label",
+        make_translation(10 - bounds.m_x, 5 - bounds.m_y)), text);
+      room = transaction.append(parts.m_artboard,
+        make_header("Room", make_translation(20, 200)), Group());
+      transaction.append(
+        room, make_header("Floor"), make_rectangle_shape(340, 80));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, bar);
+    add_instance(history, component, room, 10, 10);
+    auto get_card = [&] (const NodeId& root) {
+      return document.get(
+        find_nested(document, root, component)).m_children.front();
+    };
+    auto set_text = [&] (const NodeId& root, const std::u16string& value) {
+      auto label = document.get(get_card(root)).m_children.back();
+      auto text = *resolve_node(document, label).get_text();
+      text.m_content = Shared<std::u16string>(value);
+      if(!text.m_runs.empty()) {
+        text.m_runs.front().m_length = value.size();
+      }
+      edit(history, label, std::make_unique<EditTextCommand>(label, text));
+    };
+    set_text(room, u"Longer");
+    auto room_component = make_component(history, room);
+    auto same = add_instance(history, room_component, parts.m_artboard, 400, 0);
+    auto own =
+      add_instance(history, room_component, parts.m_artboard, 400, 200);
+    set_text(own, u"The longest");
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(document.get(bar).m_children)));
+    auto& repeat = *document.get(made.get_grid()).get_group()->m_repeat_grid;
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      made.get_grid(), Size(3 * repeat.m_cell_size.m_width +
+        2 * repeat.m_column_spacing, repeat.m_cell_size.m_height)));
+    auto original = resolve_node(document,
+      document.get(get_card(bar)).m_children.front()).get_group()->
+        m_padding->m_padding;
+    auto require_cards = [&] (Margins growth) {
+      for(auto& root : {bar, room, same, own}) {
+        auto& cards = document.get(get_card(root)).m_children;
+        REQUIRE(cards.size() == 3);
+        for(auto& card : cards) {
+          auto& padding =
+            resolve_node(document, card).get_group()->m_padding->m_padding;
+          REQUIRE(padding.m_left ==
+            doctest::Approx(original.m_left + growth.m_left));
+          REQUIRE(padding.m_right ==
+            doctest::Approx(original.m_right + growth.m_right));
+          auto& children = document.get(card).m_children;
+          auto background = *get_bounds(document, children[0],
+            get_world_transform(document, children[0]));
+          auto content = *get_bounds(document, children[1],
+            get_world_transform(document, children[1]));
+          REQUIRE(content.m_x - background.m_x ==
+            doctest::Approx(padding.m_left));
+          REQUIRE(background.m_width - content.m_width ==
+            doctest::Approx(padding.m_left + padding.m_right));
+        }
+      }
+    };
+    require_cards(Margins(0, 0, 0, 0));
+    for(auto index : {0, 1}) {
+      auto card = document.get(get_card(bar)).m_children[index];
+      auto background = document.get(card).m_children.front();
+      auto label = document.get(card).m_children.back();
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{label}, Point(7, 0)));
+      require_cards(Margins(0, 0, 0, 0));
+      auto bounds = *get_local_bounds(
+        document, background, BoundsType::GEOMETRY, estimate_text_bounds);
+      bounds.m_width += 10;
+      history.execute(make_bounds_command(
+        document, background, bounds, estimate_text_bounds));
+      require_cards(Margins(0, 10, 0, 0));
+      REQUIRE(history.undo());
+      REQUIRE(history.undo());
+      require_cards(Margins(0, 0, 0, 0));
+    }
+  }
+
   TEST_CASE("repeat_grid_of_layer_placed_by_copies") {
     enum class Kind { PLAIN, STACKED, PADDED, ROTATED, SCALED };
     for(auto kind : {Kind::PLAIN, Kind::STACKED, Kind::PADDED, Kind::ROTATED,
@@ -7778,6 +8102,249 @@ TEST_SUITE("ComponentCommands") {
         CAPTURE(i);
         REQUIRE(moved[i].m_x == doctest::Approx(places[i].m_x + 7));
         REQUIRE(moved[i].m_y == doctest::Approx(places[i].m_y + 9));
+      }
+      require_xd_form(document);
+    }
+  }
+
+  TEST_CASE("cells_added_to_repeat_grid_of_copies") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto badge = NodeId();
+    auto board = NodeId();
+    auto card = NodeId();
+    auto room = NodeId();
+    {
+      auto transaction = Transaction(document);
+      badge = transaction.append(parts.m_artboard,
+        make_header("Badge", make_translation(5, 5)), Group());
+      transaction.append(badge, make_header("Dot"), make_rectangle_shape(6, 6));
+      board = transaction.append(parts.m_artboard,
+        make_header("Board", make_translation(20, 100)), Group());
+      transaction.append(
+        board, make_header("Mat"), make_rectangle_shape(300, 200));
+      card = transaction.append(
+        board, make_header("Card", make_translation(10, 12)), Group());
+      transaction.append(
+        card, make_header("Box"), make_rectangle_shape(50, 30));
+      transaction.append(card, make_header("Label", make_translation(4, 4)),
+        make_text(u"Main"));
+      transaction.append(card, make_header("Pin", make_translation(40, 2)),
+        make_rectangle_shape(4, 4));
+      room = transaction.append(parts.m_artboard,
+        make_header("Room", make_translation(20, 400)), Group());
+      transaction.append(
+        room, make_header("Floor"), make_rectangle_shape(340, 240));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto badge_component = make_component(history, badge);
+    add_instance(history, badge_component, card, 30, 20);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{card})));
+    auto grid = made.get_grid();
+    auto repeat = *document.get(grid).get_group()->m_repeat_grid;
+    auto cell = repeat.m_cell_size;
+    auto pitch = Point(cell.m_width + repeat.m_column_spacing,
+      cell.m_height + repeat.m_row_spacing);
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(pitch.m_x + cell.m_width, cell.m_height)));
+    auto component = make_component(history, board);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto hover = static_cast<const AddStateCommand&>(*command).get_state();
+    auto get_cells = [&] (const NodeId& root) {
+      return document.get(document.get(
+        find_nested(document, root, component)).m_children.back()).m_children;
+    };
+    auto find_layer = [&] (const NodeId& cell, std::string_view name) {
+      auto pending = std::vector{cell};
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        if(resolve_node(document, id).m_header.m_name == name) {
+          return id;
+        }
+        auto& children = document.get(id).m_children;
+        pending.insert(pending.end(), children.begin(), children.end());
+      }
+      return NodeId();
+    };
+    auto set_text = [&] (const NodeId& cell, const std::u16string& value) {
+      auto label = find_layer(cell, "Label");
+      auto text = *resolve_node(document, label).get_text();
+      text.m_content = Shared<std::u16string>(value);
+      if(!text.m_runs.empty()) {
+        text.m_runs.front().m_length = value.size();
+      }
+      edit(history, label, std::make_unique<EditTextCommand>(label, text));
+    };
+    set_text(get_cells(board).front(), u"Hover");
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{board}, component));
+    add_instance(history, component, room, 10, 10);
+    auto room_component = make_component(history, room);
+    auto same = add_instance(history, component, parts.m_artboard, 400, 0);
+    auto own = add_instance(history, component, parts.m_artboard, 400, 250);
+    auto hovered = add_instance(history, component, parts.m_artboard, 400, 500);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{hovered}, hover));
+    auto house =
+      add_instance(history, room_component, parts.m_artboard, 800, 0);
+    for(auto& root : {own, house}) {
+      set_text(get_cells(root)[0], u"First");
+      set_text(get_cells(root)[1], u"Second");
+      auto dot = find_layer(get_cells(root)[1], "Dot");
+      edit(history, dot,
+        std::make_unique<SetOpacityCommand>(std::vector{dot}, 0.5));
+      auto pin = find_layer(get_cells(root)[1], "Pin");
+      edit(history, pin,
+        std::make_unique<DeleteCommand>(std::vector{pin}));
+      auto label = find_layer(get_cells(root)[0], "Label");
+      edit(history, label,
+        std::make_unique<TranslateCommand>(std::vector{label}, Point(3, 5)));
+    }
+    require_undoable(history, std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(2 * pitch.m_x + cell.m_width, pitch.m_y + cell.m_height)));
+    auto require_cells = [&] (const NodeId& root, std::u16string_view first,
+        std::u16string_view second, bool is_own) {
+      auto cells = get_cells(root);
+      REQUIRE(cells.size() == 6);
+      auto start = get_world_transform(document, cells.front());
+      for(auto i = std::size_t(0); i != cells.size(); ++i) {
+        CAPTURE(i);
+        auto is_first = i % 3 == 0;
+        auto label = find_layer(cells[i], "Label");
+        REQUIRE(*resolve_node(document, label).get_text()->m_content ==
+          (is_first ? first : second));
+        auto place = get_world_transform(document, label);
+        auto shift = is_first && is_own ? Point(3, 5) : Point(0, 0);
+        REQUIRE(place.m_tx - start.m_tx == doctest::Approx(
+          4 + shift.m_x + static_cast<double>(i % 3) * pitch.m_x));
+        REQUIRE(place.m_ty - start.m_ty == doctest::Approx(
+          4 + shift.m_y + (i < 3 ? 0 : pitch.m_y)));
+        auto dot = find_layer(cells[i], "Dot");
+        REQUIRE(resolve_node(document, dot).m_header.m_opacity ==
+          (is_own && !is_first ? 0.5 : 1));
+        REQUIRE(find_layer(cells[i], "Pin").is_nil() ==
+          (is_own && !is_first));
+      }
+    };
+    require_cells(board, u"Main", u"Main", false);
+    require_cells(same, u"Main", u"Main", false);
+    require_cells(own, u"First", u"Second", true);
+    require_cells(hovered, u"Hover", u"Main", false);
+    require_cells(room, u"Main", u"Main", false);
+    require_cells(house, u"First", u"Second", true);
+    require_xd_form(document);
+    auto box = find_layer(get_cells(board).back(), "Box");
+    edit(history, box, make_fill(box, make_color(10, 20, 30)));
+    for(auto& root : {board, same, own, hovered, room, house}) {
+      for(auto& cell : get_cells(root)) {
+        REQUIRE(get_fill(document, find_layer(cell, "Box")) ==
+          make_color(10, 20, 30));
+      }
+    }
+    require_cells(own, u"First", u"Second", true);
+    require_cells(house, u"First", u"Second", true);
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, cell));
+    REQUIRE(get_cells(own).size() == 1);
+    history.execute(std::make_unique<ResizeRepeatGridCommand>(
+      grid, Size(2 * pitch.m_x + cell.m_width, pitch.m_y + cell.m_height)));
+    for(auto& root : {own, house}) {
+      REQUIRE(get_cells(root).size() == 6);
+      for(auto& cell : get_cells(root)) {
+        REQUIRE(*resolve_node(document, find_layer(cell, "Label")).
+          get_text()->m_content == u"First");
+        REQUIRE(!find_layer(cell, "Pin").is_nil());
+      }
+    }
+    require_xd_form(document);
+  }
+
+  TEST_CASE("cells_added_beside_changed_cell_of_copy") {
+    for(auto is_repeated : {false, true}) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto board = NodeId();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        board = transaction.append(parts.m_artboard,
+          make_header("Board", make_translation(20, 100)), Group());
+        transaction.append(
+          board, make_header("Mat"), make_rectangle_shape(300, 200));
+        card = transaction.append(
+          board, make_header("Card", make_translation(10, 12)), Group());
+        transaction.append(
+          card, make_header("Box"), make_rectangle_shape(50, 30));
+        transaction.append(card, make_header("Tag", make_translation(4, 6)),
+          make_rectangle_shape(8, 8));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, board);
+      auto copy = add_instance(history, component, parts.m_artboard, 400, 0);
+      auto get_layer = [&] (const NodeId& cell, std::size_t index) {
+        return document.get(cell).m_children[index];
+      };
+      auto change = [&] (const NodeId& cell) {
+        auto box = get_layer(cell, 0);
+        edit(history, box, make_fill(box, make_color(200, 10, 10)));
+        auto tag = get_layer(cell, 1);
+        edit(history, tag, std::make_unique<TranslateCommand>(
+          std::vector{tag}, Point(20, 3)));
+      };
+      if(!is_repeated) {
+        change(document.get(copy).m_children.back());
+      }
+      auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{card})));
+      auto grid = made.get_grid();
+      auto repeat = *document.get(grid).get_group()->m_repeat_grid;
+      auto pitch = repeat.m_cell_size.m_width + repeat.m_column_spacing;
+      auto resize = [&] (int count) {
+        history.execute(std::make_unique<ResizeRepeatGridCommand>(grid,
+          Size(count * pitch - repeat.m_column_spacing,
+            repeat.m_cell_size.m_height)));
+      };
+      auto get_cells = [&] (const NodeId& root) {
+        return document.get(document.get(root).m_children.back()).m_children;
+      };
+      if(is_repeated) {
+        resize(2);
+        change(get_cells(copy).back());
+      }
+      resize(5);
+      auto require_cells = [&] {
+        auto cells = get_cells(copy);
+        REQUIRE(cells.size() == 5);
+        for(auto i = std::size_t(is_repeated ? 1 : 0); i != cells.size(); ++i) {
+          CAPTURE(i);
+          REQUIRE(get_fill(document, get_layer(cells[i], 0)) ==
+            make_color(200, 10, 10));
+          auto frame = get_world_transform(document, cells[i]);
+          auto place = get_world_transform(document, get_layer(cells[i], 1));
+          REQUIRE(place.m_tx - frame.m_tx == doctest::Approx(24));
+          REQUIRE(place.m_ty - frame.m_ty == doctest::Approx(9));
+        }
+      };
+      require_cells();
+      for(auto index : {0, 4}) {
+        auto cell = get_cells(board)[index];
+        auto box = get_layer(cell, 0);
+        edit(history, box, make_fill(box, make_color(10, 200, 10)));
+        auto tag = get_layer(cell, 1);
+        edit(history, tag, std::make_unique<TranslateCommand>(
+          std::vector{tag}, Point(1, 1)));
+        for(auto& cell : get_cells(board)) {
+          REQUIRE(get_fill(document, get_layer(cell, 0)) ==
+            make_color(10, 200, 10));
+        }
+        require_cells();
       }
       require_xd_form(document);
     }

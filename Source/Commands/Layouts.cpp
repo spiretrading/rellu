@@ -1454,6 +1454,9 @@ namespace {
 
   bool follow_main_padding(
       Context& context, const LayoutOptions& options, const NodeId& id) {
+    if(options.m_padded.contains(id)) {
+      return false;
+    }
     auto& document = *context.m_document;
     auto main = find_followed_in_frame(document, options, id);
     if(main.is_nil()) {
