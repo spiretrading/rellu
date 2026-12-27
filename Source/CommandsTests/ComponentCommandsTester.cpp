@@ -5439,6 +5439,142 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("stack_items_widened_by_their_source") {
+    auto require_places = [&] (auto is_shared, auto second, auto third) {
+      auto document = Document();
+      auto card = NodeId();
+      auto dot = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(NodeId(), make_header("Card"), Group());
+        dot = transaction.append(
+          card, make_header("Dot"), make_rectangle_shape(40, 20));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      make_component(history, card);
+      auto source = get_master_node(document, card, dot);
+      auto items = std::vector<NodeId>();
+      auto mark = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto group = Group();
+        group.m_stack = Stack(Orientation::HORIZONTAL);
+        auto row = transaction.append(NodeId(), make_header("Row"), group);
+        for(auto x : {100, 50, 0}) {
+          items.push_back(transaction.append(
+            row, make_header("Item", make_translation(x, 0)), Group()));
+        }
+        transaction.append(
+          items[0], make_header("Own"), make_rectangle_shape(40, 20));
+        if(is_shared) {
+          transaction.append(items[1], make_header(""), Reference(source));
+        } else {
+          transaction.append(
+            items[1], make_header("Own"), make_rectangle_shape(40, 20));
+        }
+        transaction.append(items[2], make_header(""), Reference(source));
+        mark = transaction.append(
+          items[2], make_header("Mark"), make_rectangle_shape(5, 5));
+        group.m_stack->m_spacing = {{items[1], 10}, {items[2], 10}};
+        transaction.replace_payload(row, group);
+        transaction.commit();
+      }
+      auto changes = ChangeSet();
+      {
+        auto transaction = Transaction(document);
+        transaction.replace_payload(source, make_rectangle_shape(50, 20));
+        transaction.replace_payload(mark, make_rectangle_shape(6, 6));
+        transaction.commit();
+      }
+      changes.m_modified.push_back(NodeChange(mark, ChangeMask::GEOMETRY));
+      refresh_layouts(document, changes, LayoutOptions());
+      REQUIRE(get_transform(document, items[2]).m_tx == 0);
+      REQUIRE(get_transform(document, items[1]).m_tx == second);
+      REQUIRE(get_transform(document, items[0]).m_tx == third);
+    };
+    require_places(false, 60, 110);
+    require_places(true, 50, 100);
+  }
+
+  TEST_CASE("background_stretched_once_with_its_source") {
+    auto group = Group();
+    SUBCASE("padded") {
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+    }
+    SUBCASE("stacked") {
+      group.m_stack = Stack(Orientation::VERTICAL);
+      group.m_stack->m_has_background = true;
+      group.m_stack->m_padding = Margins(5, 10, 5, 10);
+    }
+    auto require_followed = [&] (const auto& transform, const auto& start) {
+      auto is_first = false;
+      auto is_last = false;
+      while(!is_first || !is_last) {
+        auto document = Document();
+        auto card = NodeId();
+        auto box = NodeId();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(NodeId(), make_header("Card"), Group());
+          box = transaction.append(card, make_header("Box"), group);
+          transaction.append(
+            box, make_header("Backdrop"), make_rectangle_shape(60, 30));
+          transaction.append(box, make_header("Dot", make_translation(10, 5)),
+            make_rectangle_shape(40, 20));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto component = make_component(history, card);
+        auto source = get_master_node(document, card, box);
+        history.execute(std::make_unique<AddStateCommand>(
+          component, "Hover", StateKind::HOVER));
+        auto& state =
+          document.get_resources().m_components.at(component).m_states.front();
+        auto copy = document.get(state.m_tree).m_children.front();
+        {
+          auto transaction = Transaction(document);
+          transaction.remove(document.get(copy).m_children.front());
+          auto backdrop = transaction.append(copy, make_header(""),
+            Reference(document.get(source).m_children.front(), transform));
+          transaction.move(backdrop, copy, 0);
+          transaction.commit();
+        }
+        (copy < source ? is_first : is_last) = true;
+        auto widen = [&] (auto amount, auto purpose) {
+          auto changes = ChangeSet();
+          auto transaction = Transaction(document, purpose);
+          for(auto& id : {source, copy}) {
+            auto dot = document.get(id).m_children.back();
+            transaction.replace_payload(
+              dot, make_rectangle_shape(40 + amount, 20));
+            changes.m_modified.push_back(NodeChange(dot, ChangeMask::GEOMETRY));
+          }
+          if(purpose == TransactionPurpose::AMEND) {
+            transaction.amend();
+          } else {
+            transaction.commit();
+          }
+          refresh_layouts(document, changes, LayoutOptions());
+          REQUIRE(
+            get_local_bounds(document, source) == Rect(0, 0, 60 + amount, 30));
+          auto bounds = get_local_bounds(document, copy);
+          REQUIRE(bounds);
+          REQUIRE(bounds->m_x == doctest::Approx(start.m_x));
+          REQUIRE(bounds->m_width == doctest::Approx(start.m_width + amount));
+          REQUIRE(bounds->m_height == doctest::Approx(30));
+        };
+        widen(20, TransactionPurpose::ANY);
+        widen(10, TransactionPurpose::AMEND);
+      }
+    };
+    require_followed(std::nullopt, Rect(0, 0, 60, 30));
+    require_followed(make_translation(-6, 0) * make_scale(1.5, 1),
+      Rect(-6, 0, 90, 30));
+  }
+
   TEST_CASE("stack_item_removed_from_nested_instance") {
     auto document = Document();
     auto artboard = NodeId();
