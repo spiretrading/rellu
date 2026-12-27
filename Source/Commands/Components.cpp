@@ -3114,6 +3114,12 @@ namespace {
       struct InteractionIndex {
         std::unordered_map<InteractionId, std::size_t> m_positions;
         std::unordered_map<NodeId, std::vector<std::size_t>> m_owners;
+        std::vector<std::size_t> m_removed;
+
+        std::size_t get_index(std::size_t position) const {
+          return position - static_cast<std::size_t>(std::ranges::lower_bound(
+            m_removed, position) - m_removed.begin());
+        }
       };
       const Document* m_document;
       Transaction* m_transaction;
@@ -7376,7 +7382,7 @@ namespace {
           if(auto positions = m_index->m_owners.find(owner);
               positions != m_index->m_owners.end()) {
             for(auto position : positions->second) {
-              owned.push_back(interactions[position]);
+              owned.push_back(interactions[m_index->get_index(position)]);
             }
           }
           return owned;
@@ -7394,7 +7400,7 @@ namespace {
         if(m_index) {
           if(auto position = m_index->m_positions.find(id);
               position != m_index->m_positions.end()) {
-            return &interactions[position->second];
+            return &interactions[m_index->get_index(position->second)];
           }
           return nullptr;
         }
@@ -7420,7 +7426,7 @@ namespace {
         auto owner = interaction.m_owner;
         m_transaction->add_interaction(std::move(interaction));
         if(m_index) {
-          auto position =
+          auto position = m_index->m_removed.size() +
             m_document->get_prototype().m_interactions.size() - 1;
           m_index->m_positions.emplace(id, position);
           m_index->m_owners[owner].push_back(position);
@@ -7432,10 +7438,18 @@ namespace {
       }
 
       void remove_interaction(const InteractionId& id) {
-        m_transaction->remove_interaction(id);
         if(m_index) {
-          index_interactions();
+          auto entry = m_index->m_positions.find(id);
+          if(entry != m_index->m_positions.end()) {
+            auto position = entry->second;
+            std::erase(
+              m_index->m_owners[find_interaction(id)->m_owner], position);
+            m_index->m_positions.erase(entry);
+            m_index->m_removed.insert(std::ranges::lower_bound(
+              m_index->m_removed, position), position);
+          }
         }
+        m_transaction->remove_interaction(id);
       }
 
       bool push_main_interaction(const InteractionId& id,

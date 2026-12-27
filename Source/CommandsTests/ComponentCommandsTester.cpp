@@ -319,6 +319,24 @@ namespace {
     private:
       NodeId m_id;
   };
+
+  class EditInteractionsCommand : public Command {
+    public:
+      explicit EditInteractionsCommand(std::function<void (Transaction&)> edit)
+        : m_edit(std::move(edit)) {}
+
+      std::string get_label() const override {
+        return "Edit Interactions";
+      }
+
+      void apply(const Document&, Transaction& transaction) override {
+        m_edit(transaction);
+      }
+
+    private:
+      std::function<void (Transaction&)> m_edit;
+  };
+
   class InsertReferencesCommand : public Command {
     public:
       InsertReferencesCommand(NodeId parent, NodeId source)
@@ -5315,6 +5333,60 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!find(derive_inherited_id(source, instance)));
     REQUIRE(history.undo());
     REQUIRE(find(derive_inherited_id(source, instance)));
+  }
+
+  TEST_CASE("removed_inherited_interactions") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instances = std::vector<NodeId>({parts.m_group});
+    for(auto i : {0, 1, 2, 3}) {
+      instances.push_back(add_instance(
+        history, component, parts.m_artboard, 200, 20 + 50 * i));
+    }
+    history.execute(std::make_unique<EditInteractionsCommand>(
+      [&] (auto& transaction) {
+        for(auto& trigger : {Trigger(TapTrigger()), Trigger(DragTrigger())}) {
+          transaction.add_interaction(Interaction(
+            NodeId(), parts.m_group, trigger, PreviousArtboard()));
+        }
+      }));
+    auto find_all = [&] (const NodeId& owner) {
+      auto interactions = std::vector<Interaction>();
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        if(interaction.m_owner == owner) {
+          interactions.push_back(interaction);
+        }
+      }
+      return interactions;
+    };
+    auto expected = std::vector<Interaction>();
+    history.execute(std::make_unique<EditInteractionsCommand>(
+      [&] (auto& transaction) {
+        for(auto& instance : instances) {
+          auto interactions = find_all(instance);
+          REQUIRE(interactions.size() == 2);
+          auto& kept = *std::ranges::find(interactions,
+            Trigger(DragTrigger()), &Interaction::m_trigger);
+          kept.m_is_enabled = expected.size() % 2 == 0;
+          transaction.replace_interaction(kept);
+          expected.push_back(kept);
+        }
+      }));
+    history.execute(std::make_unique<EditInteractionsCommand>(
+      [&] (auto& transaction) {
+        auto interactions = find_all(parts.m_group);
+        transaction.remove_interaction(std::ranges::find(interactions,
+          Trigger(TapTrigger()), &Interaction::m_trigger)->m_id);
+      }));
+    for(auto i = std::size_t(0); i != instances.size(); ++i) {
+      REQUIRE(find_all(instances[i]) == std::vector{expected[i]});
+    }
+    REQUIRE(history.undo());
+    for(auto& instance : instances) {
+      REQUIRE(find_all(instance).size() == 2);
+    }
   }
 
   TEST_CASE("nested_override") {
