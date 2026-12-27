@@ -4041,6 +4041,12 @@ bool Rellu::refresh_backgrounds(Document& document,
 
 bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     const LayoutOptions& options) {
+  auto stacks = std::unordered_set<NodeId>();
+  return refresh_layouts(document, changes, options, stacks);
+}
+
+bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
+    const LayoutOptions& options, std::unordered_set<NodeId>& stacks) {
   if(changes.m_inserted.empty() && changes.m_moved.empty() &&
       changes.m_modified.empty()) {
     return false;
@@ -4137,6 +4143,9 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
         }
       } else if(payload.m_stack &&
           (entry.m_is_changed || entry.m_is_copied)) {
+        if(entry.m_is_changed) {
+          stacks.insert(id);
+        }
         auto plan = StackPlan();
         plan.m_is_copied = !entry.m_is_changed;
         if(!is_new_layout(context, originals, id, payload)) {

@@ -1188,6 +1188,115 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("stack_items_after_own_width_in_state") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(NodeId(), make_header("Row"), Group());
+      transaction.append(row, make_header("Clock"),
+        make_rectangle(40, 14, make_color(255, 0, 0)));
+      auto count = transaction.append(
+        row, make_header("Count", make_translation(42, 0)), Group());
+      transaction.append(count, make_header("Box"),
+        make_rectangle(40, 14, make_color(255, 255, 255)));
+      transaction.append(count, make_header("Mark", make_translation(4, 3)),
+        make_rectangle(8, 8, make_color(0, 0, 0)));
+      transaction.append(row, make_header("Place", make_translation(84, 0)),
+        make_rectangle(30, 14, make_color(0, 255, 0)));
+      transaction.append(row, make_header("Tag", make_translation(116, 0)),
+        make_rectangle(20, 14, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    execute(editor, row, std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{row})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto get_box = [] (const Document& document, const NodeId& root,
+        const std::string& name) {
+      auto layer = find_layer(document, root, name);
+      return *get_bounds(document, layer,
+        *invert(get_world_transform(document, root)) *
+          get_world_transform(document, layer));
+    };
+    auto resize = [&] (const NodeId& root, const std::string& name,
+        double width) {
+      auto layer = find_layer(document, root, name);
+      auto box = *get_bounds(
+        document, layer, get_world_transform(document, layer));
+      execute(editor, layer, std::make_unique<TransformCommand>(
+        std::vector{layer}, make_rect_mapping(box,
+          Rect(box.m_x, box.m_y, width, box.m_height)), "Resize"));
+    };
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "Above", StateKind::NEW))).get_state();
+    resize(main, "Box", 52);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto alike = insert(editor, component, NodeId());
+    auto wide = insert(editor, component, NodeId());
+    resize(wide, "Box", 46);
+    auto stated = insert(editor, component, NodeId());
+    auto narrow = insert(editor, component, NodeId());
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{stated, narrow}, state));
+    resize(narrow, "Clock", 25);
+    auto& definition = document.get_resources().m_components.at(component);
+    auto master = definition.m_master;
+    auto tree = definition.m_states.front().m_tree;
+    struct Places {
+      NodeId m_root;
+      double m_box;
+      double m_width;
+      double m_place;
+      double m_tag;
+    };
+    auto require_places = [&] (
+        const Document& document, const std::vector<Places>& expected) {
+      for(auto& places : expected) {
+        CAPTURE(&places - expected.data());
+        auto box = get_box(document, places.m_root, "Box");
+        REQUIRE(box.m_x == doctest::Approx(places.m_box));
+        REQUIRE(box.m_width == doctest::Approx(places.m_width));
+        REQUIRE(get_box(document, places.m_root, "Place").m_x ==
+          doctest::Approx(places.m_place));
+        REQUIRE(get_box(document, places.m_root, "Tag").m_x ==
+          doctest::Approx(places.m_tag));
+      }
+    };
+    auto own = std::vector{Places(wide, 42, 46, 90, 122),
+      Places(tree, 42, 52, 96, 128), Places(stated, 42, 52, 96, 128),
+      Places(narrow, 27, 52, 81, 113)};
+    auto before = own;
+    auto after = own;
+    for(auto& root : {main, master, alike}) {
+      before.push_back(Places(root, 42, 40, 84, 116));
+      after.push_back(Places(root, 42, 30, 74, 106));
+    }
+    require_places(document, before);
+    auto layers = document.get(find_layer(document, main, "Count")).m_children;
+    editor.get_selection().select(layers.front());
+    editor.execute(std::make_unique<TransformCommand>(layers,
+      make_rect_mapping(Rect(42, 0, 40, 14), Rect(42, 0, 30, 14)), "Resize"));
+    for(auto& places : after) {
+      REQUIRE(get_box(document, places.m_root, "Mark").m_width ==
+        doctest::Approx(6));
+    }
+    require_places(document, after);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_places(reopened, after);
+    REQUIRE(editor.undo());
+    require_places(document, before);
+    REQUIRE(editor.redo());
+    require_places(document, after);
+  }
+
   TEST_CASE("cell_of_grid_measured_after_border_in_component") {
     for(auto is_main : {true, false}) {
       auto document = Document();

@@ -8832,8 +8832,11 @@ TEST_SUITE("ComponentCommands") {
       make_header("Back"), make_rectangle_shape(30, 20)));
     auto moved = get_transform(document, main);
     REQUIRE(moved != before);
+    auto background = document.get(main).m_children.front();
+    REQUIRE((moved * get_transform(document, background)).m_tx == before.m_tx);
     auto placed = get_transform(document, copy);
-    REQUIRE(placed.m_tx == own.m_tx + moved.m_tx - before.m_tx);
+    background = document.get(copy).m_children.front();
+    REQUIRE((placed * get_transform(document, background)).m_tx == own.m_tx);
   }
 
   TEST_CASE("mirrored_background_within_tolerance") {

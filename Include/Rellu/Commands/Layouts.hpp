@@ -271,6 +271,18 @@ namespace Rellu {
     const LayoutOptions& options);
 
   /**
+   * Recomputes the layouts whose content the most recent revision changed.
+   * @param document The document changed.
+   * @param changes The changes the most recent revision made.
+   * @param options The settings to lay out with.
+   * @param stacks The stacks laid out because their own content changed are
+   *        added to this set.
+   * @return <code>true</code> iff a layout or a stack margin changed.
+   */
+  bool refresh_layouts(Document& document, const ChangeSet& changes,
+    const LayoutOptions& options, std::unordered_set<NodeId>& stacks);
+
+  /**
    * Returns whether a change to a layer in a cell of a repeat grid reaches
    * the layer's counterparts in every other cell of the grid.
    * @param before The layer before the change.
