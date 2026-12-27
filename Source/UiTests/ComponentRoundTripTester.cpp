@@ -739,6 +739,101 @@ TEST_SUITE("ComponentRoundTrip") {
     reset(saved, saved_editor);
   }
 
+  TEST_CASE("reset_in_nested_main_keeps_own_texts") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto frame = Artboard();
+    frame.m_frame = Rect(0, 0, 600, 600);
+    auto artboard = transaction.append(NodeId(), make_header("Home"), frame);
+    auto tag = transaction.append(
+      artboard, make_header("Tag", make_translation(20, 20)), Group());
+    transaction.append(tag, make_header("Background"),
+      make_rectangle(80, 30, make_color(255, 0, 0)));
+    auto label =
+      transaction.append(tag, make_header("Label"), make_label(u"Base"));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_selection().select(id);
+      return static_cast<const decltype(command)::element_type*>(
+        editor.execute(std::move(command)));
+    };
+    auto set_text = [&] (
+        Editor& editor, const NodeId& id, const std::u16string& content) {
+      run(editor, id,
+        std::make_unique<EditTextCommand>(id, make_label(content)));
+    };
+    auto add_copy = [&] (const ComponentId& component, double y) {
+      auto copy = run(editor, artboard,
+        std::make_unique<InsertInstanceCommand>(
+          component, artboard, make_translation(200, y)))->get_instance();
+      run(editor, copy, std::make_unique<GroupCommand>(std::vector{copy}));
+      return document.get(copy).m_parent;
+    };
+    auto make = [&] (const NodeId& id) {
+      auto made = run(editor, id,
+        std::make_unique<MakeComponentCommand>(std::vector{id}));
+      return std::pair(made->get_component(), made->get_main());
+    };
+    auto component = make(tag).first;
+    auto tags = std::vector{add_copy(component, 20), add_copy(component, 80),
+      add_copy(component, 140)};
+    run(editor, tags.front(), std::make_unique<GroupCommand>(tags));
+    auto [row, row_main] = make(document.get(tags.front()).m_parent);
+    auto get_child = [] (const Document& document, NodeId id,
+        const std::vector<std::size_t>& path) {
+      for(auto index : path) {
+        id = document.get(id).m_children[index];
+      }
+      return id;
+    };
+    set_text(editor, get_child(document, row_main, {1, 0, 1}), u"Row");
+    auto entry = make(add_copy(row, 220)).first;
+    auto [card, main] = make(add_copy(entry, 320));
+    auto copy = run(editor, main, std::make_unique<InsertInstanceCommand>(
+      card, artboard, make_translation(20, 420)))->get_instance();
+    set_text(editor, get_child(document, copy, {0, 0, 0, 0, 1}), u"First");
+    set_text(editor, get_child(document, copy, {0, 0, 1, 0, 1}), u"Second");
+    auto require_texts = [&] (
+        const Document& document, const std::u16string& base) {
+      auto get_texts = [&] (const NodeId& root) {
+        auto texts = std::vector<std::u16string>();
+        for(auto i : {0, 1, 2}) {
+          auto id = get_child(
+            document, root, {0, 0, static_cast<std::size_t>(i), 0, 1});
+          auto resolution = resolve_reference(document.get_nodes(), id);
+          texts.push_back(*document.get(
+            resolution ? resolution->m_source : id).get_text()->m_content);
+        }
+        return texts;
+      };
+      REQUIRE(get_texts(main) == std::vector<std::u16string>{
+        base, u"Row", base});
+      REQUIRE(get_texts(copy) == std::vector<std::u16string>{
+        u"First", u"Second", base});
+      require_sync_maps(document);
+      require_round_trip(document);
+    };
+    auto check = [&] (Document& document, Editor& editor) {
+      require_texts(document, u"Base");
+      auto target = get_child(document, main, {0, 0});
+      run(editor, target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      require_texts(document, u"Base");
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_texts(reopened, u"Base");
+      auto reopened_editor = Editor(reopened);
+      set_text(reopened_editor, label, u"Later");
+      require_texts(reopened, u"Later");
+    };
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    check(document, editor);
+    auto reopened_editor = Editor(reopened);
+    check(reopened, reopened_editor);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();
