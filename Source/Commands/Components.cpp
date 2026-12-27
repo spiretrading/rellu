@@ -8119,6 +8119,7 @@ namespace {
             continue;
           }
           auto place = get_transform(*m_document, layer_source);
+          auto is_first = !is_placed;
           if(!is_placed) {
             auto corners = find_corners(context, layer, layer_source, measurer);
             auto corner = Rellu::invert(grid *
@@ -8139,8 +8140,81 @@ namespace {
             continue;
           }
           auto kept = *inverse * find_former_transform(layer);
-          set_place(layer, is_near(kept, place) ? place : kept);
+          auto is_in_place = is_near(kept, place);
+          set_place(layer, is_in_place ? place : kept);
+          if(is_first) {
+            hand_over_place(context, layer, id, is_in_place);
+          }
         }
+      }
+
+      void hand_over_place(const Context& context, const NodeId& layer,
+          const NodeId& grid, bool is_moved) {
+        auto overrides = get_overrides(context);
+        if(!overrides) {
+          return;
+        }
+        auto recorded = overrides->m_properties.find(layer);
+        if(recorded == overrides->m_properties.end() ||
+            !contains(recorded->second, "transform")) {
+          return;
+        }
+        edit_overrides(context, [&] (auto& overrides) {
+          add_name(overrides.m_properties[grid], "transform");
+          if(is_moved) {
+            auto& names = overrides.m_properties[layer];
+            std::erase(names, "transform");
+            if(names.empty()) {
+              overrides.m_properties.erase(layer);
+            }
+          }
+        });
+      }
+
+      bool was_grid(NodeId id) {
+        index_unchanged();
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto former = find_former(id);
+          if(!former) {
+            return false;
+          }
+          auto reference = former->get_reference();
+          if(!reference) {
+            return former->get_group() && former->get_group()->m_repeat_grid;
+          }
+          id = reference->m_source;
+        }
+        return false;
+      }
+
+      std::optional<Matrix> find_handed_place(const Context& context,
+          const NodeId& id, const NodeId& source) {
+        auto copies = get_copies(context, source);
+        if(copies.size() != 1 ||
+            !is_ancestor(*m_document, id, copies.front())) {
+          return std::nullopt;
+        }
+        auto wrappers = std::vector<NodeId>();
+        auto is_handed = false;
+        for(auto parent = m_document->get(copies.front()).m_parent;
+            parent != id; parent = m_document->get(parent).m_parent) {
+          auto wrapper = get_source(context, parent);
+          if(wrapper.is_nil() || m_document->find(wrapper)) {
+            return std::nullopt;
+          }
+          is_handed = is_handed ||
+            contains(get_recorded(context, parent), "transform") &&
+              was_grid(wrapper);
+          wrappers.push_back(parent);
+        }
+        if(!is_handed) {
+          return std::nullopt;
+        }
+        auto place = find_former_transform(copies.front());
+        for(auto& wrapper : wrappers) {
+          place = find_former_transform(wrapper) * place;
+        }
+        return place;
       }
 
       void set_place(const NodeId& id, const Matrix& transform) {
@@ -8584,7 +8658,14 @@ namespace {
           }
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
+          auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, source_children, i, index);
+          if(handed_place && !copy.is_nil()) {
+            set_place(copy, *handed_place);
+            edit_overrides(context, [&] (auto& overrides) {
+              add_name(overrides.m_properties[copy], "transform");
+            });
+          }
           auto is_cloned = false;
           if(copy.is_nil() && former_cells) {
             auto cell = copies.find(
