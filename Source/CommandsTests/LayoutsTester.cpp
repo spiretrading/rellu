@@ -1371,6 +1371,44 @@ TEST_SUITE("Layouts") {
     REQUIRE(get_item_margin(document, grid) == 10.0);
   }
 
+  TEST_CASE("nested_repeat_grid_cell_stacks") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL);
+    auto history = History(document);
+    auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{scene.m_b}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(inner, Size(220, 30)));
+    auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{scene.m_stack}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(outer, Size(700, 110)));
+    auto stacks = document.get(outer).m_children;
+    REQUIRE(stacks.size() == 3);
+    auto require_stacks = [&] (const std::vector<double>& offsets,
+        double height) {
+      for(auto& stack : stacks) {
+        auto& items = document.get(stack).m_children;
+        REQUIRE(items.size() == offsets.size());
+        for(auto i = std::size_t(0); i != items.size(); ++i) {
+          REQUIRE(
+            get_transform(document, items[i]).m_ty == doctest::Approx(
+              offsets[i]));
+        }
+        REQUIRE(get_bounds(document, stack, Matrix())->m_height == height);
+      }
+    };
+    require_stacks({90, 50, 0}, 110);
+    auto& item = document.get(document.get(stacks[1]).m_children[1]);
+    auto edited = document.get(item.m_children.front()).m_children.front();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{edited}, Point(0, 3), "Move"));
+    require_stacks({87, 47, 0}, 107);
+    REQUIRE(history.undo());
+    require_stacks({90, 50, 0}, 110);
+  }
+
   TEST_CASE("padding_background_gain") {
     auto document = Document();
     auto transaction = Transaction(document);
@@ -1815,6 +1853,76 @@ TEST_SUITE("Layouts") {
       REQUIRE(document.get(stacks[i]).m_children == std::vector{lows[i]});
       REQUIRE(document.get(lows[i]).m_header.m_transform == expected);
     }
+  }
+
+  TEST_CASE("cell_stack_reorder") {
+    auto document = Document();
+    auto scene = build_grid(document);
+    auto transaction = Transaction(document);
+    auto stacks = std::vector<NodeId>();
+    auto items = std::vector<std::vector<NodeId>>();
+    for(auto i = std::size_t(0); i != 3; ++i) {
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      auto stack = transaction.append(
+        scene.m_cells[i], make_header("Stack", make_translation(60, 0)),
+        group);
+      stacks.push_back(stack);
+      auto& layers = items.emplace_back();
+      layers.push_back(transaction.append(stack,
+        make_header("Low", make_translation(0, 60)),
+        make_rectangle_shape(10, 30)));
+      layers.push_back(transaction.append(stack,
+        make_header("Middle", make_translation(0, 26)),
+        make_rectangle_shape(10, 20)));
+      layers.push_back(transaction.append(stack,
+        make_header("High"), make_rectangle_shape(10, 10)));
+      group.m_stack->m_spacing.emplace(layers[2], 16);
+      group.m_stack->m_spacing.emplace(layers[1], 14);
+      transaction.replace_payload(stack, group);
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto require_cells = [&] (const std::vector<std::size_t>& order) {
+      auto& expected = document.get(stacks[1]).get_group()->m_stack->m_spacing;
+      for(auto i = std::size_t(0); i != 3; ++i) {
+        auto children = std::vector<NodeId>();
+        for(auto index : order) {
+          children.push_back(items[i][index]);
+        }
+        REQUIRE(document.get(stacks[i]).m_children == children);
+        auto& spacing = document.get(stacks[i]).get_group()->m_stack->m_spacing;
+        REQUIRE(spacing.size() == expected.size());
+        for(auto j = std::size_t(0); j != 3; ++j) {
+          REQUIRE(get_transform(document, items[i][j]) ==
+            get_transform(document, items[1][j]));
+          REQUIRE(spacing.contains(items[i][j]) ==
+            expected.contains(items[1][j]));
+          if(spacing.contains(items[i][j])) {
+            REQUIRE(spacing.at(items[i][j]) == expected.at(items[1][j]));
+          }
+        }
+      }
+    };
+    SUBCASE("moved") {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[1][2]}, Point(0, 40)));
+      require_cells({0, 2, 1});
+    }
+    SUBCASE("moved_last") {
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[1][2]}, Point(0, 90)));
+      require_cells({2, 0, 1});
+    }
+    SUBCASE("aligned") {
+      history.execute(std::make_unique<AlignCommand>(
+        std::vector{items[1][1], items[1][0]}, ObjectAlignment::BOTTOM,
+        estimate_text_bounds));
+      require_cells({1, 0, 2});
+    }
+    REQUIRE(history.undo());
+    require_cells({0, 1, 2});
   }
 
   TEST_CASE("cell_last_stack_margin") {

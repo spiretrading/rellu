@@ -3210,6 +3210,8 @@ namespace {
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_kept_places;
+      std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
+        m_recorded_cells;
       std::unordered_set<NodeId> m_created;
       std::unordered_map<NodeId, Context> m_created_grids;
 
@@ -5147,13 +5149,13 @@ namespace {
         } else if(context->m_kind == ContextKind::MASTER) {
           m_sources.push_back(Event(id, mask));
         } else if(context->m_kind == ContextKind::STATE) {
-          record_override(*context, id, recorded);
+          record_override(*context, id, recorded, false);
           m_sources.push_back(Event(id, mask));
         }
       }
 
-      void record_override(
-          const Context& context, const NodeId& id, ChangeMask mask) {
+      void record_override(const Context& context, const NodeId& id,
+          ChangeMask mask, bool is_shared = true) {
         auto source = get_source(context, id);
         auto node = m_document->find(id);
         if(source.is_nil() || !node) {
@@ -5181,11 +5183,18 @@ namespace {
                   add_name(recorded, name);
                 }
               };
-              edit_overrides(context, record);
-              if(id != context.m_root && get_instance_role(*node)) {
+              if(!is_recorded(get_overrides(context), id, names)) {
+                edit_overrides(context, record);
+              }
+              auto role = get_instance_role(*node);
+              if(id != context.m_root && role &&
+                  !is_recorded(&role->m_overrides, id, names)) {
                 edit_role(*m_document, *m_transaction, id, [&] (auto& role) {
                   record(role.m_overrides);
                 });
+              }
+              if(is_shared) {
+                record_cells(context, id, *resolved, std::move(names));
               }
             }
           }
@@ -5196,6 +5205,77 @@ namespace {
         if(is_set(mask, ChangeMask::CHILDREN)) {
           record_structure(context, id, source);
         }
+      }
+
+      static bool is_recorded(
+          const Overrides* overrides, const NodeId& id, const Names& names) {
+        if(!overrides) {
+          return false;
+        }
+        auto recorded = overrides->m_properties.find(id);
+        return recorded != overrides->m_properties.end() &&
+          std::ranges::all_of(names, [&] (const auto& name) {
+            return contains(recorded->second, name);
+          });
+      }
+
+      void drop_kept(const NodeId& id, const Node& node, Names& names) const {
+        auto parent = resolve(*m_document, m_document->get(id).m_parent);
+        auto group = parent ? parent->get_group() : nullptr;
+        auto is_cell = group && group->m_repeat_grid;
+        auto is_text = node.get_text() != nullptr;
+        auto is_instance = get_instance_role(node) != nullptr;
+        std::erase_if(names, [&] (const auto& name) {
+          return is_cell && std::ranges::contains(PLACED_PROPERTIES, name) ||
+            is_text && (name == "text" || name == "name") ||
+            is_instance && (name == "width" || name == "height" ||
+              name == "contentPadding" || name == "stateId");
+        });
+      }
+
+      void record_cells(const Context& context, const NodeId& id,
+          const Node& node, Names names) {
+        if(id == context.m_root) {
+          return;
+        }
+        drop_kept(id, node, names);
+        auto& cells = m_recorded_cells[context.m_root];
+        auto known = cells.find(id);
+        if(names.empty() || known != cells.end() &&
+            std::ranges::all_of(names, [&] (const auto& name) {
+              return contains(known->second, name);
+            })) {
+          return;
+        }
+        auto recorded = std::vector<std::pair<NodeId, Names>>();
+        for(auto& counterpart : find_cell_counterparts(*m_document, id)) {
+          auto target = resolve(*m_document, counterpart);
+          if(!target || target->get_kind() != node.get_kind()) {
+            continue;
+          }
+          auto& covered = cells[counterpart];
+          for(auto& name : names) {
+            add_name(covered, name);
+          }
+          auto kept = names;
+          auto shape = target->get_shape();
+          if(shape && !shape->m_repeat_fills.empty()) {
+            std::erase(kept, "fill");
+          }
+          if(!is_recorded(get_overrides(context), counterpart, kept)) {
+            recorded.emplace_back(counterpart, std::move(kept));
+          }
+        }
+        if(recorded.empty()) {
+          return;
+        }
+        edit_overrides(context, [&] (auto& overrides) {
+          for(auto& entry : recorded) {
+            for(auto& name : entry.second) {
+              add_name(overrides.m_properties[entry.first], name);
+            }
+          }
+        });
       }
 
       bool was_resized(const NodeId& id) {
@@ -8453,6 +8533,74 @@ namespace {
       captured->m_interactions.begin(), captured->m_interactions.end());
     return true;
   }
+
+  bool is_switched(const Node& instance, const Node* original) {
+    auto before = original ? get_instance_role(*original) : nullptr;
+    auto after = get_instance_role(instance);
+    return !before || before->m_component != after->m_component ||
+      before->m_state != after->m_state;
+  }
+
+  std::vector<NodeId> find_edited_grids(
+      const Document& document, const ChangeSet& changes) {
+    auto originals = std::optional<std::unordered_map<NodeId, const Node*>>();
+    auto find_original = [&] (const NodeId& id) {
+      if(!originals) {
+        originals.emplace();
+        for(auto& entry : document.get_original_records()) {
+          originals->emplace(entry.first, entry.second.get());
+        }
+      }
+      auto entry = originals->find(id);
+      return entry != originals->end() ? entry->second : document.find(id);
+    };
+    auto visited = std::unordered_set<NodeId>();
+    auto grids = std::vector<NodeId>();
+    auto found = std::unordered_set<NodeId>();
+    for(auto& change : changes.m_modified) {
+      auto node = document.find(change.m_id);
+      if(!node) {
+        continue;
+      }
+      auto candidates = std::vector<NodeId>();
+      auto parent = document.find(node->m_parent);
+      while(parent && !get_instance_role(*parent) &&
+          !visited.contains(parent->get_id())) {
+        if(parent->get_reference()) {
+          auto rendered = find_rendered_node(document, parent->get_id());
+          auto group = rendered ? rendered->get_group() : nullptr;
+          if(group && group->m_repeat_grid) {
+            candidates.push_back(parent->get_id());
+          }
+        }
+        parent = document.find(parent->m_parent);
+      }
+      if(candidates.empty()) {
+        for(auto current = document.find(node->m_parent); current != parent;
+            current = document.find(current->m_parent)) {
+          visited.insert(current->get_id());
+        }
+        continue;
+      }
+      auto original = find_original(change.m_id);
+      if(!original || node->get_reference() && (!original->get_reference() ||
+          !original->get_reference()->m_has_children &&
+            node->get_reference()->m_has_children)) {
+        continue;
+      }
+      auto instance = find_instance(document, node->m_parent);
+      if(instance.is_nil() || is_switched(
+          document.get(instance), find_original(instance))) {
+        continue;
+      }
+      for(auto& grid : candidates) {
+        if(found.insert(grid).second) {
+          grids.push_back(grid);
+        }
+      }
+    }
+    return grids;
+  }
 }
 
 std::unordered_map<NodeId, NodeId> Rellu::find_sources(
@@ -8478,6 +8626,81 @@ InteractionId Rellu::derive_inherited_id(
     make_inheritance_seed(source), to_string(owner));
 }
 
+std::vector<NodeId> Rellu::find_cell_counterparts(
+    const Document& document, const NodeId& id) {
+  auto layers = std::vector<NodeId>({id});
+  auto paths = std::vector<std::vector<std::size_t>>(1);
+  auto cell = id;
+  for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+    auto node = document.find(cell);
+    auto parent = node ? document.find(node->m_parent) : nullptr;
+    auto rendered =
+      parent ? find_rendered_node(document, parent->get_id()) : nullptr;
+    if(!rendered || get_instance_role(*rendered)) {
+      break;
+    }
+    auto& siblings = parent->m_children;
+    auto index = static_cast<std::size_t>(
+      std::ranges::find(siblings, cell) - siblings.begin());
+    if(auto group = rendered->get_group(); group && group->m_repeat_grid) {
+      auto count = layers.size();
+      for(auto i = std::size_t(0); i != siblings.size(); ++i) {
+        for(auto j = std::size_t(0); i != index && j != count; ++j) {
+          auto layer = document.find(siblings[i]);
+          for(auto k = paths[j].size(); layer && k != 0; --k) {
+            auto child = paths[j][k - 1];
+            layer = child < layer->m_children.size() ?
+              document.find(layer->m_children[child]) : nullptr;
+          }
+          if(layer) {
+            layers.push_back(layer->get_id());
+            paths.push_back(paths[j]);
+            paths.back().push_back(i);
+          }
+        }
+      }
+      for(auto j = std::size_t(0); j != count; ++j) {
+        paths[j].push_back(index);
+      }
+    } else {
+      for(auto& path : paths) {
+        path.push_back(index);
+      }
+    }
+    cell = parent->get_id();
+  }
+  layers.erase(layers.begin());
+  return layers;
+}
+
+std::unordered_set<ComponentId> Rellu::find_edited_components(
+    const Document& document, const ChangeSet& changes) {
+  auto components = std::unordered_set<ComponentId>();
+  if(document.get_resources().m_components.empty()) {
+    return components;
+  }
+  auto visited = std::unordered_set<NodeId>();
+  auto visit = [&] (NodeId id) {
+    for(auto node = document.find(id); node && visited.insert(id).second;
+        node = document.find(id)) {
+      if(auto role = get_instance_role(*node); role && role->m_is_main) {
+        components.insert(role->m_component);
+      }
+      id = node->m_parent;
+    }
+  };
+  for(auto& change : changes.m_modified) {
+    visit(change.m_id);
+  }
+  for(auto& id : changes.m_inserted) {
+    visit(id);
+  }
+  for(auto& id : changes.m_moved) {
+    visit(id);
+  }
+  return components;
+}
+
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
     std::unordered_set<NodeId>& recloned) {
   if(document.get_resources().m_components.empty() ||
@@ -8486,9 +8709,16 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
     return false;
   }
   auto is_changed = false;
+  if(auto grids = find_edited_grids(document, changes); !grids.empty()) {
+    is_changed = append(changes, amend(document, [&] (auto& transaction) {
+      for(auto& grid : grids) {
+        materialize_reference(document, transaction, grid);
+      }
+    }));
+  }
   if(auto instances = find_recursive_instances(document, changes);
       !instances.empty()) {
-    is_changed = append(changes, amend(document, [&] (auto& transaction) {
+    is_changed |= append(changes, amend(document, [&] (auto& transaction) {
       for(auto& instance : instances) {
         detach_instance(document, transaction, instance);
       }
@@ -8557,13 +8787,14 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   }));
   repeated.m_modified.insert(
     repeated.m_modified.end(), followed.begin(), followed.end());
-  if(!append(changes, amend(document, [&] (auto& transaction) {
+  auto is_followed = append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
     refresh.run(repeated);
     padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
-  }))) {
+  }));
+  if(!is_followed && changes.m_removed.empty()) {
     return is_placed;
   }
   append(changes, amend(document, [&] (auto& transaction) {

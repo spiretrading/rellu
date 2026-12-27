@@ -61,6 +61,9 @@ namespace Rellu {
      * padding of the main whose background was edited.
      */
     std::unordered_set<NodeId> m_padded;
+
+    /** The components whose mains the edit changes. */
+    std::unordered_set<ComponentId> m_components;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */
