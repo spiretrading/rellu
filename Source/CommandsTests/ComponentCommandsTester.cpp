@@ -7670,12 +7670,10 @@ TEST_SUITE("ComponentCommands") {
         std::vector{dot}, Point(3, 0)));
       require_padding(bar, Margins(5, 25, 5, 10));
       require_padding(copy, Margins(5, 40, 5, 10));
-      if(!setup.m_is_resized) {
-        history.execute(std::make_unique<SetPaddingValueCommand>(
-          std::vector{card}, PaddingSide::LEFT, 16, estimate_text_bounds));
-        require_padding(bar, Margins(5, 25, 5, 16));
-        require_padding(copy, Margins(5, 40, 5, 10));
-      }
+      history.execute(std::make_unique<SetPaddingValueCommand>(
+        std::vector{card}, PaddingSide::LEFT, 16, estimate_text_bounds));
+      require_padding(bar, Margins(5, 25, 5, 16));
+      require_padding(copy, Margins(5, 40, 5, 10));
     }
   }
 

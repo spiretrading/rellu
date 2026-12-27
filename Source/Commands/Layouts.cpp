@@ -2410,6 +2410,15 @@ namespace {
     }
   }
 
+  bool is_padding_arranged(
+      const Analysis& analysis, const Group& group, const NodeId& id) {
+    if(group.m_stack || !group.m_padding) {
+      return false;
+    }
+    auto entry = analysis.m_entries.find(id);
+    return entry != analysis.m_entries.end() && entry->second.m_is_changed;
+  }
+
   std::vector<CellLayout> find_layouts(const Context& context,
       const Analysis& analysis, const Originals& originals,
       const CellSync& sync) {
@@ -2436,6 +2445,7 @@ namespace {
       }
       auto mask = analysis.m_masks.find(entry.first);
       if(!is_new_layout(context, originals, entry.first, *group) &&
+          !is_padding_arranged(analysis, *group, id) &&
           (mask == analysis.m_masks.end() ||
             !is_set(mask->second, ChangeMask::ROLES))) {
         layout.m_baseline = make_baseline(context, originals, id);
