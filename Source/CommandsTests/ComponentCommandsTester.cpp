@@ -12474,6 +12474,158 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("layer_of_plain_group_in_other_frame") {
+    enum class Edit {
+      MOVE,
+      DRAG,
+      RESIZE,
+      ROTATE,
+      MOVE_GROUP,
+      RESIZE_GROUP
+    };
+    for(auto change : {Edit::MOVE, Edit::DRAG, Edit::RESIZE, Edit::ROTATE,
+        Edit::MOVE_GROUP, Edit::RESIZE_GROUP}) {
+      for(auto is_state_edited : {false, true}) {
+        CAPTURE(static_cast<int>(change));
+        CAPTURE(is_state_edited);
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto card = NodeId();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(parts.m_artboard,
+            make_header("Card", make_translation(20, 100)), Group());
+          transaction.append(
+            card, make_header("Mat"), make_rectangle_shape(90, 60));
+          auto badge = transaction.append(
+            card, make_header("Badge", make_translation(30, 20)), Group());
+          transaction.append(
+            badge, make_header("Disc"), make_rectangle_shape(16, 16));
+          transaction.append(badge, make_header("Mark", make_translation(5, 5)),
+            make_rectangle_shape(6, 6));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto component = make_component(history, card);
+        auto add_copy = [&] {
+          return add_instance(history, component, parts.m_artboard, 200, 100);
+        };
+        auto plain = add_copy();
+        auto own = add_copy();
+        auto alike = add_copy();
+        auto stated = add_copy();
+        auto state = static_cast<const AddStateCommand&>(*history.execute(
+          std::make_unique<AddStateCommand>(
+            component, "Second", StateKind::NEW))).get_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{stated}, state));
+        if(!is_state_edited) {
+          history.execute(std::make_unique<SetInstanceStateCommand>(
+            std::vector{card}, StateId()));
+        }
+        auto get_layer = [&] (const NodeId& root, int index) {
+          return document.get(document.get(root).m_children[1]).
+            m_children[index];
+        };
+        auto shift = [&] (const NodeId& root, Point offset) {
+          auto transaction = Transaction(document);
+          auto badge = document.get(root).m_children[1];
+          materialize_reference(document, transaction, badge);
+          for(auto& [id, delta] : {std::pair(badge, offset * -1),
+              std::pair(document.get(badge).m_children[0], offset),
+              std::pair(document.get(badge).m_children[1], offset)}) {
+            auto place = make_translation(delta.m_x, delta.m_y) *
+              get_transform(document, id);
+            if(auto reference = document.get(id).get_reference()) {
+              auto placed = *reference;
+              placed.m_transform = place;
+              transaction.replace_payload(id, placed);
+            } else {
+              auto header = document.get(id).m_header;
+              header.m_transform = place;
+              transaction.replace_header(header);
+            }
+          }
+          transaction.commit();
+        };
+        shift(plain, Point(700, -300));
+        shift(own, Point(-450, 90));
+        shift(stated, Point(1200, 800));
+        shift(card, Point(-90, 400));
+        if(!is_state_edited) {
+          shift(document.get_resources().m_components.at(component).
+            m_states.front().m_tree, Point(60, 2500));
+        }
+        auto mark = get_layer(own, 1);
+        edit(history, mark, std::make_unique<TranslateCommand>(
+          std::vector{mark}, Point(3, -2)));
+        auto get_boxes = [&] (const NodeId& root) {
+          auto boxes = std::vector<Rect>();
+          auto frame = *invert(get_world_transform(document, root));
+          for(auto index : {0, 1}) {
+            auto layer = get_layer(root, index);
+            boxes.push_back(*get_bounds(document, layer,
+              frame * get_world_transform(document, layer)));
+          }
+          return boxes;
+        };
+        auto require_near = [] (const Rect& left, const Rect& right) {
+          REQUIRE(left.m_x == doctest::Approx(right.m_x));
+          REQUIRE(left.m_y == doctest::Approx(right.m_y));
+          REQUIRE(left.m_width == doctest::Approx(right.m_width));
+          REQUIRE(left.m_height == doctest::Approx(right.m_height));
+        };
+        auto before = get_boxes(card);
+        for(auto& root : {plain, alike, stated}) {
+          require_near(get_boxes(root)[0], before[0]);
+          require_near(get_boxes(root)[1], before[1]);
+        }
+        auto own_before = get_boxes(own);
+        auto layer = get_layer(card, 1);
+        auto badge = document.get(card).m_children[1];
+        if(change == Edit::MOVE) {
+          require_undoable(history, std::make_unique<TranslateCommand>(
+            std::vector{layer}, Point(7, 3)));
+        } else if(change == Edit::DRAG) {
+          for(auto step = 0; step != 5; ++step) {
+            history.merge(std::make_unique<TranslateCommand>(
+              std::vector{layer}, Point(2, -1)));
+          }
+        } else if(change == Edit::RESIZE) {
+          require_undoable(history, make_bounds_command(
+            document, layer, Rect(-4, -3, 12, 11), estimate_text_bounds));
+        } else if(change == Edit::ROTATE) {
+          require_undoable(history, make_rotate_command(std::vector{layer},
+            0.5, get_world_bounds(document, layer)->get_center()));
+        } else if(change == Edit::MOVE_GROUP) {
+          require_undoable(history, std::make_unique<TranslateCommand>(
+            std::vector{badge}, Point(7, 3)));
+        } else {
+          require_undoable(history, make_bounds_command(
+            document, badge, Rect(-4, 0, 24, 20), estimate_text_bounds));
+        }
+        auto after = get_boxes(card);
+        REQUIRE(after != before);
+        for(auto& root : {plain, alike, stated}) {
+          auto is_following = (root == stated) || !is_state_edited;
+          auto& boxes = is_following ? after : before;
+          require_near(get_boxes(root)[0], boxes[0]);
+          require_near(get_boxes(root)[1], boxes[1]);
+        }
+        auto& expected = is_state_edited ? before : after;
+        require_near(get_boxes(own)[0], expected[0]);
+        if(is_state_edited || change == Edit::MOVE || change == Edit::DRAG) {
+          require_near(get_boxes(own)[1], own_before[1]);
+        } else if(change == Edit::MOVE_GROUP) {
+          own_before[1].m_x += 7;
+          own_before[1].m_y += 3;
+          require_near(get_boxes(own)[1], own_before[1]);
+        }
+      }
+    }
+  }
+
   TEST_CASE("own_background_fits_content_changed_in_main") {
     enum class Edit {
       HIDE,

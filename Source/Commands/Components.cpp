@@ -75,6 +75,7 @@ namespace {
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
+  constexpr auto PLACE_PRECISION = 1e-9;
   constexpr auto PADDING_PROPERTIES = std::array<std::string_view, 3>({
     "contentPadding", "hasContentBackground", "isContentAware"});
   constexpr auto LAYOUT_PROPERTIES = std::array<std::string_view, 13>({
@@ -199,6 +200,15 @@ namespace {
       is_near(SCALE * left.m_b, SCALE * right.m_b) &&
       is_near(SCALE * left.m_c, SCALE * right.m_c) &&
       is_near(SCALE * left.m_d, SCALE * right.m_d);
+  }
+
+  bool is_near(const Matrix& left, const Matrix& right, double tolerance) {
+    auto is_close = [&] (double left, double right) {
+      return std::abs(left - right) <= tolerance;
+    };
+    return is_close(left.m_a, right.m_a) && is_close(left.m_b, right.m_b) &&
+      is_close(left.m_c, right.m_c) && is_close(left.m_d, right.m_d) &&
+      is_close(left.m_tx, right.m_tx) && is_close(left.m_ty, right.m_ty);
   }
 
   bool is_near(const ShapeGeometry& left, const ShapeGeometry& right) {
@@ -5845,6 +5855,15 @@ namespace {
           auto target = m_document->get(source);
           auto is_assigned = values && assign(target, *values,
             mask & PROPERTY_CHANGES, is_root, Names(), false);
+          if(values && is_set(mask, ChangeMask::TRANSFORM)) {
+            index_unchanged();
+            if(auto place = follow_plain(context, id, source,
+                values->m_header.m_transform, true)) {
+              target.m_header.m_transform = *place;
+              is_assigned = is_assigned ||
+                *place != m_document->get(source).m_header.m_transform;
+            }
+          }
           if(values && is_set(mask, ChangeMask::ROLES) &&
               copy_mask(target, *values, find_unchanged(id), nullptr)) {
             is_assigned = true;
@@ -6404,10 +6423,14 @@ namespace {
             has_own_layout(context, id, *values)) {
           return std::nullopt;
         }
-        auto followed = is_in_other_frame(context, id, source) &&
-            is_in_padding(id) ?
-          follow_framed(id, source, values->m_header.m_transform) :
-          follow_stacked(id, source, values->m_header.m_transform);
+        auto followed =
+          follow_plain(context, id, source, values->m_header.m_transform);
+        if(!followed) {
+          followed = is_in_other_frame(context, id, source) &&
+              is_in_padding(id) ?
+            follow_framed(id, source, values->m_header.m_transform) :
+            follow_stacked(id, source, values->m_header.m_transform);
+        }
         if(!followed) {
           return std::nullopt;
         }
@@ -6494,6 +6517,15 @@ namespace {
         }
         auto is_assigned = values && assign(target, *values,
           mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
+        if(values && is_set(mask, ChangeMask::TRANSFORM) &&
+            !contains(kept, "transform")) {
+          index_unchanged();
+          if(auto place = follow_plain(
+              context, id, source, values->m_header.m_transform)) {
+            target.m_header.m_transform = *place;
+            is_assigned = is_assigned || *place != node.m_header.m_transform;
+          }
+        }
         if(is_assigned && is_set(mask, ChangeMask::TRANSFORM) &&
             m_is_following_layouts && !m_is_placing &&
             !node.get_reference() && is_background(source) &&
@@ -7381,6 +7413,105 @@ namespace {
           transform.m_ty = kept.m_ty + transform.m_ty - moved.m_ty;
         }
         return transform;
+      }
+
+      bool is_in_plain_group(const NodeId& id) const {
+        auto parent =
+          find_rendered_node(*m_document, m_document->get(id).m_parent);
+        return parent && is_plain_group(*parent);
+      }
+
+      static bool is_plain_group(const Node& node) {
+        auto group = node.get_group();
+        return group && !group->m_stack && !group->m_repeat_grid && (
+          !group->m_padding || !group->m_padding->m_is_content_aware);
+      }
+
+      NodeId find_former_parent(const NodeId& id) const {
+        auto former = find_former(id);
+        return (former ? former : &m_document->get(id))->m_parent;
+      }
+
+      bool is_alike(const Context& context, const NodeId& id,
+          const Point& offset) const {
+        auto current = id;
+        auto place = find_former_transform(id) *
+          make_translation(offset.m_x, offset.m_y);
+        auto source = get_source(context, id);
+        auto source_place = find_former_transform(source);
+        while(!is_near(place, source_place)) {
+          auto values = resolve(*m_document, source);
+          if(!values) {
+            return false;
+          } else if(has_own_layout(context, current, *values)) {
+            return true;
+          }
+          current = m_document->get(current).m_parent;
+          source = m_document->get(source).m_parent;
+          if(current == context.m_root || current.is_nil() ||
+              get_source(context, current) != source) {
+            return false;
+          }
+          place = find_former_transform(current) * place;
+          source_place = find_former_transform(source) * source_place;
+        }
+        return true;
+      }
+
+      Point find_content_offset(
+          const Context& context, const NodeId& id) const {
+        auto source = get_source(context, id);
+        auto rendered = find_rendered_node(*m_document, id);
+        if(id == context.m_root || !m_document->find(source) || !rendered ||
+            !is_plain_group(*rendered) || get_instance_role(*rendered)) {
+          return Point();
+        }
+        auto& children = m_document->get(id).m_children;
+        if(children.empty()) {
+          return Point();
+        }
+        auto layer = get_source(context, children.front());
+        if(m_document->find(layer) && is_near(
+            find_former_transform(id), find_former_transform(source)) &&
+            is_near(find_former_transform(children.front()),
+              find_former_transform(layer))) {
+          return Point();
+        }
+        auto offset = find_frame_offset(context, id, true, 0);
+        if(!offset || !is_alike(context, id, *offset)) {
+          return Point();
+        }
+        return *offset;
+      }
+
+      std::optional<Matrix> follow_plain(const Context& context,
+          const NodeId& id, const NodeId& source, const Matrix& transform,
+          bool is_pushed = false) const {
+        if(id == context.m_root || !is_in_plain_group(id) ||
+            is_inserted(id) || is_inserted(source)) {
+          return std::nullopt;
+        }
+        auto parent = m_document->get(id).m_parent;
+        auto source_parent = m_document->get(source).m_parent;
+        if(get_source(context, parent) != source_parent ||
+            find_former_parent(id) != parent ||
+            find_former_parent(source) != source_parent) {
+          return std::nullopt;
+        }
+        auto outer = find_content_offset(context, parent);
+        auto inner = find_content_offset(context, id);
+        if(is_near(outer.m_x, 0) && is_near(outer.m_y, 0) &&
+            is_near(inner.m_x, 0) && is_near(inner.m_y, 0)) {
+          return std::nullopt;
+        }
+        if(is_pushed) {
+          outer = -outer;
+          inner = -inner;
+        }
+        auto place = make_translation(outer.m_x, outer.m_y) * transform *
+          make_translation(-inner.m_x, -inner.m_y);
+        auto current = get_transform(*m_document, is_pushed ? source : id);
+        return is_near(place, current, PLACE_PRECISION) ? current : place;
       }
 
       bool is_background(const NodeId& id) const {
