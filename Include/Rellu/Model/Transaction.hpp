@@ -2,6 +2,8 @@
 #define RELLU_MODEL_TRANSACTION_HPP
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "Rellu/Model/Component.hpp"
@@ -243,6 +245,13 @@ namespace Rellu {
       void remove_interaction(const InteractionId& id);
 
       /**
+       * Returns the interactions of a set of nodes in stored order.
+       * @param owners The ids of the nodes owning the interactions.
+       */
+      std::vector<Interaction> find_interactions(
+        const std::unordered_set<NodeId>& owners);
+
+      /**
        * Sets the artboard the prototype starts on.
        * @param artboard The artboard's id, or nil to unset it.
        */
@@ -290,6 +299,14 @@ namespace Rellu {
         get_original_records() const;
 
     private:
+      struct InteractionIndex {
+        std::unordered_map<InteractionId, std::size_t> m_ids;
+        std::unordered_map<NodeId, std::size_t> m_owners;
+
+        void add(const Interaction& interaction);
+        void remove(const Interaction& interaction);
+        std::size_t count(const std::unordered_set<NodeId>& owners) const;
+      };
       Document* m_document;
       Document::Revision m_revision;
       std::uint64_t m_mark;
@@ -299,6 +316,8 @@ namespace Rellu {
       std::vector<NodeId> m_moved;
       std::unordered_set<NodeId> m_touched_components;
       std::unordered_set<NodeId> m_touched_images;
+      std::optional<InteractionIndex> m_interaction_index;
+      int m_interaction_lookups;
       TransactionPurpose m_purpose;
       bool m_is_open;
 
@@ -325,6 +344,9 @@ namespace Rellu {
       bool is_used_tree(const NodeId& root, const ComponentId& owner) const;
       void validate_component(
         const Component& component, const ComponentId& owner) const;
+      InteractionIndex* find_interaction_index();
+      bool contains_interaction(const InteractionId& id);
+      void remove_interactions(const std::unordered_set<NodeId>& owners);
       void remove_subtree(const NodeId& id);
       void remove_dangling_interactions();
       void finish();

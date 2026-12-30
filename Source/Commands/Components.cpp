@@ -42,6 +42,20 @@
 
 using namespace Rellu;
 
+struct Rellu::ComponentTrees {
+  std::unordered_map<NodeId, ComponentId> m_masters;
+  std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
+
+  explicit ComponentTrees(const Document& document) {
+    for(auto& entry : document.get_resources().m_components) {
+      m_masters.emplace(entry.second.m_master, entry.first);
+      for(auto& state : entry.second.m_states) {
+        m_states.emplace(state.m_tree, std::pair(entry.first, state.m_id));
+      }
+    }
+  }
+};
+
 namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_NESTING = 16;
@@ -73,8 +87,6 @@ namespace {
   constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
-  constexpr auto PARALLEL_SIZES = std::size_t(8);
-  constexpr auto PARALLEL_NODES = std::size_t(16384);
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
@@ -2311,7 +2323,6 @@ namespace {
           const TextMeasurer& measurer)
           : m_document(&document),
             m_transaction(&transaction),
-            m_measurer(&measurer),
             m_count(0),
             m_is_indexed(false),
             m_measurement(&measurer, {}) {
@@ -2371,26 +2382,19 @@ namespace {
         return std::nullopt;
       }
 
-      void measure(const std::vector<NodeId>& instances) {
+      void measure(const std::vector<NodeId>& nodes) {
         auto ids = std::vector<NodeId>();
-        for(auto& id : instances) {
-          if(auto size = get_role_size(id); size && is_known(*size)) {
+        for(auto& id : nodes) {
+          if(auto size = get_role_size(id); !size || is_known(*size)) {
             ids.push_back(id);
           }
         }
-        if(ids.size() < PARALLEL_SIZES || !is_large(ids)) {
-          return;
-        }
-        auto mutex = std::mutex();
-        auto measurer = TextMeasurer([&] (const auto& text) {
-          auto lock = std::lock_guard(mutex);
-          return (*m_measurer)(text);
-        });
+        synchronize();
         auto measured = std::vector<Measured>(ids.size());
-        std::transform(std::execution::par, ids.begin(), ids.end(),
-          measured.begin(), [&] (const auto& id) {
+        measure_nodes(*m_document, ids.size(), *m_measurement.m_measurer,
+          [&] (auto i, const auto& measurer) {
             auto measurement = Measurement(&measurer, {});
-            return measure(id, measurement);
+            measured[i] = measure(ids[i], measurement);
           });
         for(auto i = std::size_t(0); i != ids.size(); ++i) {
           m_measured.insert_or_assign(ids[i], measured[i]);
@@ -2442,7 +2446,6 @@ namespace {
       };
       const Document* m_document;
       const Transaction* m_transaction;
-      const TextMeasurer* m_measurer;
       std::size_t m_count;
       bool m_is_indexed;
       std::unordered_map<NodeId, const Node*> m_records;
@@ -2456,20 +2459,6 @@ namespace {
           return entry->second;
         }
         return m_document->find(id);
-      }
-
-      bool is_large(std::vector<NodeId> pending) const {
-        auto count = std::size_t(0);
-        while(!pending.empty() && count < PARALLEL_NODES) {
-          auto node = m_document->find(pending.back());
-          pending.pop_back();
-          if(node) {
-            count += node->m_children.size();
-            pending.insert(pending.end(),
-              node->m_children.begin(), node->m_children.end());
-          }
-        }
-        return count >= PARALLEL_NODES;
       }
 
       Measured measure(const NodeId& id, Measurement& measurement) const {
@@ -2743,15 +2732,16 @@ namespace {
   class Refresh {
     public:
       Refresh(const Document& document, Transaction* transaction)
+          : Refresh(document, transaction,
+              std::make_shared<ComponentTrees>(document)) {}
+
+      Refresh(const Document& document, Transaction* transaction,
+          std::shared_ptr<const ComponentTrees> trees)
           : m_document(&document),
-            m_transaction(transaction) {
-        for(auto& entry : document.get_resources().m_components) {
-          m_masters.emplace(entry.second.m_master, entry.first);
-          for(auto& state : entry.second.m_states) {
-            m_states.emplace(state.m_tree, std::pair(entry.first, state.m_id));
-          }
-        }
-      }
+            m_transaction(transaction),
+            m_trees(std::move(trees)),
+            m_masters(m_trees->m_masters),
+            m_states(m_trees->m_states) {}
 
       const std::unordered_set<NodeId>& get_recloned() const {
         return m_recloned;
@@ -3571,8 +3561,10 @@ namespace {
       const Document* m_document;
       Transaction* m_transaction;
       bool m_is_placing = false;
-      std::unordered_map<NodeId, ComponentId> m_masters;
-      std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
+      std::shared_ptr<const ComponentTrees> m_trees;
+      const std::unordered_map<NodeId, ComponentId>& m_masters;
+      const std::unordered_map<NodeId, std::pair<ComponentId, StateId>>&
+        m_states;
       std::map<NodeId, Placement> m_placements;
       std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
         m_instances;
@@ -10531,7 +10523,16 @@ namespace {
 std::unordered_map<NodeId, NodeId> Rellu::find_sources(
     const Document& document, const NodeId& instance,
     const std::vector<NodeId>& ids) {
-  return Refresh(document, nullptr).find_sources(instance, ids);
+  return SourceFinder(document).find(instance, ids);
+}
+
+SourceFinder::SourceFinder(const Document& document)
+  : m_document(&document),
+    m_trees(std::make_shared<ComponentTrees>(document)) {}
+
+std::unordered_map<NodeId, NodeId> SourceFinder::find(
+    const NodeId& instance, const std::vector<NodeId>& ids) const {
+  return Refresh(*m_document, nullptr, m_trees).find_sources(instance, ids);
 }
 
 bool Rellu::repair_components(
@@ -10798,44 +10799,19 @@ namespace {
     return std::nullopt;
   }
 
-  void measure_sizes(const Document& document,
-      const std::vector<NodeId>& nodes, const TextMeasurer& measurer,
-      std::unordered_map<NodeId, std::optional<Size>>& sizes) {
-    if(nodes.size() < PARALLEL_SIZES) {
-      return;
-    }
-    auto mutex = std::mutex();
-    auto texts = std::unordered_map<const Text*, Rect>();
-    auto collector = TextMeasurer([&] (const auto& text) {
-      auto lock = std::lock_guard(mutex);
-      texts.emplace(&text, Rect());
-      return Rect();
-    });
+  std::unordered_map<NodeId, std::optional<Size>> measure_sizes(
+      const Document& document, const std::vector<NodeId>& nodes,
+      const TextMeasurer& measurer) {
     auto measured = std::vector<std::optional<Size>>(nodes.size());
-    {
-      auto memo = BoundsMemo(document);
-      std::for_each(std::execution::par, nodes.begin(), nodes.end(),
-        [&] (const auto& id) {
-          measure_size(document, id, collector);
-        });
-    }
-    for(auto& entry : texts) {
-      entry.second = measurer(*entry.first);
-    }
-    auto shared_measurer = TextMeasurer([&] (const auto& text) {
-      if(auto entry = texts.find(&text); entry != texts.end()) {
-        return entry->second;
-      }
-      auto lock = std::lock_guard(mutex);
-      return measurer(text);
-    });
-    std::transform(std::execution::par, nodes.begin(), nodes.end(),
-      measured.begin(), [&] (const auto& id) {
-        return measure_size(document, id, shared_measurer);
+    measure_nodes(document, nodes.size(), measurer,
+      [&] (auto i, const auto& measurer) {
+        measured[i] = measure_size(document, nodes[i], measurer);
       });
+    auto sizes = std::unordered_map<NodeId, std::optional<Size>>();
     for(auto i = std::size_t(0); i != nodes.size(); ++i) {
-      sizes.insert_or_assign(nodes[i], measured[i]);
+      sizes.emplace(nodes[i], measured[i]);
     }
+    return sizes;
   }
 }
 
@@ -10916,12 +10892,19 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     return measure_size(document, id, measurer);
   };
+  auto is_property_missing = [&] (const auto& entry) {
+    return !document.find(entry.first);
+  };
+  auto is_owner_missing = [&] (const auto& entry) {
+    return !document.find(entry.second);
+  };
+  auto has_missing = [&] (const Overrides& overrides) {
+    return std::ranges::any_of(overrides.m_properties, is_property_missing) ||
+      std::ranges::any_of(overrides.m_owners, is_owner_missing);
+  };
   auto drop_missing = [&] (Overrides& overrides) {
-    auto properties = std::erase_if(overrides.m_properties,
-      [&] (const auto& entry) { return !document.find(entry.first); });
-    auto owners = std::erase_if(overrides.m_owners,
-      [&] (const auto& entry) { return !document.find(entry.second); });
-    return properties + owners != 0;
+    std::erase_if(overrides.m_properties, is_property_missing);
+    std::erase_if(overrides.m_owners, is_owner_missing);
   };
   auto growths = std::unordered_map<NodeId, Growth>();
   auto get_growth = [&] (const NodeId& tree) {
@@ -10932,10 +10915,11 @@ bool Rellu::refresh_component_sizes(Document& document,
   };
   for(auto& id : roots) {
     auto size = baseline.follow(id, measure(id), baseline.get_tree_size(id));
-    auto component = components.at(masters.at(id));
-    if(!size || *size == component.m_size) {
+    auto& current = components.at(masters.at(id));
+    if(!size || *size == current.m_size) {
       continue;
     }
+    auto component = current;
     if(is_known(component.m_size)) {
       growths.emplace(
         id, Growth(subtract(*size, component.m_size), Size(0, 0)));
@@ -10950,44 +10934,50 @@ bool Rellu::refresh_component_sizes(Document& document,
     transaction.replace_component(std::move(component));
     is_changed = true;
   }
-  auto fit_state = [&] (auto& candidates, const NodeId& id,
-      const Growth& growth, const std::optional<Size>& start) {
-    auto is_edited = false;
-    for(auto& state : candidates) {
+  auto fit_state = [&] (const auto& candidates, const NodeId& id,
+      const Growth& growth, const std::optional<Size>& start, auto edit) {
+    for(auto i = std::size_t(0); i != candidates.size(); ++i) {
+      auto& state = candidates[i];
       if(state.m_tree != id) {
         continue;
       }
+      auto is_edited = false;
       auto size = state.m_size;
-      auto overflow = get_total(state.m_overflow);
+      auto overflow = state.m_overflow;
       if(!is_known(size)) {
         if(auto measured = measure(id); measured && *measured != size) {
-          state.m_size = *measured;
+          size = *measured;
           is_edited = true;
         }
-      } else if(fit(state.m_size, state.m_overflow,
+      } else if(fit(size, overflow,
           baseline.follow(id, measure(id), start), growth)) {
-        growths.emplace(id, Growth(subtract(state.m_size, size),
-          subtract(get_total(state.m_overflow), overflow)));
+        growths.emplace(id, Growth(subtract(size, state.m_size),
+          subtract(get_total(overflow), get_total(state.m_overflow))));
         is_edited = true;
       }
-      if(drop_missing(state.m_overrides)) {
-        is_edited = true;
+      if(is_edited || has_missing(state.m_overrides)) {
+        edit([&] (auto& states) {
+          states[i].m_size = size;
+          states[i].m_overflow = overflow;
+          drop_missing(states[i].m_overrides);
+        });
+        is_changed = true;
+        return;
       }
     }
-    return is_edited;
   };
   std::erase_if(trees, [&] (const auto& id) {
     auto entry = states.find(id);
     if(entry == states.end()) {
       return false;
     }
-    auto component = components.at(entry->second);
-    auto growth = get_growth(component.m_master);
-    if(fit_state(component.m_states, id, growth,
-        baseline.get_tree_size(id))) {
-      transaction.replace_component(std::move(component));
-      is_changed = true;
-    }
+    auto& component = components.at(entry->second);
+    fit_state(component.m_states, id, get_growth(component.m_master),
+      baseline.get_tree_size(id), [&] (auto edit) {
+        auto edited = component;
+        edit(edited.m_states);
+        transaction.replace_component(std::move(edited));
+      });
     return true;
   });
   auto touched_count = instances.size();
@@ -11019,19 +11009,25 @@ bool Rellu::refresh_component_sizes(Document& document,
       wanted.push_back(instances[i]);
     }
   }
-  measure_sizes(document, wanted, measurer, measured);
+  for(auto& id : trees) {
+    if(owners.contains(id)) {
+      wanted.push_back(id);
+    }
+  }
+  measured = measure_sizes(document, wanted, measurer);
   baseline.measure(wanted);
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
-    auto group = *document.get(id).get_group();
-    auto& role = *group.m_component_instance;
-    auto is_edited = drop_missing(role.m_overrides);
+    auto& role = *get_instance_role(document.get(id));
+    auto is_edited = has_missing(role.m_overrides);
+    auto role_size = role.m_size;
+    auto overflow = role.m_overflow;
     if(role.m_is_main || !is_known(role.m_size)) {
       auto size =
         baseline.follow(id, measure(id), baseline.get_role_size(id));
       if(size && *size != role.m_size || role.m_overflow != Margins()) {
-        role.m_size = size.value_or(role.m_size);
-        role.m_overflow = Margins();
+        role_size = size.value_or(role.m_size);
+        overflow = Margins();
         is_edited = true;
       }
     } else {
@@ -11039,9 +11035,14 @@ bool Rellu::refresh_component_sizes(Document& document,
       auto size = i < touched_count || role.m_overrides != Overrides() ?
         baseline.follow(id, measure(id), baseline.get_role_size(id)) :
         std::nullopt;
-      is_edited |= fit(role.m_size, role.m_overflow, size, growth);
+      is_edited |= fit(role_size, overflow, size, growth);
     }
     if(is_edited) {
+      auto group = *document.get(id).get_group();
+      auto& edited = *group.m_component_instance;
+      edited.m_size = role_size;
+      edited.m_overflow = overflow;
+      drop_missing(edited.m_overrides);
       transaction.replace_payload(id, std::move(group));
       is_changed = true;
     }
@@ -11051,19 +11052,19 @@ bool Rellu::refresh_component_sizes(Document& document,
     if(owner == owners.end()) {
       continue;
     }
-    auto group = *document.get(owner->second).get_group();
-    auto& role = *group.m_component_instance;
+    auto& role = *get_instance_role(document.get(owner->second));
     auto growth = Growth(Size(0, 0), Size(0, 0));
     for(auto& state : role.m_states) {
       if(state.m_tree == id) {
         growth = get_growth(get_state_tree(document, role, state.m_id));
       }
     }
-    if(fit_state(role.m_states, id, growth,
-        baseline.get_role_state_size(owner->second, id))) {
-      transaction.replace_payload(owner->second, std::move(group));
-      is_changed = true;
-    }
+    fit_state(role.m_states, id, growth,
+      baseline.get_role_state_size(owner->second, id), [&] (auto edit) {
+        auto group = *document.get(owner->second).get_group();
+        edit(group.m_component_instance->m_states);
+        transaction.replace_payload(owner->second, std::move(group));
+      });
   }
   if(is_changed) {
     transaction.amend();

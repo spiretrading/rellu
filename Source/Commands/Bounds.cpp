@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <exception>
+#include <execution>
+#include <mutex>
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
@@ -261,6 +264,12 @@ std::optional<Rect> BoundsMeasurement::measure_stroke(const Path& path,
   }
   auto& cache = *active_memo->m_cache;
   auto key = make_outline_key(path, stroke);
+  if(cache.m_base) {
+    if(auto entry = cache.m_base->m_outlines.find(key);
+        entry != cache.m_base->m_outlines.end()) {
+      return measure(entry->second);
+    }
+  }
   auto entry = cache.m_outlines.find(key);
   if(entry == cache.m_outlines.end()) {
     auto outline = outline_stroke(path, stroke, STROKE_TOLERANCE);
@@ -328,7 +337,7 @@ void BoundsMeasurement::add_child(
       depth + 1, false);
     return;
   }
-  if(m_cache->m_dirty.contains(id)) {
+  if(m_cache->is_dirty(id)) {
     add_content(*placement->m_source, *placement->m_children, matrix,
       depth + 1, true);
     return;
@@ -413,22 +422,16 @@ std::optional<Rect> BoundsMeasurement::measure_inner(
 
 bool BoundsMeasurement::replay(
     const NodeId& id, const BoundsCache::MatrixBits& matrix, int depth) {
-  auto entries = m_cache->m_entries.find(id);
-  if(entries == m_cache->m_entries.end()) {
+  auto contribution = m_cache->find_contribution(id, m_type, matrix, depth);
+  if(!contribution) {
     return false;
   }
-  for(auto& contribution : entries->second.m_contributions) {
-    if(contribution.m_type == m_type && contribution.m_matrix == matrix &&
-        depth + contribution.m_height <= MAXIMUM_DEPTH) {
-      for(auto& rect : contribution.m_rects) {
-        m_accumulator.add(rect);
-      }
-      m_depth = std::max(m_depth, depth + contribution.m_height);
-      m_has_reference = m_has_reference || contribution.m_has_reference;
-      return true;
-    }
+  for(auto& rect : contribution->m_rects) {
+    m_accumulator.add(rect);
   }
-  return false;
+  m_depth = std::max(m_depth, depth + contribution->m_height);
+  m_has_reference = m_has_reference || contribution->m_has_reference;
+  return true;
 }
 
 void BoundsMeasurement::record(const NodeId& id,
@@ -552,13 +555,8 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
   if(cache) {
     cache->synchronize(document);
     bits = to_bits(matrix);
-    if(auto entries = cache->m_entries.find(id);
-        entries != cache->m_entries.end()) {
-      for(auto& result : entries->second.m_results) {
-        if(result.m_type == type && result.m_matrix == bits) {
-          return result.m_bounds;
-        }
-      }
+    if(auto result = cache->find_result(id, type, bits)) {
+      return result->m_bounds;
     }
   }
   auto node = document.find(id);
@@ -574,7 +572,7 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
     return std::nullopt;
   }
   measurement.add_content(*placement->m_source, *placement->m_children,
-    matrix, 0, cache && cache->m_dirty.contains(id));
+    matrix, 0, cache && cache->is_dirty(id));
   if(cache) {
     cache->store(id, BoundsCache::Result(bits, type,
       measurement.m_has_reference, measurement.m_accumulator.m_bounds));
@@ -655,6 +653,7 @@ std::optional<Rect> Rellu::get_world_bounds(const Document& document,
 
 BoundsCache::BoundsCache()
   : m_document(nullptr),
+    m_base(nullptr),
     m_position(0),
     m_size(0),
     m_outline_size(0) {}
@@ -673,6 +672,36 @@ void BoundsCache::clear_measurements() {
   m_referencing.clear();
   m_watched.clear();
   m_size = 0;
+}
+
+bool BoundsCache::is_dirty(const NodeId& id) const {
+  return m_dirty.contains(id) || m_base && m_base->is_dirty(id);
+}
+
+const BoundsCache::Result* BoundsCache::find_result(const NodeId& id,
+    BoundsType type, const MatrixBits& matrix) const {
+  if(auto entries = m_entries.find(id); entries != m_entries.end()) {
+    for(auto& result : entries->second.m_results) {
+      if(result.m_type == type && result.m_matrix == matrix) {
+        return &result;
+      }
+    }
+  }
+  return m_base ? m_base->find_result(id, type, matrix) : nullptr;
+}
+
+const BoundsCache::Contribution* BoundsCache::find_contribution(
+    const NodeId& id, BoundsType type, const MatrixBits& matrix,
+    int depth) const {
+  if(auto entries = m_entries.find(id); entries != m_entries.end()) {
+    for(auto& contribution : entries->second.m_contributions) {
+      if(contribution.m_type == type && contribution.m_matrix == matrix &&
+          depth + contribution.m_height <= MAXIMUM_DEPTH) {
+        return &contribution;
+      }
+    }
+  }
+  return m_base ? m_base->find_contribution(id, type, matrix, depth) : nullptr;
 }
 
 void BoundsCache::synchronize(const Document& document) {
@@ -769,6 +798,17 @@ void BoundsCache::erase_references() {
   m_watched.clear();
 }
 
+SharedBounds::SharedBounds(const Document& document)
+    : m_cache(nullptr) {
+  for(auto memo = active_memo; memo; memo = memo->m_previous) {
+    if(memo->m_document == &document) {
+      memo->m_cache->synchronize(document);
+      m_cache = memo->m_cache;
+      return;
+    }
+  }
+}
+
 BoundsMemo::BoundsMemo(const Document& document)
     : m_document(&document),
       m_cache(&m_own_cache),
@@ -794,8 +834,92 @@ BoundsMemo::BoundsMemo(const Document& document, BoundsCache& cache,
   active_memo = this;
 }
 
+BoundsMemo::BoundsMemo(const Document& document, const SharedBounds& shared)
+    : BoundsMemo(document) {
+  m_own_cache.m_base = shared.m_cache;
+}
+
 BoundsMemo::~BoundsMemo() {
   active_memo = m_previous;
+}
+
+void Rellu::measure_nodes(const Document& document, std::size_t count,
+    const TextMeasurer& measurer, const std::function<
+      void (std::size_t, const TextMeasurer&)>& measure) {
+  constexpr auto MINIMUM_COUNT = std::size_t(8);
+  constexpr auto CHUNK_COUNT = std::size_t(32);
+  constexpr auto MAXIMUM_CHUNK = std::size_t(16);
+  if(count < MINIMUM_COUNT) {
+    for(auto i = std::size_t(0); i != count; ++i) {
+      measure(i, measurer);
+    }
+    return;
+  }
+  auto bounds = SharedBounds(document);
+  auto mutex = std::mutex();
+  auto error = std::exception_ptr();
+  auto run = [&] (std::size_t count, auto measure_chunk) {
+    auto size =
+      std::clamp(count / CHUNK_COUNT, std::size_t(1), MAXIMUM_CHUNK);
+    auto starts = std::vector<std::size_t>();
+    for(auto i = std::size_t(0); i < count; i += size) {
+      starts.push_back(i);
+    }
+    std::for_each(std::execution::par, starts.begin(), starts.end(),
+      [&] (auto start) {
+        try {
+          measure_chunk(start, std::min(start + size, count));
+        } catch(const std::exception&) {
+          auto lock = std::lock_guard(mutex);
+          error = std::current_exception();
+        }
+      });
+    if(error) {
+      std::rethrow_exception(error);
+    }
+  };
+  auto texts = std::unordered_map<const Text*, Rect>();
+  auto remaining = std::vector<std::size_t>();
+  run(count, [&] (auto start, auto end) {
+    auto found = std::vector<const Text*>();
+    auto collector = TextMeasurer([&] (const auto& text) {
+      found.push_back(&text);
+      return Rect();
+    });
+    auto memo = std::optional<BoundsMemo>();
+    memo.emplace(document, bounds);
+    for(auto i = start; i != end; ++i) {
+      measure(i, collector);
+      if(!found.empty()) {
+        memo.emplace(document, bounds);
+        auto lock = std::lock_guard(mutex);
+        for(auto& text : found) {
+          texts.emplace(text, Rect());
+        }
+        remaining.push_back(i);
+        found.clear();
+      }
+    }
+  });
+  if(remaining.empty()) {
+    return;
+  }
+  for(auto& text : texts) {
+    text.second = measurer(*text.first);
+  }
+  auto shared_measurer = TextMeasurer([&] (const auto& text) {
+    if(auto entry = texts.find(&text); entry != texts.end()) {
+      return entry->second;
+    }
+    auto lock = std::lock_guard(mutex);
+    return measurer(text);
+  });
+  run(remaining.size(), [&] (auto start, auto end) {
+    auto memo = BoundsMemo(document, bounds);
+    for(auto i = start; i != end; ++i) {
+      measure(remaining[i], shared_measurer);
+    }
+  });
 }
 
 Matrix Rellu::make_rect_mapping(const Rect& from, const Rect& to) {

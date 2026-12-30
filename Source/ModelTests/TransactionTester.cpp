@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
@@ -460,6 +462,76 @@ TEST_SUITE("Transaction") {
     transaction.set_flows(std::vector<Flow>());
     REQUIRE(document.get_prototype().m_flows.empty());
     transaction.commit();
+  }
+
+  TEST_CASE("many_interactions") {
+    auto document = Document();
+    auto layers = std::vector<NodeId>();
+    auto expected = std::vector<Interaction>();
+    {
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != 10; ++i) {
+        layers.push_back(
+          transaction.append(NodeId(), NodeHeader(), Group()));
+      }
+      for(auto i = 0; i != 40; ++i) {
+        auto interaction = Interaction(generate_node_id(), layers[i % 10],
+          TapTrigger(), PreviousArtboard());
+        expected.push_back(interaction);
+        transaction.add_interaction(interaction);
+      }
+      REQUIRE_THROWS_AS(transaction.add_interaction(expected.front()),
+        std::invalid_argument);
+      transaction.commit();
+    }
+    auto& interactions = document.get_prototype().m_interactions;
+    REQUIRE(interactions == expected);
+    auto transaction = Transaction(document);
+    auto find_expected = [&] (const std::unordered_set<NodeId>& owners) {
+      auto found = std::vector<Interaction>();
+      std::ranges::copy_if(expected, std::back_inserter(found),
+        [&] (const auto& interaction) {
+          return owners.contains(interaction.m_owner);
+        });
+      return found;
+    };
+    for(auto i = 0; i != 20; ++i) {
+      auto owners = std::unordered_set({layers[i % 10], layers[7]});
+      REQUIRE(transaction.find_interactions(owners) == find_expected(owners));
+    }
+    REQUIRE(transaction.find_interactions({NodeId()}).empty());
+    transaction.remove(layers[3]);
+    auto removed = find_expected({layers[3]});
+    std::erase_if(expected, [&] (const auto& interaction) {
+      return interaction.m_owner == layers[3];
+    });
+    REQUIRE(interactions == expected);
+    REQUIRE(transaction.find_interactions({layers[3]}).empty());
+    removed.front().m_owner = layers[4];
+    expected.push_back(removed.front());
+    transaction.add_interaction(removed.front());
+    REQUIRE_THROWS_AS(transaction.add_interaction(removed.front()),
+      std::invalid_argument);
+    expected.front().m_owner = layers[5];
+    transaction.replace_interaction(expected.front());
+    REQUIRE(transaction.find_interactions({layers[5]}) ==
+      find_expected({layers[5]}));
+    transaction.remove_interaction(expected.back().m_id);
+    expected.pop_back();
+    for(auto i = 0; i != 20; ++i) {
+      REQUIRE(transaction.find_interactions({layers[4]}) ==
+        find_expected({layers[4]}));
+    }
+    transaction.remove(layers[4]);
+    std::erase_if(expected, [&] (const auto& interaction) {
+      return interaction.m_owner == layers[4];
+    });
+    REQUIRE(interactions == expected);
+    transaction.commit();
+    document.undo();
+    REQUIRE(interactions.size() == 40);
+    document.redo();
+    REQUIRE(interactions == expected);
   }
 
   TEST_CASE("removed_destinations") {

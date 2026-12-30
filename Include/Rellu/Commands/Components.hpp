@@ -19,6 +19,7 @@
 #include "Rellu/Model/Transaction.hpp"
 
 namespace Rellu {
+  struct ComponentTrees;
 
   /**
    * Returns the component instance role of a node.
@@ -56,6 +57,35 @@ namespace Rellu {
    */
   std::unordered_map<NodeId, NodeId> find_sources(const Document& document,
     const NodeId& instance, const std::vector<NodeId>& ids);
+
+  /**
+   * Finds the nodes that nodes within many component instances mirror, for as
+   * long as no component is added or removed and no state is added to or
+   * removed from one.
+   */
+  class SourceFinder {
+    public:
+
+      /**
+       * Constructs a SourceFinder.
+       * @param document The document holding the nodes.
+       */
+      explicit SourceFinder(const Document& document);
+
+      /**
+       * Finds the nodes that nodes within a component instance mirror, as
+       * find_sources does.
+       * @param instance The component instance's id.
+       * @param ids The ids of nodes within the instance.
+       * @return The mirrored nodes by the ids of the nodes mirroring them.
+       */
+      std::unordered_map<NodeId, NodeId> find(
+        const NodeId& instance, const std::vector<NodeId>& ids) const;
+
+    private:
+      const Document* m_document;
+      std::shared_ptr<const ComponentTrees> m_trees;
+  };
 
   /**
    * Gives the component instances of a document read from a file the layers
