@@ -169,6 +169,7 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
       return false;
     }
   } else {
+    m_editor->get_context().enclose(std::vector{main});
     m_editor->get_selection().select(main);
   }
   if(!instance.is_nil() && instance != main) {
@@ -190,6 +191,7 @@ bool ComponentActions::return_to_instance() {
     auto instance = m_instances.back();
     m_instances.pop_back();
     if(m_editor->get_document().find(instance)) {
+      m_editor->get_context().enclose(std::vector{instance});
       m_editor->get_selection().select(instance);
       if(m_reveal_handler) {
         m_reveal_handler(instance);

@@ -31,8 +31,10 @@ namespace {
 struct Editor::Record {
   std::vector<NodeId> m_before;
   NodeId m_before_primary;
+  NodeId m_container_before;
   std::vector<NodeId> m_after;
   NodeId m_after_primary;
+  NodeId m_container_after;
   std::optional<InteractionSelection> m_interactions_before;
   std::optional<InteractionSelection> m_interactions_after;
 };
@@ -62,6 +64,7 @@ Document& Editor::get_document() const {
 const Command* Editor::capture(auto apply) {
   auto before = m_selection.get_nodes();
   auto before_primary = m_selection.get_primary();
+  auto container = m_context.get_container();
   auto interactions = m_context.get_interaction_selection();
   auto guard = Guard(m_is_updating);
   auto command = apply();
@@ -71,12 +74,13 @@ const Command* Editor::capture(auto apply) {
   if(auto selection = command->get_selection()) {
     m_selection.select(*selection);
   }
-  annotate(std::move(before), before_primary, std::move(interactions));
+  annotate(
+    std::move(before), before_primary, container, std::move(interactions));
   return command;
 }
 
 void Editor::annotate(std::vector<NodeId> before, const NodeId& primary,
-    std::optional<InteractionSelection> interactions) {
+    const NodeId& container, std::optional<InteractionSelection> interactions) {
   auto annotation = m_history.get_undo_annotation();
   if(!annotation) {
     return;
@@ -84,10 +88,12 @@ void Editor::annotate(std::vector<NodeId> before, const NodeId& primary,
   if(auto record = std::any_cast<Record>(annotation)) {
     record->m_after = m_selection.get_nodes();
     record->m_after_primary = m_selection.get_primary();
+    record->m_container_after = m_context.get_container();
     record->m_interactions_after = m_context.get_interaction_selection();
   } else {
-    *annotation = Record(std::move(before), primary, m_selection.get_nodes(),
-      m_selection.get_primary(), std::move(interactions),
+    *annotation = Record(std::move(before), primary, container,
+      m_selection.get_nodes(), m_selection.get_primary(),
+      m_context.get_container(), std::move(interactions),
       m_context.get_interaction_selection());
   }
 }
@@ -96,7 +102,7 @@ void Editor::record(std::string label,
     std::optional<InteractionSelection> interactions) {
   m_history.record(std::move(label), {}, {});
   annotate(m_selection.get_nodes(), m_selection.get_primary(),
-    std::move(interactions));
+    m_context.get_container(), std::move(interactions));
 }
 
 void Editor::update_selection() {
@@ -104,12 +110,17 @@ void Editor::update_selection() {
     if(auto record = std::any_cast<Record>(annotation)) {
       record->m_after = m_selection.get_nodes();
       record->m_after_primary = m_selection.get_primary();
+      record->m_container_after = m_context.get_container();
       record->m_interactions_after = m_context.get_interaction_selection();
     }
   }
 }
 
 const Command* Editor::execute(std::unique_ptr<Command> command) {
+  if(command) {
+    command->set_container(
+      m_context.find_wrapper_container(m_selection.get_nodes()));
+  }
   command = make_instance_edit(
     *m_document, m_selection.get_nodes(), std::move(command));
   return get_edited_command(capture([&] {
@@ -145,6 +156,7 @@ bool Editor::undo() {
   auto guard = Guard(m_is_updating);
   m_history.undo();
   if(record) {
+    m_context.restore_container(record->m_container_before);
     m_selection.select(record->m_before, record->m_before_primary);
     m_context.restore_interactions(
       m_selection.get_primary(), record->m_interactions_before);
@@ -164,6 +176,7 @@ bool Editor::redo() {
   auto guard = Guard(m_is_updating);
   m_history.redo();
   if(record) {
+    m_context.restore_container(record->m_container_after);
     m_selection.select(record->m_after, record->m_after_primary);
     m_context.restore_interactions(
       m_selection.get_primary(), record->m_interactions_after);

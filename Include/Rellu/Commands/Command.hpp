@@ -42,6 +42,13 @@ namespace Rellu {
       virtual bool merge(const Command& command);
 
       /**
+       * Sets the container being edited, in which the command places what it
+       * wraps layers in. A command not given one places it beside the layers.
+       * @param container The container, or nil if none is entered.
+       */
+      virtual void set_container(const NodeId& container);
+
+      /**
        * Returns the nodes to select once the command has applied, or
        * <code>std::nullopt</code> to keep the selection.
        */

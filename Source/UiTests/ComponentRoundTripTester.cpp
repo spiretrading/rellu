@@ -94,8 +94,16 @@ namespace {
 
   void execute(Editor& editor, const NodeId& id,
       std::unique_ptr<Command> command) {
+    editor.get_context().enclose(std::vector{id});
     editor.get_selection().select(id);
     editor.execute(std::move(command));
+  }
+
+  const Command* wrap(Editor& editor, const NodeId& id,
+      std::unique_ptr<Command> command) {
+    editor.get_context().enclose(std::vector{id});
+    editor.get_selection().select(id);
+    return editor.execute(std::move(command));
   }
 
   NodeId insert(
@@ -371,7 +379,7 @@ TEST_SUITE("ComponentRoundTrip") {
         if(wrapper == Wrapper::STACK) {
           layers = document.get(get_words(note)).m_children;
         }
-        auto group = static_cast<const GroupCommand&>(*editor.execute(
+        auto group = static_cast<const GroupCommand&>(*wrap(editor, title,
           std::make_unique<GroupCommand>(layers))).get_group();
         if(wrapper == Wrapper::STACK) {
           execute(editor, group, std::make_unique<SetStackCommand>(
@@ -540,7 +548,7 @@ TEST_SUITE("ComponentRoundTrip") {
       auto command =
         make_mask_command(document, {photo, window}, estimate_text_bounds);
       REQUIRE(command);
-      editor.execute(std::move(command));
+      wrap(editor, photo, std::move(command));
       REQUIRE(editor.get_history().get_undo_label() == "Mask with Shape");
       for(auto& root : roots) {
         CAPTURE(&root - roots.data());
@@ -1078,14 +1086,14 @@ TEST_SUITE("ComponentRoundTrip") {
             transaction.commit();
           }
           auto grid =
-            static_cast<const RepeatGridCommand&>(*editor.execute(
+            static_cast<const RepeatGridCommand&>(*wrap(editor, card,
               std::make_unique<RepeatGridCommand>(std::vector{card}))).
                 get_grid();
           editor.execute(
             std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
           auto roots = std::vector{grid};
           if(place != Place::CANVAS) {
-            auto board = static_cast<const GroupCommand&>(*editor.execute(
+            auto board = static_cast<const GroupCommand&>(*wrap(editor, grid,
               std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
             auto& made =
               static_cast<const MakeComponentCommand&>(*editor.execute(
@@ -1133,11 +1141,13 @@ TEST_SUITE("ComponentRoundTrip") {
           auto expected = get_boxes(document);
           auto wrapper = NodeId();
           if(is_grid) {
-            wrapper = static_cast<const RepeatGridCommand&>(*editor.execute(
+            wrapper = static_cast<const RepeatGridCommand&>(*wrap(editor,
+              cells[index],
               std::make_unique<RepeatGridCommand>(
                 std::vector{cells[index]}))).get_grid();
           } else {
-            wrapper = static_cast<const GroupCommand&>(*editor.execute(
+            wrapper = static_cast<const GroupCommand&>(*wrap(editor,
+              cells[index],
               std::make_unique<GroupCommand>(
                 std::vector{cells[index]}))).get_group();
           }
@@ -1181,11 +1191,11 @@ TEST_SUITE("ComponentRoundTrip") {
         make_rectangle(70, 24, make_color(255, 0, 0)));
       transaction.commit();
     }
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, card,
       std::make_unique<RepeatGridCommand>(std::vector{card}))).get_grid();
     editor.execute(
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
-    auto board = static_cast<const GroupCommand&>(*editor.execute(
+    auto board = static_cast<const GroupCommand&>(*wrap(editor, grid,
       std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
     auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
       std::make_unique<MakeComponentCommand>(std::vector{board})));
@@ -1212,7 +1222,8 @@ TEST_SUITE("ComponentRoundTrip") {
     auto wrapped = get_cells(document, roots.front()).front();
     editor.get_selection().select(wrapped);
     auto inner = static_cast<const RepeatGridCommand&>(*get_edited_command(
-      editor.execute(std::make_unique<RepeatGridCommand>(
+      wrap(editor, wrapped,
+        std::make_unique<RepeatGridCommand>(
         std::vector{wrapped})))).get_grid();
     REQUIRE(get_boxes(document) == expected);
     editor.execute(
@@ -1454,7 +1465,7 @@ TEST_SUITE("ComponentRoundTrip") {
         }
       };
       auto badge = find_layer(document, note, "Badge");
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, badge,
         std::make_unique<RepeatGridCommand>(std::vector{badge}))).get_grid();
       require_boxes(document);
       require_grids(document);
@@ -1754,7 +1765,7 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(editor.undo());
       }
       require_boxes(get_all(document), expected);
-      auto scroll = static_cast<const ScrollGroupCommand&>(*editor.execute(
+      auto scroll = static_cast<const ScrollGroupCommand&>(*wrap(editor, edited,
         std::make_unique<ScrollGroupCommand>(
           std::vector{edited}, ScrollDirection::VERTICAL))).get_group();
       require_boxes(get_all(document), expected);
@@ -1923,7 +1934,7 @@ TEST_SUITE("ComponentRoundTrip") {
       resize(80, 100);
       auto widened = get_boxes(document);
       REQUIRE(editor.undo());
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, mark,
         std::make_unique<RepeatGridCommand>(std::vector{mark}))).get_grid();
       require_boxes(document, expected);
       require_grids(document);
@@ -2021,7 +2032,8 @@ TEST_SUITE("ComponentRoundTrip") {
       };
       auto expected = get_boxes(document);
       auto records = get_records();
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+        find_layer(document, main, "Knob"),
         std::make_unique<RepeatGridCommand>(
           std::vector{find_layer(document, main, "Knob"),
             find_layer(document, main, "Dial")}))).get_grid();
@@ -2170,7 +2182,7 @@ TEST_SUITE("ComponentRoundTrip") {
           make_rectangle(70, 24, make_color(255, 0, 0)));
         transaction.commit();
       }
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, plate,
         std::make_unique<RepeatGridCommand>(std::vector{plate}))).get_grid();
       editor.execute(
         std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
@@ -2250,7 +2262,8 @@ TEST_SUITE("ComponentRoundTrip") {
         make_rectangle(520, 80, make_color(0, 255, 0)));
       transaction.commit();
     }
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(bar).m_children.back(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(bar).m_children.back()}))).get_grid();
     auto size = document.get(grid).get_group()->m_repeat_grid->m_cell_size;
@@ -2401,7 +2414,8 @@ TEST_SUITE("ComponentRoundTrip") {
       transaction.commit();
     }
     auto editor = Editor(document);
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(row).m_children.front(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(row).m_children.front()}))).get_grid();
     editor.execute(
@@ -2487,7 +2501,8 @@ TEST_SUITE("ComponentRoundTrip") {
       transaction.commit();
     }
     auto editor = Editor(document);
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(row).m_children.front(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(row).m_children.front()}))).get_grid();
     editor.execute(
@@ -2602,7 +2617,8 @@ TEST_SUITE("ComponentRoundTrip") {
         transaction.commit();
       }
       auto editor = Editor(document);
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+        document.get(row).m_children.front(),
         std::make_unique<RepeatGridCommand>(std::vector{
           document.get(row).m_children.front()}))).get_grid();
       editor.execute(
@@ -2690,6 +2706,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -2762,6 +2779,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -2843,6 +2861,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -3148,7 +3167,7 @@ TEST_SUITE("ComponentRoundTrip") {
       auto editor = Editor(document);
       if(is_repeated) {
         editor.get_selection().select(text);
-        auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, text,
           std::make_unique<RepeatGridCommand>(std::vector{text}))).get_grid();
         editor.execute(std::make_unique<ResizeRepeatGridCommand>(
           grid, Size(200, 100)));
@@ -3397,7 +3416,7 @@ TEST_SUITE("ComponentRoundTrip") {
     execute(
       editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
     auto main_edge = find_layer(document, card.m_card, "Edge");
-    editor.execute(
+    wrap(editor, main_edge,
       std::make_unique<RepeatGridCommand>(std::vector{main_edge}));
     auto grid = document.get(card.m_card).m_children.front();
     editor.execute(std::make_unique<UngroupGridCommand>(std::vector{grid}));

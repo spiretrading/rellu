@@ -2,6 +2,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -517,6 +518,60 @@ void ReparentCommand::place(const Document& document,
   reparent(document, transaction, nodes, m_parent, index, true);
 }
 
+WrapperPlacement Rellu::find_wrapper_placement(const Document& document,
+    const std::vector<NodeId>& nodes, const std::optional<NodeId>& container,
+    WrapperLevel level) {
+  auto parent = document.get(nodes.back()).m_parent;
+  if(container && container->is_nil()) {
+    parent = NodeId();
+    auto frame = Rect();
+    for(auto& id : nodes) {
+      auto artboard = find_artboard(document, id);
+      if(artboard.is_nil() || artboard == parent) {
+        continue;
+      }
+      auto& candidate = document.get(artboard).get_artboard()->m_frame;
+      if(parent.is_nil() || candidate.m_y < frame.m_y ||
+          (candidate.m_y == frame.m_y && candidate.m_x < frame.m_x)) {
+        parent = artboard;
+        frame = candidate;
+      }
+    }
+  } else if(container && document.find(*container) &&
+      std::ranges::none_of(nodes, [&] (const auto& id) {
+        return id == *container || is_ancestor(document, id, *container);
+      })) {
+    parent = *container;
+  }
+  auto find_child = [&] (const NodeId& id) {
+    auto child = &document.get(id);
+    while(child->m_parent != parent && !child->m_parent.is_nil()) {
+      child = &document.get(child->m_parent);
+    }
+    if(child->m_parent != parent) {
+      return NodeId();
+    }
+    return child->get_id();
+  };
+  auto index = document.get_children(parent).size();
+  if(level == WrapperLevel::TOPMOST) {
+    for(auto& id : std::views::reverse(nodes)) {
+      if(auto child = find_child(id); !child.is_nil()) {
+        index = get_index(document, child) + 1;
+        break;
+      }
+    }
+  } else {
+    for(auto& id : nodes) {
+      if(auto child = find_child(id); !child.is_nil()) {
+        index = get_index(document, child);
+        break;
+      }
+    }
+  }
+  return WrapperPlacement(parent, index);
+}
+
 GroupCommand::GroupCommand(std::vector<NodeId> nodes, TextMeasurer measurer)
   : GroupCommand(std::move(nodes), std::string(), std::move(measurer)) {}
 
@@ -547,9 +602,7 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
     }
   }
   sort_by_z_order(document, nodes);
-  auto& topmost = nodes.back();
-  auto parent = document.get(topmost).m_parent;
-  auto index = get_index(document, topmost) + 1;
+  auto [parent, index] = find_wrapper_placement(document, nodes, m_container);
   if(!invert(get_world_transform(document, parent))) {
     throw std::invalid_argument("The container's transform is singular.");
   }
@@ -562,13 +615,18 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
   header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   auto container = find_rendered_node(document, parent);
   if(container && container->get_group() &&
-      container->get_group()->m_repeat_grid) {
+      container->get_group()->m_repeat_grid &&
+      document.get(nodes.front()).m_parent == parent) {
     header.m_transform = get_transform(document, nodes.front());
   }
   m_group = transaction.insert(parent, index, std::move(header), Group());
   auto parents = get_parents(document, nodes);
   reparent(document, transaction, nodes, m_group, 0, false);
   remove_emptied(document, transaction, parents, EmptiedParents::GROUPS);
+}
+
+void GroupCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> GroupCommand::get_selection() const {
@@ -597,6 +655,9 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   }
   auto group = GroupCommand(m_nodes, make_node_name(document,
     std::string(localize("name", "Mask Group")) + ' '), m_measurer);
+  if(m_container) {
+    group.set_container(*m_container);
+  }
   group.apply(document, transaction);
   m_group = group.get_group();
   auto& mask_node = *find_rendered_node(document, m_mask);
@@ -614,6 +675,10 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   mask.m_shapes.push_back(std::move(shape));
   payload.m_mask = std::move(mask);
   transaction.replace_payload(m_group, std::move(payload));
+}
+
+void MaskCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> MaskCommand::get_selection() const {

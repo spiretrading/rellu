@@ -25,6 +25,10 @@ bool LabeledCommand::merge(const Command& command) {
     m_command->merge(*labeled->m_command);
 }
 
+void LabeledCommand::set_container(const NodeId& container) {
+  m_command->set_container(container);
+}
+
 std::optional<std::vector<NodeId>> LabeledCommand::get_selection() const {
   return m_command->get_selection();
 }

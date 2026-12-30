@@ -25,6 +25,7 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
 
       /** Returns the selection of the last command that has one. */
       std::optional<std::vector<NodeId>> get_selection() const override;

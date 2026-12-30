@@ -439,9 +439,11 @@ void RepeatGridCommand::apply(
     }
   }
   sort_by_z_order(document, nodes);
-  auto& topmost = nodes.back();
-  auto parent = document.get(topmost).m_parent;
-  auto index = get_index(document, topmost) + 1;
+  auto is_cell = nodes.size() == 1 &&
+    is_plain_group(document.get(nodes.front())) &&
+    !has_visual_styles(document.get(nodes.front()).m_header);
+  auto [parent, index] = find_wrapper_placement(
+    document, nodes, is_cell ? std::nullopt : m_container);
   auto inverse = invert(get_world_transform(document, parent));
   if(!inverse) {
     throw std::invalid_argument("The container's transform is singular.");
@@ -462,9 +464,6 @@ void RepeatGridCommand::apply(
   if(!bounds) {
     throw std::invalid_argument("There is nothing to repeat.");
   }
-  auto is_cell = nodes.size() == 1 &&
-    is_plain_group(document.get(nodes.front())) &&
-    !has_visual_styles(document.get(nodes.front()).m_header);
   auto header = NodeHeader();
   if(is_cell && document.get(nodes.front()).m_header.m_has_custom_name) {
     header.m_name = document.get(nodes.front()).m_header.m_name;
@@ -529,6 +528,10 @@ void RepeatGridCommand::apply(
       transaction.replace_header(std::move(moved));
     }
   }
+}
+
+void RepeatGridCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {

@@ -129,6 +129,7 @@ namespace Rellu {
       Editor& operator =(const Editor&) = delete;
       const Command* capture(auto apply);
       void annotate(std::vector<NodeId> before, const NodeId& primary,
+        const NodeId& container,
         std::optional<InteractionSelection> interactions);
       std::vector<NodeId> get_settled_containers() const;
       void on_settle(const std::vector<NodeId>& nodes);

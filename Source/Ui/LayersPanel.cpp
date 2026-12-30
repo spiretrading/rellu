@@ -864,9 +864,13 @@ bool LayersPanel::move(const std::vector<NodeId>& nodes, const NodeId& parent,
   auto ordered = nodes;
   sort_by_z_order(m_editor->get_document(), ordered);
   try {
-    return static_cast<bool>(m_editor->execute(
-      std::make_unique<ReparentCommand>(
-        std::move(ordered), parent, index, EmptiedParents::ALL)));
+    if(!m_editor->execute(std::make_unique<ReparentCommand>(
+        std::move(ordered), parent, index, EmptiedParents::ALL))) {
+      return false;
+    }
+    m_editor->get_context().enclose(m_editor->get_selection().get_nodes());
+    m_editor->update_selection();
+    return true;
   } catch(const std::exception&) {
     return false;
   }
@@ -893,6 +897,9 @@ void LayersPanel::show_context_menu(QTreeView& view, const QPoint& position) {
   if(index.isValid() && m_editor && id != LayersModel::PASTEBOARD &&
       !m_editor->get_selection().contains(id)) {
     m_editor->get_selection().select(id);
+    if(&view != m_results) {
+      m_editor->get_context().enclose(std::vector{id});
+    }
   }
   auto menu = make_context_menu(&view);
   menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -1241,6 +1248,7 @@ const NodeId& LayersPanel::get_current() const {
 void LayersPanel::set_current(const NodeId& id) {
   if(m_editor) {
     m_editor->get_selection().select(id);
+    m_editor->get_context().enclose(m_editor->get_selection().get_nodes());
     return;
   }
   auto index = m_model->find(id);

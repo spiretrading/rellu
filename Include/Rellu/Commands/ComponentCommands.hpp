@@ -42,12 +42,14 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
       std::vector<NodeId> get_placed() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       TextMeasurer m_measurer;
+      std::optional<NodeId> m_container;
       ComponentId m_component;
       NodeId m_main;
       std::vector<NodeId> m_placed;

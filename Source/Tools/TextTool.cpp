@@ -365,6 +365,7 @@ void TextTool::press(ToolContext& context, const PointerEvent& event) {
       editor.get_selection().select(id);
       return;
     }
+    edit_context.enclose(std::vector{id});
     edit(context, id, 0, 0);
     auto index = hit(context, event.m_position);
     select(context, index, index, true);

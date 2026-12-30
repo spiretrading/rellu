@@ -534,9 +534,8 @@ void BooleanCommand::apply(
     }
   }
   sort_by_z_order(document, nodes);
-  auto& topmost = nodes.back();
-  auto parent = document.get(topmost).m_parent;
-  auto index = get_index(document, topmost) + 1;
+  auto [parent, index] = find_wrapper_placement(
+    document, nodes, m_container, WrapperLevel::BOTTOMMOST);
   if(!invert(get_world_transform(document, parent))) {
     throw std::invalid_argument("The container's transform is singular.");
   }
@@ -567,6 +566,10 @@ void BooleanCommand::apply(
   std::get<CompoundShape>(shape.m_geometry).m_path =
     Shared(combine_children(document, m_compound, m_operation, m_outliner));
   transaction.replace_payload(m_compound, std::move(shape));
+}
+
+void BooleanCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> BooleanCommand::get_selection() const {
