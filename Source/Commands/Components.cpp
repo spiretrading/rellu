@@ -2449,6 +2449,17 @@ namespace {
           start->m_height + growth.m_height);
       }
 
+      Point follow_corner(const NodeId& id, const TextMeasurer& measurer) {
+        synchronize();
+        auto original = measure(id, m_measurement);
+        auto bounds = get_local_bounds(
+          *m_document, id, BoundsType::GEOMETRY, measurer);
+        if(!original.m_corner || !bounds) {
+          return Point();
+        }
+        return bounds->get_top_left() - *original.m_corner;
+      }
+
     private:
       struct Placement {
         const Node* m_source;
@@ -2458,6 +2469,7 @@ namespace {
       struct Measured {
         bool m_is_affected = false;
         std::optional<Size> m_size;
+        std::optional<Point> m_corner;
       };
       struct Measurement {
         const TextMeasurer* m_measurer;
@@ -2491,9 +2503,10 @@ namespace {
             Matrix(), 0, measurement);
         }
         if(!bounds) {
-          return Measured(true, std::nullopt);
+          return Measured(true, std::nullopt, std::nullopt);
         }
-        return Measured(true, Size(bounds->m_width, bounds->m_height));
+        return Measured(true, Size(bounds->m_width, bounds->m_height),
+          bounds->get_top_left());
       }
 
       void index() {
@@ -10527,6 +10540,13 @@ namespace {
     return get_source_tree(document, shown);
   }
 
+  void add_overflow(double& overflow, double growth) {
+    overflow += growth;
+    if(std::abs(overflow) < OVERFLOW_PRECISION) {
+      overflow = 0;
+    }
+  }
+
   bool fit(double& length, double& overflow, std::optional<double> measured,
       double growth, double overflow_growth) {
     auto expected = length + growth;
@@ -10540,10 +10560,7 @@ namespace {
       return false;
     }
     length = fitted;
-    overflow += excess;
-    if(std::abs(overflow) < OVERFLOW_PRECISION) {
-      overflow = 0;
-    }
+    add_overflow(overflow, excess);
     return true;
   }
 
@@ -10941,6 +10958,17 @@ namespace {
     return std::nullopt;
   }
 
+  void move_origin(const Document& document, Transaction& transaction,
+      const NodeId& id, const Point& shift) {
+    set_transform(document, transaction, id,
+      get_transform(document, id) * make_translation(shift.m_x, shift.m_y));
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      set_transform(document, transaction, child,
+        make_translation(-shift.m_x, -shift.m_y) *
+          get_transform(document, child));
+    }
+  }
+
   std::unordered_map<NodeId, std::optional<Size>> measure_sizes(
       const Document& document, const std::vector<NodeId>& nodes,
       const TextMeasurer& measurer) {
@@ -11057,6 +11085,22 @@ bool Rellu::refresh_component_sizes(Document& document,
     std::erase_if(overrides.m_properties,
       [&] (const auto& entry) { return is_property_missing(root, entry); });
     std::erase_if(overrides.m_owners, is_owner_missing);
+  };
+  auto has_new_padding = [&] (const NodeId& id) {
+    auto& node = document.get(id);
+    auto original = baseline.find(id);
+    auto group = original ? original->get_group() : nullptr;
+    if(!group || !group->m_padding || !node.get_group()->m_padding ||
+        !find_instance(document, node.m_parent).is_nil() || visited.contains(
+          get_source_tree(document, *get_instance_role(node)))) {
+      return false;
+    }
+    auto& start = group->m_padding->m_padding;
+    auto& padding = node.get_group()->m_padding->m_padding;
+    return std::abs(padding.m_left + padding.m_right - start.m_left -
+        start.m_right) > OVERFLOW_PRECISION ||
+      std::abs(padding.m_top + padding.m_bottom - start.m_top -
+        start.m_bottom) > OVERFLOW_PRECISION;
   };
   auto growths = std::unordered_map<NodeId, Growth>();
   auto get_growth = [&] (const NodeId& tree) {
@@ -11188,6 +11232,18 @@ bool Rellu::refresh_component_sizes(Document& document,
         baseline.follow(id, measure(id), baseline.get_role_size(id)) :
         std::nullopt;
       is_edited |= fit(role_size, overflow, size, growth);
+      if(i < touched_count && has_new_padding(id)) {
+        auto shift = baseline.follow_corner(id, measurer);
+        if(std::abs(shift.m_x) > OVERFLOW_PRECISION ||
+            std::abs(shift.m_y) > OVERFLOW_PRECISION) {
+          add_overflow(overflow.m_left, -shift.m_x);
+          add_overflow(overflow.m_right, shift.m_x);
+          add_overflow(overflow.m_top, -shift.m_y);
+          add_overflow(overflow.m_bottom, shift.m_y);
+          move_origin(document, transaction, id, shift);
+          is_edited = true;
+        }
+      }
     }
     if(is_edited) {
       auto group = *document.get(id).get_group();

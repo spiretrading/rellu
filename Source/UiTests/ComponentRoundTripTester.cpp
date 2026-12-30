@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -3990,6 +3991,102 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(editor.undo());
     REQUIRE(editor.undo());
     require_same_file(document, before);
+  }
+
+  TEST_CASE("padding_raised_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(NodeId(), make_header("Card"), group);
+      transaction.append(card, make_header("Box"),
+        make_rectangle(60, 30, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(255, 0, 0)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    struct Side {
+      PaddingSide m_side;
+      double m_padding;
+      Margins m_overflow;
+      Point m_shift;
+      Size m_size;
+      double m_angle;
+    };
+    for(auto& side : {
+        Side(PaddingSide::TOP, 5, Margins(6, 0, 0, 0), Point(0, -6),
+          Size(60, 36), 0),
+        Side(PaddingSide::RIGHT, 10, Margins(0, 6, 0, 0), Point(0, 0),
+          Size(66, 30), 0),
+        Side(PaddingSide::BOTTOM, 5, Margins(0, 0, 6, 0), Point(0, 0),
+          Size(60, 36), 0),
+        Side(PaddingSide::LEFT, 10, Margins(0, 0, 0, 6), Point(-6, 0),
+          Size(66, 30), 0),
+        Side(PaddingSide::TOP, 5, Margins(6, 0, 0, 0), Point(0, -6),
+          Size(60, 36), std::numbers::pi / 2)}) {
+      CAPTURE(static_cast<int>(side.m_side));
+      CAPTURE(side.m_angle);
+      auto origin = make_translation(300, 200) * make_rotation(side.m_angle);
+      auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(
+          component, NodeId(), origin))).get_instance();
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto set_padding = [&] (Editor& editor, double value) {
+        execute(editor, copy, std::make_unique<SetPaddingValueCommand>(
+          std::vector{copy}, side.m_side, value, estimate_text_bounds));
+      };
+      set_padding(editor, side.m_padding + 6);
+      auto placed =
+        origin * make_translation(side.m_shift.m_x, side.m_shift.m_y);
+      auto require_place = [&] (const Document& document, const NodeId& id,
+          const Matrix& expected) {
+        auto place = get_world_transform(document, id);
+        REQUIRE(place.m_a == doctest::Approx(expected.m_a));
+        REQUIRE(place.m_b == doctest::Approx(expected.m_b));
+        REQUIRE(place.m_tx == doctest::Approx(expected.m_tx));
+        REQUIRE(place.m_ty == doctest::Approx(expected.m_ty));
+      };
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      for(auto shown : {&document, &reopened}) {
+        auto& role = *get_instance_role(shown->get(copy));
+        REQUIRE(role.m_overflow == side.m_overflow);
+        REQUIRE(role.m_size == side.m_size);
+        require_place(*shown, copy, placed);
+        require_place(*shown, find_layer(*shown, copy, "Box"), placed);
+        require_place(*shown, find_layer(*shown, copy, "Dot"),
+          origin * make_translation(10, 5));
+      }
+      require_round_trip(document);
+      auto next = Editor(reopened);
+      auto dot = find_layer(reopened, main, "Dot");
+      auto box = find_layer(reopened, main, "Box");
+      execute(next, box, std::make_unique<SetFillCommand>(
+        std::vector{box}, Fill(SolidFill(make_color(0, 255, 0)))));
+      require_place(reopened, find_layer(reopened, copy, "Box"), placed);
+      execute(next, dot, std::make_unique<SetFillCommand>(
+        std::vector{dot}, Fill(SolidFill(make_color(0, 0, 255)))));
+      require_place(reopened, find_layer(reopened, copy, "Dot"),
+        origin * make_translation(10, 5));
+      set_padding(next, side.m_padding);
+      REQUIRE(get_instance_role(reopened.get(copy))->m_overflow ==
+        Margins(0, 0, 0, 0));
+      require_place(reopened, copy, origin);
+      require_place(reopened, find_layer(reopened, copy, "Dot"),
+        origin * make_translation(10, 5));
+      REQUIRE(editor.undo());
+      require_same_file(document, before);
+      REQUIRE(editor.redo());
+      require_place(document, copy, placed);
+    }
   }
 
   TEST_CASE("ungrouped") {
