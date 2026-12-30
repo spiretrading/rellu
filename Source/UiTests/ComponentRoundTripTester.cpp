@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -3140,7 +3141,10 @@ TEST_SUITE("ComponentRoundTrip") {
       document.get_resources().m_components.at(component).m_master;
     for(auto& root : {main, copy}) {
       auto id = document.get(root).m_children.front();
-      REQUIRE(document.get(id).get_group());
+      if(document.get(id).get_reference()) {
+        REQUIRE(document.get(id).get_reference()->m_has_children);
+        continue;
+      }
       auto spacing = document.get(id).get_group()->m_stack->m_spacing;
       auto children = document.get(id).m_children;
       auto header = NodeHeader();
@@ -3926,6 +3930,66 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(layer->get_shape()->m_style.m_fill == fill);
       }
     }
+  }
+
+  TEST_CASE("layer_moved_in_instance_in_stack_of_copy") {
+    auto document = Document();
+    auto row = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(NodeId(), make_header("Row"), Group());
+      transaction.append(row, make_header("Base"),
+        make_rectangle(90, 20, make_color(255, 255, 255)));
+      transaction.append(row, make_header("Mark", make_translation(5, 5)),
+        make_rectangle(8, 8, make_color(255, 0, 0)));
+      card = transaction.append(
+        NodeId(), make_header("Card", make_translation(0, 100)), Group());
+      transaction.append(card, make_header("Plate"),
+        make_rectangle(200, 200, make_color(0, 0, 255)));
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::VERTICAL);
+      list = transaction.append(
+        card, make_header("List", make_translation(10, 10)), stack);
+      transaction.append(list, make_header("Title"),
+        make_rectangle(60, 10, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inner = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{row}))).
+      get_component();
+    editor.execute(std::make_unique<InsertInstanceCommand>(
+      inner, list, make_translation(0, 30)));
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card}))).
+      get_component();
+    auto copy = insert(editor, component, NodeId());
+    auto own_list = find_layer(document, copy, "List");
+    auto mark = find_layer(document, copy, "Mark");
+    REQUIRE(!mark.is_nil());
+    REQUIRE(document.get(own_list).get_reference());
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    for(auto i = 1; i != 3; ++i) {
+      execute(editor, mark, std::make_unique<TranslateCommand>(
+        std::vector{mark}, Point(1, 1)));
+      REQUIRE(document.get(own_list).get_reference());
+      REQUIRE(get_transform(document, mark) ==
+        make_translation(5 + i, 5 + i));
+      require_round_trip(document);
+    }
+    auto base = find_layer(document, copy, "Base");
+    execute(editor, base, std::make_unique<TransformCommand>(
+      std::vector{base}, make_translation(0, 0) * Matrix(1, 0, 0, 2, 0, 0),
+      "Resize", TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+      estimate_text_bounds));
+    require_round_trip(document);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
   }
 
   TEST_CASE("ungrouped") {

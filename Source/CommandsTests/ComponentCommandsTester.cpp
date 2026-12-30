@@ -308,6 +308,10 @@ namespace {
   }
 
   void refer_with_layers(Document& document, const NodeId& id) {
+    if(auto reference = document.get(id).get_reference();
+        reference && reference->m_has_children) {
+      return;
+    }
     auto parent = document.get(id).m_parent;
     auto index = get_index(document, id);
     auto children = document.get(id).m_children;
