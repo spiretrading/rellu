@@ -813,6 +813,14 @@ bool MainWindow::is_caption(QPoint position) const {
   return static_cast<bool>(qobject_cast<QLabel*>(child));
 }
 
+std::optional<Rect> MainWindow::find_view_region() const {
+  auto inverse = invert(m_view->get_renderer().get_view());
+  if(!inverse || m_view->width() <= 0 || m_view->height() <= 0) {
+    return std::nullopt;
+  }
+  return inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
+}
+
 std::optional<MainWindow::GradientTarget>
     MainWindow::find_gradient_target() const {
   auto& picker = m_inspector->get_color_picker();
@@ -1204,12 +1212,8 @@ void MainWindow::add_actions() {
     }
     return source;
   });
-  auto view_provider = [this] () -> std::optional<Rect> {
-    auto inverse = invert(m_view->get_renderer().get_view());
-    if(!inverse || m_view->width() <= 0 || m_view->height() <= 0) {
-      return std::nullopt;
-    }
-    return inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
+  auto view_provider = [this] {
+    return find_view_region();
   };
   m_edit_actions->set_view_provider(view_provider);
   m_presets->set_view_provider(view_provider);
@@ -1312,7 +1316,11 @@ void MainWindow::add_actions() {
 }
 
 void MainWindow::add_component_actions() {
-  m_component_actions = std::make_unique<ComponentActions>(m_actions);
+  m_component_actions =
+    std::make_unique<ComponentActions>(m_actions, m_measurer);
+  m_component_actions->set_view_provider([this] {
+    return find_view_region();
+  });
   m_component_actions->set_reveal_handler([this] (const auto& id) {
     reveal(id);
   });

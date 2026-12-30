@@ -1,9 +1,11 @@
 #ifndef RELLU_UI_COMPONENT_ACTIONS_HPP
 #define RELLU_UI_COMPONENT_ACTIONS_HPP
 #include <functional>
+#include <optional>
 #include <vector>
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
+#include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/Subscription.hpp"
 #include "Rellu/Ui/ActionRegistry.hpp"
@@ -30,6 +32,9 @@ namespace Rellu {
       /** Shows a node to the user. */
       using NodeHandler = std::function<void (const NodeId& id)>;
 
+      /** Returns the region of the document in view, if there is one. */
+      using ViewProvider = std::function<std::optional<Rect> ()>;
+
       /** Shows components to the user. */
       using ComponentHandler =
         std::function<void (const std::vector<ComponentId>& ids)>;
@@ -38,8 +43,10 @@ namespace Rellu {
        * Constructs ComponentActions without an editor.
        * @param actions The registry holding the actions, to which the
        *        component state actions are added.
+       * @param measurer The function measuring text.
        */
-      explicit ComponentActions(ActionRegistry& actions);
+      explicit ComponentActions(ActionRegistry& actions,
+        TextMeasurer measurer = estimate_text_bounds);
 
       ~ComponentActions();
 
@@ -57,6 +64,12 @@ namespace Rellu {
        * @param handler The function.
        */
       void set_reveal_handler(NodeHandler handler);
+
+      /**
+       * Sets the function returning the region of the document in view.
+       * @param provider The function.
+       */
+      void set_view_provider(ViewProvider provider);
 
       /**
        * Sets the function showing components in the assets panel.
@@ -85,6 +98,8 @@ namespace Rellu {
     private:
       ActionRegistry* m_actions;
       Editor* m_editor;
+      TextMeasurer m_measurer;
+      ViewProvider m_view_provider;
       NodeHandler m_reveal_handler;
       ComponentHandler m_component_handler;
       std::vector<NodeId> m_instances;

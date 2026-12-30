@@ -2,17 +2,17 @@
 #include <exception>
 #include <memory>
 #include <string>
-#include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Ui/ComponentActions.hpp"
+#include "Rellu/Ui/PropertyDescriptor.hpp"
 #include "Rellu/Ui/Translation.hpp"
 
 using namespace Rellu;
 
 namespace {
-  constexpr auto MAIN_OFFSET = 100.0;
-
   const auto EDIT_MAIN = "object.edit_main_component";
   const auto PREVIOUS_INSTANCE = "object.previous_instance";
   const auto REVEAL_COMPONENT = "object.reveal_component";
@@ -50,11 +50,38 @@ namespace {
     }
     return std::string(localize("name", "Hover State"));
   }
+
+  Rect get_main_bounds(const Document& document, const ComponentId& id,
+      const TextMeasurer& measurer) {
+    auto& master =
+      document.get_resources().m_components.at(id).m_master;
+    auto inverse = invert(document.get(master).m_header.m_transform);
+    auto frame = get_frame(document, std::vector{master}, measurer);
+    if(!frame || !inverse) {
+      return Rect(0, 0, 0, 0);
+    }
+    return inverse->map(*frame);
+  }
+
+  std::vector<Rect> get_loose_instances(
+      const Document& document, const TextMeasurer& measurer) {
+    auto instances = std::vector<Rect>();
+    for(auto& id : document.get_canvas()) {
+      if(get_instance_role(document.get(id))) {
+        if(auto frame = get_frame(document, std::vector{id}, measurer)) {
+          instances.push_back(*frame);
+        }
+      }
+    }
+    return instances;
+  }
 }
 
-ComponentActions::ComponentActions(ActionRegistry& actions)
+ComponentActions::ComponentActions(
+  ActionRegistry& actions, TextMeasurer measurer)
     : m_actions(&actions),
-      m_editor(nullptr) {
+      m_editor(nullptr),
+      m_measurer(std::move(measurer)) {
   ensure(actions, ADD_STATE, "New State");
   ensure(actions, ADD_HOVER_STATE, "Hover State");
   ensure(actions, ADD_TOGGLE_STATE, "Toggle State");
@@ -125,6 +152,10 @@ void ComponentActions::set_reveal_handler(NodeHandler handler) {
   m_reveal_handler = std::move(handler);
 }
 
+void ComponentActions::set_view_provider(ViewProvider provider) {
+  m_view_provider = std::move(provider);
+}
+
 void ComponentActions::set_component_handler(ComponentHandler handler) {
   m_component_handler = std::move(handler);
 }
@@ -141,21 +172,13 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
   auto instance = origin.is_nil() ? NodeId() : find_instance(document, origin);
   auto main = find_main_component(document, component);
   if(main.is_nil()) {
-    auto position = Point(0, 0);
-    auto anchor = instance;
-    if(!anchor.is_nil()) {
-      auto artboard = find_artboard(document, anchor);
-      if(!artboard.is_nil()) {
-        anchor = artboard;
-      }
-      if(auto bounds = get_world_bounds(document, anchor)) {
-        position = Point(bounds->m_x + bounds->m_width + MAIN_OFFSET,
-          bounds->m_y);
-      }
-    } else if(auto bounds = get_world_bounds(document, document.get_canvas())) {
-      position = Point(bounds->m_x + bounds->m_width + MAIN_OFFSET,
-        bounds->m_y);
-    }
+    auto artboard =
+      instance.is_nil() ? NodeId() : find_artboard(document, instance);
+    auto view = m_view_provider ? m_view_provider() : std::nullopt;
+    auto position = place_main_component(document, artboard,
+      get_loose_instances(document, m_measurer),
+      view.value_or(CANVAS_BOUNDS),
+      get_main_bounds(document, component, m_measurer));
     try {
       auto command = m_editor->execute(
         std::make_unique<RestoreMainComponentCommand>(

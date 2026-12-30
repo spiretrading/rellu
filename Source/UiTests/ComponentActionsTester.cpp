@@ -82,6 +82,35 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(!fixture.is_enabled("object.reveal_component"));
   }
 
+  TEST_CASE("main_component_place") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto view = std::optional(Rect(0, 0, 1000, 1000));
+    fixture.m_component_actions->set_view_provider([&] {
+      return view;
+    });
+    fixture.m_component_actions->set_editor(&editor);
+    auto place = [&] {
+      editor.get_selection().select(ids.m_instance);
+      REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+      auto main = find_main_component(document, ids.m_component);
+      auto transform = get_world_transform(document, main);
+      REQUIRE(editor.get_history().undo());
+      REQUIRE(find_main_component(document, ids.m_component).is_nil());
+      return transform;
+    };
+    REQUIRE(place() == make_translation(545, 50));
+    editor.execute(std::make_unique<InsertInstanceCommand>(
+      ids.m_component, NodeId(), make_translation(600, 40)));
+    REQUIRE(place() == make_translation(750, 50));
+    view = Rect(2000, 0, 1000, 1000);
+    REQUIRE(place() == make_translation(2460, 485));
+    view = std::nullopt;
+    REQUIRE(place() == make_translation(750, 50));
+  }
+
   TEST_CASE("edit_main_component_selection") {
     auto fixture = Fixture();
     auto document = Document();
