@@ -13292,6 +13292,47 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("own_background_fits_own_group_whose_layer_moves_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 100)), payload);
+      transaction.append(
+        panel, make_header("Plate"), make_rectangle_shape(64, 34));
+      auto rows = transaction.append(
+        panel, make_header("Rows", make_translation(2, 2)), Group());
+      transaction.append(
+        rows, make_header("Row"), make_rectangle_shape(60, 10));
+      transaction.append(rows, make_header("Row", make_translation(0, 20)),
+        make_rectangle_shape(60, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, panel);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto plate = document.get(copy).m_children.front();
+    edit(history, plate, make_fill(plate, Color(1, 0, 0, 1)));
+    auto rows = document.get(copy).m_children.back();
+    edit(history, rows,
+      std::make_unique<SetOpacityCommand>(std::vector{rows}, 0.5));
+    REQUIRE(!document.get(rows).get_reference());
+    auto row =
+      document.get(document.get(panel).m_children.back()).m_children.back();
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{row}, Point(0, 15)));
+    for(auto& root : {panel, copy}) {
+      auto bounds =
+        *get_world_bounds(document, document.get(root).m_children.front());
+      REQUIRE(bounds.get_size() == Size(64, 49));
+    }
+  }
+
   TEST_CASE("own_background_follows_main_placed_within_tolerance") {
     for(auto offset : {0.0, 0.0001}) {
       CAPTURE(offset);
