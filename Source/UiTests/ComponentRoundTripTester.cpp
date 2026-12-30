@@ -3794,6 +3794,40 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("stroke_turned_on_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, card.m_card, "Edge");
+    auto own_edge = find_layer(document, copy, "Edge");
+    auto set_enabled = [&] (Editor& editor, const NodeId& id, bool is_enabled) {
+      auto edit = StrokeEdit();
+      edit.m_is_enabled = is_enabled;
+      execute(editor, id,
+        std::make_unique<SetStrokeCommand>(std::vector{id}, edit));
+    };
+    set_enabled(editor, own_edge, true);
+    auto require_own = [&] (const Document& document) {
+      REQUIRE(is_property_overridden(document, own_edge, "strokeEnabled"));
+      REQUIRE(find_rendered_node(document, own_edge)->get_shape()->m_style.
+        m_stroke->m_is_enabled);
+    };
+    require_own(document);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto next = Editor(reopened);
+    for(auto shown : {&editor, &next}) {
+      set_enabled(*shown, edge, true);
+      set_enabled(*shown, edge, false);
+    }
+    require_own(document);
+    require_own(reopened);
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

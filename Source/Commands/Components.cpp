@@ -374,6 +374,9 @@ namespace {
           return;
         }
         auto stroke = source_style->m_stroke.value_or(Stroke());
+        if(!source_style->m_stroke) {
+          stroke.m_is_enabled = false;
+        }
         if(!is_same(member(*style->m_stroke), member(stroke))) {
           add_name(names, name);
         }
