@@ -353,6 +353,13 @@ namespace Rellu {
       bool is_from_other_document(const std::string& document) const;
 
       /**
+       * Returns the number of main components held whose components have no
+       * main component in a document.
+       * @param document The document.
+       */
+      int count_missing_mains(const Document& document) const;
+
+      /**
        * Makes a command labelled Paste Appearance giving nodes the
        * appearance of what is held, as Adobe XD's Paste Appearance does when
        * a single object or an image is held.

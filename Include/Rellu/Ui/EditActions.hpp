@@ -39,6 +39,27 @@ namespace Rellu {
    */
   QString make_color_profile_message();
 
+  /** The ways a main component becomes an instance in another component. */
+  enum class MainConversion {
+
+    /** A new component is made within another one. */
+    CREATED,
+
+    /** A component is made around main components. */
+    INNER,
+
+    /** Main components are pasted into another component. */
+    PASTED
+  };
+
+  /**
+   * Makes the message Adobe XD shows after main components became
+   * instances, in its toast markup.
+   * @param conversion How they became instances.
+   * @param count The number of main components.
+   */
+  QString make_conversion_message(MainConversion conversion, int count);
+
   /**
    * Makes the alert Adobe XD shows for files that failed to import: the
    * reason, the names of the files unless there are more than five, and a
@@ -256,6 +277,14 @@ namespace Rellu {
       void set_notice_handler(NoticeHandler handler);
 
       /**
+       * Sets the function showing the message make_conversion_message makes
+       * after Make Component or a paste turned main components into
+       * instances, called once at most, as Adobe XD shows the message once.
+       * @param handler The function.
+       */
+      void set_conversion_handler(NoticeHandler handler);
+
+      /**
        * Sets the function choosing the files Import imports, none disabling
        * Import.
        * @param chooser The function.
@@ -296,6 +325,7 @@ namespace Rellu {
       ErrorHandler m_error_handler;
       PasteHandler m_paste_handler;
       NoticeHandler m_notice_handler;
+      NoticeHandler m_conversion_handler;
       FileChooser m_file_chooser;
       FileChooser m_image_chooser;
       AlertHandler m_alert_handler;
@@ -325,6 +355,8 @@ namespace Rellu {
       void set_action(
         const std::string& name, std::function<void ()> handler);
       void run(auto operation);
+      void show_conversion(MainConversion conversion, int count);
+      void make_component();
       bool remove_interactions();
       bool is_available(const std::string& name) const;
       void validate();

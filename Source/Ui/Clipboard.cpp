@@ -3363,6 +3363,24 @@ std::vector<std::string> Clipboard::get_linked_documents(
   return documents;
 }
 
+int Clipboard::count_missing_mains(const Document& document) const {
+  auto components = std::unordered_set<ComponentId>();
+  if(m_content) {
+    for(auto& tree : m_content->m_trees) {
+      for(auto& entry : tree.m_nodes) {
+        auto group = std::get_if<Group>(&entry.m_payload);
+        if(group && group->m_component_instance &&
+            group->m_component_instance->m_is_main &&
+            find_main_component(
+              document, group->m_component_instance->m_component).is_nil()) {
+          components.insert(group->m_component_instance->m_component);
+        }
+      }
+    }
+  }
+  return static_cast<int>(components.size());
+}
+
 std::unique_ptr<Command> Clipboard::make_paste_appearance_command(
     std::vector<NodeId> nodes) const {
   if(!m_content || nodes.empty()) {

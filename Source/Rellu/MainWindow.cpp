@@ -92,6 +92,8 @@ namespace {
   const auto LAST_PROPERTIES_KEY = QString("last_text_properties");
   const auto GROUP_DELETION_KEY =
     QString("assets/delete_nested_group_contents_dismissed");
+  const auto CONVERSION_KEY =
+    QString("components/converted_main_dismissed");
   const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
   const auto SORT_KEY = QString("assets/sort");
   const auto SORT_REVERSED_KEY = QString("assets/sort_reversed");
@@ -1227,6 +1229,12 @@ void MainWindow::add_actions() {
   m_edit_actions->set_error_handler([this] (const auto& message) {
     QMessageBox::warning(this, "Rellu", message);
   });
+  if(!QSettings().value(CONVERSION_KEY, false).toBool()) {
+    m_edit_actions->set_conversion_handler([this] (const auto& message) {
+      QSettings().setValue(CONVERSION_KEY, true);
+      m_banners->show(message);
+    });
+  }
   m_edit_actions->set_notice_handler([this] (const auto& message) {
     m_banners->show(message);
   });
