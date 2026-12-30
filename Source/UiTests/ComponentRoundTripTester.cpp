@@ -1256,6 +1256,78 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("own_place_kept_by_grouped_layer_in_wider_copy") {
+    auto get_box = [] (const Document& document, const NodeId& id) {
+      return *get_bounds(document, id, get_world_transform(document, id));
+    };
+    auto document = Document();
+    auto editor = Editor(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(NodeId(), make_header("Panel"), Group());
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(40, 40, make_color(200, 200, 200)));
+      transaction.append(panel, make_header("Dot", make_translation(15, 14)),
+        make_rectangle(10, 12, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Edge", make_translation(39, 0)),
+        make_rectangle(1, 40, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto wide = insert(editor, component, NodeId());
+    auto moved = insert(editor, component, NodeId());
+    for(auto& root : {wide, moved}) {
+      execute(editor, root, std::make_unique<TransformCommand>(
+        std::vector{root}, make_rect_mapping(
+          Rect(0, 0, 40, 40), Rect(0, 0, 340, 60)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    }
+    auto dot = find_layer(document, moved, "Dot");
+    execute(editor, dot, std::make_unique<TranslateCommand>(
+      std::vector{dot}, Point(-30, 5)));
+    auto get_boxes = [&] (const Document& document) {
+      auto boxes = std::vector<Rect>();
+      for(auto& root : {main, wide, moved}) {
+        for(auto& name : {"Plate", "Dot", "Edge"}) {
+          boxes.push_back(get_box(document, find_layer(document, root, name)));
+        }
+      }
+      return boxes;
+    };
+    auto require_boxes = [&] (
+        const Document& document, const std::vector<Rect>& expected) {
+      auto boxes = get_boxes(document);
+      for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+        REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+        REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+        REQUIRE(boxes[i].m_height == doctest::Approx(expected[i].m_height));
+      }
+    };
+    auto expected = get_boxes(document);
+    auto edited = find_layer(document, main, "Dot");
+    execute(editor, edited,
+      std::make_unique<GroupCommand>(std::vector{edited}));
+    REQUIRE(document.get(find_layer(document, moved, "Dot")).m_parent !=
+      moved);
+    require_boxes(document, expected);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_boxes(reopened, expected);
+    REQUIRE(editor.undo());
+    require_boxes(document, expected);
+    REQUIRE(document.get(find_layer(document, moved, "Dot")).m_parent ==
+      moved);
+    REQUIRE(editor.redo());
+    require_boxes(document, expected);
+  }
+
   TEST_CASE("own_place_handed_to_grid_in_narrower_copy") {
     for(auto is_grouped : {true, false}) {
       CAPTURE(is_grouped);
