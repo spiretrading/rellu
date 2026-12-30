@@ -163,6 +163,12 @@ namespace {
     import_xd(XdPackage(write_xd(imported)), rewritten);
     REQUIRE(join(find_differences(imported, rewritten)) == "");
   }
+
+  void require_same_file(const Document& document, const Document& expected) {
+    auto written = Document();
+    import_xd(XdPackage(write_xd(document)), written);
+    REQUIRE(join(filter(find_differences(expected, written))) == "");
+  }
 }
 
 TEST_SUITE("ComponentRoundTrip") {
@@ -383,6 +389,50 @@ TEST_SUITE("ComponentRoundTrip") {
       while(editor.redo()) {}
       require_places(document, true);
     }
+  }
+
+  TEST_CASE("reordered_states") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    for(auto name : {"Off", "Busy"}) {
+      editor.execute(std::make_unique<AddStateCommand>(
+        card.m_component, name, StateKind::NEW));
+    }
+    auto copy = insert(editor, card.m_component, NodeId());
+    execute(editor, copy, std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, card.m_state));
+    auto get_names = [&] (const Document& document) {
+      auto names = std::vector<std::string>();
+      for(auto& state : document.get_resources().m_components.at(
+          card.m_component).m_states) {
+        names.push_back(state.m_name);
+      }
+      return names;
+    };
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    editor.execute(std::make_unique<ReorderStateCommand>(
+      card.m_component, card.m_state, 2));
+    auto expected = std::vector<std::string>({"Off", "Busy", "On"});
+    REQUIRE(get_names(document) == expected);
+    REQUIRE(get_instance_role(document.get(copy))->m_state == card.m_state);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_names(reopened) == expected);
+    REQUIRE(get_instance_role(reopened.get(copy))->m_state == card.m_state);
+    auto other = Editor(reopened);
+    other.execute(std::make_unique<ReorderStateCommand>(
+      card.m_component, card.m_state, 0));
+    auto rewritten = Document();
+    import_xd(XdPackage(write_xd(reopened)), rewritten);
+    REQUIRE(get_names(rewritten) ==
+      std::vector<std::string>({"On", "Off", "Busy"}));
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+    REQUIRE(editor.redo());
+    REQUIRE(get_names(document) == expected);
   }
 
   TEST_CASE("layer_changed_in_group_in_another_frame") {

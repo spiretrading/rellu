@@ -273,6 +273,17 @@ namespace {
       send(QEvent::MouseButtonRelease, index);
     }
 
+    void drag(int index, int offset) {
+      send(QEvent::MouseButtonPress, index);
+      send(QEvent::MouseMove, index, QPointF(100, 16 + offset / 2));
+      send(QEvent::MouseMove, index, QPointF(100, 16 + offset));
+    }
+
+    void drop(int index, int offset) {
+      drag(index, offset);
+      send(QEvent::MouseButtonRelease, index, QPointF(100, 16 + offset));
+    }
+
     QMenu* open_menu(int index) {
       auto row = get_rows()[index];
       auto position = QPoint(100, 16);
@@ -1756,6 +1767,59 @@ TEST_SUITE("PropertyInspector") {
     fixture.click(1);
     fixture.double_click(1);
     REQUIRE(!fixture.find_editor());
+  }
+
+  TEST_CASE("state_order") {
+    auto fixture = StateFixture();
+    auto& history = fixture.m_editor.get_history();
+    for(auto i = 0; i != 3; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto count = history.get_undo_count();
+    auto original =
+      Names({"Default State", "State 2", "State 3", "State 4"});
+    REQUIRE(fixture.get_names() == original);
+    REQUIRE(fixture.get_state() == 3);
+    fixture.drop(1, 70);
+    REQUIRE(fixture.get_names() ==
+      Names({"Default State", "State 3", "State 4", "State 2"}));
+    REQUIRE(fixture.get_state() == 2);
+    REQUIRE(history.get_undo_label() == "Reorder Component State");
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.undo());
+    REQUIRE(fixture.get_names() == original);
+    REQUIRE(fixture.get_state() == 3);
+    fixture.drop(3, -70);
+    REQUIRE(fixture.get_names() ==
+      Names({"Default State", "State 4", "State 2", "State 3"}));
+    REQUIRE(fixture.get_state() == 1);
+    REQUIRE(history.undo());
+    fixture.drop(1, 24);
+    REQUIRE(fixture.get_names() == original);
+    fixture.drop(1, 40);
+    REQUIRE(fixture.get_names() ==
+      Names({"Default State", "State 3", "State 2", "State 4"}));
+    REQUIRE(history.undo());
+    fixture.drop(2, -64);
+    REQUIRE(fixture.get_names() == original);
+    fixture.drop(2, 300);
+    REQUIRE(fixture.get_names() == original);
+    fixture.drop(0, 70);
+    REQUIRE(fixture.get_names() == original);
+    REQUIRE(fixture.get_state() == 0);
+    auto indicator =
+      fixture.m_inspector->findChild<QFrame*>("state_drop_indicator");
+    REQUIRE(!indicator->isVisible());
+    fixture.drag(1, 70);
+    REQUIRE(indicator->isVisible());
+    auto escape = QKeyEvent(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(QWidget::keyboardGrabber(), &escape);
+    REQUIRE(!indicator->isVisible());
+    REQUIRE(!QWidget::keyboardGrabber());
+    fixture.send(QEvent::MouseButtonRelease, 1, QPointF(100, 86));
+    REQUIRE(fixture.get_names() == original);
+    REQUIRE(fixture.get_state() == 0);
   }
 
   TEST_CASE("state_menu") {

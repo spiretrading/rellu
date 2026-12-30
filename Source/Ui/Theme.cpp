@@ -378,6 +378,10 @@ QLineEdit#state_name {
   padding: 0px;
   selection-background-color: #2680EB;
 }
+QFrame#state_drop_indicator {
+  background: #2680EB;
+  border: none;
+}
 QToolButton#state_action {
   background: transparent;
   border: none;

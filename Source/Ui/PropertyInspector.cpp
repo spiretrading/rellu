@@ -112,6 +112,7 @@ namespace {
   constexpr auto STATE_PLUS_ICON_SIZE = 16;
   constexpr auto STATE_NAME_HEIGHT = 24;
   constexpr auto STATE_NAME_LENGTH = 150;
+  constexpr auto STATE_DROP_INDICATOR_HEIGHT = 2;
   constexpr auto CONTENT_BLOCK_TOP = 6;
   constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
   constexpr auto BOOLEAN_ICON_SIZE = 23;
@@ -800,6 +801,9 @@ namespace {
       std::function<void ()> m_select;
       std::function<void (const QString& name)> m_rename;
       std::function<void (const QPoint& position)> m_open_menu;
+      std::function<void ()> m_finish_names;
+      std::function<void (const QPoint& position)> m_drag;
+      std::function<void (bool is_dropped)> m_end_drag;
       std::function<void ()> m_release;
       QLabel* m_label = nullptr;
 
@@ -855,11 +859,56 @@ namespace {
     protected:
       void mousePressEvent(QMouseEvent* event) override {
         if(event->button() == Qt::LeftButton && m_select) {
-          m_select();
+          m_finish_names();
+          if(m_drag) {
+            m_press = event->position().toPoint();
+          } else {
+            m_select();
+          }
           event->accept();
           return;
         }
         QWidget::mousePressEvent(event);
+      }
+
+      void mouseMoveEvent(QMouseEvent* event) override {
+        if(!m_press) {
+          QWidget::mouseMoveEvent(event);
+          return;
+        }
+        auto distance = event->position().toPoint() - *m_press;
+        if(!m_is_dragging && distance.manhattanLength() >=
+            QApplication::startDragDistance()) {
+          m_is_dragging = true;
+          grabKeyboard();
+        }
+        if(m_is_dragging) {
+          m_drag(event->globalPosition().toPoint());
+        }
+        event->accept();
+      }
+
+      void mouseReleaseEvent(QMouseEvent* event) override {
+        if(event->button() != Qt::LeftButton || !m_press) {
+          QWidget::mouseReleaseEvent(event);
+          return;
+        }
+        event->accept();
+        if(m_is_dragging) {
+          end_drag(true);
+        } else {
+          m_press.reset();
+          m_select();
+        }
+      }
+
+      void keyPressEvent(QKeyEvent* event) override {
+        if(m_is_dragging && event->key() == Qt::Key_Escape) {
+          end_drag(false);
+          event->accept();
+          return;
+        }
+        QWidget::keyPressEvent(event);
       }
 
       void mouseDoubleClickEvent(QMouseEvent* event) override {
@@ -884,6 +933,15 @@ namespace {
 
     private:
       QLineEdit* m_line = nullptr;
+      std::optional<QPoint> m_press;
+      bool m_is_dragging = false;
+
+      void end_drag(bool is_dropped) {
+        m_press.reset();
+        m_is_dragging = false;
+        releaseKeyboard();
+        m_end_drag(is_dropped);
+      }
   };
 
   class RenameFilter : public QObject {
@@ -1863,12 +1921,19 @@ namespace {
     auto is_renamable = has_editor(name_path);
     auto removal_path = std::string("component.removed_state");
     auto is_removable = has_editor(removal_path);
+    auto move_path = std::string("component.moved_state");
+    auto is_movable = has_editor(move_path);
     auto list = new QWidget();
     auto layout = new QVBoxLayout(list);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+    auto indicator = new QFrame(list);
+    indicator->setObjectName("state_drop_indicator");
+    indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
+    indicator->hide();
     auto rows = std::make_shared<std::vector<StateRow*>>();
     auto options = std::make_shared<QStringList>();
+    auto target = std::make_shared<std::optional<int>>();
     auto finish_name = [=] {
       auto row = std::ranges::find_if(*rows, &StateRow::is_editing);
       if(row != rows->end()) {
@@ -1882,16 +1947,13 @@ namespace {
         row->deleteLater();
       }
       rows->clear();
-      *options = names;
       for(auto i = 0; i != names.size(); ++i) {
         auto row = make_state_row(binding, i, is_main);
-        row->m_label->setText(names[i]);
-        row->m_label->setToolTip(names[i]);
         row->setEnabled(binding.m_is_enabled);
+        row->m_finish_names = finish_name;
         if(is_editable) {
           row->m_select = [=, commit = binding.m_commit,
               finish = binding.m_finish] {
-            finish_name();
             commit(path, Choice(i, *options));
             finish(path);
           };
@@ -1916,8 +1978,53 @@ namespace {
             menu->popup(position);
           };
         }
+        if(i != 0 && is_movable) {
+          row->m_drag = [=] (const QPoint& position) {
+            target->reset();
+            indicator->hide();
+            auto point = list->mapFromGlobal(position);
+            for(auto j = 1; j != static_cast<int>(rows->size()); ++j) {
+              auto bounds = (*rows)[j]->geometry();
+              if(!bounds.contains(point)) {
+                continue;
+              }
+              auto is_above = point.y() <= bounds.center().y();
+              if(is_above) {
+                *target = i < j ? j - 1 : j;
+              } else {
+                *target = i > j ? j + 1 : j;
+              }
+              auto edge = is_above ? bounds.top() : bounds.bottom() + 1;
+              indicator->setGeometry(0,
+                edge - STATE_DROP_INDICATOR_HEIGHT / 2, list->width(),
+                STATE_DROP_INDICATOR_HEIGHT);
+              indicator->raise();
+              indicator->show();
+              return;
+            }
+          };
+          row->m_end_drag = [=, commit = binding.m_commit,
+              finish = binding.m_finish] (bool is_dropped) {
+            indicator->hide();
+            auto index = std::exchange(*target, std::nullopt);
+            if(is_dropped && index && *index != i) {
+              commit(move_path, Point(i, *index));
+              finish(move_path);
+            }
+          };
+        }
         layout->addWidget(row);
         rows->push_back(row);
+      }
+    };
+    auto update = [=] (const QStringList& names) {
+      if(names.size() != static_cast<int>(rows->size())) {
+        populate(names);
+      }
+      *options = names;
+      for(auto i = 0; i != names.size(); ++i) {
+        (*rows)[i]->m_label->setText(names[i]);
+        (*rows)[i]->m_label->setToolTip(names[i]);
       }
     };
     auto select = [=] (int index) {
@@ -1935,7 +2042,7 @@ namespace {
       }
     };
     auto& choice = std::get<Choice>(property->m_value);
-    populate(choice.m_options);
+    update(choice.m_options);
     select(property->m_is_mixed ? -1 : choice.m_index);
     binding.m_register(path, list, static_cast<bool>(editor),
       [=] (const PropertyDescriptor& property) {
@@ -1944,7 +2051,7 @@ namespace {
           return;
         }
         if(choice->m_options != *options) {
-          populate(choice->m_options);
+          update(choice->m_options);
         }
         select(property.m_is_mixed ? -1 : choice->m_index);
       });

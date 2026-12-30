@@ -1,5 +1,6 @@
 #ifndef RELLU_COMMANDS_COMPONENT_COMMANDS_HPP
 #define RELLU_COMMANDS_COMPONENT_COMMANDS_HPP
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -325,6 +326,32 @@ namespace Rellu {
       ComponentId m_component;
       StateId m_state;
       std::string m_name;
+  };
+
+  /**
+   * Moves a component's state among its states, labelled Reorder Component
+   * State.
+   */
+  class ReorderStateCommand : public Command {
+    public:
+
+      /**
+       * Constructs a ReorderStateCommand.
+       * @param component The component.
+       * @param state The state.
+       * @param index The index the state moves to among the states other than
+       *        the default state.
+       */
+      ReorderStateCommand(const ComponentId& component, const StateId& state,
+        std::size_t index) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+
+    private:
+      ComponentId m_component;
+      StateId m_state;
+      std::size_t m_index;
   };
 
   /**

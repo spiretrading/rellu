@@ -132,6 +132,10 @@ TEST_SUITE("ComponentPropertyEditors") {
     apply(history, editors, "component.state", ids.m_card,
       Choice(1, QStringList({"Default State", "Active"})));
     REQUIRE(get_instance_role(document.get(ids.m_card))->m_state == state);
+    auto& move = editors.find("component.moved_state")->m_setter;
+    REQUIRE(!move(document, std::vector{ids.m_card}, Point(1, 1)));
+    REQUIRE(!move(document, std::vector{ids.m_card}, Point(1, 2)));
+    REQUIRE(!move(document, std::vector{ids.m_card}, Point(0, 1)));
     auto& remove = editors.find("component.removed_state")->m_setter;
     auto options = QStringList({"Default State", "Active"});
     REQUIRE(!remove(document, std::vector{ids.m_card}, Choice(0, options)));

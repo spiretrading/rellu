@@ -2955,6 +2955,40 @@ TEST_SUITE("ComponentCommands") {
       }));
   }
 
+  TEST_CASE("reorder_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto states = std::vector<StateId>();
+    for(auto name : {"Hover State", "Pressed", "Busy"}) {
+      states.push_back(static_cast<const AddStateCommand&>(
+        *history.execute(std::make_unique<AddStateCommand>(
+          component, name, StateKind::NEW))).get_state());
+    }
+    auto get_states = [&] {
+      auto ids = std::vector<StateId>();
+      for(auto& state :
+          document.get_resources().m_components.at(component).m_states) {
+        ids.push_back(state.m_id);
+      }
+      return ids;
+    };
+    require_undoable(history, std::make_unique<ReorderStateCommand>(
+      component, states[0], 1));
+    REQUIRE(history.get_undo_label() == "Reorder Component State");
+    REQUIRE(get_states() == std::vector{states[1], states[0], states[2]});
+    require_undoable(history, std::make_unique<ReorderStateCommand>(
+      component, states[2], 0));
+    REQUIRE(get_states() == std::vector{states[2], states[1], states[0]});
+    require_undoable(history, std::make_unique<ReorderStateCommand>(
+      component, states[2], 9));
+    REQUIRE(get_states() == std::vector{states[1], states[0], states[2]});
+    REQUIRE(get_role(document, parts.m_group).m_state == states[2]);
+    REQUIRE_THROWS_AS(history.execute(std::make_unique<ReorderStateCommand>(
+      component, component, 1)), std::invalid_argument);
+  }
+
   TEST_CASE("state_overrides_of_removed_layers") {
     auto document = Document();
     auto parts = build_parts(document);

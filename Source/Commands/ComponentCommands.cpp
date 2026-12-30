@@ -2263,6 +2263,36 @@ bool RenameStateCommand::merge(const Command& command) {
   return true;
 }
 
+ReorderStateCommand::ReorderStateCommand(const ComponentId& component,
+  const StateId& state, std::size_t index) noexcept
+  : m_component(component),
+    m_state(state),
+    m_index(index) {}
+
+std::string ReorderStateCommand::get_label() const {
+  return "Reorder Component State";
+}
+
+void ReorderStateCommand::apply(
+    const Document& document, Transaction& transaction) {
+  check_editable(document, m_component);
+  auto component = get_component(document, m_component);
+  auto& states = component.m_states;
+  auto state = std::ranges::find(states, m_state, &ComponentState::m_id);
+  if(state == states.end()) {
+    throw std::invalid_argument("Unknown state.");
+  }
+  auto target = states.begin() + std::min(m_index, states.size() - 1);
+  if(state == target) {
+    return;
+  } else if(state < target) {
+    std::rotate(state, state + 1, target + 1);
+  } else {
+    std::rotate(target, state, state + 1);
+  }
+  transaction.replace_component(std::move(component));
+}
+
 RenameComponentCommand::RenameComponentCommand(
   const ComponentId& component, std::string name) noexcept
   : m_component(component),
