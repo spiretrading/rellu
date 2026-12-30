@@ -499,13 +499,19 @@ namespace {
   template<typename K, typename V>
   void merge(std::vector<std::pair<K, V>>& entries,
       std::vector<std::pair<K, V>>& amendment) {
+    if(amendment.empty()) {
+      return;
+    }
     auto ids = std::unordered_set<K>();
-    ids.reserve(entries.size());
-    for(auto& entry : entries) {
+    ids.reserve(amendment.size());
+    for(auto& entry : amendment) {
       ids.insert(entry.first);
     }
+    for(auto& entry : entries) {
+      ids.erase(entry.first);
+    }
     for(auto& entry : amendment) {
-      if(ids.insert(entry.first).second) {
+      if(ids.erase(entry.first) != 0) {
         entries.push_back(std::move(entry));
       }
     }
@@ -541,6 +547,7 @@ Transaction::Transaction(Document& document, TransactionPurpose purpose)
     : m_document(&document),
       m_mark(document.m_transactions + 1),
       m_indexed_count(0),
+      m_interaction_lookups(0),
       m_purpose(purpose),
       m_is_open(true) {
   if(document.m_has_transaction) {
@@ -889,13 +896,16 @@ InteractionId Transaction::add_interaction(Interaction interaction) {
     interaction.m_id = generate_node_id();
   }
   auto id = interaction.m_id;
-  if(contains_id(m_document->m_prototype.m_interactions, id)) {
+  if(contains_interaction(id)) {
     throw make_error("Duplicate interaction", id);
   }
   if(!m_document->m_nodes.contains(interaction.m_owner)) {
     throw make_error("Unknown interaction owner", interaction.m_owner);
   }
   touch_interactions();
+  if(m_interaction_index) {
+    m_interaction_index->add(interaction);
+  }
   m_document->m_prototype.m_interactions.push_back(std::move(interaction));
   return id;
 }
@@ -910,6 +920,7 @@ void Transaction::replace_interaction(Interaction interaction) {
     throw make_error("Unknown interaction owner", interaction.m_owner);
   }
   touch_interactions();
+  m_interaction_index = std::nullopt;
   *find_by_id(interactions, interaction.m_id) = std::move(interaction);
 }
 
@@ -920,7 +931,23 @@ void Transaction::remove_interaction(const InteractionId& id) {
     throw make_error("Unknown interaction", id);
   }
   touch_interactions();
+  m_interaction_index = std::nullopt;
   interactions.erase(find_by_id(interactions, id));
+}
+
+std::vector<Interaction> Transaction::find_interactions(
+    const std::unordered_set<NodeId>& owners) {
+  auto found = std::vector<Interaction>();
+  auto& interactions = m_document->m_prototype.m_interactions;
+  auto index = find_interaction_index();
+  auto count = index ? index->count(owners) : interactions.size();
+  for(auto i = interactions.begin(); i != interactions.end() &&
+      found.size() != count; ++i) {
+    if(owners.contains(i->m_owner)) {
+      found.push_back(*i);
+    }
+  }
+  return found;
 }
 
 void Transaction::set_home_artboard(const NodeId& artboard) {
@@ -1280,6 +1307,91 @@ void Transaction::validate_component(
   }
 }
 
+void Transaction::InteractionIndex::add(const Interaction& interaction) {
+  ++m_ids[interaction.m_id];
+  ++m_owners[interaction.m_owner];
+}
+
+void Transaction::InteractionIndex::remove(const Interaction& interaction) {
+  auto drop = [] (auto& counts, const NodeId& id) {
+    if(auto entry = counts.find(id);
+        entry != counts.end() && --entry->second == 0) {
+      counts.erase(entry);
+    }
+  };
+  drop(m_ids, interaction.m_id);
+  drop(m_owners, interaction.m_owner);
+}
+
+std::size_t Transaction::InteractionIndex::count(
+    const std::unordered_set<NodeId>& owners) const {
+  auto count = std::size_t(0);
+  for(auto& owner : owners) {
+    if(auto entry = m_owners.find(owner); entry != m_owners.end()) {
+      count += entry->second;
+    }
+  }
+  return count;
+}
+
+Transaction::InteractionIndex* Transaction::find_interaction_index() {
+  constexpr auto MINIMUM_LOOKUPS = 16;
+  if(!m_interaction_index) {
+    if(m_interaction_lookups < MINIMUM_LOOKUPS) {
+      ++m_interaction_lookups;
+      return nullptr;
+    }
+    m_interaction_lookups = 0;
+    m_interaction_index.emplace();
+    for(auto& interaction : m_document->m_prototype.m_interactions) {
+      m_interaction_index->add(interaction);
+    }
+  }
+  return &*m_interaction_index;
+}
+
+bool Transaction::contains_interaction(const InteractionId& id) {
+  if(auto index = find_interaction_index()) {
+    return index->m_ids.contains(id);
+  }
+  return contains_id(m_document->m_prototype.m_interactions, id);
+}
+
+void Transaction::remove_interactions(
+    const std::unordered_set<NodeId>& owners) {
+  auto& interactions = m_document->m_prototype.m_interactions;
+  if(interactions.empty()) {
+    return;
+  }
+  auto is_owned = [&] (const auto& interaction) {
+    return owners.contains(interaction.m_owner);
+  };
+  auto index = find_interaction_index();
+  auto count = index ? index->count(owners) : interactions.size();
+  if(count == 0) {
+    return;
+  }
+  auto target =
+    std::find_if(interactions.begin(), interactions.end(), is_owned);
+  if(target == interactions.end()) {
+    return;
+  }
+  touch_interactions();
+  auto current = target;
+  for(; current != interactions.end() && count != 0; ++current) {
+    if(is_owned(*current)) {
+      if(index) {
+        index->remove(*current);
+      }
+      --count;
+    } else {
+      *target = std::move(*current);
+      ++target;
+    }
+  }
+  interactions.erase(target, current);
+}
+
 void Transaction::remove_subtree(const NodeId& id) {
   auto& nodes = m_document->m_nodes;
   auto parent = nodes.get(id).m_parent;
@@ -1328,14 +1440,7 @@ void Transaction::remove_subtree(const NodeId& id) {
     return;
   }
   auto removed = std::unordered_set<NodeId>(subtree.begin(), subtree.end());
-  auto is_owned = [&] (const auto& interaction) {
-    return removed.contains(interaction.m_owner);
-  };
-  if(std::any_of(prototype.m_interactions.begin(),
-      prototype.m_interactions.end(), is_owned)) {
-    touch_interactions();
-    std::erase_if(prototype.m_interactions, is_owned);
-  }
+  remove_interactions(removed);
   auto is_started = [&] (const auto& flow) {
     return removed.contains(flow.m_artboard);
   };

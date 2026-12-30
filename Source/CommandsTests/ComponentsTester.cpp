@@ -111,6 +111,27 @@ TEST_SUITE("Components") {
     REQUIRE(!is_linked(document, nested.m_button));
   }
 
+  TEST_CASE("source_finder") {
+    auto document = Document();
+    auto nested = build_nested(document);
+    auto finder = SourceFinder(document);
+    auto layers = document.get(nested.m_instance).m_children;
+    auto pending = layers;
+    while(!pending.empty()) {
+      auto& children = document.get(pending.back()).m_children;
+      pending.pop_back();
+      layers.insert(layers.end(), children.begin(), children.end());
+      pending.insert(pending.end(), children.begin(), children.end());
+    }
+    auto sources = finder.find(nested.m_instance, layers);
+    REQUIRE(sources.size() == layers.size());
+    REQUIRE(sources == find_sources(document, nested.m_instance, layers));
+    auto transaction = Transaction(document);
+    transaction.remove(layers.front());
+    REQUIRE(finder.find(nested.m_instance, {layers.back()}) ==
+      find_sources(document, nested.m_instance, {layers.back()}));
+  }
+
   TEST_CASE("shared_sizes") {
     auto document = Document();
     auto component = ComponentId();

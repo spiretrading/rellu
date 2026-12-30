@@ -40,6 +40,20 @@
 
 using namespace Rellu;
 
+struct Rellu::ComponentTrees {
+  std::unordered_map<NodeId, ComponentId> m_masters;
+  std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
+
+  explicit ComponentTrees(const Document& document) {
+    for(auto& entry : document.get_resources().m_components) {
+      m_masters.emplace(entry.second.m_master, entry.first);
+      for(auto& state : entry.second.m_states) {
+        m_states.emplace(state.m_tree, std::pair(entry.first, state.m_id));
+      }
+    }
+  }
+};
+
 namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_NESTING = 16;
@@ -2603,15 +2617,16 @@ namespace {
   class Refresh {
     public:
       Refresh(const Document& document, Transaction* transaction)
+          : Refresh(document, transaction,
+              std::make_shared<ComponentTrees>(document)) {}
+
+      Refresh(const Document& document, Transaction* transaction,
+          std::shared_ptr<const ComponentTrees> trees)
           : m_document(&document),
-            m_transaction(transaction) {
-        for(auto& entry : document.get_resources().m_components) {
-          m_masters.emplace(entry.second.m_master, entry.first);
-          for(auto& state : entry.second.m_states) {
-            m_states.emplace(state.m_tree, std::pair(entry.first, state.m_id));
-          }
-        }
-      }
+            m_transaction(transaction),
+            m_trees(std::move(trees)),
+            m_masters(m_trees->m_masters),
+            m_states(m_trees->m_states) {}
 
       const std::unordered_set<NodeId>& get_recloned() const {
         return m_recloned;
@@ -3421,8 +3436,10 @@ namespace {
       const Document* m_document;
       Transaction* m_transaction;
       bool m_is_placing = false;
-      std::unordered_map<NodeId, ComponentId> m_masters;
-      std::unordered_map<NodeId, std::pair<ComponentId, StateId>> m_states;
+      std::shared_ptr<const ComponentTrees> m_trees;
+      const std::unordered_map<NodeId, ComponentId>& m_masters;
+      const std::unordered_map<NodeId, std::pair<ComponentId, StateId>>&
+        m_states;
       std::map<NodeId, Placement> m_placements;
       std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
         m_instances;
@@ -3989,8 +4006,10 @@ namespace {
 
       void conform_sync_maps(const std::vector<NodeId>& ids,
           const std::vector<std::pair<NodeId, NodeId>>& displaced) {
-        auto entries = std::map<NodeId, std::map<NodeId, NodeId>>();
-        auto removed = std::map<NodeId, std::unordered_set<NodeId>>();
+        auto entries =
+          std::unordered_map<NodeId, std::unordered_map<NodeId, NodeId>>();
+        auto removed =
+          std::unordered_map<NodeId, std::unordered_set<NodeId>>();
         auto contexts = std::map<NodeId, Context>();
         auto references = std::unordered_map<NodeId, Reference>();
         for(auto& entry : displaced) {
@@ -4030,11 +4049,24 @@ namespace {
           if(!sync_map) {
             continue;
           }
+          auto& ids = removed[context.first];
+          auto& sources = entries[context.first];
+          if(std::ranges::none_of(ids, [&] (const auto& id) {
+                return sync_map->contains(id);
+              }) && std::ranges::all_of(sources, [&] (const auto& entry) {
+                if(ids.contains(entry.first)) {
+                  return true;
+                }
+                auto source = sync_map->find(entry.first);
+                return source != sync_map->end() &&
+                  source->second == entry.second;
+              })) {
+            continue;
+          }
           auto conformed = *sync_map;
-          for(auto& entry : entries[context.first]) {
+          for(auto& entry : sources) {
             conformed.insert_or_assign(entry.first, entry.second);
           }
-          auto& ids = removed[context.first];
           std::erase_if(conformed, [&] (const auto& entry) {
             return ids.contains(entry.first);
           });
@@ -9993,7 +10025,16 @@ namespace {
 std::unordered_map<NodeId, NodeId> Rellu::find_sources(
     const Document& document, const NodeId& instance,
     const std::vector<NodeId>& ids) {
-  return Refresh(document, nullptr).find_sources(instance, ids);
+  return SourceFinder(document).find(instance, ids);
+}
+
+SourceFinder::SourceFinder(const Document& document)
+  : m_document(&document),
+    m_trees(std::make_shared<ComponentTrees>(document)) {}
+
+std::unordered_map<NodeId, NodeId> SourceFinder::find(
+    const NodeId& instance, const std::vector<NodeId>& ids) const {
+  return Refresh(*m_document, nullptr, m_trees).find_sources(instance, ids);
 }
 
 bool Rellu::repair_components(

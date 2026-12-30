@@ -14868,4 +14868,75 @@ TEST_SUITE("ComponentCommands") {
     show_in(own, StateId());
     require_fills(StateId(), make_color(6, 6, 6), make_color(7, 7, 7));
   }
+
+  TEST_CASE("switched_cells_interactions") {
+    auto document = Document();
+    auto artboard = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto board = Artboard();
+      board.m_frame = Rect(0, 0, 900, 900);
+      artboard = transaction.append(NodeId(), make_header("Board"), board);
+      card = transaction.append(
+        artboard, make_header("Card", make_translation(20, 20)), Group());
+      transaction.append(
+        card, make_header("Base"), make_rectangle_shape(40, 20));
+      transaction.append(
+        card, make_header("Mark"), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto state = dynamic_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
+    auto copy = add_instance(history, component, artboard, 100, 100);
+    auto layer = document.get(copy).m_children.front();
+    edit(history, layer, std::make_unique<SetFillCommand>(
+      std::vector{layer}, SolidFill(make_color(9, 9, 9))));
+    {
+      auto transaction = Transaction(document);
+      transaction.add_interaction(Interaction(
+        NodeId(), layer, TapTrigger(), PreviousArtboard()));
+      transaction.commit();
+    }
+    auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{copy}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(280, 180)));
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() > 20);
+    auto get_card = [&] (std::size_t i) {
+      auto cell = document.get(grid).m_children[i];
+      return document.get(cell).m_children.front();
+    };
+    auto require_cells = [&] (const StateId& shown, std::size_t count) {
+      auto owners = std::map<NodeId, int>();
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        ++owners[interaction.m_owner];
+      }
+      for(auto i = std::size_t(0); i != cells.size(); ++i) {
+        auto cell = get_card(i);
+        auto& role = get_role(document, cell);
+        REQUIRE(role.m_state == shown);
+        REQUIRE(role.m_states.size() == count);
+        REQUIRE(owners[document.get(cell).m_children.front()] == 1);
+        for(auto& kept : role.m_states) {
+          REQUIRE(owners[document.get(kept.m_tree).m_children.front()] == 1);
+        }
+      }
+      REQUIRE(document.get_prototype().m_interactions.size() ==
+        cells.size() * (count + 1));
+    };
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{get_card(0)}, state));
+    require_cells(state, 1);
+    require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+      std::vector{get_card(5)}, StateId()));
+    require_cells(StateId(), 1);
+    require_xd_form(document);
+  }
 }

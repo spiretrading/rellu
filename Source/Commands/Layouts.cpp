@@ -3010,7 +3010,9 @@ namespace {
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
-      auto original = get_original_cell(context, originals, grid);
+      auto is_arranged = grid != id && analysis.m_entries.at(id).m_is_changed;
+      auto original = is_arranged ?
+        get_original_cell(context, originals, grid) : std::nullopt;
       auto cells = document.get(grid).m_children;
       for(auto i = std::size_t(0); i != cells.size(); ++i) {
         if(cells[i] != source) {
@@ -3018,7 +3020,7 @@ namespace {
             grid != id && i == index);
         }
       }
-      if(grid != id && analysis.m_entries.at(id).m_is_changed) {
+      if(is_arranged) {
         arrange_grid(context, grid, true, original);
       }
     }
