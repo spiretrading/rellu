@@ -3010,8 +3010,17 @@ namespace {
             }
           }
         }
+        auto inserted = std::unordered_set<NodeId>(
+          changes.m_inserted.begin(), changes.m_inserted.end());
         for(auto& id : changes.m_inserted) {
           note_placement(id);
+          if(auto node = m_document->find(id);
+              node && node->get_group() && is_plain(*node) &&
+              std::ranges::any_of(node->m_children, [&] (const auto& child) {
+                return !inserted.contains(child);
+              })) {
+            m_wrappers.insert(id);
+          }
         }
         for(auto& id : changes.m_moved) {
           note_placement(id);
@@ -3464,6 +3473,7 @@ namespace {
       std::map<NodeId, std::pair<Context, std::vector<Structure>>>
         m_structures;
       std::unordered_set<NodeId> m_created;
+      std::unordered_set<NodeId> m_wrappers;
       std::unordered_map<NodeId, Context> m_created_grids;
       std::unordered_map<NodeId, NodeId> m_pushed;
 
@@ -7823,9 +7833,35 @@ namespace {
         if(is_changed) {
           write(*m_document, *m_transaction, id, target);
           note_placed(id);
+          keep_wrapped(context, id, current);
         }
         fit_nested(id, placed, measurer);
         return true;
+      }
+
+      void keep_wrapped(
+          const Context& context, const NodeId& id, const Matrix& previous) {
+        if(!m_wrappers.contains(id)) {
+          return;
+        }
+        auto inverse = Rellu::invert(get_transform(*m_document, id));
+        if(!inverse) {
+          return;
+        }
+        auto shift = *inverse * previous;
+        if(is_near(shift, Matrix())) {
+          return;
+        }
+        auto children = m_document->get(id).m_children;
+        for(auto& child : children) {
+          auto source = get_source(context, child);
+          auto original =
+            source.is_nil() ? std::nullopt : resolve(*m_document, source);
+          if(original && has_own_layout(context, child, *original)) {
+            set_place(child, shift * get_transform(*m_document, child));
+            note_placed(child);
+          }
+        }
       }
 
       void note_placed(const NodeId& id) {

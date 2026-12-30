@@ -3008,12 +3008,14 @@ namespace {
     auto& siblings = document.get(id).m_children;
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
+    auto is_grid = is_repeat_grid_shown(document, source);
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
       auto original = get_original_cell(context, originals, grid);
       auto cells = document.get(grid).m_children;
       for(auto i = std::size_t(0); i != cells.size(); ++i) {
-        if(cells[i] != source) {
+        if(cells[i] != source &&
+            is_repeat_grid_shown(document, cells[i]) == is_grid) {
           propagate(context, analysis, originals, source, cells[i],
             grid != id && i == index);
         }

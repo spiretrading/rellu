@@ -1169,6 +1169,69 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("grid_in_repeat_grid_cell_resized") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card,
+        make_header("Plate", make_translation(300, 200)),
+        make_rectangle(70, 24, make_color(255, 0, 0)));
+      transaction.commit();
+    }
+    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{card}))).get_grid();
+    editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
+    auto board = static_cast<const GroupCommand&>(*editor.execute(
+      std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{board})));
+    auto component = made.get_component();
+    auto roots = std::vector{
+      made.get_main(), insert(editor, component, NodeId())};
+    auto get_cells = [&] (const Document& document, const NodeId& root) {
+      return document.get(document.get(root).m_children.front()).m_children;
+    };
+    auto get_boxes = [&] (const Document& document) {
+      auto boxes = std::vector<Rect>();
+      for(auto& root : roots) {
+        auto cells = get_cells(document, root);
+        REQUIRE(cells.size() == 3);
+        for(auto i = std::size_t(1); i != cells.size(); ++i) {
+          REQUIRE(document.get(cells[i]).m_children.size() == 1);
+          boxes.push_back(*get_bounds(
+            document, cells[i], get_world_transform(document, cells[i])));
+        }
+      }
+      return boxes;
+    };
+    auto expected = get_boxes(document);
+    auto wrapped = get_cells(document, roots.front()).front();
+    editor.get_selection().select(wrapped);
+    auto inner = static_cast<const RepeatGridCommand&>(*get_edited_command(
+      editor.execute(std::make_unique<RepeatGridCommand>(
+        std::vector{wrapped})))).get_grid();
+    REQUIRE(get_boxes(document) == expected);
+    editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(inner, Size(250, 24)));
+    auto require_resized = [&] (const Document& document) {
+      REQUIRE(get_boxes(document) == expected);
+      for(auto& root : roots) {
+        auto cell = get_cells(document, root).front();
+        REQUIRE(document.get(cell).m_children.size() == 3);
+      }
+    };
+    require_resized(document);
+    require_round_trip(document);
+    REQUIRE(editor.undo());
+    REQUIRE(get_boxes(document) == expected);
+    REQUIRE(editor.redo());
+    require_resized(document);
+  }
+
   TEST_CASE("moved_grid_in_resized_copy_follows_main_structure") {
     auto document = Document();
     auto editor = Editor(document);
@@ -1420,6 +1483,78 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(second.m_y == doctest::Approx(pin.m_y));
       }
     }
+  }
+
+  TEST_CASE("own_place_kept_by_grouped_layer_in_wider_copy") {
+    auto get_box = [] (const Document& document, const NodeId& id) {
+      return *get_bounds(document, id, get_world_transform(document, id));
+    };
+    auto document = Document();
+    auto editor = Editor(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(NodeId(), make_header("Panel"), Group());
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(40, 40, make_color(200, 200, 200)));
+      transaction.append(panel, make_header("Dot", make_translation(15, 14)),
+        make_rectangle(10, 12, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Edge", make_translation(39, 0)),
+        make_rectangle(1, 40, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto wide = insert(editor, component, NodeId());
+    auto moved = insert(editor, component, NodeId());
+    for(auto& root : {wide, moved}) {
+      execute(editor, root, std::make_unique<TransformCommand>(
+        std::vector{root}, make_rect_mapping(
+          Rect(0, 0, 40, 40), Rect(0, 0, 340, 60)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    }
+    auto dot = find_layer(document, moved, "Dot");
+    execute(editor, dot, std::make_unique<TranslateCommand>(
+      std::vector{dot}, Point(-30, 5)));
+    auto get_boxes = [&] (const Document& document) {
+      auto boxes = std::vector<Rect>();
+      for(auto& root : {main, wide, moved}) {
+        for(auto& name : {"Plate", "Dot", "Edge"}) {
+          boxes.push_back(get_box(document, find_layer(document, root, name)));
+        }
+      }
+      return boxes;
+    };
+    auto require_boxes = [&] (
+        const Document& document, const std::vector<Rect>& expected) {
+      auto boxes = get_boxes(document);
+      for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+        REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+        REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+        REQUIRE(boxes[i].m_height == doctest::Approx(expected[i].m_height));
+      }
+    };
+    auto expected = get_boxes(document);
+    auto edited = find_layer(document, main, "Dot");
+    execute(editor, edited,
+      std::make_unique<GroupCommand>(std::vector{edited}));
+    REQUIRE(document.get(find_layer(document, moved, "Dot")).m_parent !=
+      moved);
+    require_boxes(document, expected);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_boxes(reopened, expected);
+    REQUIRE(editor.undo());
+    require_boxes(document, expected);
+    REQUIRE(document.get(find_layer(document, moved, "Dot")).m_parent ==
+      moved);
+    REQUIRE(editor.redo());
+    require_boxes(document, expected);
   }
 
   TEST_CASE("own_place_handed_to_grid_in_narrower_copy") {
