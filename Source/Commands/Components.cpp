@@ -7731,14 +7731,8 @@ namespace {
             make_layout(layout->second, tree, *bounds, job.m_target,
               cached_measurer);
           }
-          auto change = subtract(*m_baseline->follow(tree,
-            bounds->get_size(), m_baseline->get_tree_size(tree)),
-            original->m_size);
-          auto is_whole = placement.m_is_whole ||
-            std::abs(change.m_width) > SIZE_TOLERANCE ||
-            std::abs(change.m_height) > SIZE_TOLERANCE;
-          auto children = is_whole ? m_document->get(tree).m_children :
-            placement.m_children;
+          auto children = placement.m_is_whole ?
+            m_document->get(tree).m_children : placement.m_children;
           for(auto& child : children) {
             place_copies(*job.m_context, layout->second, child, job.m_offset,
               cached_measurer, 0);

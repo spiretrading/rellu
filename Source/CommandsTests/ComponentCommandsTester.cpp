@@ -3555,9 +3555,9 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
-  TEST_CASE("strayed_layer_in_resized_copy_kept_as_another_is_grouped") {
-    for(auto is_grouped : {true, false}) {
-      CAPTURE(is_grouped);
+  TEST_CASE("strayed_layer_in_resized_copy_kept_as_another_changes") {
+    for(auto& change : std::vector<std::string>{"group", "delete", "move"}) {
+      CAPTURE(change);
       auto document = Document();
       auto card = NodeId();
       {
@@ -3590,12 +3590,16 @@ TEST_SUITE("ComponentCommands") {
       }
       auto expected = *get_world_bounds(document, pin);
       auto layer = std::vector{document.get(card).m_children[1]};
-      if(is_grouped) {
+      if(change == "group") {
         require_undoable(history, std::make_unique<GroupCommand>(layer));
         REQUIRE(document.get(copy).m_children.size() == 3);
-      } else {
+      } else if(change == "delete") {
         require_undoable(history, std::make_unique<DeleteCommand>(layer));
         REQUIRE(document.get(copy).m_children.size() == 2);
+      } else {
+        require_undoable(history,
+          std::make_unique<TranslateCommand>(layer, Point(75, 0)));
+        REQUIRE(get_world_bounds(document, card)->m_width == 95);
       }
       REQUIRE(*get_world_bounds(document, pin) == expected);
       require_undoable(history, std::make_unique<TranslateCommand>(
