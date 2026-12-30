@@ -2108,8 +2108,15 @@ std::optional<std::vector<NodeId>>
 RestoreMainComponentCommand::RestoreMainComponentCommand(
   const ComponentId& component, const Matrix& transform,
   TextMeasurer measurer) noexcept
+  : RestoreMainComponentCommand(
+      component, transform, StateId(), std::move(measurer)) {}
+
+RestoreMainComponentCommand::RestoreMainComponentCommand(
+  const ComponentId& component, const Matrix& transform,
+  const StateId& state, TextMeasurer measurer) noexcept
   : m_component(component),
     m_transform(transform),
+    m_state(state),
     m_measurer(std::move(measurer)) {}
 
 const NodeId& RestoreMainComponentCommand::get_main() const {
@@ -2131,6 +2138,10 @@ void RestoreMainComponentCommand::apply(
   auto group = *document.get(m_main).get_group();
   group.m_component_instance->m_is_main = true;
   transaction.replace_payload(m_main, std::move(group));
+  if(!m_state.is_nil()) {
+    SetInstanceStateCommand(std::vector{m_main}, m_state).apply(
+      document, transaction);
+  }
 }
 
 std::optional<std::vector<NodeId>>

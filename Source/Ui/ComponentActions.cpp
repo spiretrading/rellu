@@ -4,7 +4,9 @@
 #include <string>
 #include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Ui/ComponentActions.hpp"
 #include "Rellu/Ui/PropertyDescriptor.hpp"
@@ -19,6 +21,29 @@ namespace {
   const auto ADD_STATE = "component.add_state";
   const auto ADD_HOVER_STATE = "component.add_hover_state";
   const auto ADD_TOGGLE_STATE = "component.add_toggle_state";
+
+  class EditMainCommand : public CompositeCommand {
+    public:
+      EditMainCommand(std::string label,
+          std::vector<std::unique_ptr<Command>> commands, NodeId main)
+        : CompositeCommand(std::move(label), std::move(commands)),
+          m_main(main) {}
+
+      std::optional<std::vector<NodeId>> get_selection() const override {
+        return std::vector{m_main};
+      }
+
+    private:
+      NodeId m_main;
+  };
+
+  bool is_in_front(const Document& document, const NodeId& id) {
+    auto& siblings = document.get_children(document.get(id).m_parent);
+    return std::ranges::none_of(std::ranges::find(siblings, id),
+      siblings.end(), [&] (const auto& sibling) {
+        return sibling != id && !document.get(sibling).get_artboard();
+      });
+  }
 
   void ensure(ActionRegistry& actions, const char* name, const QString& text) {
     if(!actions.find(name)) {
@@ -88,7 +113,11 @@ ComponentActions::ComponentActions(
   actions.set_handler(EDIT_MAIN, [this] {
     auto component = get_selected_component();
     if(!component.is_nil()) {
-      edit_main_component(component);
+      auto& document = m_editor->get_document();
+      auto instance =
+        find_instance(document, m_editor->get_selection().get_primary());
+      edit_main_component(
+        component, get_instance_role(document.get(instance))->m_state);
     }
   });
   actions.set_handler(PREVIOUS_INSTANCE, [this] {
@@ -161,13 +190,21 @@ void ComponentActions::set_component_handler(ComponentHandler handler) {
 }
 
 bool ComponentActions::edit_main_component(const ComponentId& component) {
+  return edit_main_component(component, std::nullopt);
+}
+
+bool ComponentActions::edit_main_component(
+    const ComponentId& component, const std::optional<StateId>& state) {
   if(!m_editor || is_linked(m_editor->get_document(), component)) {
     return false;
   }
   auto& document = m_editor->get_document();
-  if(!document.get_resources().m_components.contains(component)) {
+  auto entry = document.get_resources().m_components.find(component);
+  if(entry == document.get_resources().m_components.end()) {
     return false;
   }
+  auto has_state = state && (state->is_nil() || std::ranges::contains(
+    entry->second.m_states, *state, &ComponentState::m_id));
   auto origin = m_editor->get_selection().get_primary();
   auto instance = origin.is_nil() ? NodeId() : find_instance(document, origin);
   auto main = find_main_component(document, component);
@@ -182,7 +219,8 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
     try {
       auto command = m_editor->execute(
         std::make_unique<RestoreMainComponentCommand>(
-          component, make_translation(position.m_x, position.m_y)));
+          component, make_translation(position.m_x, position.m_y),
+          has_state ? *state : StateId()));
       if(!command) {
         return false;
       }
@@ -192,6 +230,19 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
       return false;
     }
   } else {
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    auto label = std::string("Change State");
+    if(!is_in_front(document, main)) {
+      label = "Edit Main Component";
+      commands.push_back(std::make_unique<ArrangeCommand>(
+        std::vector{main}, Arrangement::BRING_TO_FRONT));
+    }
+    if(has_state) {
+      commands.push_back(std::make_unique<SetInstanceStateCommand>(
+        std::vector{main}, *state));
+    }
+    m_editor->execute(std::make_unique<EditMainCommand>(
+      std::move(label), std::move(commands), main));
     m_editor->get_selection().select(main);
   }
   if(!instance.is_nil() && instance != main) {

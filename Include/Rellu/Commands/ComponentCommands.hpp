@@ -202,6 +202,19 @@ namespace Rellu {
         const Matrix& transform,
         TextMeasurer measurer = estimate_text_bounds) noexcept;
 
+      /**
+       * Constructs a RestoreMainComponentCommand.
+       * @param component The component.
+       * @param transform The main component's transform on the canvas.
+       * @param state The state the main component shows, or nil for the
+       *        default state.
+       * @param measurer The function measuring text, which sizes the main
+       *        component.
+       */
+      RestoreMainComponentCommand(const ComponentId& component,
+        const Matrix& transform, const StateId& state,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
+
       /** Returns the main component placed by the last application, or nil. */
       const NodeId& get_main() const;
 
@@ -212,6 +225,7 @@ namespace Rellu {
     private:
       ComponentId m_component;
       Matrix m_transform;
+      StateId m_state;
       TextMeasurer m_measurer;
       NodeId m_main;
   };

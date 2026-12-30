@@ -78,8 +78,9 @@ namespace Rellu {
       void set_component_handler(ComponentHandler handler);
 
       /**
-       * Selects a component's main component, placing one on the pasteboard
-       * as Edit Main Component does when the component has none.
+       * Selects a component's main component and brings it to the front of
+       * its siblings, placing one on the pasteboard as Edit Main Component
+       * does when the component has none.
        * @param component The component.
        * @return <code>true</code> iff a main component is selected.
        */
@@ -109,6 +110,8 @@ namespace Rellu {
 
       ComponentActions(const ComponentActions&) = delete;
       ComponentActions& operator =(const ComponentActions&) = delete;
+      bool edit_main_component(const ComponentId& component,
+        const std::optional<StateId>& state);
       std::vector<NodeId> find_revealed_instances() const;
       ComponentId get_selected_component() const;
       NodeId get_selected_main() const;
