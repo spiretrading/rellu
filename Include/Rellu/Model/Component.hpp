@@ -9,6 +9,7 @@
 #include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/NodeId.hpp"
+#include "Rellu/Model/SyncMap.hpp"
 
 namespace Rellu {
 
@@ -69,7 +70,7 @@ namespace Rellu {
     NodeId m_tree;
 
     /** Maps each node of the tree to the master node it mirrors. */
-    std::map<NodeId, NodeId> m_sync_map;
+    SyncMap m_sync_map;
 
     /** How the state differs from the master. */
     Overrides m_overrides;

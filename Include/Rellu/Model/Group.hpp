@@ -14,6 +14,7 @@
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Style.hpp"
+#include "Rellu/Model/SyncMap.hpp"
 
 namespace Rellu {
 
@@ -157,7 +158,7 @@ namespace Rellu {
     Margins m_overflow;
 
     /** Maps each node of the instance to the master node it mirrors. */
-    std::map<NodeId, NodeId> m_sync_map;
+    SyncMap m_sync_map;
 
     /** How the instance differs from its master. */
     Overrides m_overrides;

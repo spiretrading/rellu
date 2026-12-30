@@ -1223,6 +1223,17 @@ namespace {
     map = std::move(remapped);
   }
 
+  void remap(SyncMap& map, const std::unordered_map<NodeId, NodeId>& ids,
+      const std::unordered_map<NodeId, NodeId>& sources) {
+    auto remapped = SyncMap();
+    for(auto [id, source] : map) {
+      remap(id, ids);
+      remap(source, sources);
+      remapped.emplace(id, source);
+    }
+    map = std::move(remapped);
+  }
+
   void remap_copy(Payload& payload,
       const std::unordered_map<NodeId, NodeId>& mapping) {
     auto group = std::get_if<Group>(&payload);
@@ -1233,7 +1244,7 @@ namespace {
       remap_keys(group->m_stack->m_spacing, mapping);
     }
     if(auto& role = group->m_component_instance) {
-      remap_keys(role->m_sync_map, mapping);
+      remap(role->m_sync_map, mapping, {});
       remap_keys(role->m_overrides.m_properties, mapping);
       for(auto& added : role->m_overrides.m_added) {
         remap(added, mapping);
@@ -1810,7 +1821,7 @@ std::vector<NodeId> Rellu::materialize_reference(
       remap_keys(group->m_stack->m_spacing, mapping);
     }
     if(auto& role = group->m_component_instance) {
-      auto sync_map = std::map<NodeId, NodeId>();
+      auto sync_map = SyncMap();
       for(auto i = std::size_t(0); i != sources.size(); ++i) {
         sync_map.emplace(children[i], sources[i]);
       }
@@ -3271,7 +3282,7 @@ namespace {
           for(auto& entry : renewed) {
             sync_map.erase(entry.first);
           }
-          std::erase_if(sync_map, [&] (const auto& entry) {
+          erase_if(sync_map, [&] (const auto& entry) {
             return !m_document->find(entry.first) && std::ranges::any_of(
               source_shapes, [&] (const auto& shape) {
                 return shape.m_id == entry.second;
@@ -3901,14 +3912,14 @@ namespace {
       }
 
       bool has_displaced(const NodeId& root,
-          const std::map<NodeId, NodeId>& sync_map) const {
+          const SyncMap& sync_map) const {
         auto displaced = std::vector<std::pair<NodeId, NodeId>>();
         collect_displaced(root, sync_map, displaced);
         return !displaced.empty();
       }
 
       void collect_displaced(const NodeId& root,
-          const std::map<NodeId, NodeId>& sync_map,
+          const SyncMap& sync_map,
           std::vector<std::pair<NodeId, NodeId>>& displaced) const {
         for(auto& entry : sync_map) {
           if(auto scope = find_scope(entry.first);
@@ -4208,7 +4219,7 @@ namespace {
           };
           if(std::any_of(sync_map->begin(), sync_map->end(), is_missing)) {
             edit_sync_map(context, [&] (auto& sync_map) {
-              std::erase_if(sync_map, is_missing);
+              erase_if(sync_map, is_missing);
             });
           }
         }
@@ -4491,7 +4502,7 @@ namespace {
           }
           auto instance = find_original_instance(id);
           unlink(id, instance ? get_instance_role(*instance)->m_sync_map :
-            std::map<NodeId, NodeId>());
+            SyncMap());
         }
         for(auto& change : changes.m_modified) {
           if(!is_set(change.m_mask, ChangeMask::ROLES)) {
@@ -4501,12 +4512,12 @@ namespace {
           auto original = find_original(change.m_id);
           if(node && original && !get_instance_role(*node) &&
               get_instance_role(*original) && !is_followed(change.m_id)) {
-            unlink(change.m_id, std::map<NodeId, NodeId>());
+            unlink(change.m_id, SyncMap());
           }
         }
       }
 
-      void unlink(const NodeId& id, const std::map<NodeId, NodeId>& sources) {
+      void unlink(const NodeId& id, const SyncMap& sources) {
         if(auto scope = find_scope(id)) {
           auto ids = detach(id);
           unlink(*scope, collect_local_instances(id, sources), ids);
@@ -4547,14 +4558,14 @@ namespace {
       }
 
       std::vector<LocalInstance> collect_local_instances(const NodeId& id,
-          const std::map<NodeId, NodeId>& sources) const {
+          const SyncMap& sources) const {
         auto instances = std::vector<LocalInstance>();
         collect_local_instances(id, sources, instances);
         return instances;
       }
 
       void collect_local_instances(const NodeId& id,
-          const std::map<NodeId, NodeId>& sources,
+          const SyncMap& sources,
           std::vector<LocalInstance>& instances) const {
         auto& node = m_document->get(id);
         if(!get_instance_role(node)) {
@@ -4802,8 +4813,7 @@ namespace {
         return get_source_tree(*m_document, *role);
       }
 
-      const std::map<NodeId, NodeId>* get_sync_map(
-          const Context& context) const {
+      const SyncMap* get_sync_map(const Context& context) const {
         if(context.m_kind == ContextKind::STATE) {
           if(auto state = find_state(context)) {
             return &state->m_sync_map;
@@ -5367,12 +5377,11 @@ namespace {
         }
       }
 
-      void apply(const SyncMapEdit& edit,
-          std::map<NodeId, NodeId>& sync_map) const {
+      void apply(const SyncMapEdit& edit, SyncMap& sync_map) const {
         for(auto& entry : edit.m_entries) {
           sync_map.insert_or_assign(entry.first, entry.second);
         }
-        std::erase_if(sync_map, [&] (const auto& entry) {
+        erase_if(sync_map, [&] (const auto& entry) {
           return !m_document->find(entry.first) ||
             edit.m_is_sourced && !m_document->find(entry.second);
         });
@@ -5381,18 +5390,10 @@ namespace {
       void edit_sync_map(const Context& context, auto edit) {
         write_sync_map(context.m_root);
         auto known = m_known_sources.find(context.m_root);
-        auto record = std::shared_ptr<const Node>();
-        auto copied = std::map<NodeId, NodeId>();
-        auto previous = static_cast<const std::map<NodeId, NodeId>*>(&copied);
+        auto previous = SyncMap();
         if(known != m_known_sources.end()) {
           if(auto sync_map = get_sync_map(context)) {
-            if(context.m_kind == ContextKind::INSTANCE ||
-                context.m_kind == ContextKind::MAIN) {
-              record = m_document->get_nodes().get_record(context.m_root);
-              previous = sync_map;
-            } else {
-              copied = *sync_map;
-            }
+            previous = *sync_map;
           }
         }
         if(context.m_kind == ContextKind::STATE) {
@@ -5412,15 +5413,9 @@ namespace {
         }
         if(known != m_known_sources.end()) {
           if(auto sync_map = get_sync_map(context)) {
-            auto kept = previous->begin();
-            for(auto& entry : *sync_map) {
-              while(kept != previous->end() && kept->first < entry.first) {
-                ++kept;
-              }
-              if(kept == previous->end() || *kept != entry) {
-                known->second.insert_or_assign(entry.first, entry.second);
-              }
-            }
+            sync_map->for_each_change(previous, [&] (const auto& entry) {
+              known->second.insert_or_assign(entry.first, entry.second);
+            });
           }
         }
         invalidate(context);
@@ -6915,7 +6910,7 @@ namespace {
           }
         }
         edit_sync_map(stored.m_context, [&] (auto& sync_map) {
-          std::erase_if(sync_map, [&] (const auto& entry) {
+          erase_if(sync_map, [&] (const auto& entry) {
             return !m_document->find(entry.first);
           });
         });
@@ -9510,9 +9505,7 @@ namespace {
           if(get_nested_role(entry.second)) {
             edit_role(*m_document, *m_transaction, entry.second,
               [&] (auto& role) {
-                for(auto& mapped : role.m_sync_map) {
-                  remap(mapped.second, clone.m_sources);
-                }
+                remap(role.m_sync_map, {}, clone.m_sources);
                 remap_sources(role.m_overrides, clone.m_sources);
               });
           }

@@ -339,7 +339,7 @@ namespace {
 
   void require_xd_form(const Document& document) {
     auto trees = std::vector<NodeId>();
-    auto maps = std::map<NodeId, std::map<NodeId, NodeId>>();
+    auto maps = std::map<NodeId, SyncMap>();
     for(auto& entry : document.get_resources().m_components) {
       trees.push_back(entry.second.m_master);
       for(auto& state : entry.second.m_states) {
@@ -8658,7 +8658,8 @@ TEST_SUITE("ComponentCommands") {
     {
       auto transaction = Transaction(document);
       auto group = *document.get(instance).get_group();
-      group.m_component_instance->m_sync_map.at(layer) = generate_node_id();
+      group.m_component_instance->m_sync_map.insert_or_assign(
+        layer, generate_node_id());
       transaction.replace_payload(instance, group);
       transaction.commit();
     }

@@ -211,6 +211,16 @@ namespace {
     }
   }
 
+  void remap(SyncMap& map, const Mapping& mapping) {
+    auto remapped = SyncMap();
+    for(auto [id, source] : map) {
+      remap(id, mapping);
+      remap(source, mapping);
+      remapped.emplace(id, source);
+    }
+    map = std::move(remapped);
+  }
+
   void remap(Overrides& overrides, const Mapping& mapping) {
     remap(overrides.m_added, mapping);
     remap(overrides.m_removed, mapping);

@@ -786,7 +786,7 @@ namespace {
     set("symbolPaddingLeft", overflow.m_left);
   }
 
-  XdValue make_sync_map(const std::map<NodeId, NodeId>& sync_map) {
+  XdValue make_sync_map(const SyncMap& sync_map) {
     auto json = XdValue::make_object();
     auto& members = json.get_members();
     members.reserve(sync_map.size());

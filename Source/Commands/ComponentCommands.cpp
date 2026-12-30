@@ -1111,7 +1111,7 @@ namespace {
           m_nested_names.emplace_back();
         }
         auto child_index = std::size_t(0);
-        auto sync_map = std::map<NodeId, NodeId>();
+        auto sync_map = SyncMap();
         auto spacing = std::map<NodeId, double>();
         for(auto& child : get_rendered_children(*m_document, source)) {
           if(build(child, id, child_index)) {
@@ -2528,7 +2528,7 @@ bool Rellu::rename_instance(const Document& document,
 
 namespace {
   using Replacements = std::unordered_map<NodeId, NodeId>;
-  using SyncMaps = std::unordered_map<NodeId, std::map<NodeId, NodeId>>;
+  using SyncMaps = std::unordered_map<NodeId, SyncMap>;
 
   bool is_container(const Node& node) {
     if(node.get_group()) {
@@ -2732,10 +2732,9 @@ namespace {
     return remapped;
   }
 
-  bool clean(std::map<NodeId, NodeId>& sync_map,
-      const Replacements& replacements,
+  bool clean(SyncMap& sync_map, const Replacements& replacements,
       const std::unordered_set<NodeId>& removed) {
-    auto cleaned = std::map<NodeId, NodeId>();
+    auto cleaned = SyncMap();
     for(auto& entry : sync_map) {
       auto key = remap(replacements, entry.first);
       auto value = remap(replacements, entry.second);

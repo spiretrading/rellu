@@ -238,7 +238,7 @@ namespace {
         return node && is_mirror(*node, source, depth);
       }
 
-      bool is_mapped(const std::map<NodeId, NodeId>& map, const NodeId& id,
+      bool is_mapped(const SyncMap& map, const NodeId& id,
           const NodeId& source, int depth) const {
         auto entry = map.find(id);
         return entry != map.end() && entry->second != id &&

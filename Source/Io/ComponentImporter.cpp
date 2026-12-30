@@ -166,8 +166,8 @@ namespace {
     return overrides;
   }
 
-  std::map<NodeId, NodeId> read_sync_map(XdObject& ux) {
-    auto sync_map = std::map<NodeId, NodeId>();
+  SyncMap read_sync_map(XdObject& ux) {
+    auto sync_map = SyncMap();
     if(auto json = ux.get_object("syncMap"_L1)) {
       auto& map = json->get_json();
       for(auto entry = map.constBegin(); entry != map.constEnd(); ++entry) {

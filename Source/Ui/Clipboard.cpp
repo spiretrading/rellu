@@ -107,6 +107,16 @@ namespace {
     }
   }
 
+  void remap(SyncMap& map, const Mapping& mapping) {
+    auto remapped = SyncMap();
+    for(auto [id, source] : map) {
+      remap(id, mapping);
+      remap(source, mapping);
+      remapped.emplace(id, source);
+    }
+    map = std::move(remapped);
+  }
+
   void remap(Overrides& overrides, const Mapping& mapping) {
     remap(overrides.m_added, mapping);
     remap(overrides.m_removed, mapping);
@@ -1137,7 +1147,7 @@ struct Clipboard::Content {
       const Stray& stray, const NodeId& source,
       const std::vector<NodeId>& children) {
     auto target = find_role(document, stray.m_instance);
-    auto mirrors = std::map<NodeId, NodeId>();
+    auto mirrors = SyncMap();
     auto properties = std::map<NodeId, std::vector<std::string>>();
     if(auto role = find_role(document,
         find_instance(document, document.get(source).m_parent))) {
@@ -1787,7 +1797,7 @@ class Clipboard::PasteCommand : public Command {
               })) {
           auto group = *node->get_group();
           for(auto& state : group.m_component_instance->m_states) {
-            std::erase_if(state.m_sync_map, [&] (const auto& entry) {
+            erase_if(state.m_sync_map, [&] (const auto& entry) {
               return removed.contains(entry.first);
             });
           }
