@@ -72,6 +72,7 @@ namespace {
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto PARALLEL_SIZES = std::size_t(8);
+  constexpr auto PARALLEL_NODES = std::size_t(16384);
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
@@ -2297,10 +2298,9 @@ namespace {
           : m_document(&document),
             m_transaction(&transaction),
             m_measurer(&measurer),
-            m_count(0) {
-        for(auto& entry : document.get_original_records()) {
-          m_records.emplace(entry.first, entry.second.get());
-        }
+            m_count(0),
+            m_is_indexed(false),
+            m_measurement(&measurer, {}) {
         auto originals = std::unordered_map<ComponentId, const Component*>();
         for(auto& entry : document.get_original_components()) {
           originals.emplace(
@@ -2320,17 +2320,11 @@ namespace {
             m_sizes.emplace(state.m_tree, state.m_size);
           }
         }
-        for(auto& entry : m_records) {
-          mark(entry.first);
-        }
       }
 
       const Node* find(const NodeId& id) {
         synchronize();
-        if(auto entry = m_records.find(id); entry != m_records.end()) {
-          return entry->second;
-        }
-        return m_document->find(id);
+        return lookup(id);
       }
 
       std::optional<Size> get_tree_size(const NodeId& tree) const {
@@ -2363,23 +2357,30 @@ namespace {
         return std::nullopt;
       }
 
-      std::optional<Size> measure(const NodeId& id) {
-        auto record = find(id);
-        if(!record) {
-          return std::nullopt;
+      void measure(const std::vector<NodeId>& instances) {
+        auto ids = std::vector<NodeId>();
+        for(auto& id : instances) {
+          if(auto size = get_role_size(id); size && is_known(*size)) {
+            ids.push_back(id);
+          }
         }
-        auto bounds = std::optional<Rect>();
-        if(!is_affected(id, 0)) {
-          bounds = get_local_bounds(
-            *m_document, id, BoundsType::GEOMETRY, *m_measurer);
-        } else if(auto placement = place(*record)) {
-          add_content(bounds, *placement->m_source, *placement->m_children,
-            Matrix(), 0);
+        if(ids.size() < PARALLEL_SIZES || !is_large(ids)) {
+          return;
         }
-        if(!bounds) {
-          return std::nullopt;
+        auto mutex = std::mutex();
+        auto measurer = TextMeasurer([&] (const auto& text) {
+          auto lock = std::lock_guard(mutex);
+          return (*m_measurer)(text);
+        });
+        auto measured = std::vector<Measured>(ids.size());
+        std::transform(std::execution::par, ids.begin(), ids.end(),
+          measured.begin(), [&] (const auto& id) {
+            auto measurement = Measurement(&measurer, {});
+            return measure(id, measurement);
+          });
+        for(auto i = std::size_t(0); i != ids.size(); ++i) {
+          m_measured.insert_or_assign(ids[i], measured[i]);
         }
-        return Size(bounds->m_width, bounds->m_height);
       }
 
       std::optional<Size> follow(const NodeId& id,
@@ -2388,14 +2389,19 @@ namespace {
           return size;
         } else if(!find(id)) {
           return size;
-        } else if(!is_affected(id, 0)) {
-          return start;
         }
-        auto original = measure(id);
-        if(!original) {
+        auto original = Measured();
+        if(auto entry = m_measured.find(id); entry != m_measured.end()) {
+          original = entry->second;
+        } else {
+          original = measure(id, m_measurement);
+        }
+        if(!original.m_is_affected) {
+          return start;
+        } else if(!original.m_size) {
           return size;
         }
-        auto growth = subtract(*size, *original);
+        auto growth = subtract(*size, *original.m_size);
         if(std::abs(growth.m_width) <= OVERFLOW_PRECISION) {
           growth.m_width = 0;
         }
@@ -2412,16 +2418,79 @@ namespace {
         const std::vector<NodeId>* m_children;
         Matrix m_transform;
       };
+      struct Measured {
+        bool m_is_affected = false;
+        std::optional<Size> m_size;
+      };
+      struct Measurement {
+        const TextMeasurer* m_measurer;
+        std::unordered_map<NodeId, bool> m_affected;
+      };
       const Document* m_document;
       const Transaction* m_transaction;
       const TextMeasurer* m_measurer;
       std::size_t m_count;
+      bool m_is_indexed;
       std::unordered_map<NodeId, const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
       std::unordered_set<NodeId> m_changed;
-      std::unordered_map<NodeId, bool> m_affected;
+      std::unordered_map<NodeId, Measured> m_measured;
+      Measurement m_measurement;
+
+      const Node* lookup(const NodeId& id) const {
+        if(auto entry = m_records.find(id); entry != m_records.end()) {
+          return entry->second;
+        }
+        return m_document->find(id);
+      }
+
+      bool is_large(std::vector<NodeId> pending) const {
+        auto count = std::size_t(0);
+        while(!pending.empty() && count < PARALLEL_NODES) {
+          auto node = m_document->find(pending.back());
+          pending.pop_back();
+          if(node) {
+            count += node->m_children.size();
+            pending.insert(pending.end(),
+              node->m_children.begin(), node->m_children.end());
+          }
+        }
+        return count >= PARALLEL_NODES;
+      }
+
+      Measured measure(const NodeId& id, Measurement& measurement) const {
+        auto record = lookup(id);
+        if(!record || !is_affected(id, 0, measurement)) {
+          return Measured();
+        }
+        auto bounds = std::optional<Rect>();
+        if(auto placement = place(*record)) {
+          add_content(bounds, *placement->m_source, *placement->m_children,
+            Matrix(), 0, measurement);
+        }
+        if(!bounds) {
+          return Measured(true, std::nullopt);
+        }
+        return Measured(true, Size(bounds->m_width, bounds->m_height));
+      }
+
+      void index() {
+        auto& records = m_document->get_original_records();
+        m_records.reserve(records.size());
+        m_changed.reserve(records.size());
+        for(auto& entry : records) {
+          m_records.emplace(entry.first, entry.second.get());
+        }
+        for(auto& entry : records) {
+          mark(entry.first);
+        }
+        m_is_indexed = true;
+      }
 
       void synchronize() {
+        if(!m_is_indexed) {
+          index();
+        }
         auto& records = m_transaction->get_original_records();
         if(m_count == records.size()) {
           return;
@@ -2432,7 +2501,7 @@ namespace {
             mark(entry.first);
           }
         }
-        m_affected.clear();
+        m_measurement.m_affected.clear();
       }
 
       void mark(const NodeId& id) {
@@ -2453,20 +2522,22 @@ namespace {
         }
       }
 
-      bool is_affected(const NodeId& id, int depth) {
+      bool is_affected(
+          const NodeId& id, int depth, Measurement& measurement) const {
         if(m_changed.contains(id)) {
           return true;
         } else if(depth > MAXIMUM_DEPTH) {
           return false;
-        } else if(auto entry = m_affected.find(id);
-            entry != m_affected.end()) {
-          return entry->second;
         }
-        m_affected.emplace(id, false);
         auto node = m_document->find(id);
-        if(!node) {
+        if(!node || !node->get_reference() && node->m_children.empty()) {
           return false;
         }
+        auto& affected = measurement.m_affected;
+        if(auto entry = affected.find(id); entry != affected.end()) {
+          return entry->second;
+        }
+        affected.emplace(id, false);
         auto is_changed = false;
         auto children = &node->m_children;
         if(node->get_reference()) {
@@ -2494,13 +2565,13 @@ namespace {
         }
         for(auto i = children->begin(); !is_changed && i != children->end();
             ++i) {
-          is_changed = is_affected(*i, depth + 1);
+          is_changed = is_affected(*i, depth + 1, measurement);
         }
-        m_affected[id] = is_changed;
+        affected[id] = is_changed;
         return is_changed;
       }
 
-      std::optional<Placement> place(const Node& record) {
+      std::optional<Placement> place(const Node& record) const {
         if(record.get_reference()) {
           auto transform = static_cast<const Matrix*>(nullptr);
           auto child_source = static_cast<const Node*>(nullptr);
@@ -2516,7 +2587,7 @@ namespace {
             if(!child_source && reference->m_has_children) {
               child_source = node;
             }
-            node = find(reference->m_source);
+            node = lookup(reference->m_source);
             if(!node) {
               return std::nullopt;
             }
@@ -2536,11 +2607,11 @@ namespace {
       }
 
       void add_child(std::optional<Rect>& bounds, const NodeId& id,
-          const Matrix& parent, int depth) {
+          const Matrix& parent, int depth, Measurement& measurement) const {
         if(depth > MAXIMUM_DEPTH) {
           return;
         }
-        auto record = find(id);
+        auto record = lookup(id);
         if(!record) {
           return;
         }
@@ -2549,20 +2620,20 @@ namespace {
           return;
         }
         auto matrix = parent * placement->m_transform;
-        if(!is_affected(id, 0)) {
-          if(auto child = get_bounds(
-              *m_document, id, matrix, BoundsType::GEOMETRY, *m_measurer)) {
+        if(!is_affected(id, 0, measurement)) {
+          if(auto child = get_bounds(*m_document, id, matrix,
+              BoundsType::GEOMETRY, *measurement.m_measurer)) {
             accumulate(bounds, *child);
           }
           return;
         }
         add_content(bounds, *placement->m_source, *placement->m_children,
-          matrix, depth + 1);
+          matrix, depth + 1, measurement);
       }
 
       void add_content(std::optional<Rect>& bounds, const Node& source,
           const std::vector<NodeId>& children, const Matrix& matrix,
-          int depth) {
+          int depth, Measurement& measurement) const {
         if(auto artboard = source.get_artboard()) {
           accumulate(bounds, matrix.map(
             Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
@@ -2572,7 +2643,7 @@ namespace {
             accumulate(bounds, get_bounds(path, matrix));
           }
         } else if(auto text = source.get_text()) {
-          accumulate(bounds, matrix.map((*m_measurer)(*text)));
+          accumulate(bounds, matrix.map((*measurement.m_measurer)(*text)));
         } else if(auto group = source.get_group();
             group && group->m_mask && !group->m_mask->m_shapes.empty()) {
           for(auto& shape : group->m_mask->m_shapes) {
@@ -2586,7 +2657,7 @@ namespace {
             group && group->m_scroll_group) {
           auto content = std::optional<Rect>();
           for(auto& child : children) {
-            add_child(content, child, Matrix(), depth);
+            add_child(content, child, Matrix(), depth, measurement);
           }
           if(content) {
             accumulate(bounds, matrix.map(
@@ -2594,7 +2665,7 @@ namespace {
           }
         } else {
           for(auto& child : children) {
-            add_child(bounds, child, matrix, depth);
+            add_child(bounds, child, matrix, depth, measurement);
           }
         }
       }
@@ -10482,6 +10553,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
   }
   measure_sizes(document, wanted, measurer, measured);
+  baseline.measure(wanted);
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
     auto group = *document.get(id).get_group();

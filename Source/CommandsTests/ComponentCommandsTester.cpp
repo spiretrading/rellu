@@ -1263,6 +1263,53 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_role(document, instance).m_size == Size(0, 0));
   }
 
+  TEST_CASE("held_sizes_of_large_copies") {
+    auto document = Document();
+    auto group = NodeId();
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 4000, 4000);
+      auto board =
+        transaction.append(NodeId(), make_header("Board"), artboard);
+      group = transaction.append(board, make_header("Group"), Group());
+      for(auto i = 0; i != 2100; ++i) {
+        layer = transaction.append(group,
+          make_header("Layer", make_translation(i % 50, i / 50)),
+          make_rectangle_shape(10, 10));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{group}))).get_main();
+    auto instances = std::vector{main};
+    for(auto i = 0; i != 3; ++i) {
+      auto copies = static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(instances, Point(0, 100 << i)))).
+          get_copies();
+      instances.insert(instances.end(), copies.begin(), copies.end());
+    }
+    history.seal();
+    auto size = get_role(document, main).m_size;
+    auto before = take_snapshot(document);
+    history.hold_settling();
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{layer}, Point(300, 0)));
+    history.merge(std::make_unique<TranslateCommand>(
+      std::vector{layer}, Point(200, 0)));
+    history.release_settling();
+    REQUIRE(get_role(document, main).m_size.m_width == size.m_width + 500);
+    for(auto& instance : instances) {
+      REQUIRE(get_role(document, instance).m_size ==
+        get_role(document, main).m_size);
+    }
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+  }
+
   TEST_CASE("open_step_held_sizes") {
     auto document = Document();
     auto parts = build_parts(document);
