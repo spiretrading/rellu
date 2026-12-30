@@ -140,6 +140,10 @@ namespace {
           key.m_device = KeyDevice::XBOX_ONE;
           properties.consume("keysGamepadDevice"_L1);
         }
+        if(auto printed =
+            properties.get_string("keysGamepadPrintedBaseKey"_L1)) {
+          key.m_printed_key = to_std_string(*printed);
+        }
         properties.ignore({"keysGamepadPrintedBaseKey"_L1});
         return key;
       }

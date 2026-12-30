@@ -158,37 +158,34 @@ namespace {
       !overrides.m_reordered.empty();
   }
 
-  bool has_overrides(const Document& document, const NodeId& id) {
+  bool has_state_overrides(const Document& document,
+      const ComponentId& component_id, const StateId& id, const NodeId& root,
+      const Overrides& overrides, const Size& size) {
     constexpr auto TOLERANCE = 1e-4;
-    auto& role = *get_instance_role(document.get(id));
-    if(has_structure_overrides(role.m_overrides) ||
-        std::any_of(role.m_states.begin(), role.m_states.end(),
-          [] (const auto& state) {
-            return state.m_overrides != Overrides();
-          })) {
+    if(has_structure_overrides(overrides)) {
       return true;
     }
-    for(auto& entry : role.m_overrides.m_properties) {
-      if(entry.first != id && !entry.second.empty()) {
+    for(auto& entry : overrides.m_properties) {
+      if(entry.first != root && !entry.second.empty()) {
         return true;
       }
     }
     auto& components = document.get_resources().m_components;
-    if(auto component = components.find(role.m_component);
+    if(auto component = components.find(component_id);
         component != components.end()) {
-      auto size = component->second.m_size;
+      auto expected = component->second.m_size;
       for(auto& state : component->second.m_states) {
-        if(state.m_id == role.m_state) {
-          size = state.m_size;
+        if(state.m_id == id) {
+          expected = state.m_size;
         }
       }
-      if(std::abs(size.m_width - role.m_size.m_width) > TOLERANCE ||
-          std::abs(size.m_height - role.m_size.m_height) > TOLERANCE) {
+      if(std::abs(expected.m_width - size.m_width) > TOLERANCE ||
+          std::abs(expected.m_height - size.m_height) > TOLERANCE) {
         return true;
       }
     }
-    auto pending = std::deque<NodeId>(document.get(id).m_children.begin(),
-      document.get(id).m_children.end());
+    auto pending = std::deque<NodeId>(document.get(root).m_children.begin(),
+      document.get(root).m_children.end());
     while(!pending.empty()) {
       auto child = pending.front();
       pending.pop_front();
@@ -205,6 +202,14 @@ namespace {
         pending.end(), node->m_children.begin(), node->m_children.end());
     }
     return false;
+  }
+
+  bool has_overrides(const Document& document, const NodeId& id) {
+    auto& role = *get_instance_role(document.get(id));
+    return std::ranges::any_of(role.m_states, [] (const auto& state) {
+      return state.m_overrides != Overrides();
+    }) || has_state_overrides(document, role.m_component, role.m_state, id,
+      role.m_overrides, role.m_size);
   }
 
   NodeId find_sync_owner(const Document& document, const NodeId& id) {
@@ -2141,8 +2146,15 @@ std::optional<std::vector<NodeId>>
 RestoreMainComponentCommand::RestoreMainComponentCommand(
   const ComponentId& component, const Matrix& transform,
   TextMeasurer measurer) noexcept
+  : RestoreMainComponentCommand(
+      component, transform, StateId(), std::move(measurer)) {}
+
+RestoreMainComponentCommand::RestoreMainComponentCommand(
+  const ComponentId& component, const Matrix& transform,
+  const StateId& state, TextMeasurer measurer) noexcept
   : m_component(component),
     m_transform(transform),
+    m_state(state),
     m_measurer(std::move(measurer)) {}
 
 const NodeId& RestoreMainComponentCommand::get_main() const {
@@ -2164,6 +2176,10 @@ void RestoreMainComponentCommand::apply(
   auto group = *document.get(m_main).get_group();
   group.m_component_instance->m_is_main = true;
   transaction.replace_payload(m_main, std::move(group));
+  if(!m_state.is_nil()) {
+    SetInstanceStateCommand(std::vector{m_main}, m_state).apply(
+      document, transaction);
+  }
 }
 
 std::optional<std::vector<NodeId>>
@@ -3133,6 +3149,36 @@ bool Rellu::has_instance_overrides(
   }
   auto owner = find_sync_owner(document, id);
   return !owner.is_nil() && has_overrides(document, owner);
+}
+
+std::vector<StateId> Rellu::get_overridden_states(
+    const Document& document, const NodeId& id) {
+  auto states = std::vector<StateId>();
+  auto node = document.find(id);
+  auto role = node ? get_instance_role(*node) : nullptr;
+  if(!role || role->m_is_main) {
+    return states;
+  }
+  auto owner = find_sync_owner(document, id);
+  auto& components = document.get_resources().m_components;
+  auto component = components.find(role->m_component);
+  if(owner.is_nil() || component == components.end()) {
+    return states;
+  }
+  auto& source = *get_instance_role(document.get(owner));
+  auto shown = get_shown_state(component->second, source);
+  if(has_state_overrides(document, source.m_component, shown, owner,
+      source.m_overrides, source.m_size)) {
+    states.push_back(shown);
+  }
+  for(auto& state : source.m_states) {
+    if(state.m_id != shown && document.find(state.m_tree) &&
+        has_state_overrides(document, source.m_component, state.m_id,
+          state.m_tree, state.m_overrides, state.m_size)) {
+      states.push_back(state.m_id);
+    }
+  }
+  return states;
 }
 
 void Rellu::add_component_commands(

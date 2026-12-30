@@ -1068,7 +1068,7 @@ TEST_SUITE("PrototypeInspector") {
     QApplication::sendEvent(&keys, &event);
     QApplication::processEvents();
     REQUIRE(get_interactions(document, scene.m_button)[1]->m_trigger ==
-      Trigger(KeyTrigger("Shift+B")));
+      Trigger(KeyTrigger("Shift+B", KeyDevice::KEYBOARD, "B")));
     REQUIRE(editor.get_history().get_undo_label() == "Key");
     REQUIRE(!inspector.find_field("remove"));
   }
@@ -1251,20 +1251,12 @@ TEST_SUITE("PrototypeInspector") {
     editor.get_selection().select(scene.m_second);
     QApplication::processEvents();
     REQUIRE(!inspector.find_field("fixed"));
-    auto& flow = get<QCheckBox>(inspector, "flow");
-    REQUIRE(!flow.isChecked());
-    flow.click();
+    REQUIRE(!inspector.find_field("flow"));
+    editor.execute(
+      std::make_unique<AddFlowCommand>(scene.m_second, "Checkout"));
     QApplication::processEvents();
-    REQUIRE(find_flow(document, scene.m_second)->m_name == "Flow 1");
-    auto& name = get<QLineEdit>(inspector, "flow_name");
-    name.setText("Checkout");
-    name.editingFinished();
-    QApplication::processEvents();
-    REQUIRE(find_flow(document, scene.m_second)->m_name == "Checkout");
-    get<QCheckBox>(inspector, "flow").click();
-    QApplication::processEvents();
-    REQUIRE(!find_flow(document, scene.m_second));
-    REQUIRE(editor.get_history().get_undo_count() == 3);
+    REQUIRE(!inspector.find_field("flow"));
+    REQUIRE(!inspector.find_field("flow_name"));
   }
 
   TEST_CASE("fixed_position") {

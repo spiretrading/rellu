@@ -167,6 +167,15 @@ namespace Rellu {
         const ToolContext& context, const NodeId& artboard) const;
 
       /**
+       * Finds the flow whose label is at a position.
+       * @param context The context worked in.
+       * @param position The position in logical units.
+       * @return The artboard the flow starts on, or nil if there is none.
+       */
+      NodeId find_flow_label(
+        const ToolContext& context, Point position) const;
+
+      /**
        * Returns the regions in document space where the overlays of the
        * selected interactions appear on their triggers' artboards.
        * @param context The context worked in.

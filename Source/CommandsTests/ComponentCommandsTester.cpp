@@ -4900,6 +4900,53 @@ TEST_SUITE("ComponentCommands") {
       m_header.m_name == "Tip");
   }
 
+  TEST_CASE("overridden_states") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto change = [&] {
+      auto rectangle = document.get(instance).m_children.front();
+      edit(history, rectangle, make_fill(rectangle, make_color(0, 0, 255)));
+    };
+    auto show = [&] (const StateId& state) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{instance}, state));
+    };
+    REQUIRE(get_overridden_states(document, instance).empty());
+    history.execute(
+      std::make_unique<SetOpacityCommand>(std::vector{instance}, 0.5));
+    REQUIRE(get_overridden_states(document, instance).empty());
+    show(state);
+    REQUIRE(get_overridden_states(document, instance).empty());
+    show(component);
+    change();
+    REQUIRE(get_overridden_states(document, instance) ==
+      std::vector{component});
+    show(state);
+    REQUIRE(get_overridden_states(document, instance) ==
+      std::vector{state, component});
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{instance}));
+    REQUIRE(get_overridden_states(document, instance) ==
+      std::vector{component});
+    show(component);
+    REQUIRE(get_overridden_states(document, instance) ==
+      std::vector{component});
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{instance}));
+    REQUIRE(get_overridden_states(document, instance).empty());
+    edit(history, document.get(parts.m_group).m_children.front(),
+      make_fill(document.get(parts.m_group).m_children.front(),
+        make_color(0, 255, 0)));
+    REQUIRE(get_overridden_states(document, parts.m_group).empty());
+    REQUIRE(get_overridden_states(document, parts.m_artboard).empty());
+  }
+
   TEST_CASE("stored_state_with_background") {
     auto document = Document();
     auto parts = build_parts(document);

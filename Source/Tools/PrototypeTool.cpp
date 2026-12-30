@@ -1554,12 +1554,10 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
     }
     return;
   }
-  for(auto& flow : document.get_prototype().m_flows) {
-    if(auto label = get_flow_label(context, flow.m_artboard);
-        label && label->contains(event.m_position)) {
-      focus_flow(context, flow.m_artboard);
-      return;
-    }
+  if(auto artboard = find_flow_label(context, event.m_position);
+      !artboard.is_nil()) {
+    focus_flow(context, artboard);
+    return;
   }
   if(auto artboard = find_marker(context, event.m_position);
       !artboard.is_nil()) {
@@ -2164,6 +2162,17 @@ std::optional<Rect> PrototypeTool::get_flow_label(
     LABEL_OFFSET;
   return Rect(origin.m_x, origin.m_y + offset, get_label_width(flow->m_name),
     LABEL_HEIGHT);
+}
+
+NodeId PrototypeTool::find_flow_label(
+    const ToolContext& context, Point position) const {
+  for(auto& flow : context.get_document().get_prototype().m_flows) {
+    if(auto label = get_flow_label(context, flow.m_artboard);
+        label && label->contains(position)) {
+      return flow.m_artboard;
+    }
+  }
+  return NodeId();
 }
 
 bool PrototypeTool::is_focused_flow(

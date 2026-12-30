@@ -204,6 +204,19 @@ namespace Rellu {
         const Matrix& transform,
         TextMeasurer measurer = estimate_text_bounds) noexcept;
 
+      /**
+       * Constructs a RestoreMainComponentCommand.
+       * @param component The component.
+       * @param transform The main component's transform on the canvas.
+       * @param state The state the main component shows, or nil for the
+       *        default state.
+       * @param measurer The function measuring text, which sizes the main
+       *        component.
+       */
+      RestoreMainComponentCommand(const ComponentId& component,
+        const Matrix& transform, const StateId& state,
+        TextMeasurer measurer = estimate_text_bounds) noexcept;
+
       /** Returns the main component placed by the last application, or nil. */
       const NodeId& get_main() const;
 
@@ -214,6 +227,7 @@ namespace Rellu {
     private:
       ComponentId m_component;
       Matrix m_transform;
+      StateId m_state;
       TextMeasurer m_measurer;
       NodeId m_main;
   };
@@ -536,6 +550,16 @@ namespace Rellu {
    * @param id The instance's id.
    */
   bool has_instance_overrides(const Document& document, const NodeId& id);
+
+  /**
+   * Returns the states a component instance other than a main component has
+   * overrides in, among the state shown and the states it keeps its own
+   * copies of. The default state is given by its identifier.
+   * @param document The document holding the instance.
+   * @param id The instance's id.
+   */
+  std::vector<StateId> get_overridden_states(
+    const Document& document, const NodeId& id);
 
   /**
    * Builds an instance again from its component's current master, keeping

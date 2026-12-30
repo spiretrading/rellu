@@ -139,6 +139,23 @@ namespace {
     return widths;
   }
 
+  const Fill& get_first_fill(const Document& document, const NodeId& id) {
+    return find_rendered_node(document,
+      document.get(id).m_children.front())->get_shape()->m_style.m_fill;
+  }
+
+  using Snapshot =
+    std::map<NodeId, std::tuple<NodeHeader, Payload, std::vector<NodeId>>>;
+
+  Snapshot take_snapshot(const Document& document) {
+    auto snapshot = Snapshot();
+    document.get_nodes().for_each([&] (const auto& node) {
+      snapshot.emplace(node.get_id(), std::tuple(
+        node.m_header, node.m_payload, node.m_children));
+    });
+    return snapshot;
+  }
+
   NodeId add_main_with_changed_instance(Editor& editor) {
     auto& document = editor.get_document();
     auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
@@ -766,13 +783,18 @@ TEST_SUITE("Clipboard") {
     for(auto i = 0; i != 2; ++i) {
       REQUIRE(editor.execute(clipboard.make_paste_command()));
       auto pasted = editor.get_selection().get_nodes().front();
-      REQUIRE(!get_role(document, pasted).m_is_main);
+      auto is_main = i == 0;
+      REQUIRE(get_role(document, pasted).m_is_main == is_main);
       auto copy = document.get(pasted).m_children.front();
       REQUIRE(document.get(copy).m_children.size() == 3);
-      REQUIRE(get_role(document, copy).m_overrides.m_added.empty());
-      REQUIRE(get_role(document, copy).m_overrides.m_reordered.empty());
+      REQUIRE(
+        get_role(document, copy).m_overrides.m_added.empty() != is_main);
+      REQUIRE(
+        get_role(document, copy).m_overrides.m_reordered.empty() != is_main);
       REQUIRE(get_role(document, master).m_overrides == master_overrides);
     }
+    REQUIRE(editor.execute(std::make_unique<DeleteCommand>(
+      std::vector{find_main_component(document, component)})));
     auto command = editor.execute(
       std::make_unique<RestoreMainComponentCommand>(
         component, make_translation(200, 200)));
@@ -782,7 +804,7 @@ TEST_SUITE("Clipboard") {
     REQUIRE(get_widths(document, document.get(restored).m_children.front()) ==
       get_widths(document, master));
     REQUIRE(get_role(document, master).m_overrides == master_overrides);
-    for(auto i = 0; i != 4; ++i) {
+    for(auto i = 0; i != 5; ++i) {
       REQUIRE(editor.undo());
     }
     REQUIRE(get_role(document, main).m_is_main);
@@ -802,11 +824,20 @@ TEST_SUITE("Clipboard") {
       REQUIRE(clipboard.copy(document, {id}));
       auto other = Document();
       auto other_editor = Editor(other);
-      REQUIRE(other_editor.execute(clipboard.make_paste_command()));
-      auto pasted = other_editor.get_selection().get_nodes().front();
-      while(!get_instance_role(other.get(pasted))) {
-        pasted = other.get(pasted).m_children.back();
-      }
+      auto paste = [&] {
+        REQUIRE(other_editor.execute(clipboard.make_paste_command()));
+        auto pasted = other_editor.get_selection().get_nodes().front();
+        while(!get_instance_role(other.get(pasted))) {
+          pasted = other.get(pasted).m_children.back();
+        }
+        return pasted;
+      };
+      auto main = paste();
+      REQUIRE(get_role(other, main).m_is_main);
+      auto nested = other.get(main).m_children.front();
+      REQUIRE(get_role(other, nested).m_overrides.m_added.size() == 1);
+      REQUIRE(get_widths(other, nested) == widths);
+      auto pasted = paste();
       REQUIRE(!get_role(other, pasted).m_is_main);
       REQUIRE(get_role(other, pasted).m_component == component);
       auto copy = other.get(pasted).m_children.front();
@@ -820,6 +851,8 @@ TEST_SUITE("Clipboard") {
       REQUIRE(!overrides.m_reordered.empty());
       REQUIRE(get_widths(other, copy) == widths);
       REQUIRE(get_widths(other, master) == widths);
+      REQUIRE(other_editor.execute(
+        std::make_unique<DeleteCommand>(std::vector{main})));
       auto command = other_editor.execute(
         std::make_unique<RestoreMainComponentCommand>(
           component, make_translation(200, 200)));
@@ -1736,6 +1769,153 @@ TEST_SUITE("Clipboard") {
     REQUIRE(!copy.get_group()->m_component_instance->m_is_main);
     REQUIRE(copy.get_group()->m_component_instance->m_component ==
       ids.m_component);
+  }
+
+  TEST_CASE("cut_main") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto second = add_artboard(document, "Second", Rect(600, 50, 375, 812));
+    auto editor = Editor(document);
+    auto make = [&] (const NodeId& node) {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{node})));
+      return editor.get_selection().get_primary();
+    };
+    auto main = make(ids.m_card);
+    auto loose = make(ids.m_loose);
+    auto component = get_role(document, main).m_component;
+    auto artboard = document.get(main).m_parent;
+    auto original = take_snapshot(document);
+    auto widths = get_widths(document, main);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {main}));
+    auto cut = [&] (const NodeId& node) {
+      REQUIRE(editor.execute(
+        std::make_unique<DeleteCommand>(std::vector{node})));
+      REQUIRE(find_main_component(document, component).is_nil());
+    };
+    auto paste = [&] (const PasteTarget& target) {
+      REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+      return editor.get_selection().get_primary();
+    };
+    cut(main);
+    auto pasted = paste(PasteTarget());
+    REQUIRE(find_main_component(document, component) == pasted);
+    REQUIRE(get_widths(document, pasted) == widths);
+    auto snapshot = take_snapshot(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(!find_main_component(reopened, component).is_nil());
+    auto instance = paste(PasteTarget());
+    REQUIRE(find_main_component(document, component) == pasted);
+    REQUIRE(!get_role(document, instance).m_is_main);
+    auto shape = document.get(pasted).m_children.front();
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{shape}, SolidFill(Color(1, 2, 3)))));
+    REQUIRE(get_first_fill(document, instance) ==
+      Fill(SolidFill(Color(1, 2, 3))));
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    REQUIRE(take_snapshot(document) == snapshot);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.redo());
+    REQUIRE(take_snapshot(document) == snapshot);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    REQUIRE(take_snapshot(document) == original);
+    REQUIRE(!get_role(document, paste(PasteTarget())).m_is_main);
+    REQUIRE(find_main_component(document, component) == main);
+    REQUIRE(editor.undo());
+    cut(main);
+    auto inside = PasteTarget();
+    inside.m_container = loose;
+    REQUIRE(!get_role(document, paste(inside)).m_is_main);
+    REQUIRE(find_main_component(document, component).is_nil());
+    REQUIRE(get_role(document, paste(PasteTarget())).m_is_main);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    paste(make_target({artboard, second}, Rect(0, 0, 1000, 1000)));
+    auto& copies = editor.get_selection().get_nodes();
+    REQUIRE(copies.size() == 2);
+    REQUIRE(get_role(document, copies.front()).m_is_main);
+    REQUIRE(!get_role(document, copies.back()).m_is_main);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    REQUIRE(clipboard.copy(document, {artboard}));
+    cut(artboard);
+    auto board = paste(PasteTarget());
+    pasted = find_main_component(document, component);
+    REQUIRE(document.get(pasted).m_parent == board);
+  }
+
+  TEST_CASE("cut_main_after_change") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{ids.m_card})));
+    auto main = editor.get_selection().get_primary();
+    auto component = get_role(document, main).m_component;
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {main}));
+    REQUIRE(editor.execute(std::make_unique<SetFillCommand>(
+      std::vector{document.get(main).m_children.front()},
+      SolidFill(Color(1, 2, 3)))));
+    REQUIRE(editor.execute(std::make_unique<InsertNodeCommand>("Insert", main,
+      make_header("Added"), make_rectangle_shape(10, 10))));
+    REQUIRE(editor.execute(std::make_unique<DeleteCommand>(
+      std::vector{document.get(main).m_children[1]})));
+    auto widths = get_widths(document, main);
+    REQUIRE(editor.execute(
+      std::make_unique<DeleteCommand>(std::vector{main})));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_primary();
+    REQUIRE(find_main_component(document, component) == pasted);
+    REQUIRE(get_widths(document, pasted) == widths);
+    REQUIRE(get_first_fill(document, pasted) ==
+      Fill(SolidFill(Color(1, 2, 3))));
+    REQUIRE(get_widths(document, document.get_resources().m_components.at(
+      component).m_master) == widths);
+  }
+
+  TEST_CASE("other_document_main") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{ids.m_card})));
+    auto main = editor.get_selection().get_primary();
+    auto target = PasteTarget();
+    target.m_document = "B";
+    for(auto& path : {"", "C:/Designs/A.xd"}) {
+      auto clipboard = Clipboard();
+      REQUIRE(clipboard.copy(document, {main}, estimate_text_bounds, {},
+        XdClipboardSource("A", path)));
+      auto other = Document();
+      import_xd(XdPackage(write_xd(document)), other);
+      auto other_editor = Editor(other);
+      REQUIRE(other_editor.execute(clipboard.make_paste_command(target)));
+      auto pasted = other_editor.get_selection().get_primary();
+      auto& role = get_role(other, pasted);
+      REQUIRE(role.m_component != get_role(document, main).m_component);
+      auto is_main = std::string(path).empty();
+      REQUIRE(role.m_is_main == is_main);
+      REQUIRE(clipboard.count_missing_mains(other, "B") == is_main);
+      auto data = clipboard.make_mime_data();
+      auto xd = QMimeData();
+      for(auto& format : data->formats()) {
+        if(format.contains("com.adobe.xd")) {
+          xd.setData(format, make_foreign(data->data(format)));
+        }
+      }
+      auto foreign = Clipboard();
+      REQUIRE(foreign.load(xd));
+      auto empty = Document();
+      auto empty_editor = Editor(empty);
+      REQUIRE(empty_editor.execute(foreign.make_paste_command(target)));
+      pasted = empty_editor.get_selection().get_primary();
+      REQUIRE(get_role(empty, pasted).m_is_main == is_main);
+    }
   }
 
   TEST_CASE("other_document") {

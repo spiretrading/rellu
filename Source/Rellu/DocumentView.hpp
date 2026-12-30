@@ -29,6 +29,7 @@ namespace Rellu {
    * edit it with the active tool through an Editor. The tools include a
    * TextTool named text, chosen with T, which receives keys ahead of the
    * application's shortcuts and input method events while it edits text.
+   * Double-clicking the label of a flow renames the flow in place.
    * Double-clicking an artboard's title renames the artboard in place,
    * labelled Rename Artboard: Enter or clicking elsewhere keeps a name that
    * is not blank, and Escape cancels.
@@ -192,6 +193,7 @@ namespace Rellu {
       QTimer m_text_timer;
       QLineEdit* m_title_editor;
       NodeId m_renamed;
+      bool m_is_flow_renamed;
       std::unique_ptr<DiscardHold> m_discard_hold;
 
       void frame(const Rect& region);
