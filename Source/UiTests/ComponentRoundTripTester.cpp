@@ -3751,6 +3751,49 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("mask_ungrouped_in_main") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = build_photo_card(built);
+      auto places = get_window_places(built, card);
+      Editor(built).execute(make_mask_command(built,
+        {find_layer(built, card.m_main, "Photo"),
+          find_layer(built, card.m_main, "Window")}, estimate_text_bounds));
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto editor = Editor(document);
+      auto group =
+        document.get(find_layer(document, card.m_main, "Photo")).m_parent;
+      editor.execute(std::make_unique<UngroupCommand>(
+        std::vector{group}, "Ungroup Mask", estimate_text_bounds));
+      auto require_ungrouped = [&] (const Document& document) {
+        for(auto& copy : card.m_copies) {
+          REQUIRE(document.get(copy).m_children.size() == 3);
+          REQUIRE(!find_layer(document, copy, "Window").is_nil());
+        }
+        REQUIRE(get_window_places(document, card) == places);
+      };
+      require_ungrouped(document);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_ungrouped(reopened);
+      auto next = Editor(reopened);
+      auto window = find_layer(reopened, card.m_main, "Window");
+      execute(next, window, std::make_unique<TranslateCommand>(
+        std::vector{window}, Point(3, 4)));
+      auto moved = get_window_places(reopened, card);
+      REQUIRE(moved[0] == Point(143, 19));
+      REQUIRE(moved[1] == Point(143, 19));
+      REQUIRE(moved[2] == places[2]);
+      REQUIRE(editor.undo());
+      REQUIRE(find_layer(document, card.m_main, "Window").is_nil());
+      REQUIRE(get_window_places(document, card) == places);
+    }
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

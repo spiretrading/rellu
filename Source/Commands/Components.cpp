@@ -6356,8 +6356,28 @@ namespace {
         }
       }
 
+      bool push_mask(const Context& context, const NodeId& id,
+          const NodeId& parent, std::size_t index) {
+        auto& node = m_document->get(id);
+        auto source = find_mapped_source(context, id);
+        if(!node.get_shape() || !node.m_children.empty() || source.is_nil() ||
+            m_document->find(source)) {
+          return false;
+        }
+        auto header = node.m_header;
+        header.m_id = source;
+        auto payload = node.m_payload;
+        m_transaction->insert(
+          parent, index, std::move(header), std::move(payload));
+        map_copies(context, {{id, source}});
+        return true;
+      }
+
       void push_copy(const Context& context, const NodeId& id,
           const NodeId& parent, std::size_t index) {
+        if(push_mask(context, id, parent, index)) {
+          return;
+        }
         auto& node = m_document->get(id);
         if(get_instance_role(node) || node.get_reference() ||
             !has_mirrored_descendant(context, id, find_tree(parent))) {
@@ -8828,6 +8848,39 @@ namespace {
         }
       }
 
+      std::optional<Node> find_released_mask(const Context& context,
+          const NodeId& id, const NodeId& source) const {
+        for(auto& child : m_document->get(id).m_children) {
+          auto& node = m_document->get(child);
+          auto group = node.get_group();
+          if(!group || !group->m_mask) {
+            continue;
+          }
+          for(auto& shape : group->m_mask->m_shapes) {
+            if(!m_document->find(shape.m_id) &&
+                find_mapped_source(context, shape.m_id) == source) {
+              auto released = make_node(shape);
+              released.m_header.m_transform =
+                node.m_header.m_transform * shape.m_transform;
+              return released;
+            }
+          }
+        }
+        return std::nullopt;
+      }
+
+      void keep_released(
+          const Context& context, const NodeId& id, const Node& released) {
+        auto overridden = get_overridden(context, id);
+        if(overridden.empty()) {
+          return;
+        }
+        materialize_reference(*m_document, *m_transaction, id);
+        auto target = m_document->get(id);
+        assign(target, released, PROPERTY_CHANGES, false, overridden, true);
+        write(*m_document, *m_transaction, id, target);
+      }
+
       NodeId relocate(const Context& context, const NodeId& id,
           const std::vector<NodeId>& source_children, std::size_t position,
           std::size_t index) {
@@ -9764,11 +9817,16 @@ namespace {
             clear_shown(context, id, child);
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
+              auto released = find_released_mask(context, id, child);
               auto header = NodeHeader();
-              header.m_id = generate_node_id();
+              header.m_id =
+                released ? released->get_id() : generate_node_id();
               copy = m_transaction->insert(
                 id, index, std::move(header), Reference(child));
               add_copy(context, copy, child);
+              if(released) {
+                keep_released(context, copy, *released);
+              }
             } else {
               auto mapping = std::unordered_map<NodeId, NodeId>();
               write_sync_maps(child);
