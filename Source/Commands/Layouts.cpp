@@ -1205,7 +1205,7 @@ namespace {
   }
 
   std::optional<Baseline> make_baseline(const Context& context,
-      const Originals& originals, const NodeId& id) {
+      const Originals& originals, const NodeId& id, bool is_fitted = false) {
     auto record = find_original(context, originals, id);
     auto group = find_original_group(context, originals, record);
     if(!group || (!group->m_stack && !group->m_padding)) {
@@ -1260,8 +1260,9 @@ namespace {
     auto followed = std::unordered_map<NodeId, Rect>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
       auto bounds = measure(*i, Following::NONE);
-      auto original = is_recorded(context, originals, *i) ?
-        measure(*i, Following::DIRECT) : bounds;
+      auto original = is_fitted ? measure(*i, Following::DEEP) :
+        is_recorded(context, originals, *i) ?
+          measure(*i, Following::DIRECT) : bounds;
       if(bounds) {
         baseline.m_bounds.emplace(*i, *bounds);
         baseline.m_order.push_back(*i);
@@ -1585,7 +1586,11 @@ namespace {
     }
     auto padding = measure_padding(context, main, true);
     if(!padding) {
-      return false;
+      if(measure_padding(context, id, true)) {
+        return false;
+      }
+      drop_background(context, id, document.get(id).m_children.front());
+      return true;
     }
     auto payload = *document.get(id).get_group();
     if(payload.m_padding->m_padding != *padding) {
@@ -4280,7 +4285,8 @@ namespace {
       auto measured = std::vector<std::optional<Baseline>>(kept.size());
       measure_items(context, kept.size(),
         [&] (const Context& context, std::size_t i) {
-          measured[i] = make_baseline(context, originals, kept[i]);
+          measured[i] = make_baseline(context, originals, kept[i],
+            options.m_padded.contains(kept[i]));
         });
       for(auto i = std::size_t(0); i != kept.size(); ++i) {
         if(measured[i]) {

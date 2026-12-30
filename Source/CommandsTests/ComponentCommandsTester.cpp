@@ -3559,6 +3559,59 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("strayed_layer_in_resized_copy_kept_as_another_changes") {
+    for(auto& change : std::vector<std::string>{"group", "delete", "move"}) {
+      CAPTURE(change);
+      auto document = Document();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(NodeId(), make_header("Card"), Group());
+        transaction.append(
+          card, make_header("Plate"), make_rectangle_shape(80, 40));
+        transaction.append(card, make_header("Dot", make_translation(10, 15)),
+          make_rectangle_shape(10, 10));
+        transaction.append(card, make_header("Pin", make_translation(60, 15)),
+          make_rectangle_shape(10, 10));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, NodeId(), 200, 0);
+      auto bounds = *get_world_bounds(document, copy);
+      edit(history, copy, std::make_unique<TransformCommand>(
+        std::vector{copy}, make_rect_mapping(bounds,
+          Rect(bounds.m_x, bounds.m_y, 160, 40)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+      auto pin = document.get(copy).m_children[2];
+      {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, pin);
+        auto header = document.get(pin).m_header;
+        header.m_transform = make_translation(3, 5);
+        transaction.replace_header(std::move(header));
+        transaction.commit();
+      }
+      auto expected = *get_world_bounds(document, pin);
+      auto layer = std::vector{document.get(card).m_children[1]};
+      if(change == "group") {
+        require_undoable(history, std::make_unique<GroupCommand>(layer));
+        REQUIRE(document.get(copy).m_children.size() == 3);
+      } else if(change == "delete") {
+        require_undoable(history, std::make_unique<DeleteCommand>(layer));
+        REQUIRE(document.get(copy).m_children.size() == 2);
+      } else {
+        require_undoable(history,
+          std::make_unique<TranslateCommand>(layer, Point(75, 0)));
+        REQUIRE(get_world_bounds(document, card)->m_width == 95);
+      }
+      REQUIRE(*get_world_bounds(document, pin) == expected);
+      require_undoable(history, std::make_unique<TranslateCommand>(
+        std::vector{document.get(card).m_children.back()}, Point(0, 2)));
+      REQUIRE(get_world_bounds(document, pin)->m_y == 17);
+    }
+  }
+
   TEST_CASE("resized_mask") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -13241,6 +13294,91 @@ TEST_SUITE("ComponentCommands") {
         }
       }
     }
+  }
+
+  TEST_CASE("own_background_fits_own_group_whose_layer_moves_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(2, 2, 2, 2), true, true);
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 100)), payload);
+      transaction.append(
+        panel, make_header("Plate"), make_rectangle_shape(64, 34));
+      auto rows = transaction.append(
+        panel, make_header("Rows", make_translation(2, 2)), Group());
+      transaction.append(
+        rows, make_header("Row"), make_rectangle_shape(60, 10));
+      transaction.append(rows, make_header("Row", make_translation(0, 20)),
+        make_rectangle_shape(60, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, panel);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto plate = document.get(copy).m_children.front();
+    edit(history, plate, make_fill(plate, Color(1, 0, 0, 1)));
+    auto rows = document.get(copy).m_children.back();
+    edit(history, rows,
+      std::make_unique<SetOpacityCommand>(std::vector{rows}, 0.5));
+    REQUIRE(!document.get(rows).get_reference());
+    auto row =
+      document.get(document.get(panel).m_children.back()).m_children.back();
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{row}, Point(0, 15)));
+    for(auto& root : {panel, copy}) {
+      auto bounds =
+        *get_world_bounds(document, document.get(root).m_children.front());
+      REQUIRE(bounds.get_size() == Size(64, 49));
+    }
+  }
+
+  TEST_CASE("background_moved_off_content_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+      auto panel = transaction.append(card, make_header("Panel"), payload);
+      transaction.append(
+        panel, make_header("Plate"), make_rectangle_shape(26, 26));
+      transaction.append(panel, make_header("Mark", make_translation(5, 5)),
+        make_rectangle_shape(16, 16));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_panel = [&] (const NodeId& root) {
+      return document.get(root).m_children.front();
+    };
+    auto require_plates = [&] (double left, bool has_background) {
+      for(auto& root : {card, copy}) {
+        auto panel = get_panel(root);
+        REQUIRE(resolve_node(document, panel).get_group()->m_padding->
+          m_has_background == has_background);
+        auto plate = document.get(panel).m_children.front();
+        REQUIRE(get_world_bounds(document, plate)->m_x -
+          get_world_bounds(document, document.get(panel).m_children.back())->
+            m_x == left);
+      }
+    };
+    auto plate = document.get(get_panel(card)).m_children.front();
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{plate}, Point(-90, 0)));
+    require_plates(-95, false);
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{plate}, Point(90, 0)));
+    require_plates(-5, true);
   }
 
   TEST_CASE("own_background_follows_main_placed_within_tolerance") {
