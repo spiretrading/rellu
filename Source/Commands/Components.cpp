@@ -3621,6 +3621,7 @@ namespace {
       std::unordered_set<NodeId> m_kept_places;
       std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
         m_recorded_cells;
+      std::optional<Context> m_stored;
       bool m_is_deferring = false;
       std::map<NodeId, std::pair<Context, std::vector<Structure>>>
         m_structures;
@@ -4849,11 +4850,20 @@ namespace {
 
       Names get_recorded(const Context& context, const NodeId& id) const {
         auto overridden = Names();
-        if(auto overrides = get_overrides(context)) {
+        auto add = [&] (const Overrides* overrides) {
+          if(!overrides) {
+            return;
+          }
           if(auto names = overrides->m_properties.find(id);
               names != overrides->m_properties.end()) {
-            overridden = names->second;
+            for(auto& name : names->second) {
+              add_name(overridden, name);
+            }
           }
+        };
+        add(get_overrides(context));
+        if(m_stored) {
+          add(get_overrides(*m_stored));
         }
         if(is_nested(context)) {
           auto found = DirectSources();
@@ -6814,9 +6824,11 @@ namespace {
               auto stored = Context(
                 ContextKind::COPY, state.m_tree, component, state.m_id);
               auto copies = get_materialized_copies(stored, host.m_source);
+              m_stored = stored;
               for(auto& copy : copies) {
                 sync_copy(context, copy, event.m_id, event.m_mask);
               }
+              m_stored = std::nullopt;
             }
           }
         }

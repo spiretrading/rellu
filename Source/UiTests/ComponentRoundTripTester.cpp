@@ -3828,6 +3828,51 @@ TEST_SUITE("ComponentRoundTrip") {
     require_own(reopened);
   }
 
+  TEST_CASE("own_text_in_state_left_by_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto inner =
+      get_instance_role(document.get(card.m_button))->m_component;
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+      get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_button}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto label = find_layer(document, copy, "Label");
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Cancel")));
+    auto nested = document.get(copy).m_children.back();
+    auto show = [&] (Editor& editor, const StateId& state) {
+      execute(editor, nested, std::make_unique<SetInstanceStateCommand>(
+        std::vector{nested}, state));
+    };
+    for(auto& shown : {state, StateId(), state}) {
+      CAPTURE(shown == state);
+      show(editor, shown);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      auto next = Editor(reopened);
+      auto main_label = find_layer(reopened, card.m_card, "Label");
+      execute(next, main_label, std::make_unique<EditTextCommand>(
+        main_label, make_label(u"Base")));
+      show(next, StateId());
+      REQUIRE(*find_rendered_node(reopened, find_layer(
+        reopened, copy, "Label"))->get_text()->m_content == u"Cancel");
+      require_round_trip(reopened);
+    }
+    auto main_label = find_layer(document, card.m_card, "Label");
+    execute(editor, main_label, std::make_unique<EditTextCommand>(
+      main_label, make_label(u"Base")));
+    show(editor, StateId());
+    REQUIRE(*find_rendered_node(document, find_layer(
+      document, copy, "Label"))->get_text()->m_content == u"Cancel");
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

@@ -563,6 +563,69 @@ namespace {
         m_masters;
   };
 
+  void edit_outer_overrides(const Document& document,
+      Transaction& transaction, const NodeId& instance, auto edit) {
+    auto is_shown = true;
+    auto id = instance;
+    for(auto depth = 0; depth != 256; ++depth) {
+      auto parent = document.get(id).m_parent;
+      if(!parent.is_nil()) {
+        id = parent;
+        if(get_instance_role(document.get(id))) {
+          auto group = *document.get(id).get_group();
+          auto& role = *group.m_component_instance;
+          if(edit(role.m_overrides, is_shown && !role.m_is_main)) {
+            transaction.replace_payload(id, std::move(group));
+          }
+        }
+        continue;
+      }
+      if(document.is_on_canvas(id)) {
+        return;
+      }
+      for(auto& entry : document.get_resources().m_components) {
+        if(entry.second.m_master == id) {
+          return;
+        }
+        for(auto i = std::size_t(0); i != entry.second.m_states.size(); ++i) {
+          if(entry.second.m_states[i].m_tree == id) {
+            auto component = entry.second;
+            if(edit(component.m_states[i].m_overrides, is_shown)) {
+              transaction.replace_component(std::move(component));
+            }
+            return;
+          }
+        }
+      }
+      auto owner = NodeId();
+      document.get_nodes().for_each([&] (const Node& node) {
+        auto role = get_instance_role(node);
+        if(role && std::ranges::contains(
+            role->m_states, id, &ComponentState::m_tree)) {
+          owner = node.get_id();
+        }
+      });
+      if(owner.is_nil()) {
+        return;
+      }
+      auto group = *document.get(owner).get_group();
+      for(auto& state : group.m_component_instance->m_states) {
+        if(state.m_tree == id && edit(state.m_overrides, is_shown)) {
+          transaction.replace_payload(owner, group);
+          break;
+        }
+      }
+      is_shown = false;
+      id = owner;
+    }
+  }
+
+  bool drop_names(const Overrides& source, Overrides& overrides) {
+    return std::erase_if(overrides.m_properties, [&] (const auto& entry) {
+      return source.m_properties.contains(entry.first);
+    }) != 0;
+  }
+
   class Rebuild {
     public:
       Rebuild(const Document& document, Transaction& transaction,
@@ -886,6 +949,7 @@ namespace {
       }
 
       void share_overrides() {
+        auto& stored = m_role.m_states.back().m_overrides;
         auto share = [&] (Overrides& overrides) {
           auto is_changed = false;
           for(auto& [layer, copy] : m_renamed) {
@@ -900,59 +964,12 @@ namespace {
               is_changed = true;
             }
           }
-          return is_changed;
+          return drop_names(stored, overrides) || is_changed;
         };
-        auto id = m_instance;
-        for(auto depth = 0; depth != 256; ++depth) {
-          auto parent = m_document->get(id).m_parent;
-          if(!parent.is_nil()) {
-            id = parent;
-            if(get_instance_role(m_document->get(id))) {
-              auto group = *m_document->get(id).get_group();
-              if(share(group.m_component_instance->m_overrides)) {
-                m_transaction->replace_payload(id, std::move(group));
-              }
-            }
-            continue;
-          }
-          if(m_document->is_on_canvas(id)) {
-            return;
-          }
-          for(auto& entry : m_document->get_resources().m_components) {
-            if(entry.second.m_master == id) {
-              return;
-            }
-            for(auto i = std::size_t(0);
-                i != entry.second.m_states.size(); ++i) {
-              if(entry.second.m_states[i].m_tree == id) {
-                auto component = entry.second;
-                if(share(component.m_states[i].m_overrides)) {
-                  m_transaction->replace_component(std::move(component));
-                }
-                return;
-              }
-            }
-          }
-          auto owner = NodeId();
-          m_document->get_nodes().for_each([&] (const Node& node) {
-            auto role = get_instance_role(node);
-            if(role && std::ranges::contains(
-                role->m_states, id, &ComponentState::m_tree)) {
-              owner = node.get_id();
-            }
+        edit_outer_overrides(
+          *m_document, *m_transaction, m_instance, [&] (auto& overrides, bool) {
+            return share(overrides);
           });
-          if(owner.is_nil()) {
-            return;
-          }
-          auto group = *m_document->get(owner).get_group();
-          for(auto& state : group.m_component_instance->m_states) {
-            if(state.m_tree == id && share(state.m_overrides)) {
-              m_transaction->replace_payload(owner, group);
-              break;
-            }
-          }
-          id = owner;
-        }
       }
 
       std::vector<std::string> find_names(const NodeId& id) const {
@@ -1311,7 +1328,7 @@ namespace {
     role.m_size = record.m_size;
     role.m_overflow = record.m_overflow;
     role.m_sync_map = std::move(record.m_sync_map);
-    role.m_overrides = std::move(overrides);
+    auto hidden = std::exchange(role.m_overrides, std::move(overrides));
     if(is_kept) {
       role.m_states.push_back(std::move(current));
       auto stored_group = std::move(group);
@@ -1322,8 +1339,22 @@ namespace {
     } else {
       transaction.remove(record.m_tree);
     }
+    auto shown_names = role.m_overrides.m_properties;
+    shown_names.erase(id);
+    hidden.m_properties.erase(id);
     tree_group.m_component_instance = std::move(role);
     transaction.replace_payload(id, std::move(tree_group));
+    edit_outer_overrides(document, transaction, id,
+      [&] (auto& overrides, auto is_shown) {
+        auto is_changed = drop_names(hidden, overrides);
+        if(is_shown) {
+          for(auto& [layer, names] : shown_names) {
+            is_changed |=
+              overrides.m_properties.emplace(layer, names).second;
+          }
+        }
+        return is_changed;
+      });
     header.m_transform =
       header.m_transform * make_translation(shift.m_x, shift.m_y);
     transaction.replace_header(std::move(header));
