@@ -3604,6 +3604,52 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
   }
 
+  TEST_CASE("layer_repeated_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, copy, "Edge");
+    execute(editor, edge,
+      std::make_unique<SetOpacityCommand>(std::vector{edge}, 0.5));
+    auto repeated = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(copy).get_group();
+      auto& sync_map = group.m_component_instance->m_sync_map;
+      for(auto i = 0; i != 5; ++i) {
+        auto header = document.get(edge).m_header;
+        header.m_id = generate_node_id();
+        repeated.push_back(transaction.insert(
+          copy, 1, header, document.get(edge).m_payload));
+        sync_map.emplace(repeated.back(), sync_map.at(edge));
+      }
+      transaction.replace_payload(copy, group);
+      transaction.commit();
+    }
+    std::ranges::sort(repeated);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto& role = *get_instance_role(reopened.get(copy));
+    REQUIRE(role.m_sync_map.contains(edge));
+    REQUIRE(role.m_overrides.m_added == repeated);
+    require_round_trip(reopened);
+    auto next = Editor(reopened);
+    auto main_edge = find_layer(reopened, card.m_card, "Edge");
+    auto fill = Fill(SolidFill(make_color(0, 0, 255)));
+    execute(next, main_edge,
+      std::make_unique<SetFillCommand>(std::vector{main_edge}, fill));
+    auto get_fill = [&] (const NodeId& id) {
+      return reopened.get(id).get_shape()->m_style.m_fill;
+    };
+    REQUIRE(get_fill(edge) == fill);
+    for(auto& id : repeated) {
+      REQUIRE(get_fill(id) == Fill(SolidFill(make_color(0, 0, 0))));
+    }
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();
