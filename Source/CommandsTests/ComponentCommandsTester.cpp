@@ -13333,6 +13333,50 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("background_moved_off_content_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+      auto panel = transaction.append(card, make_header("Panel"), payload);
+      transaction.append(
+        panel, make_header("Plate"), make_rectangle_shape(26, 26));
+      transaction.append(panel, make_header("Mark", make_translation(5, 5)),
+        make_rectangle_shape(16, 16));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_panel = [&] (const NodeId& root) {
+      return document.get(root).m_children.front();
+    };
+    auto require_plates = [&] (double left, bool has_background) {
+      for(auto& root : {card, copy}) {
+        auto panel = get_panel(root);
+        REQUIRE(resolve_node(document, panel).get_group()->m_padding->
+          m_has_background == has_background);
+        auto plate = document.get(panel).m_children.front();
+        REQUIRE(get_world_bounds(document, plate)->m_x -
+          get_world_bounds(document, document.get(panel).m_children.back())->
+            m_x == left);
+      }
+    };
+    auto plate = document.get(get_panel(card)).m_children.front();
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{plate}, Point(-90, 0)));
+    require_plates(-95, false);
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{plate}, Point(90, 0)));
+    require_plates(-5, true);
+  }
+
   TEST_CASE("own_background_follows_main_placed_within_tolerance") {
     for(auto offset : {0.0, 0.0001}) {
       CAPTURE(offset);

@@ -1586,7 +1586,11 @@ namespace {
     }
     auto padding = measure_padding(context, main, true);
     if(!padding) {
-      return false;
+      if(measure_padding(context, id, true)) {
+        return false;
+      }
+      drop_background(context, id, document.get(id).m_children.front());
+      return true;
     }
     auto payload = *document.get(id).get_group();
     if(payload.m_padding->m_padding != *padding) {
