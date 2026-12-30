@@ -549,6 +549,7 @@ TEST_SUITE("TransformCommands") {
       CornerRadii(1, 2, 3, 4);
     auto image = ImageFill();
     image.m_size = Size(10, 10);
+    image.m_offset = Point(0.25, 0.5);
     rectangle.m_style.m_fill = image;
     auto rectangle_id = transaction.append(NodeId(),
       make_header("Rectangle", make_translation(10, 10)), rectangle);
@@ -586,6 +587,7 @@ TEST_SUITE("TransformCommands") {
       document.get(rectangle_id).get_shape()->m_style.m_fill);
     REQUIRE(fill.m_is_flipped_horizontally);
     REQUIRE(!fill.m_is_flipped_vertically);
+    REQUIRE(fill.m_offset == Point(-0.25, 0.5));
     auto outline = transform(*std::get<PathShape>(
       document.get(path).get_shape()->m_geometry).m_path,
       get_world_transform(document, path));

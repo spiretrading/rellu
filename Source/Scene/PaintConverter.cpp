@@ -51,6 +51,13 @@ namespace {
     }
     decoded.insert_or_assign(data.get(), Decoded(data, image));
   }
+
+  Size get_size(const ImageFill& fill, QSize size) {
+    if(fill.m_size.m_width > 0 && fill.m_size.m_height > 0) {
+      return fill.m_size;
+    }
+    return Size(size.width(), size.height());
+  }
 }
 
 PaintConverter::PaintConverter(const Document& document)
@@ -118,32 +125,43 @@ std::shared_ptr<const ImageSource> PaintConverter::get_image(
   return entry.m_image;
 }
 
+Rect Rellu::get_default_image_bounds(
+    const ImageFill& fill, const Rect& bounds, QSize size) {
+  if(fill.m_scale_behavior != ScaleBehavior::COVER) {
+    return bounds;
+  }
+  auto image = get_size(fill, size);
+  if(!(image.m_width > 0) || !(image.m_height > 0)) {
+    return bounds;
+  }
+  auto scale = std::max(
+    bounds.m_width / image.m_width, bounds.m_height / image.m_height);
+  auto center = bounds.get_center();
+  auto width = image.m_width * scale;
+  auto height = image.m_height * scale;
+  return Rect(
+    center.m_x - width / 2, center.m_y - height / 2, width, height);
+}
+
 Matrix Rellu::get_image_transform(
     const ImageFill& fill, const Rect& bounds, QSize size) {
-  auto width = fill.m_size.m_width;
-  auto height = fill.m_size.m_height;
-  if(!(width > 0) || !(height > 0)) {
-    width = size.width();
-    height = size.height();
-  }
+  auto [width, height] = get_size(fill, size);
   if(!(width > 0) || !(height > 0) || size.isEmpty()) {
     return Matrix();
   }
-  auto horizontal = bounds.m_width / width;
-  auto vertical = bounds.m_height / height;
-  if(fill.m_scale_behavior == ScaleBehavior::COVER) {
-    horizontal = std::max(horizontal, vertical);
-    vertical = horizontal;
-  }
-  horizontal *= fill.m_scale * fill.m_horizontal_scale;
-  vertical *= fill.m_scale * fill.m_vertical_scale;
+  auto image = get_default_image_bounds(fill, bounds, size);
+  auto horizontal =
+    image.m_width / width * fill.m_scale * fill.m_horizontal_scale;
+  auto vertical =
+    image.m_height / height * fill.m_scale * fill.m_vertical_scale;
   if(fill.m_is_flipped_horizontally) {
     horizontal = -horizontal;
   }
   if(fill.m_is_flipped_vertically) {
     vertical = -vertical;
   }
-  auto center = bounds.get_center() + fill.m_offset;
+  auto center = bounds.get_center() + Point(
+    fill.m_offset.m_x * image.m_width, fill.m_offset.m_y * image.m_height);
   return make_translation(center.m_x, center.m_y) *
     make_scale(horizontal, vertical) *
     make_translation(-width / 2, -height / 2) *

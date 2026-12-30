@@ -60,10 +60,22 @@ namespace Rellu {
   };
 
   /**
+   * Returns the bounds an image fill's image has before it is scaled and
+   * displaced, the way Adobe XD places it: the region's bounds, or the
+   * smallest bounds of the image's proportions covering them, centered.
+   * @param fill The image fill.
+   * @param bounds The bounds of the region filled.
+   * @param size The size in pixels of the decoded image.
+   */
+  Rect get_default_image_bounds(
+    const ImageFill& fill, const Rect& bounds, QSize size);
+
+  /**
    * Returns the transform from an image fill's image to the coordinates of
    * the region it fills, the way Adobe XD places it: stretched to the
    * region's bounds, or scaled uniformly to cover them and centered, then
-   * scaled, displaced and mirrored as the fill specifies.
+   * scaled, displaced by fractions of that size and mirrored as the fill
+   * specifies.
    * @param fill The image fill.
    * @param bounds The bounds of the region filled.
    * @param size The size in pixels of the decoded image.

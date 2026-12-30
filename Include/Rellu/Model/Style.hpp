@@ -90,7 +90,10 @@ namespace Rellu {
     /** How the image is fit to the shape. */
     ScaleBehavior m_scale_behavior = ScaleBehavior::FILL;
 
-    /** The displacement of the image within the shape. */
+    /**
+     * The displacement of the image within the shape, in fractions of the
+     * size the image has there before it is scaled.
+     */
     Point m_offset = Point(0, 0);
 
     /** The uniform scale applied to the image. */

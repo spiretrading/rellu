@@ -157,7 +157,7 @@ TEST_SUITE("PaintConverter") {
     require_near(cover.map(Point(0, 0)), Point(-15, 20));
     require_near(cover.map(Point(400, 200)), Point(85, 70));
     fill.m_scale = 0.5;
-    fill.m_offset = Point(5, -2);
+    fill.m_offset = Point(0.05, -0.04);
     fill.m_is_flipped_horizontally = true;
     auto adjusted = get_image_transform(fill, bounds, size);
     require_near(adjusted.map(Point(0, 0)), Point(65, 30.5));
