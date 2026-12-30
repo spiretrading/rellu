@@ -536,6 +536,16 @@ namespace Rellu {
   bool has_instance_overrides(const Document& document, const NodeId& id);
 
   /**
+   * Returns the states a component instance other than a main component has
+   * overrides in, among the state shown and the states it keeps its own
+   * copies of. The default state is given by its identifier.
+   * @param document The document holding the instance.
+   * @param id The instance's id.
+   */
+  std::vector<StateId> get_overridden_states(
+    const Document& document, const NodeId& id);
+
+  /**
    * Builds an instance again from its component's current master, keeping
    * the overrides that still apply.
    * @param document The document holding the instance.

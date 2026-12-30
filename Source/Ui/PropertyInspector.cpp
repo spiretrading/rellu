@@ -2027,23 +2027,29 @@ namespace {
         (*rows)[i]->m_label->setToolTip(names[i]);
       }
     };
-    auto select = [=] (int index) {
+    auto select = [=] (const PropertyDescriptor& property) {
+      auto index = property.m_is_mixed ? -1 :
+        std::get<Choice>(property.m_value).m_index;
       for(auto i = 0; i != static_cast<int>(rows->size()); ++i) {
         auto row = (*rows)[i];
         auto is_selected = i == index;
         row->setProperty("selected", is_selected);
         row->style()->unpolish(row);
         row->style()->polish(row);
+        auto is_overridden =
+          i < static_cast<int>(property.m_children.size()) &&
+          property.m_children[i].m_value == PropertyValue(true);
+        auto glyph = is_main ? Glyph::MAIN_STATE :
+          is_overridden ? Glyph::OVERRIDDEN_STATE : Glyph::INSTANCE_STATE;
         auto size = is_main ? STATE_ICON_SIZE : INSTANCE_STATE_ICON_SIZE;
         row->findChild<QLabel*>("state_icon")->setPixmap(
-          make_icon(is_main ? Glyph::MAIN_STATE :
-            Glyph::LAYER_OPEN_COMPONENT, is_selected ? Colors::ICON :
-              INACTIVE_ICON_COLOR).pixmap(QSize(size, size)));
+          make_icon(glyph, is_selected ? Colors::ICON : INACTIVE_ICON_COLOR).
+            pixmap(QSize(size, size)));
       }
     };
     auto& choice = std::get<Choice>(property->m_value);
     update(choice.m_options);
-    select(property->m_is_mixed ? -1 : choice.m_index);
+    select(*property);
     binding.m_register(path, list, static_cast<bool>(editor),
       [=] (const PropertyDescriptor& property) {
         auto choice = std::get_if<Choice>(&property.m_value);
@@ -2053,7 +2059,7 @@ namespace {
         if(choice->m_options != *options) {
           update(choice->m_options);
         }
-        select(property.m_is_mixed ? -1 : choice->m_index);
+        select(property);
       });
     return list;
   }
