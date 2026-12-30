@@ -132,7 +132,7 @@ namespace {
       return true;
     } else if(rendered->get_text()) {
       return static_cast<bool>(outliner);
-    } else if(auto group = rendered->get_group(); group && !group->m_mask) {
+    } else if(auto group = rendered->get_group()) {
       return std::all_of(parent->m_children.begin(), parent->m_children.end(),
         [&] (const auto& child) {
           return is_outlinable(document, document.get(child), outliner);

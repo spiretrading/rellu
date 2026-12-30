@@ -6,6 +6,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
@@ -558,6 +559,59 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       REQUIRE(join(filter(find_differences(document, after))) == "");
     }
+  }
+
+  TEST_CASE("boolean_of_masked_group") {
+    auto document = Document();
+    auto photo = NodeId();
+    auto window = NodeId();
+    auto badge = NodeId();
+    {
+      auto transaction = Transaction(document);
+      photo = transaction.append(NodeId(), make_header("Photo"),
+        make_rectangle(100, 60, make_color(255, 0, 0)));
+      window = transaction.append(NodeId(),
+        make_header("Window", make_translation(10, 5)),
+        make_rectangle(60, 40, make_color(0, 0, 255)));
+      badge = transaction.append(NodeId(),
+        make_header("Badge", make_translation(150, 5)),
+        make_rectangle(20, 40, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    editor.execute(
+      make_mask_command(document, {photo, window}, estimate_text_bounds));
+    auto group = document.get(photo).m_parent;
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    auto compound = static_cast<const BooleanCommand&>(*editor.execute(
+      std::make_unique<BooleanCommand>(
+        std::vector{group, badge}, CompoundOperation::UNION))).get_compound();
+    auto get_box = [&] (const Document& document) {
+      auto path = std::get<CompoundShape>(
+        document.get(compound).get_shape()->m_geometry).m_path;
+      return get_bounds(
+        transform(*path, get_world_transform(document, compound)));
+    };
+    auto require_near = [] (const Rect& box, const Rect& expected) {
+      REQUIRE(box.m_x == doctest::Approx(expected.m_x));
+      REQUIRE(box.m_y == doctest::Approx(expected.m_y));
+      REQUIRE(box.m_width == doctest::Approx(expected.m_width));
+      REQUIRE(box.m_height == doctest::Approx(expected.m_height));
+    };
+    require_near(get_box(document), Rect(10, 5, 160, 40));
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_near(get_box(reopened), Rect(10, 5, 160, 40));
+    REQUIRE(reopened.get(group).m_parent == compound);
+    REQUIRE(reopened.get(group).get_group()->m_mask);
+    auto other = Editor(reopened);
+    other.execute(std::make_unique<TranslateCommand>(
+      std::vector{group}, Point(0, 100)));
+    require_near(get_box(reopened), Rect(10, 5, 160, 140));
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
   }
 
   TEST_CASE("layer_changed_in_group_in_another_frame") {

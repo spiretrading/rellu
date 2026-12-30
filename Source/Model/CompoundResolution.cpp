@@ -38,6 +38,18 @@ namespace {
     return combine(outlines, BooleanOperation::ADD, tolerance);
   }
 
+  Path clip(const Path& outline, const Mask& mask, double tolerance) {
+    auto regions = std::vector<Path>();
+    regions.reserve(mask.m_shapes.size());
+    for(auto& shape : mask.m_shapes) {
+      regions.push_back(
+        transform(to_path(shape.m_geometry), shape.m_transform));
+    }
+    auto region = combine(regions, BooleanOperation::ADD, tolerance);
+    return combine(std::vector{outline, std::move(region)},
+      BooleanOperation::INTERSECT, tolerance);
+  }
+
   std::optional<Path> get_local_outline(const NodeStore& nodes,
       const Node& source, const std::vector<NodeId>& children,
       double tolerance, const NestedCompound& nested,
@@ -51,10 +63,12 @@ namespace {
       }
       return to_path(shape->m_geometry);
     } else if(auto group = source.get_group()) {
-      if(group->m_mask) {
-        return std::nullopt;
+      auto outline =
+        unite(nodes, children, tolerance, nested, outliner, depth);
+      if(!outline || !group->m_mask) {
+        return outline;
       }
-      return unite(nodes, children, tolerance, nested, outliner, depth);
+      return clip(*outline, *group->m_mask, tolerance);
     } else if(auto text = source.get_text(); text && outliner) {
       return outliner(*text);
     }

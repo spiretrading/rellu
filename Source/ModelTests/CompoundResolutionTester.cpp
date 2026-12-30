@@ -84,6 +84,35 @@ TEST_SUITE("CompoundResolution") {
     REQUIRE(is_near(get_bounds(*result), Rect(1, 0, 13, 6)));
   }
 
+  TEST_CASE("masked_operand") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto compound = transaction.append(NodeId(), make_header("Compound"),
+      make_compound(CompoundOperation::UNION));
+    auto group = Group();
+    group.m_mask = Mask();
+    for(auto x : {2, 12}) {
+      auto shape = MaskShape();
+      shape.m_transform = make_translation(x, 1);
+      shape.m_geometry = make_rectangle_shape(4, 4).m_geometry;
+      group.m_mask->m_shapes.push_back(shape);
+    }
+    auto masked = transaction.append(
+      compound, make_header("Masked", make_translation(100, 0)), group);
+    transaction.append(masked, make_header("Content"),
+      make_rectangle_shape(14, 3));
+    transaction.commit();
+    auto& nodes = document.get_nodes();
+    auto outline =
+      get_operand_outline(nodes, document.get(masked), TOLERANCE);
+    REQUIRE(outline);
+    REQUIRE(is_near(get_bounds(*outline), Rect(102, 1, 12, 2)));
+    REQUIRE(!contains(*outline, Point(109, 2)));
+    REQUIRE(is_near(get_bounds(
+      *combine_operands(nodes, document.get(compound), TOLERANCE)),
+      Rect(102, 1, 12, 2)));
+  }
+
   TEST_CASE("nested_compound") {
     auto document = Document();
     auto transaction = Transaction(document);
@@ -116,16 +145,13 @@ TEST_SUITE("CompoundResolution") {
       make_compound(CompoundOperation::UNION));
     auto empty = transaction.append(NodeId(), make_header("Empty"),
       make_compound(CompoundOperation::UNION));
-    auto group = Group();
-    group.m_mask = Mask();
-    auto masked = transaction.append(compound, make_header("Masked"), group);
+    transaction.append(compound, make_header("Words"), make_text(u"Text"));
     auto text = transaction.append(NodeId(), make_header("Text"),
       make_text(u"Text"));
     auto plain = transaction.append(NodeId(), make_header("Plain"), Group());
     transaction.append(plain, make_header("Text"), make_text(u"Text"));
     transaction.commit();
     auto& nodes = document.get_nodes();
-    REQUIRE(!get_operand_outline(nodes, document.get(masked), TOLERANCE));
     REQUIRE(!get_operand_outline(nodes, document.get(text), TOLERANCE));
     REQUIRE(!get_operand_outline(nodes, document.get(plain), TOLERANCE));
     REQUIRE(!combine_operands(nodes, document.get(compound), TOLERANCE));

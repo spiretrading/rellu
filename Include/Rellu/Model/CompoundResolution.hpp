@@ -32,9 +32,9 @@ namespace Rellu {
   /**
    * Returns the outline an operand of a compound shape contributes, in the
    * space of the operand's parent: a shape's outline, the union of the
-   * outlines of a group's children, or the outline of what a reference
-   * renders, each placed by its transform. A compound shape among them
-   * contributes its stored result.
+   * outlines of a group's children within the group's mask, or the outline
+   * of what a reference renders, each placed by its transform. A compound
+   * shape among them contributes its stored result.
    * @param nodes The nodes to resolve within.
    * @param operand The operand.
    * @param tolerance The greatest distance a curve may be flattened by.
@@ -43,8 +43,8 @@ namespace Rellu {
    * @param outliner The function outlining the glyphs of text, or empty if
    *        text cannot be outlined.
    * @return The outline, or <code>std::nullopt</code> if the operand or a
-   *         descendant cannot be outlined, such as a masked group or text
-   *         without an outliner, or is a broken reference.
+   *         descendant cannot be outlined, such as text without an
+   *         outliner, or is a broken reference.
    */
   std::optional<Path> get_operand_outline(const NodeStore& nodes,
     const Node& operand, double tolerance, const NestedCompound& nested = {},

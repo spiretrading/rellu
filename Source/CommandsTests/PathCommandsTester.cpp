@@ -777,6 +777,40 @@ TEST_SUITE("PathCommands") {
       document.get(board.m_text).get_text()->m_style);
   }
 
+  TEST_CASE("masked_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    auto history = History(document);
+    auto mask = make_mask_command(
+      document, {board.m_bottom, board.m_top}, estimate_text_bounds);
+    REQUIRE(mask);
+    auto group = static_cast<const MaskCommand*>(
+      history.execute(std::move(mask)))->get_group();
+    auto command = registry.make(
+      "object.path.add", document, std::vector{group, board.m_ellipse});
+    REQUIRE(command);
+    auto recorded = require_undoable(history, std::move(command));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    REQUIRE(document.get(id).m_children ==
+      std::vector{group, board.m_ellipse});
+    REQUIRE(document.get(group).get_group()->m_mask);
+    auto to_local =
+      *invert(get_world_transform(document, id)) * make_translation(100, 100);
+    auto& path = *get_compound(document, id).m_path;
+    REQUIRE(contains(path, to_local.map(Point(40, 40))));
+    REQUIRE(contains(path, to_local.map(Point(210, 20))));
+    REQUIRE(!contains(path, to_local.map(Point(15, 15))));
+    REQUIRE(!contains(path, to_local.map(Point(65, 65))));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{group}, Point(0, 100)));
+    auto& moved = *get_compound(document, id).m_path;
+    auto to_moved =
+      *invert(get_world_transform(document, id)) * make_translation(100, 100);
+    REQUIRE(!contains(moved, to_moved.map(Point(40, 40))));
+    REQUIRE(contains(moved, to_moved.map(Point(40, 140))));
+  }
+
   TEST_CASE("applicability") {
     auto document = Document();
     auto board = build_board(document);
