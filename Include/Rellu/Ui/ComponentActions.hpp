@@ -80,7 +80,8 @@ namespace Rellu {
       /**
        * Selects a component's main component and brings it to the front of
        * its siblings, placing one on the pasteboard as Edit Main Component
-       * does when the component has none.
+       * does when the component has none and placing it again when it reaches
+       * outside the canvas.
        * @param component The component.
        * @return <code>true</code> iff a main component is selected.
        */

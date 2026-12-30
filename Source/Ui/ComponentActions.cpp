@@ -208,14 +208,16 @@ bool ComponentActions::edit_main_component(
   auto origin = m_editor->get_selection().get_primary();
   auto instance = origin.is_nil() ? NodeId() : find_instance(document, origin);
   auto main = find_main_component(document, component);
-  if(main.is_nil()) {
+  auto place = [&] (const Rect& bounds) {
     auto artboard =
       instance.is_nil() ? NodeId() : find_artboard(document, instance);
     auto view = m_view_provider ? m_view_provider() : std::nullopt;
-    auto position = place_main_component(document, artboard,
+    return place_main_component(document, artboard,
       get_loose_instances(document, m_measurer),
-      view.value_or(CANVAS_BOUNDS),
-      get_main_bounds(document, component, m_measurer));
+      view.value_or(CANVAS_BOUNDS), bounds);
+  };
+  if(main.is_nil()) {
+    auto position = place(get_main_bounds(document, component, m_measurer));
     try {
       auto command = m_editor->execute(
         std::make_unique<RestoreMainComponentCommand>(
@@ -232,6 +234,12 @@ bool ComponentActions::edit_main_component(
   } else {
     auto commands = std::vector<std::unique_ptr<Command>>();
     auto label = std::string("Change State");
+    if(auto frame = get_frame(document, std::vector{main}, m_measurer);
+        frame && !CANVAS_BOUNDS.contains(*frame)) {
+      label = "Edit Main Component";
+      commands.push_back(std::make_unique<TranslateCommand>(
+        std::vector{main}, place(*frame)));
+    }
     if(!is_in_front(document, main)) {
       label = "Edit Main Component";
       commands.push_back(std::make_unique<ArrangeCommand>(

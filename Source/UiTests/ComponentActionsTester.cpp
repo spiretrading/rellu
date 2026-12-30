@@ -181,6 +181,38 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(place() == make_translation(750, 50));
   }
 
+  TEST_CASE("main_component_outside_canvas") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& history = editor.get_history();
+    fixture.m_component_actions->set_view_provider([] {
+      return Rect(0, 0, 1000, 1000);
+    });
+    fixture.m_component_actions->set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<RestoreMainComponentCommand>(
+      ids.m_component, make_translation(24990, 100))));
+    auto main = editor.get_selection().get_primary();
+    auto count = history.get_undo_count();
+    auto edit = [&] {
+      editor.get_selection().select(ids.m_instance);
+      REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+      REQUIRE(editor.get_selection().get_primary() == main);
+    };
+    edit();
+    REQUIRE(get_world_transform(document, main) == make_translation(545, 50));
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Edit Main Component");
+    edit();
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(editor.undo());
+    REQUIRE(
+      get_world_transform(document, main) == make_translation(24990, 100));
+    REQUIRE(editor.redo());
+    REQUIRE(get_world_transform(document, main) == make_translation(545, 50));
+  }
+
   TEST_CASE("edit_main_component_selection") {
     auto fixture = Fixture();
     auto document = Document();
