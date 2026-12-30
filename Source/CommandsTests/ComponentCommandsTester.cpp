@@ -3555,6 +3555,55 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("strayed_layer_in_resized_copy_kept_as_another_is_grouped") {
+    for(auto is_grouped : {true, false}) {
+      CAPTURE(is_grouped);
+      auto document = Document();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(NodeId(), make_header("Card"), Group());
+        transaction.append(
+          card, make_header("Plate"), make_rectangle_shape(80, 40));
+        transaction.append(card, make_header("Dot", make_translation(10, 15)),
+          make_rectangle_shape(10, 10));
+        transaction.append(card, make_header("Pin", make_translation(60, 15)),
+          make_rectangle_shape(10, 10));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, NodeId(), 200, 0);
+      auto bounds = *get_world_bounds(document, copy);
+      edit(history, copy, std::make_unique<TransformCommand>(
+        std::vector{copy}, make_rect_mapping(bounds,
+          Rect(bounds.m_x, bounds.m_y, 160, 40)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+      auto pin = document.get(copy).m_children[2];
+      {
+        auto transaction = Transaction(document);
+        materialize_reference(document, transaction, pin);
+        auto header = document.get(pin).m_header;
+        header.m_transform = make_translation(3, 5);
+        transaction.replace_header(std::move(header));
+        transaction.commit();
+      }
+      auto expected = *get_world_bounds(document, pin);
+      auto layer = std::vector{document.get(card).m_children[1]};
+      if(is_grouped) {
+        require_undoable(history, std::make_unique<GroupCommand>(layer));
+        REQUIRE(document.get(copy).m_children.size() == 3);
+      } else {
+        require_undoable(history, std::make_unique<DeleteCommand>(layer));
+        REQUIRE(document.get(copy).m_children.size() == 2);
+      }
+      REQUIRE(*get_world_bounds(document, pin) == expected);
+      require_undoable(history, std::make_unique<TranslateCommand>(
+        std::vector{document.get(card).m_children.back()}, Point(0, 2)));
+      REQUIRE(get_world_bounds(document, pin)->m_y == 17);
+    }
+  }
+
   TEST_CASE("resized_mask") {
     auto document = Document();
     auto parts = build_parts(document);

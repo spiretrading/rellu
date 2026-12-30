@@ -79,8 +79,10 @@ namespace {
     ChangeMask::BLEND_MODE | ChangeMask::ISOLATION | ChangeMask::CONSTRAINTS |
     ChangeMask::EXPORT;
 
-  constexpr auto PLACEMENT_CHANGES = LAYOUT_CHANGES | ChangeMask::TEXT |
-    ChangeMask::CHILDREN | ChangeMask::CONSTRAINTS | ChangeMask::REFERENCE;
+  constexpr auto ROOT_PLACEMENT_CHANGES = LAYOUT_CHANGES | ChangeMask::TEXT |
+    ChangeMask::CONSTRAINTS | ChangeMask::REFERENCE;
+  constexpr auto PLACEMENT_CHANGES =
+    ROOT_PLACEMENT_CHANGES | ChangeMask::CHILDREN;
   constexpr auto MAXIMUM_LAYOUT_PASSES = 8;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto SIZE_TOLERANCE = 0.5;
@@ -3156,7 +3158,9 @@ namespace {
           note_placement(id);
         }
         for(auto& change : changes.m_modified) {
-          if(is_set(change.m_mask, PLACEMENT_CHANGES) &&
+          auto placing_changes = is_definition(change.m_id) ?
+            ROOT_PLACEMENT_CHANGES : PLACEMENT_CHANGES;
+          if(is_set(change.m_mask, placing_changes) &&
               !is_fitted_background(change.m_id, edited)) {
             note_placement(change.m_id);
           }
