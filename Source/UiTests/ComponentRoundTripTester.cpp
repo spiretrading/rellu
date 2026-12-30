@@ -3121,6 +3121,56 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("own_stroke_before_first_stroke_of_main") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto plain = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, card.m_card, "Edge");
+    auto own_edge = find_layer(document, copy, "Edge");
+    auto edit = StrokeEdit();
+    edit.m_color = make_color(255, 0, 0);
+    edit.m_width = 5;
+    edit.m_dashes = std::vector{4.0, 2.0};
+    execute(editor, own_edge,
+      std::make_unique<SetStrokeCommand>(std::vector{own_edge}, edit));
+    auto own_stroke =
+      find_rendered_node(document, own_edge)->get_shape()->m_style.m_stroke;
+    REQUIRE(own_stroke->m_width == 5);
+    REQUIRE(own_stroke->m_dashes == std::vector{4.0, 2.0});
+    edit = StrokeEdit();
+    edit.m_color = make_color(0, 0, 255);
+    execute(editor, edge,
+      std::make_unique<SetStrokeCommand>(std::vector{edge}, edit));
+    auto get_stroke = [&] (const Document& document, const NodeId& id) {
+      return *find_rendered_node(document, id)->get_shape()->m_style.m_stroke;
+    };
+    REQUIRE(get_stroke(document, edge).m_width == 1);
+    REQUIRE(get_stroke(document, find_layer(document, plain, "Edge")) ==
+      get_stroke(document, edge));
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    REQUIRE(editor.undo());
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    REQUIRE(editor.redo());
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
+    auto next = Editor(reopened);
+    edit = StrokeEdit();
+    edit.m_width = 3;
+    edit.m_dashes = std::vector{1.0};
+    execute(next, edge,
+      std::make_unique<SetStrokeCommand>(std::vector{edge}, edit));
+    REQUIRE(get_stroke(reopened, edge).m_width == 3);
+    REQUIRE(get_stroke(reopened, find_layer(reopened, plain, "Edge")) ==
+      get_stroke(reopened, edge));
+    REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

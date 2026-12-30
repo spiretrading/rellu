@@ -355,9 +355,11 @@ namespace {
       [=] (const Node& node, const Node& source, Names& names) {
         auto style = get_style(node);
         auto source_style = get_style(source);
-        if(style && source_style && style->m_stroke &&
-            source_style->m_stroke && !is_same(
-              member(*style->m_stroke), member(*source_style->m_stroke))) {
+        if(!style || !source_style || !style->m_stroke) {
+          return;
+        }
+        auto stroke = source_style->m_stroke.value_or(Stroke());
+        if(!is_same(member(*style->m_stroke), member(stroke))) {
           add_name(names, name);
         }
       },
