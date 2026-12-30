@@ -2,34 +2,36 @@
 #include <cstddef>
 #include <utility>
 #include <variant>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Editor/EditContext.hpp"
 
 using namespace Rellu;
 
 namespace {
-  bool is_enterable(const Node& node) {
-    if(node.get_group()) {
-      return true;
-    } else if(auto shape = node.get_shape()) {
-      return std::holds_alternative<CompoundShape>(shape->m_geometry);
-    }
-    return false;
-  }
-
   std::vector<NodeId> get_enterable_ancestors(
       const Document& document, const NodeId& id) {
     auto ancestors = std::vector<NodeId>();
     auto node = document.find(id);
     while(node && !node->m_parent.is_nil()) {
       node = document.find(node->m_parent);
-      if(node && is_enterable(*node)) {
+      if(node && is_enterable(document, node->get_id())) {
         ancestors.push_back(node->get_id());
       }
     }
     std::reverse(ancestors.begin(), ancestors.end());
     return ancestors;
   }
+}
+
+bool Rellu::is_enterable(const Document& document, const NodeId& id) {
+  auto node = find_rendered_node(document, id);
+  if(!node) {
+    return false;
+  }
+  auto shape = node->get_shape();
+  return node->get_group() || shape &&
+    std::holds_alternative<CompoundShape>(shape->m_geometry);
 }
 
 EditContext::EditContext(Document& document)
@@ -156,8 +158,7 @@ NodeId EditContext::get_scope() const {
 }
 
 bool EditContext::enter(const NodeId& container) {
-  auto node = m_document->find(container);
-  if(!node || !is_enterable(*node)) {
+  if(!is_enterable(*m_document, container)) {
     return false;
   }
   auto artboard = find_artboard(*m_document, container);
@@ -215,34 +216,6 @@ void EditContext::enclose(const std::vector<NodeId>& nodes) {
     }
   }
   m_signal();
-}
-
-NodeId EditContext::find_wrapper_container(
-    const std::vector<NodeId>& nodes) const {
-  auto container = m_container;
-  if(container.is_nil() || nodes.empty()) {
-    return container;
-  }
-  auto id = nodes.front();
-  while(auto node = m_document->find(id)) {
-    if(node->m_parent == m_container) {
-      return container;
-    }
-    id = node->m_parent;
-    auto parent = m_document->find(id);
-    if(!parent) {
-      break;
-    }
-    if(!parent->get_reference()) {
-      container = m_container;
-    } else if(container == m_container &&
-        std::ranges::all_of(nodes, [&] (const auto& node) {
-          return is_ancestor(*m_document, id, node);
-        })) {
-      container = id;
-    }
-  }
-  return m_container;
 }
 
 void EditContext::restore_container(const NodeId& container) {

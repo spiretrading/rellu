@@ -7,6 +7,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CornerRadiusCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
@@ -223,6 +224,73 @@ TEST_SUITE("SelectTool") {
     click(tools, Point(420, 170));
     REQUIRE(context.get_container().is_nil());
     REQUIRE(selection.get_nodes() == std::vector{board.m_rectangle});
+  }
+
+  TEST_CASE("entered_group_of_copy") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto inner = NodeId();
+    {
+      auto transaction = Transaction(document);
+      inner = transaction.append(board.m_group,
+        make_header("Inner", make_translation(0, 60)), Group());
+      add_rectangle(transaction, inner, Rect(0, 0, 40, 40));
+      add_rectangle(transaction, inner, Rect(60, 0, 40, 40));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto is_grid = false;
+    SUBCASE("group") {}
+    SUBCASE("repeat_grid") {
+      is_grid = true;
+      REQUIRE(editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{inner})));
+    }
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{board.m_group}))).
+        get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(component, board.m_artboard,
+        make_translation(50, 250)))).get_instance();
+    auto nested = document.get_children(instance).back();
+    auto container = nested;
+    if(is_grid) {
+      container = document.get_children(nested).front();
+    }
+    auto leaf = document.get_children(container).front();
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    auto double_click = [&] {
+      click(tools, Point(170, 430));
+      tools.double_click(make_event(Point(170, 430), Qt::LeftButton,
+        Qt::LeftButton, Qt::NoModifier));
+      tools.release(make_event(
+        Point(170, 430), Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    };
+    double_click();
+    REQUIRE(context.get_container() == instance);
+    REQUIRE(selection.get_nodes() == std::vector{nested});
+    double_click();
+    REQUIRE(context.get_container() == container);
+    REQUIRE(selection.get_nodes() == std::vector{leaf});
+    REQUIRE(document.get(nested).get_reference());
+    type(tools, Qt::Key_Escape);
+    REQUIRE(context.get_container() == instance);
+    REQUIRE(selection.get_nodes() == std::vector{nested});
+    if(!is_grid) {
+      double_click();
+      tools.set_tool("rectangle");
+      drag(tools, Point(260, 420), Point(280, 440));
+      REQUIRE(document.get(selection.get_primary()).m_parent == nested);
+      REQUIRE(get_bounds(document, selection.get_primary()) ==
+        Rect(260, 420, 20, 20));
+      REQUIRE(document.get_children(inner).size() == 2);
+      REQUIRE(editor.undo());
+      REQUIRE(document.get(nested).get_reference());
+      REQUIRE(document.get_children(nested).size() == 2);
+    }
   }
 
   TEST_CASE("instance_text") {

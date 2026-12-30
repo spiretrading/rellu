@@ -206,7 +206,7 @@ bool ToolContext::cancel_editing() {
     auto container = edit.get_container();
     edit.exit();
     if(auto node = get_document().find(container); node &&
-        is_repeat_grid(get_document(), node->m_parent) &&
+        is_shown_as_repeat_grid(get_document(), node->m_parent) &&
         edit.get_container() == node->m_parent) {
       container = node->m_parent;
       edit.exit();

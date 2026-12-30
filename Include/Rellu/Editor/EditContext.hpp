@@ -23,6 +23,14 @@ namespace Rellu {
   };
 
   /**
+   * Tests whether a node can be entered to edit its content, as groups and
+   * compound shapes can, also those a component's copy shows.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool is_enterable(const Document& document, const NodeId& id);
+
+  /**
    * Where the user is working in a document: the container entered for
    * editing, the active artboard, the node under the pointer and the
    * interactions being edited. A removed container gives way to its nearest
@@ -116,13 +124,6 @@ namespace Rellu {
        * @param nodes The nodes.
        */
       void enclose(const std::vector<NodeId>& nodes);
-
-      /**
-       * Returns the container that a node made around others belongs to.
-       * @param nodes The nodes to wrap.
-       * @return The container's id, or nil for the top level.
-       */
-      NodeId find_wrapper_container(const std::vector<NodeId>& nodes) const;
 
       /**
        * Enters the container an undoable step records, leaving every

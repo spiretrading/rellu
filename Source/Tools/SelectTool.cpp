@@ -123,15 +123,6 @@ namespace {
     return modifiers.testFlag(Qt::ControlModifier);
   }
 
-  bool is_enterable(const Node& node) {
-    if(node.get_group()) {
-      return true;
-    } else if(auto shape = node.get_shape()) {
-      return std::holds_alternative<CompoundShape>(shape->m_geometry);
-    }
-    return false;
-  }
-
   bool is_artboard(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     return node && node->get_artboard();
@@ -894,15 +885,14 @@ void SelectTool::double_click(
     context.request_tool("path_edit");
     return;
   }
-  if(!node || !is_enterable(*node) || target == hit) {
+  if(!is_enterable(document, target) || target == hit) {
     return;
   }
   if(!edit.enter(target)) {
     return;
   }
   auto inner = edit.resolve(hit);
-  if(is_repeat_grid(document, target) && inner != hit &&
-      document.find(inner) && is_enterable(document.get(inner)) &&
+  if(is_shown_as_repeat_grid(document, target) && inner != hit &&
       edit.enter(inner)) {
     inner = edit.resolve(hit);
   }
@@ -1235,10 +1225,7 @@ NodeId SelectTool::resolve_target(ToolContext& context, const NodeId& hit,
   if(is_control(modifiers)) {
     if(is_entering) {
       auto node = document.find(hit);
-      auto parent = node ? document.find(node->m_parent) : nullptr;
-      if(parent && is_enterable(*parent)) {
-        edit.enter(parent->get_id());
-      } else {
+      if(!node || !edit.enter(node->m_parent)) {
         while(!edit.get_container().is_nil()) {
           edit.exit();
         }

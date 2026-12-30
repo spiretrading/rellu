@@ -2,6 +2,7 @@
 #include <cmath>
 #include <optional>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
@@ -505,7 +506,8 @@ NodeId Rellu::find_drawing_parent(const ToolContext& context, Point point) {
   auto container = context.get_editor().get_context().get_container();
   auto current = container;
   while(auto node = document.find(current)) {
-    if(auto group = node->get_group()) {
+    auto rendered = find_rendered_node(document, current);
+    if(auto group = rendered ? rendered->get_group() : nullptr) {
       if(group->m_repeat_grid && current == container) {
         return find_drawing_parent(document, point);
       }
