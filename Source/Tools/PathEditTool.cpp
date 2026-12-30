@@ -562,6 +562,7 @@ void PathEditTool::click_away(ToolContext& context) {
   if(target.is_nil()) {
     editor.get_selection().clear();
   } else {
+    editor.get_context().enclose(std::vector{target});
     editor.get_selection().select(target);
   }
 }

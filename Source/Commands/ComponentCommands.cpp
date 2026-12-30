@@ -1637,6 +1637,9 @@ void MakeComponentCommand::apply(
       transaction.replace_header(std::move(header));
     }
     auto group = GroupCommand(std::move(nodes), name);
+    if(m_container) {
+      group.set_container(*m_container);
+    }
     group.apply(document, transaction);
     m_main = group.get_group();
     if(constraints) {
@@ -1711,6 +1714,10 @@ void MakeComponentCommand::apply(
       }
     }
   }
+}
+
+void MakeComponentCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> MakeComponentCommand::get_selection() const {

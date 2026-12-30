@@ -21,6 +21,8 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
@@ -43,6 +45,9 @@ namespace {
       QGuiApplication::clipboard()->clear();
       add_xd_menus(m_actions);
       add_standard_commands(m_commands);
+      add_repeat_grid_commands(m_commands);
+      add_scroll_group_commands(m_commands);
+      add_component_commands(m_commands);
       m_edit_actions = std::make_unique<EditActions>(m_actions, m_commands);
     }
 
@@ -187,6 +192,33 @@ TEST_SUITE("EditActions") {
     fixture.m_edit_actions->set_editor(nullptr);
     REQUIRE(!fixture.is_enabled("edit.delete"));
     REQUIRE(!fixture.is_enabled("edit.select_all"));
+  }
+
+  TEST_CASE("group_container") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_editor(&editor);
+    auto nodes = std::vector{ids.m_background, ids.m_label};
+    for(auto name : {"object.group", "object.repeat_grid",
+        "object.make_component", "object.scroll_group.vertical"}) {
+      CAPTURE(name);
+      editor.get_context().enclose({});
+      editor.get_selection().select(nodes);
+      REQUIRE(actions.trigger(name));
+      auto wrapper = editor.get_selection().get_primary();
+      REQUIRE(document.get(wrapper).m_parent == ids.m_artboard);
+      REQUIRE(actions.trigger("edit.undo"));
+      REQUIRE(editor.get_context().enter(ids.m_card));
+      editor.get_selection().select(nodes);
+      REQUIRE(actions.trigger(name));
+      wrapper = editor.get_selection().get_primary();
+      REQUIRE(document.get_children(ids.m_card) == std::vector{wrapper});
+      REQUIRE(actions.trigger("edit.undo"));
+      REQUIRE(document.get_children(ids.m_card) == nodes);
+    }
   }
 
   TEST_CASE("asset_actions") {

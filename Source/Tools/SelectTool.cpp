@@ -716,6 +716,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
         m_removed = find_selected_ancestor(document, selection, target);
         if(m_removed.is_nil()) {
           selection.add(target);
+          edit.enclose(selection.get_nodes());
         }
       }
     } else if(!is_kept(document, selection, hit, target)) {
@@ -838,6 +839,7 @@ void SelectTool::release(ToolContext& context, const PointerEvent& event) {
   auto& selection = context.get_editor().get_selection();
   if(m_gesture == Gesture::PENDING && !m_removed.is_nil()) {
     selection.remove(m_removed);
+    context.get_editor().get_context().enclose(selection.get_nodes());
   } else if(m_gesture == Gesture::PENDING && !m_clicked.is_nil()) {
     selection.select(m_clicked);
   } else if(m_gesture == Gesture::GUIDE) {

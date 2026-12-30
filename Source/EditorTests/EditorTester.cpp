@@ -1,6 +1,11 @@
+#include <string>
+#include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -231,6 +236,100 @@ TEST_SUITE("Editor") {
     editor.select_all();
     REQUIRE(selection.get_nodes() ==
       std::vector{scene.m_ellipse, scene.m_text});
+  }
+
+  TEST_CASE("wrapper_container") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 400, 300);
+    auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+    artboard.m_frame = Rect(500, -100, 400, 300);
+    auto upper = transaction.append(NodeId(), make_header("Upper"), artboard);
+    auto add = [&] (const NodeId& parent, const std::string& name) {
+      return transaction.append(
+        parent, make_header(name), make_rectangle_shape(40, 20));
+    };
+    auto outer = transaction.append(board, make_header("Outer"), Group());
+    auto first = add(outer, "First");
+    auto inner = transaction.append(outer, make_header("Inner"), Group());
+    auto deep = add(inner, "Deep");
+    auto rest = add(inner, "Rest");
+    auto last = add(outer, "Last");
+    auto above = add(board, "Above");
+    auto remote = add(upper, "Remote");
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto registry = make_registry();
+    add_repeat_grid_commands(registry);
+    add_component_commands(registry);
+    add_path_commands(registry);
+    add_scroll_group_commands(registry);
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    for(auto name : {"object.group", "object.mask", "object.repeat_grid",
+        "object.make_component", "object.scroll_group.vertical"}) {
+      CAPTURE(name);
+      REQUIRE(context.enter(outer));
+      selection.select({first, deep});
+      REQUIRE(editor.execute(registry, name));
+      auto wrapper = selection.get_primary();
+      REQUIRE(document.get_children(outer) ==
+        std::vector{inner, wrapper, last});
+      REQUIRE(document.get_children(inner) == std::vector{rest});
+      context.enclose({});
+      REQUIRE(editor.undo());
+      REQUIRE(context.get_container() == outer);
+      REQUIRE(document.get_children(outer) == std::vector{first, inner, last});
+      context.enclose({});
+      REQUIRE(editor.redo());
+      REQUIRE(context.get_container() == outer);
+      REQUIRE(editor.undo());
+      context.enclose({});
+      selection.select({first, deep});
+      REQUIRE(editor.execute(registry, name));
+      REQUIRE(document.get_children(board) ==
+        std::vector{outer, selection.get_primary(), above});
+      REQUIRE(editor.undo());
+    }
+    context.enclose({});
+    selection.select({deep, rest, remote});
+    REQUIRE(editor.execute(registry, "object.group"));
+    REQUIRE(document.get_children(upper) ==
+      std::vector{selection.get_primary()});
+    REQUIRE(editor.undo());
+    REQUIRE(context.enter(inner));
+    selection.select({first, above});
+    REQUIRE(editor.execute(registry, "object.group"));
+    REQUIRE(document.get_children(inner) ==
+      std::vector{deep, rest, selection.get_primary()});
+    REQUIRE(editor.undo());
+    selection.select({outer, above});
+    REQUIRE(editor.execute(registry, "object.group"));
+    REQUIRE(document.get_children(board) ==
+      std::vector{selection.get_primary()});
+    REQUIRE(editor.undo());
+    REQUIRE(context.enter(outer));
+    selection.select({deep, last});
+    REQUIRE(editor.execute(registry, "object.path.add"));
+    REQUIRE(document.get_children(outer) ==
+      std::vector{first, selection.get_primary(), inner});
+    REQUIRE(editor.undo());
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{outer}))).
+        get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, board, make_translation(0, 100)))).get_instance();
+    auto nested = document.get_children(instance)[1];
+    REQUIRE(document.get(nested).get_reference());
+    auto copies = document.get_children(nested);
+    context.enclose({copies.front()});
+    selection.select(copies.front());
+    REQUIRE(editor.execute(registry, "object.group"));
+    REQUIRE(document.get_children(nested) ==
+      std::vector{selection.get_primary(), copies.back()});
   }
 
   TEST_CASE("undo_without_records") {

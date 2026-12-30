@@ -14495,7 +14495,7 @@ TEST_SUITE("ComponentCommands") {
       std::vector{parts.m_rectangle, dot}, CompoundOperation::UNION));
     auto compound =
       dynamic_cast<const BooleanCommand&>(*made).get_compound();
-    auto copy = document.get(instance).m_children.back();
+    auto copy = document.get(instance).m_children.front();
     edit(history, copy,
       std::make_unique<SetOpacityCommand>(std::vector{copy}, 0.5));
     REQUIRE(document.get(copy).get_shape());
@@ -14503,7 +14503,7 @@ TEST_SUITE("ComponentCommands") {
       std::make_unique<ConvertToPathCommand>(std::vector{compound})));
     auto master = document.get_resources().m_components.at(component).m_master;
     for(auto& id :
-        {compound, document.get(master).m_children.back(), copy}) {
+        {compound, document.get(master).m_children.front(), copy}) {
       REQUIRE(document.get(id).m_children.empty());
       REQUIRE(std::holds_alternative<PathShape>(
         document.get(id).get_shape()->m_geometry));
@@ -14571,7 +14571,7 @@ TEST_SUITE("ComponentCommands") {
     auto require_combined = [&] {
       REQUIRE(document.get(main).m_children.size() == 2);
       REQUIRE(document.get(copy).m_children.size() == 2);
-      auto& combined = document.get(document.get(copy).m_children[1]);
+      auto& combined = document.get(document.get(copy).m_children.front());
       REQUIRE(combined.m_children.size() == operands.size());
       auto colors = std::vector<Color>();
       for(auto& child : combined.m_children) {
