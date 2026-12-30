@@ -406,6 +406,40 @@ TEST_SUITE("PenTool") {
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
   }
 
+  TEST_CASE("curved_continuation") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(setup.m_document);
+      auto outline = Path();
+      outline.move_to(Point(50, 50));
+      outline.cubic_to(Point(50, 20), Point(130, 40), Point(150, 50));
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      id = transaction.append(
+        setup.m_artboard, make_header("Arc"), std::move(shape));
+      transaction.commit();
+    }
+    auto make_line = [&] (Point end, Point target) {
+      click(tools, end);
+      click(tools, target);
+      tools.cancel();
+      return setup.get_contours(id).front().m_anchors;
+    };
+    auto anchors = make_line(Point(250, 150), Point(350, 250));
+    REQUIRE(anchors.size() == 3);
+    REQUIRE(anchors[1].m_in == Point(130, 40));
+    REQUIRE(anchors[1].m_out == Point(170, 60));
+    REQUIRE(anchors[2] == make_anchor(Point(250, 150)));
+    anchors = make_line(Point(150, 150), Point(150, 350));
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[2].m_in == Point(50, 20));
+    REQUIRE(anchors[2].m_out == Point(50, 80));
+    REQUIRE(anchors[3] == make_anchor(Point(50, 250)));
+  }
+
   TEST_CASE("unselected_continuation") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

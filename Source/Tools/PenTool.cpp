@@ -111,12 +111,16 @@ namespace {
           OVERLAP_TOLERANCE) {
       anchors.pop_back();
     }
-    auto& tail = anchors.back();
-    if(anchors.size() == 1) {
-      tail.m_out = tail.m_point;
-    } else {
-      tail.m_out = tail.m_point * 2 - tail.m_in;
+    anchors.back().m_out = anchors.back().m_point;
+  }
+
+  Anchor make_tail(Contour contour, bool is_reversed) {
+    if(is_reversed) {
+      reverse(contour);
     }
+    auto tail = contour.m_anchors.back();
+    tail.m_out = tail.m_point * 2 - tail.m_in;
+    return tail;
   }
 
   struct PathEnd {
@@ -608,7 +612,7 @@ void PenTool::extend(ToolContext& context, const EditablePath& path,
     m_node = path.m_node;
     m_contour = index.m_contour;
     m_is_reversed = false;
-    m_tail = opened.m_contours[index.m_contour].m_anchors.back();
+    m_tail = make_tail(opened.m_contours[index.m_contour], m_is_reversed);
     return;
   }
   m_is_drawing = true;
@@ -616,6 +620,7 @@ void PenTool::extend(ToolContext& context, const EditablePath& path,
   m_contour = index.m_contour;
   m_is_reversed = index.m_anchor == 0 &&
     path.m_contours[index.m_contour].m_anchors.size() > 1;
+  m_tail = make_tail(path.m_contours[index.m_contour], m_is_reversed);
   editor.get_selection().select(path.m_node);
   editor.get_history().record("Extend Path", nullptr, nullptr);
 }
