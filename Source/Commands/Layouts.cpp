@@ -146,7 +146,7 @@ namespace {
 
   struct Originals {
     std::unordered_map<NodeId, const Node*> m_records;
-    std::unordered_set<NodeId> m_dirty;
+    IdSet m_dirty;
   };
 
   struct Context {
@@ -965,7 +965,7 @@ namespace {
     originals.m_records.emplace(id, record);
     auto mark = [&] (NodeId id) {
       for(auto depth = 0; !id.is_nil() && depth != MAXIMUM_DEPTH; ++depth) {
-        if(!originals.m_dirty.insert(id).second) {
+        if(!originals.m_dirty.insert(id)) {
           return;
         }
         auto entry = originals.m_records.find(id);
@@ -986,7 +986,10 @@ namespace {
 
   Originals make_originals(const Document& document) {
     auto originals = Originals();
-    for(auto& entry : document.get_original_records()) {
+    auto& records = document.get_original_records();
+    originals.m_records.reserve(records.size());
+    originals.m_dirty.reserve(records.size());
+    for(auto& entry : records) {
       add_original(document, originals, entry.first, entry.second.get());
     }
     return originals;
@@ -1844,6 +1847,20 @@ namespace {
       }
     }
     return cleared;
+  }
+
+  bool needs_original_cell(const Context& context,
+      const Originals& originals, const Node& grid, bool is_measured) {
+    if(is_measured) {
+      return true;
+    }
+    auto record = find_original(context, originals, grid.get_id());
+    if(record && record->m_children.empty()) {
+      record = find_original_source(context, originals, record);
+    }
+    return record && !record->m_children.empty() &&
+      !grid.m_children.empty() &&
+      record->m_children.front() != grid.m_children.front();
   }
 
   std::optional<OriginalCell> get_original_cell(const Context& context,
@@ -3421,6 +3438,7 @@ namespace {
       analysis.m_masks[change.m_id] |= change.m_mask;
     }
     auto originals = std::unordered_map<NodeId, const Node*>();
+    originals.reserve(document.get_original_records().size());
     for(auto& entry : document.get_original_records()) {
       if(entry.second) {
         originals.emplace(entry.first, entry.second.get());
@@ -4127,6 +4145,11 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       }
       auto& payload = *node->get_group();
       if(payload.m_repeat_grid) {
+        auto& entry = analysis.m_entries.at(id);
+        if(!entry.m_is_changed || !needs_original_cell(
+            context, originals, *node, entry.m_is_measured)) {
+          continue;
+        }
         if(auto cell = get_original_cell(context, originals, id)) {
           cells.emplace(id, *cell);
         }
