@@ -353,11 +353,13 @@ namespace Rellu {
       bool is_from_other_document(const std::string& document) const;
 
       /**
-       * Returns the number of main components held whose components have no
-       * main component in a document.
-       * @param document The document.
+       * Returns the number of main components held that a paste outside any
+       * component keeps as main components.
+       * @param document The document pasted into.
+       * @param id The id of the <i>document</i>.
        */
-      int count_missing_mains(const Document& document) const;
+      int count_missing_mains(
+        const Document& document, const std::string& id) const;
 
       /**
        * Makes a command labelled Paste Appearance giving nodes the

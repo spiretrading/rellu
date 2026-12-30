@@ -863,8 +863,8 @@ void EditActions::paste() {
       auto& document = m_editor->get_document();
       if(is_in_instance_or_grid(
           document, m_editor->get_selection().get_primary())) {
-        if(auto count = m_clipboard.count_missing_mains(document);
-            count != 0) {
+        if(auto count = m_clipboard.count_missing_mains(
+            document, target.m_document); count != 0) {
           show_conversion(MainConversion::PASTED, count);
         }
       }
