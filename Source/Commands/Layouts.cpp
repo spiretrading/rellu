@@ -556,6 +556,14 @@ namespace {
       }
     }
     auto count = entries.size();
+    auto last = count;
+    while(last != 0 && plan.m_arrivals.contains(entries[last - 1])) {
+      --last;
+    }
+    if(last != 0 && last + 1 < count) {
+      set(entries[last - 1], last == 1 ? std::optional(DEFAULT_MARGIN) :
+        get(entries[last - 2]), plan.m_arrivals.at(entries[last]));
+    }
     for(auto i = std::size_t(0); i != count; ++i) {
       auto arrival = plan.m_arrivals.find(entries[i]);
       if(arrival == plan.m_arrivals.end()) {

@@ -7,8 +7,10 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -27,9 +29,12 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
@@ -1162,6 +1167,360 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(ids.m_card).m_children.back() == copy);
     REQUIRE(get_world_transform(document, copy) ==
       get_world_transform(document, ids.m_ellipse));
+  }
+
+  TEST_CASE("stack_paste_order") {
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      auto document = Document();
+      auto artboard = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+      auto stack = NodeId();
+      auto items = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        auto header = make_header("Menu");
+        header.m_transform = make_translation(100, 100);
+        stack = transaction.append(artboard, header, Group());
+        for(auto i : {2, 1, 0}) {
+          auto item = make_header("Item");
+          item.m_transform = orientation == Orientation::VERTICAL ?
+            make_translation(0, 30 * i) : make_translation(30 * i, 0);
+          items.push_back(
+            transaction.append(stack, item, make_rectangle_shape(20, 20)));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto editor = Editor(document);
+      editor.execute(std::make_unique<SetStackCommand>(
+        std::vector{stack}, orientation, estimate_text_bounds));
+      for(auto selection : {std::vector{items[1]},
+          std::vector{items[2], items[1]}}) {
+        CAPTURE(selection.size());
+        auto clipboard = Clipboard();
+        REQUIRE(clipboard.copy(document, selection));
+        auto target = make_target(selection, std::nullopt);
+        target.m_container = stack;
+        auto index = document.get(stack).m_children.size();
+        for(auto& item : selection) {
+          index = std::min(index, static_cast<std::size_t>(std::ranges::find(
+            document.get(stack).m_children, item) -
+            document.get(stack).m_children.begin()));
+        }
+        auto places = std::vector<Matrix>();
+        for(auto& item : items) {
+          places.push_back(get_transform(document, item));
+        }
+        REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+        auto& children = document.get(stack).m_children;
+        auto copies = editor.get_selection().get_nodes();
+        REQUIRE(copies.size() == selection.size());
+        for(auto i = std::size_t(0); i != copies.size(); ++i) {
+          REQUIRE(std::ranges::count(copies, children[index + i]) == 1);
+        }
+        REQUIRE(get_transform(document, items[1]) == places[1]);
+        REQUIRE(get_transform(document, items[2]) == places[2]);
+        editor.undo();
+      }
+    }
+  }
+
+  TEST_CASE("stack_paste_reaches_copies") {
+    enum class Place { MAIN, COPY, CHANGED_COPY, GRID };
+    for(auto place : {
+        Place::MAIN, Place::COPY, Place::CHANGED_COPY, Place::GRID}) {
+      for(auto i = std::size_t(0); i != 4; ++i) {
+        CAPTURE(static_cast<int>(place));
+        CAPTURE(i);
+        auto document = Document();
+        auto board = add_artboard(document, "Board", Rect(0, 0, 900, 900));
+        auto card = NodeId();
+        auto list = NodeId();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(board, make_header("Card"), Group());
+          list = transaction.append(card, make_header("List"), Group());
+          for(auto y : {84, 59, 31, 0}) {
+            auto item = make_header("Item");
+            item.m_transform = make_translation(0, y);
+            transaction.append(list, item, make_rectangle_shape(20, 20));
+          }
+          transaction.commit();
+        }
+        auto editor = Editor(document);
+        editor.execute(std::make_unique<SetStackCommand>(
+          std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+        auto lists = std::vector{list};
+        if(place == Place::GRID) {
+          editor.execute(
+            std::make_unique<RepeatGridCommand>(std::vector{list}));
+          auto grid = document.get(card).m_children.front();
+          list = document.get(grid).m_children.front();
+          lists = {list};
+        } else {
+          editor.execute(
+            std::make_unique<MakeComponentCommand>(std::vector{card}));
+          auto main = editor.get_selection().get_nodes().front();
+          auto component = get_role(document, main).m_component;
+          for(auto j = 0; j != 2; ++j) {
+            editor.execute(std::make_unique<InsertInstanceCommand>(
+              component, board, make_translation(200 + 100 * j, 20)));
+            auto copy = editor.get_selection().get_nodes().front();
+            lists.push_back(document.get(copy).m_children.front());
+          }
+          editor.execute(std::make_unique<MakeEditableCommand>(
+            std::vector{lists[2]}, "Edit"));
+          auto item = document.get(lists[2]).m_children[1];
+          editor.execute(std::make_unique<SetFillCommand>(
+            std::vector{item}, Fill(SolidFill(make_color(0, 255, 0)))));
+          if(place == Place::COPY) {
+            list = lists[1];
+          } else if(place == Place::CHANGED_COPY) {
+            list = lists[2];
+          }
+        }
+        if(document.get(list).m_children.empty()) {
+          editor.execute(std::make_unique<MakeEditableCommand>(
+            std::vector{list}, "Edit"));
+        }
+        auto read = [&] (const Document& document, const NodeId& id) {
+          auto items = std::vector<std::pair<double, double>>();
+          auto children = document.get(id).m_children;
+          if(children.empty()) {
+            children = find_rendered_node(document, id)->m_children;
+          }
+          for(auto& child : children) {
+            items.emplace_back(get_transform(document, child).m_ty,
+              get_item_margin(document, child).value_or(-1));
+          }
+          return items;
+        };
+        auto original =
+          std::vector<std::pair<double, double>>({{84, -1}, {59, 5}, {31, 8},
+            {0, 11}});
+        auto pasted = original;
+        pasted.insert(pasted.begin() + i, original[i]);
+        if(i == 0) {
+          pasted[1].second = 5;
+        }
+        auto y = 0.0;
+        for(auto& item : pasted | std::views::reverse) {
+          item.first = y;
+          y += 20 + item.second;
+        }
+        auto item = document.get(list).m_children[i];
+        auto clipboard = Clipboard();
+        REQUIRE(clipboard.copy(document, {item}));
+        auto target = make_target({item}, std::nullopt);
+        target.m_container = list;
+        auto take = [&] {
+          auto nodes = std::unordered_map<NodeId, Node>();
+          document.get_nodes().for_each([&] (const auto& node) {
+            nodes.emplace(node.get_id(), node);
+          });
+          return nodes;
+        };
+        auto before = take();
+        REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+        REQUIRE(document.get(list).m_children[i] ==
+          editor.get_selection().get_primary());
+        REQUIRE(document.get(list).m_children[i + 1] == item);
+        auto require_pasted = [&] (const Document& document) {
+          for(auto& id : lists) {
+            REQUIRE(read(document, id) ==
+              (place == Place::MAIN || id == list ? pasted : original));
+          }
+        };
+        require_pasted(document);
+        auto after = take();
+        editor.undo();
+        REQUIRE(take() == before);
+        editor.redo();
+        REQUIRE(take() == after);
+        auto reopened = Document();
+        import_xd(XdPackage(write_xd(document)), reopened);
+        require_pasted(reopened);
+      }
+    }
+  }
+
+  TEST_CASE("stack_paste_from_elsewhere") {
+    for(auto is_background_selected : {false, true}) {
+      CAPTURE(is_background_selected);
+      auto document = Document();
+      auto artboard = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+      auto stack = NodeId();
+      auto items = std::vector<NodeId>();
+      auto sources = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        for(auto y : {300, 330}) {
+          auto header = make_header("Source " + std::to_string(y));
+          header.m_transform = make_translation(0, y);
+          sources.push_back(transaction.append(
+            artboard, header, make_rectangle_shape(20, 20)));
+        }
+        stack = transaction.append(artboard, make_header("List"), Group());
+        items.push_back(transaction.append(
+          stack, make_header("Panel"), make_rectangle_shape(200, 200)));
+        for(auto y : {100, 60, 30}) {
+          auto header = make_header("Item");
+          header.m_transform = make_translation(10, y);
+          items.push_back(transaction.append(
+            stack, header, make_rectangle_shape(20, 20)));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto editor = Editor(document);
+      editor.execute(std::make_unique<SetPaddingCommand>(
+        std::vector{stack}, true, estimate_text_bounds));
+      editor.execute(std::make_unique<SetStackCommand>(
+        std::vector{stack}, Orientation::VERTICAL, estimate_text_bounds));
+      REQUIRE(document.get(stack).get_group()->m_stack->m_has_background);
+      auto clipboard = Clipboard();
+      REQUIRE(clipboard.copy(document, sources));
+      auto target = make_target(std::vector<NodeId>(), std::nullopt);
+      if(is_background_selected) {
+        target.m_selection = {items[0]};
+      }
+      target.m_container = stack;
+      REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+      auto& children = document.get(stack).m_children;
+      REQUIRE(children.size() == 6);
+      REQUIRE(children[0] == items[0]);
+      REQUIRE(children[3] == items[1]);
+      REQUIRE(document.get(children[1]).m_header.m_name == "Source 330");
+      REQUIRE(document.get(children[2]).m_header.m_name == "Source 300");
+      auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.at(items[2]) == 20);
+      REQUIRE(spacing.at(items[1]) == 20);
+      REQUIRE(spacing.at(children[2]) == 10);
+      REQUIRE(get_transform(document, items[1]).m_ty == 100);
+      REQUIRE(get_transform(document, children[2]).m_ty == 140);
+      REQUIRE(get_transform(document, children[1]).m_ty == 170);
+    }
+  }
+
+  TEST_CASE("stack_paste_margin") {
+    auto document = Document();
+    auto artboard = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto stack = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("Menu");
+      header.m_transform = make_translation(100, 100);
+      stack = transaction.append(artboard, header, Group());
+      auto panel = make_header("Panel");
+      panel.m_transform = make_translation(0, 5);
+      item = transaction.append(stack, panel, make_rectangle_shape(40, 114));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{stack}, Orientation::VERTICAL, estimate_text_bounds));
+    auto place = get_transform(document, item);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {item}));
+    auto target = make_target({item}, std::nullopt);
+    target.m_container = stack;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(document.get(stack).m_children ==
+      std::vector<NodeId>{copy, item});
+    REQUIRE(get_transform(document, item) == place);
+    auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
+    REQUIRE(spacing.contains(item));
+    REQUIRE(spacing.at(item) == 10);
+    REQUIRE(!spacing.contains(copy));
+    REQUIRE(get_transform(document, copy) == make_translation(0, 129));
+  }
+
+  TEST_CASE("stack_paste_cell_margins") {
+    auto document = Document();
+    auto artboard = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto stack = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("List");
+      header.m_transform = make_translation(100, 100);
+      stack = transaction.append(artboard, header, Group());
+      for(auto [name, y, height] : {std::tuple("Fourth", 115, 26),
+          std::tuple("Third", 89, 26), std::tuple("Second", 83, 1),
+          std::tuple("First", 52, 26)}) {
+        auto item = make_header(name);
+        item.m_transform = make_translation(0, y);
+        items.push_back(transaction.append(
+          stack, item, make_rectangle_shape(100, height)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{stack}, Orientation::VERTICAL, estimate_text_bounds));
+    auto selection = std::vector{items[3], items[1]};
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, selection));
+    auto target = make_target(selection, std::nullopt);
+    target.m_container = stack;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto& children = document.get(stack).m_children;
+    REQUIRE(children.size() == 6);
+    REQUIRE(children[0] == items[0]);
+    REQUIRE(children[3] == items[1]);
+    auto third = children[1];
+    auto first = children[2];
+    REQUIRE(document.get(third).m_header.m_name == "Third");
+    REQUIRE(document.get(first).m_header.m_name == "First");
+    auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
+    REQUIRE(spacing.at(first) == 11);
+    REQUIRE(spacing.at(third) == 0);
+    REQUIRE(get_transform(document, first) == make_translation(0, 115));
+    REQUIRE(get_transform(document, third) == make_translation(0, 152));
+    REQUIRE(get_transform(document, items[0]) == make_translation(0, 178));
+    REQUIRE(get_transform(document, items[1]) == make_translation(0, 89));
+    REQUIRE(get_transform(document, items[3]) == make_translation(0, 52));
+  }
+
+  TEST_CASE("stack_paste_overlapping_cells") {
+    auto document = Document();
+    auto artboard = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto stack = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto header = make_header("List");
+      header.m_transform = make_translation(100, 100);
+      stack = transaction.append(artboard, header, Group());
+      for(auto [name, y, height] : {std::tuple("Bottom", 60, 20),
+          std::tuple("Middle", 45, 20), std::tuple("Top", 30, 40)}) {
+        auto item = make_header(name);
+        item.m_transform = make_translation(0, y);
+        items.push_back(transaction.append(
+          stack, item, make_rectangle_shape(100, height)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{stack}, Orientation::VERTICAL, estimate_text_bounds));
+    auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
+    REQUIRE(spacing.at(items[2]) == -25);
+    auto selection = std::vector{items[2], items[0]};
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, selection));
+    auto target = make_target(selection, std::nullopt);
+    target.m_container = stack;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto& children = document.get(stack).m_children;
+    REQUIRE(children.size() == 5);
+    REQUIRE(document.get(children[1]).m_header.m_name == "Top");
+    auto& pasted = document.get(stack).get_group()->m_stack->m_spacing;
+    REQUIRE(pasted.at(children[1]) == -25);
   }
 
   TEST_CASE("selected_artboards") {

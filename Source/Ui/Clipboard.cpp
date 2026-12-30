@@ -5,6 +5,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -38,6 +39,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -795,6 +797,7 @@ struct Clipboard::Content {
     Matrix m_local;
     std::optional<Point> m_offset;
     std::optional<Rect> m_bounds;
+    std::optional<double> m_margin;
     std::vector<Entry> m_nodes;
   };
 
@@ -1341,6 +1344,7 @@ struct Clipboard::Content {
             Point(origin.m_x - frame.m_x, origin.m_y - frame.m_y);
         }
       }
+      tree.m_margin = get_item_margin(document, root);
       tree.m_nodes = collect(document, root, visited, states, components);
       release_instances(document, root, tree.m_nodes);
       content->m_trees.push_back(std::move(tree));
@@ -2060,6 +2064,8 @@ class Clipboard::PasteCommand : public Command {
       auto& trees = m_content->m_trees;
       auto namer = std::optional<std::string>();
       auto copies = std::vector<NodeId>();
+      auto stacked = std::unordered_map<NodeId, std::size_t>();
+      auto cells = std::unordered_map<NodeId, std::vector<NodeId>>();
       for(auto i = std::size_t(0); i != trees.size(); ++i) {
         auto& tree = trees[i];
         auto delta = Point(round_delta(placement.m_deltas[i].m_x),
@@ -2082,8 +2088,22 @@ class Clipboard::PasteCommand : public Command {
           !placement.m_target.is_nil() &&
           tree.m_artboard != placement.m_target) ||
           has_image_fill(copy.second);
-        auto id = transaction.append(
-          container, std::move(copy.first), std::move(copy.second));
+        auto index = stacked.find(container);
+        if(index == stacked.end()) {
+          if(auto start = find_stack_index(document, container)) {
+            index = stacked.emplace(container, *start).first;
+          }
+        }
+        auto id = NodeId();
+        if(index != stacked.end()) {
+          copy.first.m_stack_margin = tree.m_margin;
+          id = transaction.insert(container, index->second++,
+            std::move(copy.first), std::move(copy.second));
+          cells[container].push_back(id);
+        } else {
+          id = transaction.append(
+            container, std::move(copy.first), std::move(copy.second));
+        }
         if(m_content->m_anchored.empty()) {
           insert_descendants(transaction, tree.m_nodes, mapping);
         } else {
@@ -2096,10 +2116,93 @@ class Clipboard::PasteCommand : public Command {
       }
       insert_states(transaction, mapping);
       add_interactions(document, transaction, mapping);
+      for(auto& [stack, stacked_cells] : cells) {
+        arrange_cells(document, transaction, stack, stacked_cells);
+      }
       if(placement.m_is_overflowing && copies.size() > 1) {
         copies = {group(document, transaction, copies)};
       }
       m_copies.insert(m_copies.end(), copies.begin(), copies.end());
+    }
+
+    void arrange_cells(const Document& document, Transaction& transaction,
+        const NodeId& stack, const std::vector<NodeId>& cells) const {
+      if(cells.size() < 2) {
+        return;
+      }
+      struct Span {
+        NodeId m_id;
+        double m_start;
+        double m_end;
+      };
+      auto is_vertical = find_rendered_node(document, stack)->get_group()->
+        m_stack->m_orientation == Orientation::VERTICAL;
+      auto measurer = m_content->m_measurer ? m_content->m_measurer :
+        TextMeasurer(estimate_text_bounds);
+      auto spans = std::vector<Span>();
+      for(auto& cell : cells) {
+        auto bounds =
+          get_local_bounds(document, cell, BoundsType::GEOMETRY, measurer);
+        if(!bounds) {
+          return;
+        }
+        auto placed = document.get(cell).m_header.m_transform.map(*bounds);
+        if(is_vertical) {
+          spans.emplace_back(cell, placed.m_y, placed.m_y + placed.m_height);
+        } else {
+          spans.emplace_back(cell, placed.m_x, placed.m_x + placed.m_width);
+        }
+      }
+      std::ranges::stable_sort(spans, std::ranges::greater(), &Span::m_start);
+      auto& children = document.get(stack).m_children;
+      auto index = static_cast<std::size_t>(
+        std::ranges::find(children, cells.front()) - children.begin());
+      for(auto i = std::size_t(0); i != spans.size(); ++i) {
+        if(document.get(stack).m_children[index + i] != spans[i].m_id) {
+          transaction.move(spans[i].m_id, stack, index + i);
+        }
+      }
+      for(auto i = std::size_t(1); i != spans.size(); ++i) {
+        if(spans[i].m_end > spans[i - 1].m_start) {
+          return;
+        }
+      }
+      for(auto i = std::size_t(1); i != spans.size(); ++i) {
+        auto header = document.get(spans[i].m_id).m_header;
+        header.m_stack_margin = spans[i - 1].m_start - spans[i].m_end;
+        transaction.replace_header(std::move(header));
+      }
+    }
+
+    std::optional<std::size_t> find_stack_index(
+        const Document& document, const NodeId& container) const {
+      auto rendered = find_rendered_node(document, container);
+      auto group = rendered ? rendered->get_group() : nullptr;
+      if(!group || !group->m_stack) {
+        return std::nullopt;
+      }
+      auto& selection = m_target.m_selection;
+      auto& children = document.get(container).m_children;
+      auto has_background =
+        group->m_stack->m_has_background && !children.empty();
+      if(selection.empty() || has_background &&
+          std::ranges::contains(selection, children.front())) {
+        return static_cast<std::size_t>(has_background);
+      }
+      auto first = document.find(selection.front());
+      if(!first || first->m_parent != container) {
+        return std::nullopt;
+      }
+      auto index = children.size();
+      for(auto& id : selection) {
+        auto position = std::ranges::find(children, id);
+        if(position == children.end()) {
+          return std::nullopt;
+        }
+        index = std::min(index,
+          static_cast<std::size_t>(position - children.begin()));
+      }
+      return index;
     }
 
     NodeId find_container(const Document& document, const NodeId& artboard,
