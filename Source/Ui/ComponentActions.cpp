@@ -19,7 +19,6 @@ namespace {
   const auto ADD_STATE = "component.add_state";
   const auto ADD_HOVER_STATE = "component.add_hover_state";
   const auto ADD_TOGGLE_STATE = "component.add_toggle_state";
-  const auto DELETE_STATE = "component.delete_state";
 
   void ensure(ActionRegistry& actions, const char* name, const QString& text) {
     if(!actions.find(name)) {
@@ -59,7 +58,6 @@ ComponentActions::ComponentActions(ActionRegistry& actions)
   ensure(actions, ADD_STATE, "New State");
   ensure(actions, ADD_HOVER_STATE, "Hover State");
   ensure(actions, ADD_TOGGLE_STATE, "Toggle State");
-  ensure(actions, DELETE_STATE, "Delete State");
   actions.set_handler(EDIT_MAIN, [this] {
     auto component = get_selected_component();
     if(!component.is_nil()) {
@@ -96,7 +94,6 @@ ComponentActions::ComponentActions(ActionRegistry& actions)
   actions.set_handler(ADD_TOGGLE_STATE, [this] {
     add_state(StateKind::TOGGLE);
   });
-  actions.set_handler(DELETE_STATE, [this] { delete_state(); });
   update();
 }
 
@@ -247,9 +244,6 @@ void ComponentActions::update() {
     !has_trigger([] (const Trigger& trigger) {
       return std::holds_alternative<TapTrigger>(trigger);
     }));
-  auto has_state = is_main_editable && !get_instance_role(
-    m_editor->get_document().get(main))->m_state.is_nil();
-  m_actions->set_enabled(DELETE_STATE, has_state);
 }
 
 std::vector<NodeId> ComponentActions::find_revealed_instances() const {
@@ -322,24 +316,6 @@ void ComponentActions::add_state(StateKind kind) {
   try {
     m_editor->execute(std::make_unique<AddStateCommand>(
       component, make_state_name(document, component, kind), kind));
-  } catch(const std::exception&) {}
-  update();
-}
-
-void ComponentActions::delete_state() {
-  auto main = get_selected_main();
-  if(main.is_nil()) {
-    return;
-  }
-  auto& document = m_editor->get_document();
-  auto& role = *get_instance_role(document.get(main));
-  if(role.m_state.is_nil()) {
-    return;
-  }
-  auto component = role.m_component;
-  auto state = role.m_state;
-  try {
-    m_editor->execute(std::make_unique<RemoveStateCommand>(component, state));
   } catch(const std::exception&) {}
   update();
 }

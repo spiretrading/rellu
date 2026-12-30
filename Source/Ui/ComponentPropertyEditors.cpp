@@ -89,6 +89,25 @@ namespace {
       role->m_component, role->m_state, name->toStdString());
   }
 
+  std::unique_ptr<Command> remove_state(const Document& document,
+      const std::vector<NodeId>& nodes, const PropertyValue& value) {
+    auto choice = std::get_if<Choice>(&value);
+    if(!choice || nodes.size() != 1) {
+      return nullptr;
+    }
+    auto role = find_role(document, nodes.front());
+    if(!role || !role->m_is_main || is_linked(document, role->m_component)) {
+      return nullptr;
+    }
+    auto component = find_component(document, role->m_component);
+    if(!component || choice->m_index < 1 || choice->m_index >
+        static_cast<int>(component->m_states.size())) {
+      return nullptr;
+    }
+    return std::make_unique<RemoveStateCommand>(
+      role->m_component, component->m_states[choice->m_index - 1].m_id);
+  }
+
   PropertyEditor make_editor(PropertySetter setter) {
     auto editor = PropertyEditor();
     editor.m_setter = std::move(setter);
@@ -100,4 +119,5 @@ void Rellu::add_component_property_editors(PropertyEditors& editors) {
   editors.add("component.name", make_editor(set_component_name));
   editors.add("component.state", make_editor(set_state));
   editors.add("component.state_name", make_editor(set_state_name));
+  editors.add("component.removed_state", make_editor(remove_state));
 }

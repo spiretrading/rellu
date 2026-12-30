@@ -297,9 +297,6 @@ namespace {
     add(section, "state", "State", Choice(index, states));
     if(instance.m_is_main) {
       add(section, "main", "Main Component", true).m_is_read_only = true;
-      if(index != 0 && !is_linked) {
-        add(section, "state_name", "State Name", states[index]);
-      }
     }
     if(is_linked) {
       add(section, "linked", "Linked", true).m_is_read_only = true;

@@ -6,8 +6,8 @@ namespace Rellu {
 
   /**
    * Adds the editors of the component section: the name of a main
-   * component's component, the state of instances and the name of the state
-   * a main component shows.
+   * component's component, the state of instances, the name of the state a
+   * main component shows and the state removed from a main component.
    * @param editors The editors to add to.
    */
   void add_component_property_editors(PropertyEditors& editors);

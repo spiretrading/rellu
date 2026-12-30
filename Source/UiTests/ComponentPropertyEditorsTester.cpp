@@ -41,7 +41,6 @@ TEST_SUITE("ComponentPropertyEditors") {
     REQUIRE(std::get<Choice>(state.m_value) ==
       Choice(0, QStringList({"Default State"})));
     REQUIRE(!find_property(properties, "component.main"));
-    REQUIRE(!find_property(properties, "component.state_name"));
     auto editors = PropertyEditors();
     add_component_property_editors(editors);
     auto history = History(document);
@@ -116,8 +115,6 @@ TEST_SUITE("ComponentPropertyEditors") {
     REQUIRE(get(properties, "component.main").m_is_read_only);
     REQUIRE(std::get<Choice>(get(properties, "component.state").m_value) ==
       Choice(1, QStringList({"Default State", "Pressed"})));
-    REQUIRE(to_text(get(properties, "component.state_name").m_value) ==
-      "Pressed");
     auto editors = PropertyEditors();
     add_component_property_editors(editors);
     apply(history, editors, "component.state_name", ids.m_card,
@@ -135,5 +132,15 @@ TEST_SUITE("ComponentPropertyEditors") {
     apply(history, editors, "component.state", ids.m_card,
       Choice(1, QStringList({"Default State", "Active"})));
     REQUIRE(get_instance_role(document.get(ids.m_card))->m_state == state);
+    auto& remove = editors.find("component.removed_state")->m_setter;
+    auto options = QStringList({"Default State", "Active"});
+    REQUIRE(!remove(document, std::vector{ids.m_card}, Choice(0, options)));
+    REQUIRE(!remove(document, std::vector{ids.m_card}, Choice(2, options)));
+    apply(history, editors, "component.removed_state", ids.m_card,
+      Choice(1, options));
+    REQUIRE(history.get_undo_label() == "Delete State");
+    REQUIRE(document.get_resources().m_components.at(component).m_states.
+      empty());
+    REQUIRE(get_instance_role(document.get(ids.m_card))->m_state.is_nil());
   }
 }

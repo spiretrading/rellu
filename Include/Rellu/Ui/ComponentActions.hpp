@@ -12,11 +12,11 @@ namespace Rellu {
 
   /**
    * Handles the actions navigating between component instances and their
-   * main components, and the actions adding and deleting the states of the
-   * selected main component: object.edit_main_component,
-   * object.previous_instance, object.reveal_component, component.add_state,
-   * component.add_hover_state, component.add_toggle_state and
-   * component.delete_state, enabling each while it applies to the selection.
+   * main components, and the actions adding states to the selected main
+   * component: object.edit_main_component, object.previous_instance,
+   * object.reveal_component, component.add_state, component.add_hover_state
+   * and component.add_toggle_state, enabling each while it applies to the
+   * selection.
    * Back to Previous Instance applies while the selection starts within the
    * main component last edited. Edit Main Component applies while every
    * selected node lies in an instance of the same component.
@@ -98,7 +98,6 @@ namespace Rellu {
       ComponentId get_selected_component() const;
       NodeId get_selected_main() const;
       void add_state(StateKind kind);
-      void delete_state();
   };
 }
 

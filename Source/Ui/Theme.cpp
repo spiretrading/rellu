@@ -370,6 +370,14 @@ QLabel#state_label {
 QLabel#state_label:disabled {
   color: #B8B8B8;
 }
+QLineEdit#state_name {
+  background: #FFFFFF;
+  border: 1px solid #1592E6;
+  color: #3F3F3F;
+  font-size: 12px;
+  padding: 0px;
+  selection-background-color: #2680EB;
+}
 QToolButton#state_action {
   background: transparent;
   border: none;

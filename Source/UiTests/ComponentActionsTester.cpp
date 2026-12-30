@@ -114,7 +114,6 @@ TEST_SUITE("ComponentActions") {
     editor.get_selection().select(ids.m_instance);
     fixture.m_actions.trigger("object.edit_main_component");
     auto main = find_main_component(document, ids.m_component);
-    REQUIRE(!fixture.is_enabled("component.delete_state"));
     REQUIRE(fixture.m_actions.trigger("component.add_hover_state"));
     auto& component = document.get_resources().m_components.at(
       ids.m_component);
@@ -122,18 +121,15 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(component.m_states.front().m_name == "Hover State");
     REQUIRE(get_instance_role(document.get(main))->m_state ==
       component.m_states.front().m_id);
-    REQUIRE(fixture.is_enabled("component.delete_state"));
     REQUIRE(!fixture.is_enabled("component.add_hover_state"));
     REQUIRE(fixture.is_enabled("component.add_toggle_state"));
     REQUIRE(fixture.m_actions.trigger("component.add_toggle_state"));
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
       m_states.back().m_name == "Toggle State");
     REQUIRE(!fixture.is_enabled("component.add_toggle_state"));
-    REQUIRE(fixture.m_actions.trigger("component.delete_state"));
-    REQUIRE(document.get_resources().m_components.at(ids.m_component).
-      m_states.size() == 1);
+    editor.execute(std::make_unique<RemoveStateCommand>(ids.m_component,
+      get_instance_role(document.get(main))->m_state));
     REQUIRE(get_instance_role(document.get(main))->m_state.is_nil());
-    REQUIRE(!fixture.is_enabled("component.delete_state"));
     REQUIRE(fixture.m_actions.trigger("component.add_state"));
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
       m_states.back().m_name == "State 3");

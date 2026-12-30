@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QConicalGradient>
+#include <QContextMenuEvent>
 #include <QFocusEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -109,6 +110,8 @@ namespace {
   constexpr auto STATE_BUTTON_SIZE = 24;
   constexpr auto PENCIL_ICON_SIZE = 13;
   constexpr auto STATE_PLUS_ICON_SIZE = 16;
+  constexpr auto STATE_NAME_HEIGHT = 24;
+  constexpr auto STATE_NAME_LENGTH = 150;
   constexpr auto CONTENT_BLOCK_TOP = 6;
   constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
   constexpr auto BOOLEAN_ICON_SIZE = 23;
@@ -534,6 +537,7 @@ namespace {
     std::function<void (const std::string&, const PropertyValue&)> m_preview;
     std::function<void (const std::string&)> m_cancel;
     std::function<void ()> m_release;
+    std::function<void ()> m_edit_state_name;
     std::function<void (const std::string&, QWidget*, bool, Updater)>
       m_register;
     std::function<void (QWidget&, const std::string&)> m_pick;
@@ -794,6 +798,59 @@ namespace {
   class StateRow : public QWidget {
     public:
       std::function<void ()> m_select;
+      std::function<void (const QString& name)> m_rename;
+      std::function<void (const QPoint& position)> m_open_menu;
+      std::function<void ()> m_release;
+      QLabel* m_label = nullptr;
+
+      bool is_editing() const {
+        return m_line;
+      }
+
+      void edit() {
+        if(m_line || !m_rename) {
+          return;
+        }
+        m_line = new QLineEdit();
+        m_line->setObjectName("state_name");
+        m_line->setAccessibleName(m_label->text());
+        m_line->setFixedHeight(STATE_NAME_HEIGHT);
+        m_line->setMaxLength(std::max(
+          STATE_NAME_LENGTH, static_cast<int>(m_label->text().size())));
+        m_line->setText(m_label->text());
+        bind_field_keys(*m_line, [=, this, line = m_line] {
+          line->setText(m_label->text());
+        }, m_release);
+        QObject::connect(m_line, &QLineEdit::editingFinished, this, [this] {
+          finish();
+        });
+        auto row = static_cast<QHBoxLayout*>(layout());
+        row->insertWidget(row->indexOf(m_label), m_line, 1);
+        m_label->hide();
+        show();
+        m_line->show();
+        m_line->setFocus(Qt::OtherFocusReason);
+        m_line->selectAll();
+      }
+
+      void finish() {
+        if(!m_line) {
+          return;
+        }
+        auto line = std::exchange(m_line, nullptr);
+        auto name = line->text().trimmed();
+        auto is_focused = line->window()->focusWidget() == line;
+        line->clearFocus();
+        line->hide();
+        line->deleteLater();
+        m_label->show();
+        if(is_focused) {
+          m_release();
+        }
+        if(!name.isEmpty() && name != m_label->text()) {
+          m_rename(name);
+        }
+      }
 
     protected:
       void mousePressEvent(QMouseEvent* event) override {
@@ -804,6 +861,29 @@ namespace {
         }
         QWidget::mousePressEvent(event);
       }
+
+      void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if(event->button() == Qt::LeftButton && m_rename &&
+            property("selected").toBool() &&
+            m_label->geometry().contains(event->position().toPoint())) {
+          edit();
+          event->accept();
+          return;
+        }
+        QWidget::mouseDoubleClickEvent(event);
+      }
+
+      void contextMenuEvent(QContextMenuEvent* event) override {
+        if(m_open_menu) {
+          m_open_menu(event->globalPos());
+          event->accept();
+          return;
+        }
+        QWidget::contextMenuEvent(event);
+      }
+
+    private:
+      QLineEdit* m_line = nullptr;
   };
 
   class RenameFilter : public QObject {
@@ -1684,7 +1764,7 @@ namespace {
     layout.addWidget(row);
   }
 
-  QWidget* make_state_row(const Binding& binding, int index, bool is_main) {
+  StateRow* make_state_row(const Binding& binding, int index, bool is_main) {
     auto row = new StateRow();
     row->setObjectName("state_row");
     row->setAttribute(Qt::WA_StyledBackground);
@@ -1702,6 +1782,8 @@ namespace {
     label->setObjectName("state_label");
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(label, 1);
+    row->m_label = label;
+    row->m_release = binding.m_release;
     if(index != 0) {
       return row;
     }
@@ -1724,6 +1806,10 @@ namespace {
           menu->addAction(action);
         }
       }
+      QObject::connect(menu, &QMenu::triggered, menu,
+        [edit_state_name = binding.m_edit_state_name] {
+        edit_state_name();
+      });
       add->setMenu(menu);
       add->setPopupMode(QToolButton::InstantPopup);
       add->setEnabled(binding.m_is_enabled && !menu->isEmpty() &&
@@ -1766,31 +1852,68 @@ namespace {
       return nullptr;
     }
     auto editor = binding.m_editor(*property);
+    auto is_editable = editor && binding.m_is_enabled;
+    auto has_editor = [&] (const std::string& path) {
+      auto probe = PropertyDescriptor();
+      probe.m_path = path;
+      return is_main && is_editable && !binding.m_find("component.linked") &&
+        binding.m_editor(probe);
+    };
+    auto name_path = std::string("component.state_name");
+    auto is_renamable = has_editor(name_path);
+    auto removal_path = std::string("component.removed_state");
+    auto is_removable = has_editor(removal_path);
     auto list = new QWidget();
     auto layout = new QVBoxLayout(list);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto rows = std::make_shared<std::vector<StateRow*>>();
     auto options = std::make_shared<QStringList>();
+    auto finish_name = [=] {
+      auto row = std::ranges::find_if(*rows, &StateRow::is_editing);
+      if(row != rows->end()) {
+        (*row)->finish();
+      }
+    };
     auto populate = [=] (const QStringList& names) {
       for(auto row : *rows) {
+        row->setProperty("selected", false);
         row->hide();
         row->deleteLater();
       }
       rows->clear();
       *options = names;
       for(auto i = 0; i != names.size(); ++i) {
-        auto row =
-          static_cast<StateRow*>(make_state_row(binding, i, is_main));
-        auto label = row->findChild<QLabel*>("state_label");
-        label->setText(names[i]);
-        label->setToolTip(names[i]);
+        auto row = make_state_row(binding, i, is_main);
+        row->m_label->setText(names[i]);
+        row->m_label->setToolTip(names[i]);
         row->setEnabled(binding.m_is_enabled);
-        if(editor && binding.m_is_enabled) {
+        if(is_editable) {
           row->m_select = [=, commit = binding.m_commit,
               finish = binding.m_finish] {
+            finish_name();
             commit(path, Choice(i, *options));
             finish(path);
+          };
+        }
+        if(i != 0 && is_renamable) {
+          row->m_rename = [=, commit = binding.m_commit,
+              finish = binding.m_finish] (const QString& name) {
+            commit(name_path, name);
+            finish(name_path);
+          };
+        }
+        if(i != 0 && is_removable) {
+          row->m_open_menu = [=, commit = binding.m_commit,
+              finish = binding.m_finish] (const QPoint& position) {
+            finish_name();
+            auto menu = new QMenu(list);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            menu->addAction(translate("inspector", "Delete"), list, [=] {
+              commit(removal_path, Choice(i, *options));
+              finish(removal_path);
+            });
+            menu->popup(position);
           };
         }
         layout->addWidget(row);
@@ -1856,18 +1979,6 @@ namespace {
     if(auto list = make_state_list(binding, is_main)) {
       frame.m_layout->addSpacing(STATE_LIST_GAP);
       frame.m_layout->addWidget(list);
-    }
-    if(auto state_name =
-        make_text_field(binding, "component.state_name", QString())) {
-      auto edits = new QWidget();
-      auto layout = new QVBoxLayout(edits);
-      layout->setContentsMargins(
-        margins.left(), SECTION_SPACING, margins.right(), 0);
-      layout->setSpacing(SECTION_SPACING);
-      layout->addWidget(state_name);
-      layout->addWidget(make_text_button(
-        binding, "Delete State", "component.delete_state"));
-      frame.m_layout->addWidget(edits);
     }
   }
 
@@ -3386,6 +3497,17 @@ void PropertyInspector::build(int scroll) {
     };
     binding.m_release = [this] {
       release();
+    };
+    binding.m_edit_state_name = [this] {
+      auto list = find_field("component.state");
+      if(!list) {
+        return;
+      }
+      for(auto row : list->findChildren<QWidget*>("state_row")) {
+        if(row->property("selected").toBool()) {
+          static_cast<StateRow*>(row)->edit();
+        }
+      }
     };
     binding.m_register = [this] (const std::string& path, QWidget* input,
         bool is_editable, Updater update) {

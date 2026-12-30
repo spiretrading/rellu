@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QFrame>
 #include <QImage>
@@ -20,6 +21,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMargins>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QRect>
 #include <QRegion>
@@ -166,6 +168,121 @@ namespace {
     REQUIRE(published.size() == 1);
     return published.front().m_modified;
   }
+
+  using Names = std::vector<std::string>;
+
+  struct StateFixture {
+    Document m_document;
+    TestDocument m_ids;
+    QWidget m_owner;
+    ActionRegistry m_actions;
+    Editor m_editor;
+    ComponentActions m_component_actions;
+    PropertyInspector* m_inspector;
+    std::unique_ptr<FocusWindow> m_window;
+
+    StateFixture()
+        : m_ids(build_test_document(m_document)),
+          m_actions(m_owner),
+          m_editor(m_document),
+          m_component_actions((add_xd_menus(m_actions), m_actions)),
+          m_inspector(new PropertyInspector()) {
+      m_component_actions.set_editor(&m_editor);
+      auto editors = make_standard_property_editors(estimate_text_bounds);
+      add_component_property_editors(editors);
+      m_inspector->set_actions(&m_actions);
+      m_inspector->set_property_editors(std::move(editors));
+      m_inspector->set_editor(&m_editor);
+      m_window = std::make_unique<FocusWindow>(m_inspector);
+      m_window->m_frame.resize(900, 900);
+      m_inspector->set_release_handler([this] {
+        m_window->release();
+      });
+      m_component_actions.edit_main_component(m_ids.m_component);
+      QApplication::processEvents();
+    }
+
+    ~StateFixture() {
+      m_inspector->set_editor(nullptr);
+    }
+
+    std::vector<QWidget*> get_rows() const {
+      auto rows = std::vector<QWidget*>();
+      auto section = m_inspector->find_section("component");
+      for(auto row : section->findChildren<QWidget*>("state_row")) {
+        if(row->isVisible()) {
+          rows.push_back(row);
+        }
+      }
+      return rows;
+    }
+
+    Names get_names() const {
+      auto names = Names();
+      for(auto row : get_rows()) {
+        names.push_back(
+          row->findChild<QLabel*>("state_label")->text().toStdString());
+      }
+      return names;
+    }
+
+    int get_state() const {
+      auto rows = get_rows();
+      return static_cast<int>(std::ranges::find_if(rows, [] (auto row) {
+        return row->property("selected").toBool();
+      }) - rows.begin());
+    }
+
+    QLineEdit* find_editor() const {
+      return m_inspector->findChild<QLineEdit*>("state_name");
+    }
+
+    void add_state() {
+      for(auto row : get_rows()) {
+        if(auto button = row->findChild<QToolButton*>("state_action")) {
+          button->menu()->actions().front()->trigger();
+          break;
+        }
+      }
+      QApplication::processEvents();
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void send(
+        QEvent::Type type, int index, QPointF position = QPointF(100, 16)) {
+      auto row = get_rows()[index];
+      auto buttons = Qt::MouseButtons(Qt::LeftButton);
+      if(type == QEvent::MouseButtonRelease) {
+        buttons = Qt::NoButton;
+      }
+      auto event = QMouseEvent(type, position, row->mapToGlobal(position),
+        Qt::LeftButton, buttons, Qt::NoModifier);
+      QApplication::sendEvent(row, &event);
+      QApplication::processEvents();
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void click(int index) {
+      send(QEvent::MouseButtonPress, index);
+      send(QEvent::MouseButtonRelease, index);
+    }
+
+    void double_click(int index) {
+      click(index);
+      send(QEvent::MouseButtonDblClick, index);
+      send(QEvent::MouseButtonRelease, index);
+    }
+
+    QMenu* open_menu(int index) {
+      auto row = get_rows()[index];
+      auto position = QPoint(100, 16);
+      auto event = QContextMenuEvent(QContextMenuEvent::Mouse, position,
+        row->mapToGlobal(position));
+      QApplication::sendEvent(row, &event);
+      QApplication::processEvents();
+      return qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    }
+  };
 
   void preview_rotation(PropertyInspector& inspector, const QString& text) {
     auto& rotation = get_line(inspector, "transform.rotation");
@@ -1543,11 +1660,15 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(add->isEnabled());
     REQUIRE(add->menu()->actions().size() == 3);
     add->menu()->actions().front()->trigger();
-    REQUIRE(get_text(inspector, "component.state_name") == "State 2");
-    auto& state_name = get_line(inspector, "component.state_name");
-    state_name.setText("Pressed");
-    Q_EMIT state_name.textEdited("Pressed");
-    Q_EMIT state_name.editingFinished();
+    auto state_name = static_cast<QLineEdit*>(nullptr);
+    for(auto line : inspector.findChildren<QLineEdit*>("state_name")) {
+      REQUIRE(!state_name);
+      state_name = line;
+    }
+    REQUIRE(state_name);
+    REQUIRE(state_name->text() == "State 2");
+    state_name->setText("Pressed");
+    Q_EMIT state_name->editingFinished();
     REQUIRE(document.get_resources().m_components.at(ids.m_component).
       m_states.front().m_name == "Pressed");
     section = inspector.find_section("component");
@@ -1574,7 +1695,104 @@ TEST_SUITE("PropertyInspector") {
     QApplication::sendEvent(rows[0], &press);
     QCoreApplication::processEvents();
     REQUIRE(get_instance_role(document.get(main))->m_state.is_nil());
-    REQUIRE(!find_property(inspector.get_properties(), "component.state_name"));
+  }
+
+  TEST_CASE("state_names") {
+    auto fixture = StateFixture();
+    auto& editor = fixture.m_editor;
+    auto& history = editor.get_history();
+    fixture.add_state();
+    REQUIRE(fixture.get_names() == Names({"Default State", "State 2"}));
+    REQUIRE(fixture.find_editor());
+    REQUIRE(fixture.find_editor()->hasFocus());
+    REQUIRE(fixture.find_editor()->selectedText() == "State 2");
+    type(" Pressed ");
+    press(Qt::Key_Return);
+    REQUIRE(!fixture.find_editor());
+    REQUIRE(fixture.get_names() == Names({"Default State", "Pressed"}));
+    REQUIRE(fixture.m_window->m_canvas->hasFocus());
+    REQUIRE(history.get_undo_label() == "Rename Component State");
+    auto count = history.get_undo_count();
+    fixture.double_click(1);
+    REQUIRE(fixture.find_editor()->hasFocus());
+    REQUIRE(fixture.find_editor()->text() == "Pressed");
+    type("Other");
+    press(Qt::Key_Escape);
+    REQUIRE(!fixture.find_editor());
+    REQUIRE(fixture.get_names() == Names({"Default State", "Pressed"}));
+    REQUIRE(fixture.m_window->m_canvas->hasFocus());
+    fixture.double_click(1);
+    fixture.find_editor()->clear();
+    press(Qt::Key_Return);
+    REQUIRE(fixture.get_names() == Names({"Default State", "Pressed"}));
+    REQUIRE(history.get_undo_count() == count);
+    fixture.double_click(1);
+    type("Active");
+    fixture.m_window->m_canvas->setFocus(Qt::MouseFocusReason);
+    QApplication::processEvents();
+    REQUIRE(!fixture.find_editor());
+    REQUIRE(fixture.get_names() == Names({"Default State", "Active"}));
+    REQUIRE(history.get_undo_count() == count + 1);
+    fixture.double_click(1);
+    type("Down");
+    fixture.click(0);
+    REQUIRE(!fixture.find_editor());
+    REQUIRE(fixture.get_names() == Names({"Default State", "Down"}));
+    REQUIRE(fixture.get_state() == 0);
+    fixture.double_click(0);
+    REQUIRE(!fixture.find_editor());
+    fixture.double_click(1);
+    REQUIRE(fixture.get_state() == 1);
+    REQUIRE(fixture.find_editor()->text() == "Down");
+    press(Qt::Key_Escape);
+    fixture.add_state();
+    REQUIRE(fixture.find_editor()->text() == "State 3");
+    REQUIRE(fixture.get_state() == 2);
+    press(Qt::Key_Escape);
+    REQUIRE(fixture.get_names() ==
+      Names({"Default State", "Down", "State 3"}));
+    editor.get_selection().select(fixture.m_ids.m_instance);
+    QApplication::processEvents();
+    fixture.click(1);
+    fixture.double_click(1);
+    REQUIRE(!fixture.find_editor());
+  }
+
+  TEST_CASE("state_menu") {
+    auto fixture = StateFixture();
+    auto& history = fixture.m_editor.get_history();
+    fixture.add_state();
+    press(Qt::Key_Escape);
+    fixture.add_state();
+    press(Qt::Key_Escape);
+    REQUIRE(!fixture.open_menu(0));
+    auto menu = fixture.open_menu(1);
+    REQUIRE(menu);
+    REQUIRE(menu->actions().size() == 1);
+    REQUIRE(menu->actions().front()->text() == "Delete");
+    menu->actions().front()->trigger();
+    menu->close();
+    QApplication::processEvents();
+    REQUIRE(history.get_undo_label() == "Delete State");
+    REQUIRE(fixture.get_names() == Names({"Default State", "State 3"}));
+    REQUIRE(fixture.get_state() == 1);
+    fixture.double_click(1);
+    type("Last");
+    menu = fixture.open_menu(1);
+    REQUIRE(menu);
+    REQUIRE(!fixture.find_editor());
+    REQUIRE(fixture.get_names() == Names({"Default State", "Last"}));
+    menu->actions().front()->trigger();
+    menu->close();
+    QApplication::processEvents();
+    REQUIRE(fixture.get_names() == Names({"Default State"}));
+    REQUIRE(fixture.get_state() == 0);
+    REQUIRE(history.undo());
+    QApplication::processEvents();
+    REQUIRE(fixture.get_names() == Names({"Default State", "Last"}));
+    fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
+    QApplication::processEvents();
+    REQUIRE(!fixture.open_menu(1));
   }
 
   TEST_CASE("instance_component_section") {
