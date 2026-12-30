@@ -27,8 +27,10 @@ namespace Rellu {
    * edit context, a double click on the handle of text in a fixed size
    * frame fits it as SelectionHandles::fit_text does, a double click
    * elsewhere enters a group, hands the text clicked
-   * to the tool named text for editing or hands the shape clicked to the
-   * tool named path_edit, as Enter does for a single selected shape, Ctrl
+   * to the tool named text for editing, hands a shape filled with an image
+   * clicked away from its outline to the tool named image_edit or hands any
+   * other shape clicked to the tool named path_edit, as Enter does for a
+   * single selected shape wherever its outline lies, Ctrl
    * selects the deepest node, Shift adds a node, or removes a selected one
    * when released without a drag, a drag moves a copy of the selection
    * while Alt is held and the selection itself otherwise, and a drag over

@@ -46,15 +46,11 @@ namespace {
     return context.get_view() * path.m_transform;
   }
 
-  void draw_polyline(const Path& path, CanvasOverlay& overlay) {
-    for(auto& polyline : flatten(path, FLATNESS)) {
-      auto& points = polyline.m_points;
-      for(auto i = std::size_t(1); i < points.size(); ++i) {
-        draw_path_line(points[i - 1], points[i], overlay);
-      }
-      if(polyline.m_is_closed && points.size() > 1) {
-        draw_path_line(points.back(), points.front(), overlay);
-      }
+  void draw_line(
+      Point start, Point end, Color color, CanvasOverlay& overlay) {
+    if(distance(start, end) != 0) {
+      overlay.m_shapes.push_back(
+        make_overlay_line(start, end, LINE_WIDTH, color));
     }
   }
 
@@ -237,6 +233,19 @@ Point Rellu::constrain_to_45_degrees(Point delta) {
   return direction * dot(delta, direction);
 }
 
+void Rellu::draw_path_outline(
+    const Path& path, Color color, CanvasOverlay& overlay) {
+  for(auto& polyline : flatten(path, FLATNESS)) {
+    auto& points = polyline.m_points;
+    for(auto i = std::size_t(1); i < points.size(); ++i) {
+      draw_line(points[i - 1], points[i], color, overlay);
+    }
+    if(polyline.m_is_closed && points.size() > 1) {
+      draw_line(points.back(), points.front(), color, overlay);
+    }
+  }
+}
+
 void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
     const std::vector<AnchorIndex>& handles,
@@ -248,7 +257,8 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
   for(auto& contour : path.m_contours) {
     contours.push_back(transform(contour, view));
   }
-  draw_polyline(to_path(contours, path.m_fill_rule), overlay);
+  draw_path_outline(
+    to_path(contours, path.m_fill_rule), PATH_COLOR, overlay);
   auto hovered_handle = std::optional<HandleIndex>();
   auto hovered_anchor = std::optional<AnchorIndex>();
   if(hover) {
@@ -297,12 +307,7 @@ void Rellu::draw_path_anchor(
 }
 
 void Rellu::draw_path_line(Point start, Point end, CanvasOverlay& overlay) {
-  auto length = distance(start, end);
-  if(length == 0) {
-    return;
-  }
-  overlay.m_shapes.push_back(
-    make_overlay_line(start, end, LINE_WIDTH, PATH_COLOR));
+  draw_line(start, end, PATH_COLOR, overlay);
 }
 
 void Rellu::draw_path_curve(
@@ -310,5 +315,6 @@ void Rellu::draw_path_curve(
   auto contour = Contour();
   contour.m_anchors.push_back(anchor);
   contour.m_anchors.push_back(end);
-  draw_polyline(to_path(std::span(&contour, 1), FillRule::NON_ZERO), overlay);
+  draw_path_outline(to_path(std::span(&contour, 1), FillRule::NON_ZERO),
+    PATH_COLOR, overlay);
 }

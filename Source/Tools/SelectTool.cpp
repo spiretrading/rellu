@@ -18,6 +18,7 @@
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
+#include "Rellu/Tools/ImageEditTool.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/TextTool.hpp"
@@ -260,6 +261,27 @@ namespace {
     return std::make_unique<TransformCommand>(std::vector{id},
       world * make_rect_mapping(*local, resized) * *inverse, label,
       TransformMode::RESIZE, ResizeRule::RESPONSIVE, measurer);
+  }
+
+  bool is_on_outline(
+      const ToolContext& context, const NodeId& id, Point position) {
+    auto path = load_path(context.get_document(), id);
+    if(!path) {
+      return false;
+    }
+    auto& shape = *context.get_document().get(id).get_shape();
+    auto reach = SelectTool::HIT_TOLERANCE;
+    auto& stroke = shape.m_style.m_stroke;
+    if(stroke && stroke->m_is_enabled) {
+      auto width = stroke->m_width;
+      if(stroke->m_alignment == StrokeAlignment::CENTER) {
+        width /= 2;
+      }
+      reach += width * context.get_zoom();
+    } else if(!std::holds_alternative<PathShape>(shape.m_geometry)) {
+      return false;
+    }
+    return static_cast<bool>(find_segment(context, *path, position, reach));
   }
 
   std::string get_nudge_label(Point direction) {
@@ -880,6 +902,12 @@ void SelectTool::double_click(
     context.request_tool("text");
     return;
   }
+  if(is_image_editable(document, target) && !(target == hit &&
+      is_on_outline(context, target, event.m_position))) {
+    editor.get_selection().select(target);
+    context.request_tool("image_edit");
+    return;
+  }
   if(target == hit && is_point_editable(document, target)) {
     editor.get_selection().select(target);
     context.request_tool("path_edit");
@@ -956,6 +984,10 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
         return true;
       }
       return false;
+    } else if(is_image_editable(document, target)) {
+      editor.get_selection().select(target);
+      context.request_tool("image_edit");
+      return true;
     } else if(!is_point_editable(document, target)) {
       return false;
     }

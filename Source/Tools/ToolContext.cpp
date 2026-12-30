@@ -19,6 +19,7 @@ ToolContext::ToolContext(
       m_rich_text_encoder(encode_known_code_page),
       m_scale(1),
       m_size(0, 0),
+      m_is_event_passed(false),
       m_revision(0),
       m_is_zooming(false) {
   m_subscription = editor.get_document().subscribe([this] (const auto&) {
@@ -181,6 +182,14 @@ void ToolContext::request_tool(std::string name) {
 
 std::optional<std::string> ToolContext::take_tool_request() {
   return std::exchange(m_tool_request, std::nullopt);
+}
+
+void ToolContext::pass_event() {
+  m_is_event_passed = true;
+}
+
+bool ToolContext::take_passed_event() {
+  return std::exchange(m_is_event_passed, false);
 }
 
 void ToolContext::hand_anchors(

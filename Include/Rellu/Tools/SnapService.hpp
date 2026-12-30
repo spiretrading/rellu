@@ -77,6 +77,13 @@ namespace Rellu {
         const NodeId& container, const std::vector<NodeId>& nodes);
 
       /**
+       * Begins a gesture dragging what fills a node, which snaps only to
+       * that node and is not rounded to whole units.
+       * @param node The node.
+       */
+      virtual void begin_within(const NodeId& node);
+
+      /**
        * Adds nodes that the gesture begun most recently snaps to, though
        * they lie within a node it drags.
        * @param nodes The nodes.
@@ -180,6 +187,8 @@ namespace Rellu {
 
   inline void SnapService::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {}
+
+  inline void SnapService::begin_within(const NodeId& node) {}
 
   inline void SnapService::include(const std::vector<NodeId>& nodes) {}
 

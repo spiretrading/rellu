@@ -184,6 +184,15 @@ namespace Rellu {
   constexpr auto PATH_HANDLE_SLOP = 3.0;
 
   /**
+   * Draws the outline of a path.
+   * @param path The path in logical units.
+   * @param color The color of the line.
+   * @param overlay The overlay to draw into.
+   */
+  void draw_path_outline(
+    const Path& path, Color color, CanvasOverlay& overlay);
+
+  /**
    * Draws a path's outline, its anchors and the handles of some of them.
    * @param context The context worked in.
    * @param path The points to draw.
