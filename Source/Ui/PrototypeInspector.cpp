@@ -420,19 +420,21 @@ namespace {
 
   class KeyField : public QLineEdit {
     public:
-      std::function<void (const KeyChord&)> m_handler;
+      std::function<
+        void (const KeyChord& chord, const std::string& printed_key)>
+          m_handler;
 
     protected:
       void keyPressEvent(QKeyEvent* event) override {
-        auto chord = make_key_chord(event->key(), event->modifiers(),
-          event->text().toStdU16String());
+        auto text = event->text().toStdU16String();
+        auto chord = make_key_chord(event->key(), event->modifiers(), text);
         if(chord.m_key.empty()) {
           event->accept();
           return;
         }
         setText(QString::fromStdString(to_string(chord)));
         if(m_handler) {
-          m_handler(chord);
+          m_handler(chord, to_printed_key(event->key(), text));
         }
         event->accept();
       }
@@ -1259,9 +1261,12 @@ void PrototypeInspector::rebuild() {
       keys->setObjectName("text_field");
       keys->setText(QString::fromStdString(key->m_keys));
       keys->setPlaceholderText(translate("prototype", "Press a key"));
-      keys->m_handler = [this, base] (const KeyChord& chord) {
+      keys->m_handler = [this, base] (
+          const KeyChord& chord, const std::string& printed_key) {
         auto changed = base;
-        std::get<KeyTrigger>(changed.m_trigger).m_keys = to_string(chord);
+        auto& trigger = std::get<KeyTrigger>(changed.m_trigger);
+        trigger.m_keys = to_string(chord);
+        trigger.m_printed_key = printed_key;
         apply(std::move(changed), "Key");
       };
       add_field(*section.m_layout, "keys", "Key", keys);

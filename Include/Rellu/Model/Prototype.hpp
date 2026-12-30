@@ -55,6 +55,12 @@ namespace Rellu {
     /** The device listened to. */
     KeyDevice m_device = KeyDevice::KEYBOARD;
 
+    /**
+     * What the key or button alone is recorded as, such as <code>a</code>
+     * for A, or empty if it is not recorded.
+     */
+    std::string m_printed_key;
+
     bool operator ==(const KeyTrigger&) const = default;
   };
 

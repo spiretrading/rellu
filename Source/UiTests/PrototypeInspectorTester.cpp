@@ -1068,7 +1068,7 @@ TEST_SUITE("PrototypeInspector") {
     QApplication::sendEvent(&keys, &event);
     QApplication::processEvents();
     REQUIRE(get_interactions(document, scene.m_button)[1]->m_trigger ==
-      Trigger(KeyTrigger("Shift+B")));
+      Trigger(KeyTrigger("Shift+B", KeyDevice::KEYBOARD, "B")));
     REQUIRE(editor.get_history().get_undo_label() == "Key");
     REQUIRE(!inspector.find_field("remove"));
   }

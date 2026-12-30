@@ -139,7 +139,7 @@ TEST_SUITE("PrototypeImporter") {
       Animation(Transition::NONE, Easing::EASE_IN_OUT, 0))));
     auto& keys = find(document, id("f9dcc966-a8c0-4241-92bb-e2e0cb2a2866"));
     REQUIRE(keys.m_trigger ==
-      Trigger(KeyTrigger("Ctrl+K", KeyDevice::XBOX_ONE)));
+      Trigger(KeyTrigger("Ctrl+K", KeyDevice::XBOX_ONE, "K")));
     REQUIRE(std::holds_alternative<PreviousArtboard>(keys.m_action));
     auto& previous =
       find(document, id("0d614b08-8ff5-45bd-89bb-68e718016d00"));

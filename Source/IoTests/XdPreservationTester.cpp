@@ -264,6 +264,50 @@ TEST_SUITE("XdPreservation") {
     REQUIRE(join(find_differences(reimported, again)) == "");
   }
 
+  TEST_CASE("key_trigger") {
+    auto get_properties = [] (const QJsonObject& interactions) {
+      return interactions.value("interactions"_L1).toObject().value(
+        SHAPE).toArray().first().toObject().value("properties"_L1).toObject();
+    };
+    auto read_properties = [&] (const QByteArray& bytes) {
+      return get_properties(XdPackage(bytes).read_interactions());
+    };
+    auto package = make_package();
+    package.m_interactions = parse_json(R"({"version": "0.24",
+      "interactions": {"00000000-0000-0000-0000-00000000000a": [
+      {"properties": {"keysGamepad": "Ctrl+K", "keysGamepadPrintedBaseKey":
+      "k", "keysGamepadDevice": "keyboard", "transition": "none",
+      "duration": 0, "easing": "ios-ease-out", "destinationType":
+      "previous-artboard"}, "triggerEvent": "keys-gamepad", "action":
+      "previous-artboard", "id": "00000000-0000-0000-0000-0000000000a1"}]}})");
+    auto document = Document();
+    import_package(package, document);
+    REQUIRE(document.get_prototype().m_interactions.front().m_trigger ==
+      Trigger(KeyTrigger("Ctrl+K", KeyDevice::KEYBOARD, "k")));
+    REQUIRE(read_properties(write_xd(document)) ==
+      get_properties(package.m_interactions));
+    auto edit = [&] (Trigger trigger) {
+      auto interaction = document.get_prototype().m_interactions.front();
+      interaction.m_trigger = std::move(trigger);
+      auto transaction = Transaction(document);
+      transaction.replace_interaction(interaction);
+      transaction.commit();
+    };
+    edit(KeyTrigger("Esc", KeyDevice::KEYBOARD, "\x1b"));
+    auto bytes = write_xd(document);
+    auto properties = read_properties(bytes);
+    REQUIRE(properties.value("keysGamepad"_L1) == "Esc"_L1);
+    REQUIRE(properties.value("keysGamepadPrintedBaseKey"_L1) == "\x1b"_L1);
+    REQUIRE(properties.value("easing"_L1) == "ios-ease-out"_L1);
+    auto reopened = Document();
+    import_package(bytes, reopened);
+    REQUIRE(reopened.get_prototype().m_interactions.front().m_trigger ==
+      Trigger(KeyTrigger("Esc", KeyDevice::KEYBOARD, "\x1b")));
+    edit(KeyTrigger("F5"));
+    REQUIRE(!read_properties(write_xd(document)).contains(
+      "keysGamepadPrintedBaseKey"_L1));
+  }
+
   TEST_CASE("orphans") {
     auto document = Document();
     auto report = import_package(make_package(), document);

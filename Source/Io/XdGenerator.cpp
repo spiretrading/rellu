@@ -607,6 +607,9 @@ namespace {
         properties.set("keysGamepadDevice", "keyboard");
       }
       properties.set("keysGamepad", key->m_keys);
+      if(!key->m_printed_key.empty()) {
+        properties.set("keysGamepadPrintedBaseKey", key->m_printed_key);
+      }
     }
     auto set_animation = [&] (const Animation& animation) {
       properties.set("transition", to_name(animation.m_transition));
