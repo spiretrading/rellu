@@ -24,6 +24,8 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QWidget>
+#include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Ui/LayersPanel.hpp"
@@ -481,6 +483,57 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(panel.is_filtered_out(ids.m_ellipse));
     panel.set_filter(LayerFilter::ALL);
     REQUIRE(!panel.is_filtered_out(ids.m_label));
+  }
+
+  TEST_CASE("search_container") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto list = NodeId();
+    auto first = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack();
+      list = transaction.append(ids.m_artboard, make_header("List"), group);
+      first = transaction.append(
+        list, make_header("Entry"), make_rectangle_shape(40, 20));
+      auto header = make_header("Tail");
+      header.m_transform = make_translation(0, 20);
+      last = transaction.append(list, header, make_rectangle_shape(40, 20));
+      transaction.commit();
+    }
+    auto commands = CommandRegistry();
+    add_repeat_grid_commands(commands);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    auto select = [&] (const NodeId& id) {
+      auto& view = panel.get_results();
+      for(auto row = 0; row != view.model()->rowCount(); ++row) {
+        auto index = view.model()->index(row, LayersModel::NAME);
+        if(index.data().toString() == "Entry") {
+          view.setCurrentIndex(index);
+        }
+      }
+      REQUIRE(editor.get_selection().get_nodes() == std::vector{id});
+    };
+    panel.set_search("entry");
+    select(first);
+    REQUIRE(editor.get_context().get_container().is_nil());
+    REQUIRE(editor.execute(commands, "object.repeat_grid"));
+    auto grid = editor.get_selection().get_primary();
+    REQUIRE(document.get(grid).get_group()->m_repeat_grid);
+    REQUIRE(document.get(grid).m_parent == ids.m_artboard);
+    REQUIRE(document.get_children(ids.m_artboard).back() == grid);
+    REQUIRE(document.get_children(list) == std::vector{last});
+    REQUIRE(editor.undo());
+    panel.set_search("");
+    panel.set_current(first);
+    REQUIRE(editor.get_context().get_container() == list);
+    REQUIRE(editor.execute(commands, "object.repeat_grid"));
+    REQUIRE(document.get_children(list) ==
+      std::vector{editor.get_selection().get_primary(), last});
   }
 
   TEST_CASE("toggles") {
