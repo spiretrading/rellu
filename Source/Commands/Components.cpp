@@ -4994,7 +4994,35 @@ namespace {
             m_inverses.erase(inverse);
           }
         }
+        drop_records(m_document->get(id).m_parent, nodes);
         m_transaction->remove(id);
+      }
+
+      void drop_records(
+          const NodeId& parent, const std::vector<NodeId>& layers) {
+        for(auto scope = find_context(parent); scope;
+            scope = find_outer_context(*scope)) {
+          auto overrides = get_overrides(*scope);
+          if(!overrides || overrides->m_added.empty() &&
+              overrides->m_removed.empty()) {
+            continue;
+          }
+          auto kept = *overrides;
+          auto count = std::erase_if(kept.m_added, [&] (const auto& layer) {
+            return contains(layers, layer);
+          });
+          count += std::erase_if(kept.m_removed, [&] (const auto& layer) {
+            auto owner = kept.m_owners.find(layer);
+            return owner != kept.m_owners.end() &&
+              contains(layers, owner->second);
+          });
+          if(count != 0) {
+            drop_owners(kept);
+            edit_overrides(*scope, [&] (auto& overrides) {
+              overrides = std::move(kept);
+            });
+          }
+        }
       }
 
       bool remove(
@@ -8946,6 +8974,57 @@ namespace {
         }
       }
 
+      void clear_shown(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto tree = find_tree(source);
+        auto shown = std::vector<NodeId>();
+        auto layers = std::unordered_set<NodeId>();
+        auto is_shown = [&] (const NodeId& layer) {
+          if(shown.empty()) {
+            shown.push_back(source);
+            for(auto i = std::size_t(0); i != shown.size(); ++i) {
+              if(auto children = get_source_children(*m_document, shown[i])) {
+                shown.insert(shown.end(), children->begin(), children->end());
+              }
+            }
+            layers.insert(shown.begin(), shown.end());
+          }
+          if(layers.contains(layer)) {
+            return true;
+          }
+          if(!m_document->find(layer) || find_tree(layer) == tree) {
+            return false;
+          }
+          auto removed = std::unordered_set<NodeId>({layer});
+          mark_mirrored(removed, shown);
+          return removed.size() != 1;
+        };
+        for(auto scope = find_context(id); scope;
+            scope = find_outer_context(*scope)) {
+          if(auto overrides = get_overrides(*scope);
+              overrides && !overrides->m_removed.empty()) {
+            auto cleared = std::unordered_set<NodeId>();
+            for(auto& layer : overrides->m_removed) {
+              if(find_recorder(*scope, *overrides, layer) == id &&
+                  is_shown(layer)) {
+                cleared.insert(layer);
+              }
+            }
+            if(!cleared.empty()) {
+              edit_overrides(*scope, [&] (auto& overrides) {
+                std::erase_if(overrides.m_removed, [&] (const auto& layer) {
+                  return cleared.contains(layer);
+                });
+                drop_owners(overrides);
+              });
+            }
+          }
+          if(scope->m_root == context.m_root) {
+            break;
+          }
+        }
+      }
+
       std::optional<FormerCells> find_former_cells(const NodeId& source) {
         auto group = m_document->get(source).get_group();
         if(!group || !group->m_repeat_grid) {
@@ -9326,6 +9405,7 @@ namespace {
             }
           }
           if(copy.is_nil()) {
+            clear_shown(context, id, child);
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
               auto header = NodeHeader();

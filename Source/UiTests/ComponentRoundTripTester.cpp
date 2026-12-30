@@ -3022,6 +3022,34 @@ TEST_SUITE("ComponentRoundTrip") {
       reopened, copy, "Label"))->get_text()->m_content == u"Cancel");
   }
 
+  TEST_CASE("layer_back_after_unwrapping") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, copy, "Edge");
+    execute(
+      editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
+    auto main_edge = find_layer(document, card.m_card, "Edge");
+    editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{main_edge}));
+    auto grid = document.get(card.m_card).m_children.front();
+    editor.execute(std::make_unique<UngroupGridCommand>(std::vector{grid}));
+    REQUIRE(!find_layer(document, copy, "Edge").is_nil());
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto next = Editor(reopened);
+    for(auto& state : {card.m_state, StateId()}) {
+      next.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+      REQUIRE(!find_layer(reopened, copy, "Edge").is_nil());
+    }
+    require_round_trip(reopened);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();

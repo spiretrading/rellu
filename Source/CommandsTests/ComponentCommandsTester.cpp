@@ -14893,6 +14893,106 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("state_switched_after_unwrapping_changed_layer") {
+    enum class Change { DELETED, DELETED_IN_WRAPPER, ADDED_IN_WRAPPER };
+    for(auto is_group : {false, true}) {
+      for(auto change : {Change::DELETED, Change::DELETED_IN_WRAPPER,
+          Change::ADDED_IN_WRAPPER}) {
+        CAPTURE(is_group);
+        CAPTURE(static_cast<int>(change));
+        auto document = Document();
+        auto artboard = NodeId();
+        auto card = NodeId();
+        {
+          auto transaction = Transaction(document);
+          auto frame = Artboard();
+          frame.m_frame = Rect(0, 0, 600, 300);
+          artboard =
+            transaction.append(NodeId(), make_header("Artboard"), frame);
+          card = transaction.append(artboard,
+            make_header("Card", make_translation(20, 20)), Group());
+          for(auto& name : {"Base", "Dot", "Pin"}) {
+            transaction.append(
+              card, make_header(name), make_rectangle_shape(20, 20));
+          }
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto find = [&] (const NodeId& root) {
+          auto pending = std::vector{root};
+          while(!pending.empty()) {
+            auto id = pending.back();
+            pending.pop_back();
+            if(resolve_node(document, id).m_header.m_name == "Dot") {
+              return id;
+            }
+            auto& children = document.get(id).m_children;
+            pending.insert(pending.end(), children.begin(), children.end());
+          }
+          return NodeId();
+        };
+        auto wrap = [&] {
+          auto layers = std::vector{find(card)};
+          if(is_group) {
+            require_undoable(history, std::make_unique<GroupCommand>(layers));
+          } else {
+            require_undoable(
+              history, std::make_unique<RepeatGridCommand>(layers));
+          }
+        };
+        if(change != Change::DELETED) {
+          wrap();
+        }
+        auto component = make_component(history, card);
+        auto state = static_cast<const AddStateCommand&>(*history.execute(
+          std::make_unique<AddStateCommand>(
+            component, "On", StateKind::NEW))).get_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card}, StateId()));
+        auto copy = add_instance(history, component, artboard, 300, 20);
+        auto dot = find(copy);
+        if(change == Change::ADDED_IN_WRAPPER) {
+          history.execute(std::make_unique<MakeEditableCommand>(
+            std::vector{document.get(dot).m_parent}, "Edit"));
+          history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+            document.get(find(copy)).m_parent, make_header("Extra"),
+            make_rectangle_shape(2, 2)));
+        } else {
+          edit(history, dot,
+            std::make_unique<DeleteCommand>(std::vector{dot}));
+          REQUIRE(find(copy).is_nil());
+        }
+        if(change == Change::DELETED) {
+          wrap();
+        }
+        auto wrapper = std::vector{document.get(card).m_children[1]};
+        if(is_group) {
+          require_undoable(
+            history, std::make_unique<UngroupCommand>(wrapper));
+        } else {
+          require_undoable(
+            history, std::make_unique<UngroupGridCommand>(wrapper));
+        }
+        auto require_whole = [&] {
+          REQUIRE(document.get(copy).m_children.size() == 3);
+          REQUIRE(!find(copy).is_nil());
+          auto& overrides = get_role(document, copy).m_overrides;
+          REQUIRE(overrides.m_added.empty());
+          REQUIRE(overrides.m_removed.empty());
+          REQUIRE(overrides.m_owners.empty());
+          require_xd_form(document);
+        };
+        require_whole();
+        for(auto& shown : {state, StateId()}) {
+          require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+            std::vector{copy}, shown));
+          require_whole();
+        }
+      }
+    }
+  }
+
   TEST_CASE("changed_nested_instance_switched_in_main") {
     auto document = Document();
     auto parts = build_parts(document);
