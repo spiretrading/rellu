@@ -3873,6 +3873,61 @@ TEST_SUITE("ComponentRoundTrip") {
       document, copy, "Label"))->get_text()->m_content == u"Cancel");
   }
 
+  TEST_CASE("layer_added_by_main_changed_in_state_left_by_copy") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = Card();
+      auto copy = NodeId();
+      auto nested = NodeId();
+      {
+        auto editor = Editor(built);
+        card = build_card(built, editor);
+        editor.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card.m_card}, StateId()));
+        auto inner =
+          get_instance_role(built.get(card.m_button))->m_component;
+        auto state = static_cast<const AddStateCommand&>(*editor.execute(
+          std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+          get_state();
+        editor.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card.m_button}, StateId()));
+        copy = insert(editor, card.m_component, NodeId());
+        nested = built.get(card.m_card).m_children.back();
+        execute(editor, nested, std::make_unique<InsertNodeCommand>(
+          "Rectangle", nested, make_header("Star"),
+          make_rectangle(4, 4, make_color(255, 255, 0))));
+        auto own_star = find_layer(built, copy, "Star");
+        execute(editor, own_star,
+          std::make_unique<SetOpacityCommand>(std::vector{own_star}, 0.5));
+        auto own_nested = built.get(copy).m_children.back();
+        execute(editor, own_nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{own_nested}, state));
+      }
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto editor = Editor(document);
+      auto star = find_layer(document, nested, "Star");
+      auto fill = Fill(SolidFill(make_color(0, 0, 255)));
+      execute(editor, star,
+        std::make_unique<SetFillCommand>(std::vector{star}, fill));
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      for(auto shown : {&document, &reopened}) {
+        auto editor = Editor(*shown);
+        auto own_nested = shown->get(copy).m_children.back();
+        execute(editor, own_nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{own_nested}, StateId()));
+        auto layer = find_rendered_node(*shown, find_layer(
+          *shown, copy, "Star"));
+        REQUIRE(layer->m_header.m_opacity == 0.5);
+        REQUIRE(layer->get_shape()->m_style.m_fill == fill);
+      }
+    }
+  }
+
   TEST_CASE("ungrouped") {
     auto document = Document();
     auto group = NodeId();

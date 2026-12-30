@@ -6794,11 +6794,11 @@ namespace {
               find_instance(*m_document, m_document->get(id).m_parent);
             !instance.is_nil(); instance = find_instance(
               *m_document, m_document->get(instance).m_parent)) {
-          auto context = find_context(instance);
-          auto source = context ? get_source(*context, id) : NodeId();
-          if(!source.is_nil()) {
+          if(auto context = find_context(instance)) {
+            auto source = get_source(*context, id);
             hosts.push_back(Host(instance, get_source_tree(*m_document,
-              *get_instance_role(m_document->get(instance))), source));
+              *get_instance_role(m_document->get(instance))),
+              source.is_nil() ? id : source));
           }
         }
         return hosts;
