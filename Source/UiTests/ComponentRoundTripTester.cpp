@@ -170,6 +170,70 @@ namespace {
     import_xd(XdPackage(write_xd(document)), written);
     REQUIRE(join(filter(find_differences(expected, written))) == "");
   }
+
+  struct PhotoCard {
+    NodeId m_main;
+    ComponentId m_component;
+    std::vector<NodeId> m_copies;
+  };
+
+  PhotoCard build_photo_card(Document& document) {
+    auto editor = Editor(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card, make_header("Plate"),
+        make_rectangle(300, 90, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Photo", make_translation(130, 10)),
+        make_rectangle(100, 60, make_color(255, 0, 0)));
+      transaction.append(card, make_header("Window", make_translation(140, 15)),
+        make_rectangle(60, 40, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto photo_card =
+      PhotoCard(made.get_main(), made.get_component(), {});
+    for(auto i = 0; i != 3; ++i) {
+      photo_card.m_copies.push_back(
+        insert(editor, photo_card.m_component, NodeId()));
+    }
+    auto move = [&] (const NodeId& copy, const std::string& name) {
+      auto layer = find_layer(document, copy, name);
+      execute(editor, layer, std::make_unique<TranslateCommand>(
+        std::vector{layer}, Point(12, 7)));
+    };
+    move(photo_card.m_copies[1], "Photo");
+    move(photo_card.m_copies[2], "Window");
+    return photo_card;
+  }
+
+  std::vector<Point> get_window_places(
+      const Document& document, const PhotoCard& card) {
+    auto roots = card.m_copies;
+    roots.push_back(card.m_main);
+    roots.push_back(document.get_resources().m_components.at(
+      card.m_component).m_master);
+    auto places = std::vector<Point>();
+    for(auto& root : roots) {
+      auto frame = *invert(get_world_transform(document, root));
+      auto place = [&] {
+        auto window = find_layer(document, root, "Window");
+        if(!window.is_nil()) {
+          return get_world_transform(document, window);
+        }
+        auto group =
+          document.get(find_layer(document, root, "Photo")).m_parent;
+        auto& mask = find_rendered_node(document, group)->get_group()->m_mask;
+        REQUIRE(mask);
+        return get_world_transform(document, group) *
+          mask->m_shapes.front().m_transform;
+      }();
+      places.push_back((frame * place).map(Point(0, 0)));
+    }
+    return places;
+  }
 }
 
 TEST_SUITE("ComponentRoundTrip") {
@@ -3647,6 +3711,43 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_fill(edge) == fill);
     for(auto& id : repeated) {
       REQUIRE(get_fill(id) == Fill(SolidFill(make_color(0, 0, 0))));
+    }
+  }
+
+  TEST_CASE("mask_shape_moved_in_copy") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = build_photo_card(built);
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto places = get_window_places(document, card);
+      REQUIRE(places[2] == Point(152, 22));
+      auto own_window = find_layer(document, card.m_copies[2], "Window");
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto editor = Editor(document);
+      editor.execute(make_mask_command(document,
+        {find_layer(document, card.m_main, "Photo"),
+          find_layer(document, card.m_main, "Window")},
+        estimate_text_bounds));
+      REQUIRE(get_window_places(document, card) == places);
+      auto& role = *get_instance_role(document.get(card.m_copies[2]));
+      REQUIRE(role.m_sync_map.contains(own_window));
+      REQUIRE(role.m_overrides.m_properties.at(own_window) ==
+        std::vector<std::string>{"transform"});
+      require_round_trip(document);
+      auto plate = find_layer(document, card.m_copies[2], "Plate");
+      execute(editor, plate,
+        std::make_unique<DeleteCommand>(std::vector{plate}));
+      REQUIRE(get_instance_role(document.get(card.m_copies[2]))->
+        m_sync_map.contains(own_window));
+      require_round_trip(document);
+      REQUIRE(editor.undo());
+      REQUIRE(editor.undo());
+      REQUIRE(get_window_places(document, card) == places);
+      require_same_file(document, before);
     }
   }
 

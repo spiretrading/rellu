@@ -911,7 +911,7 @@ namespace {
     return {};
   }
 
-  XdValue make_mask_shape(const MaskShape& shape) {
+  XdValue make_mask_shape(const MaskShape& shape, const Overrides* scope) {
     auto json = XdValue::make_object();
     json.set("type", "shape");
     if(!shape.m_name.empty()) {
@@ -926,6 +926,18 @@ namespace {
       if(!ux.get_members().empty()) {
         json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
       }
+    }
+    if(scope && scope->m_properties.contains(shape.m_id)) {
+      auto meta = json.find("meta");
+      if(!meta) {
+        meta = &json.set("meta", XdValue::make_object());
+      }
+      auto ux = meta->find("ux");
+      if(!ux) {
+        ux = &meta->set("ux", XdValue::make_object());
+      }
+      ux->set("symbolOverrides", make_overrides(*scope, shape.m_id,
+        [] (const auto&) { return false; }));
     }
     if(!shape.m_id.is_nil()) {
       json.set("id", to_id(shape.m_id));
@@ -1771,8 +1783,10 @@ XdValue XdGenerator::make_ux(const Node& node) const {
       auto& clip = ux.set("clipPathResources", XdValue::make_object());
       clip.set("type", "clipPath");
       auto& children = clip.set("children", XdValue::make_array());
+      auto scope = group->m_component_instance ?
+        &group->m_component_instance->m_overrides : find_scope(node);
       for(auto& shape : group->m_mask->m_shapes) {
-        children.append(make_mask_shape(shape));
+        children.append(make_mask_shape(shape, scope));
       }
     }
     if(auto& grid = group->m_repeat_grid) {

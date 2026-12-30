@@ -1259,6 +1259,22 @@ namespace {
     }
   }
 
+  std::unordered_set<NodeId> find_mask_ids(
+      const Document& document, const NodeId& root) {
+    auto ids = std::unordered_set<NodeId>();
+    auto nodes = std::vector<NodeId>();
+    collect_subtree(document, root, nodes);
+    for(auto& id : nodes) {
+      auto group = document.get(id).get_group();
+      if(group && group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          ids.insert(shape.m_id);
+        }
+      }
+    }
+    return ids;
+  }
+
   void collect_materialized(const Document& document, const NodeId& id,
       std::vector<NodeId>& nodes) {
     auto& node = document.get(id);
@@ -4191,17 +4207,7 @@ namespace {
           incomplete.end());
         for(auto& context : incomplete) {
           auto sync_map = get_sync_map(context);
-          auto masks = std::unordered_set<NodeId>();
-          auto nodes = std::vector<NodeId>();
-          collect_subtree(*m_document, context.m_root, nodes);
-          for(auto& id : nodes) {
-            auto group = m_document->get(id).get_group();
-            if(group && group->m_mask) {
-              for(auto& shape : group->m_mask->m_shapes) {
-                masks.insert(shape.m_id);
-              }
-            }
-          }
+          auto masks = find_mask_ids(*m_document, context.m_root);
           auto is_missing = [&] (const auto& entry) {
             return !m_document->find(entry.first) &&
               !masks.contains(entry.first);
@@ -5372,9 +5378,15 @@ namespace {
         for(auto& entry : edit.m_entries) {
           sync_map.insert_or_assign(entry.first, entry.second);
         }
+        auto masks = std::optional<std::unordered_set<NodeId>>();
         std::erase_if(sync_map, [&] (const auto& entry) {
-          return !m_document->find(entry.first) ||
-            edit.m_is_sourced && !m_document->find(entry.second);
+          if(!m_document->find(entry.first)) {
+            if(!masks) {
+              masks = find_mask_ids(*m_document, edit.m_context.m_root);
+            }
+            return !masks->contains(entry.first);
+          }
+          return edit.m_is_sourced && !m_document->find(entry.second);
         });
       }
 
@@ -6321,6 +6333,29 @@ namespace {
         return false;
       }
 
+      Node make_node(const MaskShape& shape) const {
+        auto node = Node();
+        node.m_header.m_id = shape.m_id;
+        node.m_header.m_transform = shape.m_transform;
+        node.m_payload =
+          Shape(shape.m_geometry, shape.m_style.value_or(Style()));
+        return node;
+      }
+
+      void adopt_masks(const Context& context, Payload& payload) const {
+        auto group = std::get_if<Group>(&payload);
+        if(!group || !group->m_mask) {
+          return;
+        }
+        for(auto& shape : group->m_mask->m_shapes) {
+          auto source =
+            m_document->find(find_mapped_source(context, shape.m_id));
+          if(source && source->get_shape()) {
+            shape.m_id = source->get_id();
+          }
+        }
+      }
+
       void push_copy(const Context& context, const NodeId& id,
           const NodeId& parent, std::size_t index) {
         auto& node = m_document->get(id);
@@ -6340,6 +6375,7 @@ namespace {
           header.m_stack_margin = get_item_margin(*m_document, id);
         }
         auto payload = node.m_payload;
+        adopt_masks(context, payload);
         auto copy = m_transaction->insert(
           parent, index, std::move(header), std::move(payload));
         m_pushed.emplace(copy, id);
@@ -8760,6 +8796,38 @@ namespace {
         }
       }
 
+      void keep_masks(const Context& context, const NodeId& id,
+          const Matrix& transform, Payload& payload) {
+        auto group = std::get_if<Group>(&payload);
+        if(!group || !group->m_mask) {
+          return;
+        }
+        for(auto& shape : group->m_mask->m_shapes) {
+          auto copies = get_copies(context, shape.m_id);
+          if(copies.size() != 1) {
+            continue;
+          }
+          auto own = resolve(*m_document, copies.front());
+          if(!own || !own->get_shape()) {
+            continue;
+          }
+          shape.m_id = copies.front();
+          auto overridden = get_overridden(context, shape.m_id);
+          auto frame =
+            Rellu::invert(get_world_transform(*m_document, id) * transform);
+          if(overridden.empty() || !frame) {
+            continue;
+          }
+          own->m_header.m_transform =
+            *frame * get_world_transform(*m_document, shape.m_id);
+          auto target = make_node(shape);
+          assign(target, *own, PROPERTY_CHANGES, false, overridden, true);
+          shape.m_transform = target.m_header.m_transform;
+          shape.m_geometry = target.get_shape()->m_geometry;
+          shape.m_style = target.get_shape()->m_style;
+        }
+      }
+
       NodeId relocate(const Context& context, const NodeId& id,
           const std::vector<NodeId>& source_children, std::size_t position,
           std::size_t index) {
@@ -8789,6 +8857,7 @@ namespace {
         auto header = node.m_header;
         header.m_id = generate_node_id();
         auto payload = node.m_payload;
+        keep_masks(context, id, header.m_transform, payload);
         auto copy = m_transaction->insert(id,
           find_wrapped_index(context, id, source_children, position, index),
           std::move(header), std::move(payload));
@@ -10892,18 +10961,28 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     return measure_size(document, id, measurer);
   };
-  auto is_property_missing = [&] (const auto& entry) {
-    return !document.find(entry.first);
+  auto masks = std::unordered_map<NodeId, std::unordered_set<NodeId>>();
+  auto is_property_missing = [&] (const NodeId& root, const auto& entry) {
+    if(document.find(entry.first)) {
+      return false;
+    }
+    auto ids = masks.find(root);
+    if(ids == masks.end()) {
+      ids = masks.emplace(root, find_mask_ids(document, root)).first;
+    }
+    return !ids->second.contains(entry.first);
   };
   auto is_owner_missing = [&] (const auto& entry) {
     return !document.find(entry.second);
   };
-  auto has_missing = [&] (const Overrides& overrides) {
-    return std::ranges::any_of(overrides.m_properties, is_property_missing) ||
+  auto has_missing = [&] (const NodeId& root, const Overrides& overrides) {
+    return std::ranges::any_of(overrides.m_properties,
+      [&] (const auto& entry) { return is_property_missing(root, entry); }) ||
       std::ranges::any_of(overrides.m_owners, is_owner_missing);
   };
-  auto drop_missing = [&] (Overrides& overrides) {
-    std::erase_if(overrides.m_properties, is_property_missing);
+  auto drop_missing = [&] (const NodeId& root, Overrides& overrides) {
+    std::erase_if(overrides.m_properties,
+      [&] (const auto& entry) { return is_property_missing(root, entry); });
     std::erase_if(overrides.m_owners, is_owner_missing);
   };
   auto growths = std::unordered_map<NodeId, Growth>();
@@ -10955,11 +11034,11 @@ bool Rellu::refresh_component_sizes(Document& document,
           subtract(get_total(overflow), get_total(state.m_overflow))));
         is_edited = true;
       }
-      if(is_edited || has_missing(state.m_overrides)) {
+      if(is_edited || has_missing(id, state.m_overrides)) {
         edit([&] (auto& states) {
           states[i].m_size = size;
           states[i].m_overflow = overflow;
-          drop_missing(states[i].m_overrides);
+          drop_missing(id, states[i].m_overrides);
         });
         is_changed = true;
         return;
@@ -11019,7 +11098,7 @@ bool Rellu::refresh_component_sizes(Document& document,
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
     auto& role = *get_instance_role(document.get(id));
-    auto is_edited = has_missing(role.m_overrides);
+    auto is_edited = has_missing(id, role.m_overrides);
     auto role_size = role.m_size;
     auto overflow = role.m_overflow;
     if(role.m_is_main || !is_known(role.m_size)) {
@@ -11042,7 +11121,7 @@ bool Rellu::refresh_component_sizes(Document& document,
       auto& edited = *group.m_component_instance;
       edited.m_size = role_size;
       edited.m_overflow = overflow;
-      drop_missing(edited.m_overrides);
+      drop_missing(id, edited.m_overrides);
       transaction.replace_payload(id, std::move(group));
       is_changed = true;
     }
