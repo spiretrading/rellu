@@ -793,6 +793,95 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(document.get(grid).m_children == original);
   }
 
+  TEST_CASE("resize_without_new_cells") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(310, 300)));
+    auto count = 0;
+    history.set_text_measurer([&] (const Text&) {
+      ++count;
+      return Rect(0, 0, 40, 20);
+    });
+    auto cells = document.get(grid).m_children;
+    REQUIRE(cells.size() > 4);
+    auto offset = get_offset(document, cells.back());
+    history.seal();
+    history.hold_settling();
+    for(auto step = 1; step != 4; ++step) {
+      REQUIRE(history.merge(std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(310 + step, 300))));
+    }
+    REQUIRE(count == 0);
+    history.release_settling();
+    REQUIRE(document.get(grid).m_children == cells);
+    REQUIRE(get_offset(document, cells.back()) == offset);
+    REQUIRE(get_grid(document, grid).m_size == Size(313, 300));
+    REQUIRE(history.undo());
+    REQUIRE(get_grid(document, grid).m_size == Size(310, 300));
+  }
+
+  TEST_CASE("resize_in_main_with_many_copies") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 300)));
+    auto group = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{group}))).get_main();
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 10; ++i) {
+      copies.push_back(static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{main},
+          Point(0, 400 * (i + 1))))).get_copies().front());
+    }
+    auto get_cells = [&] (const NodeId& instance) {
+      auto grid = document.get(instance).m_children.front();
+      return document.get(grid).m_children;
+    };
+    auto get_role_size = [&] (const NodeId& instance) {
+      return document.get(instance).get_group()->m_component_instance->m_size;
+    };
+    auto text = document.get(get_cells(copies.back()).front()).
+      m_children.back();
+    history.execute(make_instance_edit(document, std::vector{text},
+      std::make_unique<EditTextCommand>(text, make_text(u"Own"))));
+    history.seal();
+    auto count = get_cells(main).size();
+    auto size = get_role_size(main);
+    auto before = take_snapshot(document);
+    auto resize = [&] (Size size) {
+      REQUIRE(history.merge(
+        std::make_unique<ResizeRepeatGridCommand>(grid, size)));
+      auto cells = get_cells(main).size();
+      for(auto& copy : copies) {
+        REQUIRE(get_cells(copy).size() == cells);
+      }
+      REQUIRE(*document.get(text).get_text()->m_content == u"Own");
+      return cells;
+    };
+    history.hold_settling();
+    auto smaller = resize(Size(100, 300));
+    REQUIRE(smaller < count);
+    REQUIRE(resize(Size(100, 60)) < smaller);
+    REQUIRE(resize(Size(100, 300)) == smaller);
+    history.release_settling();
+    REQUIRE(get_role_size(main).m_width < size.m_width);
+    for(auto& copy : copies) {
+      REQUIRE(get_role_size(copy).m_width < size.m_width);
+    }
+    auto after = take_snapshot(document);
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(history.redo());
+    REQUIRE(take_snapshot(document) == after);
+  }
+
   TEST_CASE("dropped_series") {
     auto document = Document();
     auto board = build_board(document);

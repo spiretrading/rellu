@@ -708,6 +708,19 @@ void ResizeRepeatGridCommand::apply(
     }
     return root;
   };
+  auto update = [&] {
+    auto group = *document.get(m_grid).get_group();
+    group.m_repeat_grid->m_column_count = columns;
+    group.m_repeat_grid->m_row_count = rows;
+    group.m_repeat_grid->m_size = size;
+    transaction.replace_payload(m_grid, std::move(group));
+    layout_repeat_grid(document, transaction, m_grid);
+  };
+  if(columns == old_columns && rows == old_rows &&
+      static_cast<int>(cells.size()) == columns * rows) {
+    update();
+    return;
+  }
   auto order = std::vector<NodeId>();
   auto kept = std::unordered_set<NodeId>();
   for(auto row = 0; row != rows; ++row) {
@@ -760,12 +773,7 @@ void ResizeRepeatGridCommand::apply(
     transaction.remove(cell);
   }
   reorder_children(document, transaction, m_grid, order);
-  auto group = *document.get(m_grid).get_group();
-  group.m_repeat_grid->m_column_count = columns;
-  group.m_repeat_grid->m_row_count = rows;
-  group.m_repeat_grid->m_size = size;
-  transaction.replace_payload(m_grid, std::move(group));
-  layout_repeat_grid(document, transaction, m_grid);
+  update();
 }
 
 bool ResizeRepeatGridCommand::merge(const Command& command) {

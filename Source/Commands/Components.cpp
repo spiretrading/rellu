@@ -8,6 +8,8 @@
 #include <execution>
 #include <functional>
 #include <map>
+#include <memory>
+#include <memory_resource>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -72,6 +74,7 @@ namespace {
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
   constexpr auto PARALLEL_SIZES = std::size_t(8);
+  constexpr auto PARALLEL_NODES = std::size_t(16384);
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
@@ -1164,12 +1167,10 @@ namespace {
     if(!node || !get_instance_role(*node)) {
       return;
     }
-    auto& current = *get_instance_role(*node);
-    auto role = current;
-    edit(role);
-    if(role != current) {
-      auto group = *node->get_group();
-      group.m_component_instance = std::move(role);
+    auto& current = *node->get_group();
+    auto group = current;
+    edit(*group.m_component_instance);
+    if(group.m_component_instance != current.m_component_instance) {
       transaction.replace_payload(id, std::move(group));
     }
   }
@@ -2221,6 +2222,18 @@ namespace {
     std::optional<Context> m_scope;
     std::vector<Context> m_outers;
     NodeId m_source;
+    bool m_is_found = false;
+  };
+
+  struct KnownSources {
+    std::unordered_map<NodeId, NodeId> m_sources;
+    bool m_is_stable;
+  };
+
+  struct ExpandedReference {
+    bool m_is_expanded;
+    bool m_is_listed;
+    std::vector<NodeId> m_nodes;
   };
 
   struct FormerCells {
@@ -2299,10 +2312,9 @@ namespace {
           : m_document(&document),
             m_transaction(&transaction),
             m_measurer(&measurer),
-            m_count(0) {
-        for(auto& entry : document.get_original_records()) {
-          m_records.emplace(entry.first, entry.second.get());
-        }
+            m_count(0),
+            m_is_indexed(false),
+            m_measurement(&measurer, {}) {
         auto originals = std::unordered_map<ComponentId, const Component*>();
         for(auto& entry : document.get_original_components()) {
           originals.emplace(
@@ -2322,17 +2334,11 @@ namespace {
             m_sizes.emplace(state.m_tree, state.m_size);
           }
         }
-        for(auto& entry : m_records) {
-          mark(entry.first);
-        }
       }
 
       const Node* find(const NodeId& id) {
         synchronize();
-        if(auto entry = m_records.find(id); entry != m_records.end()) {
-          return entry->second;
-        }
-        return m_document->find(id);
+        return lookup(id);
       }
 
       std::optional<Size> get_tree_size(const NodeId& tree) const {
@@ -2365,23 +2371,30 @@ namespace {
         return std::nullopt;
       }
 
-      std::optional<Size> measure(const NodeId& id) {
-        auto record = find(id);
-        if(!record) {
-          return std::nullopt;
+      void measure(const std::vector<NodeId>& instances) {
+        auto ids = std::vector<NodeId>();
+        for(auto& id : instances) {
+          if(auto size = get_role_size(id); size && is_known(*size)) {
+            ids.push_back(id);
+          }
         }
-        auto bounds = std::optional<Rect>();
-        if(!is_affected(id, 0)) {
-          bounds = get_local_bounds(
-            *m_document, id, BoundsType::GEOMETRY, *m_measurer);
-        } else if(auto placement = place(*record)) {
-          add_content(bounds, *placement->m_source, *placement->m_children,
-            Matrix(), 0);
+        if(ids.size() < PARALLEL_SIZES || !is_large(ids)) {
+          return;
         }
-        if(!bounds) {
-          return std::nullopt;
+        auto mutex = std::mutex();
+        auto measurer = TextMeasurer([&] (const auto& text) {
+          auto lock = std::lock_guard(mutex);
+          return (*m_measurer)(text);
+        });
+        auto measured = std::vector<Measured>(ids.size());
+        std::transform(std::execution::par, ids.begin(), ids.end(),
+          measured.begin(), [&] (const auto& id) {
+            auto measurement = Measurement(&measurer, {});
+            return measure(id, measurement);
+          });
+        for(auto i = std::size_t(0); i != ids.size(); ++i) {
+          m_measured.insert_or_assign(ids[i], measured[i]);
         }
-        return Size(bounds->m_width, bounds->m_height);
       }
 
       std::optional<Size> follow(const NodeId& id,
@@ -2390,14 +2403,19 @@ namespace {
           return size;
         } else if(!find(id)) {
           return size;
-        } else if(!is_affected(id, 0)) {
-          return start;
         }
-        auto original = measure(id);
-        if(!original) {
+        auto original = Measured();
+        if(auto entry = m_measured.find(id); entry != m_measured.end()) {
+          original = entry->second;
+        } else {
+          original = measure(id, m_measurement);
+        }
+        if(!original.m_is_affected) {
+          return start;
+        } else if(!original.m_size) {
           return size;
         }
-        auto growth = subtract(*size, *original);
+        auto growth = subtract(*size, *original.m_size);
         if(std::abs(growth.m_width) <= OVERFLOW_PRECISION) {
           growth.m_width = 0;
         }
@@ -2414,16 +2432,79 @@ namespace {
         const std::vector<NodeId>* m_children;
         Matrix m_transform;
       };
+      struct Measured {
+        bool m_is_affected = false;
+        std::optional<Size> m_size;
+      };
+      struct Measurement {
+        const TextMeasurer* m_measurer;
+        std::unordered_map<NodeId, bool> m_affected;
+      };
       const Document* m_document;
       const Transaction* m_transaction;
       const TextMeasurer* m_measurer;
       std::size_t m_count;
+      bool m_is_indexed;
       std::unordered_map<NodeId, const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
       std::unordered_set<NodeId> m_changed;
-      std::unordered_map<NodeId, bool> m_affected;
+      std::unordered_map<NodeId, Measured> m_measured;
+      Measurement m_measurement;
+
+      const Node* lookup(const NodeId& id) const {
+        if(auto entry = m_records.find(id); entry != m_records.end()) {
+          return entry->second;
+        }
+        return m_document->find(id);
+      }
+
+      bool is_large(std::vector<NodeId> pending) const {
+        auto count = std::size_t(0);
+        while(!pending.empty() && count < PARALLEL_NODES) {
+          auto node = m_document->find(pending.back());
+          pending.pop_back();
+          if(node) {
+            count += node->m_children.size();
+            pending.insert(pending.end(),
+              node->m_children.begin(), node->m_children.end());
+          }
+        }
+        return count >= PARALLEL_NODES;
+      }
+
+      Measured measure(const NodeId& id, Measurement& measurement) const {
+        auto record = lookup(id);
+        if(!record || !is_affected(id, 0, measurement)) {
+          return Measured();
+        }
+        auto bounds = std::optional<Rect>();
+        if(auto placement = place(*record)) {
+          add_content(bounds, *placement->m_source, *placement->m_children,
+            Matrix(), 0, measurement);
+        }
+        if(!bounds) {
+          return Measured(true, std::nullopt);
+        }
+        return Measured(true, Size(bounds->m_width, bounds->m_height));
+      }
+
+      void index() {
+        auto& records = m_document->get_original_records();
+        m_records.reserve(records.size());
+        m_changed.reserve(records.size());
+        for(auto& entry : records) {
+          m_records.emplace(entry.first, entry.second.get());
+        }
+        for(auto& entry : records) {
+          mark(entry.first);
+        }
+        m_is_indexed = true;
+      }
 
       void synchronize() {
+        if(!m_is_indexed) {
+          index();
+        }
         auto& records = m_transaction->get_original_records();
         if(m_count == records.size()) {
           return;
@@ -2434,7 +2515,7 @@ namespace {
             mark(entry.first);
           }
         }
-        m_affected.clear();
+        m_measurement.m_affected.clear();
       }
 
       void mark(const NodeId& id) {
@@ -2455,20 +2536,22 @@ namespace {
         }
       }
 
-      bool is_affected(const NodeId& id, int depth) {
+      bool is_affected(
+          const NodeId& id, int depth, Measurement& measurement) const {
         if(m_changed.contains(id)) {
           return true;
         } else if(depth > MAXIMUM_DEPTH) {
           return false;
-        } else if(auto entry = m_affected.find(id);
-            entry != m_affected.end()) {
-          return entry->second;
         }
-        m_affected.emplace(id, false);
         auto node = m_document->find(id);
-        if(!node) {
+        if(!node || !node->get_reference() && node->m_children.empty()) {
           return false;
         }
+        auto& affected = measurement.m_affected;
+        if(auto entry = affected.find(id); entry != affected.end()) {
+          return entry->second;
+        }
+        affected.emplace(id, false);
         auto is_changed = false;
         auto children = &node->m_children;
         if(node->get_reference()) {
@@ -2496,13 +2579,13 @@ namespace {
         }
         for(auto i = children->begin(); !is_changed && i != children->end();
             ++i) {
-          is_changed = is_affected(*i, depth + 1);
+          is_changed = is_affected(*i, depth + 1, measurement);
         }
-        m_affected[id] = is_changed;
+        affected[id] = is_changed;
         return is_changed;
       }
 
-      std::optional<Placement> place(const Node& record) {
+      std::optional<Placement> place(const Node& record) const {
         if(record.get_reference()) {
           auto transform = static_cast<const Matrix*>(nullptr);
           auto child_source = static_cast<const Node*>(nullptr);
@@ -2518,7 +2601,7 @@ namespace {
             if(!child_source && reference->m_has_children) {
               child_source = node;
             }
-            node = find(reference->m_source);
+            node = lookup(reference->m_source);
             if(!node) {
               return std::nullopt;
             }
@@ -2538,11 +2621,11 @@ namespace {
       }
 
       void add_child(std::optional<Rect>& bounds, const NodeId& id,
-          const Matrix& parent, int depth) {
+          const Matrix& parent, int depth, Measurement& measurement) const {
         if(depth > MAXIMUM_DEPTH) {
           return;
         }
-        auto record = find(id);
+        auto record = lookup(id);
         if(!record) {
           return;
         }
@@ -2551,20 +2634,20 @@ namespace {
           return;
         }
         auto matrix = parent * placement->m_transform;
-        if(!is_affected(id, 0)) {
-          if(auto child = get_bounds(
-              *m_document, id, matrix, BoundsType::GEOMETRY, *m_measurer)) {
+        if(!is_affected(id, 0, measurement)) {
+          if(auto child = get_bounds(*m_document, id, matrix,
+              BoundsType::GEOMETRY, *measurement.m_measurer)) {
             accumulate(bounds, *child);
           }
           return;
         }
         add_content(bounds, *placement->m_source, *placement->m_children,
-          matrix, depth + 1);
+          matrix, depth + 1, measurement);
       }
 
       void add_content(std::optional<Rect>& bounds, const Node& source,
           const std::vector<NodeId>& children, const Matrix& matrix,
-          int depth) {
+          int depth, Measurement& measurement) const {
         if(auto artboard = source.get_artboard()) {
           accumulate(bounds, matrix.map(
             Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
@@ -2574,7 +2657,7 @@ namespace {
             accumulate(bounds, get_bounds(path, matrix));
           }
         } else if(auto text = source.get_text()) {
-          accumulate(bounds, matrix.map((*m_measurer)(*text)));
+          accumulate(bounds, matrix.map((*measurement.m_measurer)(*text)));
         } else if(auto group = source.get_group();
             group && group->m_mask && !group->m_mask->m_shapes.empty()) {
           for(auto& shape : group->m_mask->m_shapes) {
@@ -2588,7 +2671,7 @@ namespace {
             group && group->m_scroll_group) {
           auto content = std::optional<Rect>();
           for(auto& child : children) {
-            add_child(content, child, Matrix(), depth);
+            add_child(content, child, Matrix(), depth, measurement);
           }
           if(content) {
             accumulate(bounds, matrix.map(
@@ -2596,10 +2679,65 @@ namespace {
           }
         } else {
           for(auto& child : children) {
-            add_child(bounds, child, matrix, depth);
+            add_child(bounds, child, matrix, depth, measurement);
           }
         }
       }
+  };
+
+  class Inverse {
+    public:
+      using Copies = std::pmr::vector<NodeId>;
+
+      Inverse() = default;
+
+      explicit Inverse(std::size_t size)
+          : m_storage(std::make_unique<Storage>()) {
+        m_storage->m_copies.reserve(size);
+      }
+
+      const Copies& find(const NodeId& source) const {
+        static const auto none = Copies();
+        if(!m_storage) {
+          return none;
+        }
+        auto copies = m_storage->m_copies.find(source);
+        return copies == m_storage->m_copies.end() ? none : copies->second;
+      }
+
+      void append(const NodeId& source, const NodeId& copy) {
+        m_storage->m_copies[source].push_back(copy);
+      }
+
+      bool insert(const NodeId& source, const NodeId& copy) {
+        auto [copies, is_new] = m_storage->m_copies.try_emplace(source);
+        if(is_new) {
+          copies->second.push_back(copy);
+        }
+        return is_new;
+      }
+
+      bool remove(const NodeId& source, const NodeId& copy) {
+        auto copies = m_storage->m_copies.find(source);
+        if(copies == m_storage->m_copies.end() ||
+            std::erase(copies->second, copy) == 0) {
+          return false;
+        }
+        if(copies->second.empty()) {
+          m_storage->m_copies.erase(copies);
+        }
+        return true;
+      }
+
+    private:
+      struct Storage {
+        std::pmr::monotonic_buffer_resource m_resource;
+        std::pmr::unordered_map<NodeId, Copies> m_copies;
+
+        Storage()
+          : m_copies(&m_resource) {}
+      };
+      std::unique_ptr<Storage> m_storage;
   };
 
   class Refresh {
@@ -3238,13 +3376,14 @@ namespace {
         auto ids = std::vector<NodeId>();
         auto displaced = std::vector<std::pair<NodeId, NodeId>>();
         auto collected = std::unordered_set<NodeId>();
+        auto instances = std::vector<NodeId>();
         auto add = [&] (const Node& node) {
           if(node.get_reference()) {
             pending.push_back(node.get_id());
           }
           if(get_instance_role(node) &&
               collected.insert(node.get_id()).second) {
-            collect_displaced(node, displaced);
+            instances.push_back(node.get_id());
           }
         };
         for(auto& id : changes.m_inserted) {
@@ -3261,7 +3400,7 @@ namespace {
               original ? m_document->find(original->get_id()) : nullptr;
             if(instance && get_instance_role(*instance)) {
               if(collected.insert(instance->get_id()).second) {
-                collect_displaced(*instance, displaced);
+                instances.push_back(instance->get_id());
               }
               drop_overrides(instance->get_id(), id);
             }
@@ -3282,7 +3421,9 @@ namespace {
           }
           if((is_switched || is_set(change.m_mask, ChangeMask::CHILDREN)) &&
               is_definition(change.m_id)) {
-            for(auto& dependent : get_dependents(find_tree(change.m_id))) {
+            auto dependents = get_dependents(find_tree(change.m_id));
+            prepare_copies(dependents);
+            for(auto& dependent : dependents) {
               for(auto& copy : get_copies(dependent, change.m_id)) {
                 auto& node = m_document->get(copy);
                 if(node.get_reference()) {
@@ -3294,6 +3435,7 @@ namespace {
             }
           }
         }
+        collect_displaced(instances, displaced);
         for(auto& id : changes.m_components) {
           if(auto component = find_component(id)) {
             for(auto& state : component->m_states) {
@@ -3304,9 +3446,7 @@ namespace {
         std::stable_partition(pending.begin(), pending.end(),
           [&] (const auto& id) { return is_defined(id); });
         auto records = SourceRecords();
-        for(auto& id : pending) {
-          conform_reference(id, ids, records);
-        }
+        conform_references(pending, ids, records);
         record_sources(*m_document, *m_transaction, records);
         clear_inverses();
         for(auto& entry : displaced) {
@@ -3397,7 +3537,6 @@ namespace {
         NodeId m_tree;
         ComponentId m_component;
       };
-      using Inverse = std::unordered_map<NodeId, std::vector<NodeId>>;
       struct SyncMapEdit {
         Context m_context;
         std::map<NodeId, NodeId> m_entries;
@@ -3584,10 +3723,7 @@ namespace {
         }
       }
 
-      void note_sources(const Context& context) {
-        if(m_known_sources.contains(context.m_root)) {
-          return;
-        }
+      KnownSources find_known_sources(const Context& context) const {
         auto nodes = std::vector<NodeId>();
         collect_subtree(*m_document, context.m_root, nodes);
         auto found = get_sources(context, nodes);
@@ -3600,10 +3736,29 @@ namespace {
         auto is_stable = std::ranges::all_of(nodes, [&] (const auto& node) {
           return sources.contains(node) || !find_inner_context(context, node);
         });
-        if(is_stable) {
-          m_stable_contexts.insert(context.m_root);
+        return KnownSources(std::move(sources), is_stable);
+      }
+
+      void note_sources(const std::vector<Context>& contexts) {
+        auto unknown = std::vector<const Context*>();
+        for(auto& context : contexts) {
+          if(!m_known_sources.contains(context.m_root)) {
+            unknown.push_back(&context);
+          }
         }
-        m_known_sources.emplace(context.m_root, std::move(sources));
+        auto found = std::vector<KnownSources>(unknown.size());
+        std::transform(std::execution::par, unknown.begin(), unknown.end(),
+          found.begin(), [&] (const auto& context) {
+            return find_known_sources(*context);
+          });
+        for(auto i = std::size_t(0); i != unknown.size(); ++i) {
+          auto& root = unknown[i]->m_root;
+          if(m_known_sources.emplace(
+              root, std::move(found[i].m_sources)).second &&
+              found[i].m_is_stable) {
+            m_stable_contexts.insert(root);
+          }
+        }
       }
 
       void note_children(const NodeId& tree) {
@@ -3626,8 +3781,9 @@ namespace {
         if(m_document->find(tree)) {
           note_children(tree);
         }
-        for(auto& dependent : get_dependents(tree)) {
-          note_sources(dependent);
+        auto dependents = get_dependents(tree);
+        note_sources(dependents);
+        for(auto& dependent : dependents) {
           if(dependent.m_kind == ContextKind::STATE) {
             note_dependents(dependent.m_root);
           }
@@ -3642,12 +3798,12 @@ namespace {
           for(auto context = find_context(change.m_id); context;
               context = find_outer_context(*context)) {
             if(context->m_kind == ContextKind::MAIN) {
-              note_sources(*context);
+              note_sources(std::vector{*context});
               note_dependents(get_tree(*context));
               break;
             } else if(context->m_kind == ContextKind::MASTER ||
                 context->m_kind == ContextKind::STATE) {
-              note_sources(*context);
+              note_sources(std::vector{*context});
               note_dependents(context->m_root);
               break;
             }
@@ -3770,12 +3926,22 @@ namespace {
         }
       }
 
-      void collect_displaced(const Node& instance,
+      void collect_displaced(const std::vector<NodeId>& instances,
           std::vector<std::pair<NodeId, NodeId>>& displaced) const {
-        auto& role = *get_instance_role(instance);
-        collect_displaced(instance.get_id(), role.m_sync_map, displaced);
-        for(auto& state : role.m_states) {
-          collect_displaced(state.m_tree, state.m_sync_map, displaced);
+        auto found =
+          std::vector<std::vector<std::pair<NodeId, NodeId>>>(instances.size());
+        std::transform(std::execution::par, instances.begin(),
+          instances.end(), found.begin(), [&] (const auto& id) {
+            auto entries = std::vector<std::pair<NodeId, NodeId>>();
+            auto& role = *get_instance_role(m_document->get(id));
+            collect_displaced(id, role.m_sync_map, entries);
+            for(auto& state : role.m_states) {
+              collect_displaced(state.m_tree, state.m_sync_map, entries);
+            }
+            return entries;
+          });
+        for(auto& entries : found) {
+          displaced.insert(displaced.end(), entries.begin(), entries.end());
         }
       }
 
@@ -3811,6 +3977,55 @@ namespace {
         auto nodes = std::vector<NodeId>();
         collect_subtree(*m_document, id, nodes);
         ids.insert(ids.end(), nodes.begin(), nodes.end());
+      }
+
+      bool is_expanded(const NodeId& id) const {
+        auto node = m_document->find(id);
+        auto reference = node ? node->get_reference() : nullptr;
+        if(!reference) {
+          return true;
+        }
+        auto resolution = resolve_reference(m_document->get_nodes(), id);
+        if(!resolution) {
+          return true;
+        }
+        auto group = m_document->get(resolution->m_source).get_group();
+        if(group && (group->m_component_instance || group->m_mask)) {
+          return false;
+        } else if(!reference->m_has_children && !m_document->get(
+            resolution->m_child_source).m_children.empty()) {
+          return false;
+        }
+        return std::ranges::all_of(node->m_children, [&] (const auto& child) {
+          return is_expanded(child);
+        });
+      }
+
+      void conform_references(const std::vector<NodeId>& references,
+          std::vector<NodeId>& ids, SourceRecords& records) {
+        auto expanded = std::unordered_map<NodeId, ExpandedReference>();
+        for(auto& id : references) {
+          expanded.emplace(id, ExpandedReference(false, false, {}));
+        }
+        std::for_each(std::execution::par, expanded.begin(), expanded.end(),
+          [&] (auto& entry) {
+            auto& [id, reference] = entry;
+            reference.m_is_expanded = !is_defined(id) && is_expanded(id);
+            if(reference.m_is_expanded) {
+              collect_subtree(*m_document, id, reference.m_nodes);
+            }
+          });
+        auto count = m_document->get_modification_count();
+        for(auto& id : references) {
+          auto& reference = expanded.at(id);
+          if(!reference.m_is_expanded ||
+              m_document->get_modification_count() != count) {
+            conform_reference(id, ids, records);
+          } else if(!std::exchange(reference.m_is_listed, true)) {
+            ids.insert(ids.end(), reference.m_nodes.begin(),
+              reference.m_nodes.end());
+          }
+        }
       }
 
       bool has_switched(const Node& node) {
@@ -3968,17 +4183,25 @@ namespace {
             contexts.emplace(context->m_root, *context);
           }
         }
+        auto incomplete = std::vector<Context>();
         for(auto& context : contexts) {
-          auto sync_map = get_sync_map(context.second);
-          if(!sync_map || std::all_of(sync_map->begin(), sync_map->end(),
-              [&] (const auto& entry) {
-                return m_document->find(entry.first);
-              })) {
-            continue;
-          }
+          incomplete.push_back(context.second);
+        }
+        auto is_complete = [&] (const auto& context) {
+          auto sync_map = get_sync_map(context);
+          return !sync_map || std::all_of(sync_map->begin(), sync_map->end(),
+            [&] (const auto& entry) {
+              return m_document->find(entry.first);
+            });
+        };
+        incomplete.erase(std::remove_if(std::execution::par,
+          incomplete.begin(), incomplete.end(), is_complete),
+          incomplete.end());
+        for(auto& context : incomplete) {
+          auto sync_map = get_sync_map(context);
           auto masks = std::unordered_set<NodeId>();
           auto nodes = std::vector<NodeId>();
-          collect_subtree(*m_document, context.first, nodes);
+          collect_subtree(*m_document, context.m_root, nodes);
           for(auto& id : nodes) {
             auto group = m_document->get(id).get_group();
             if(group && group->m_mask) {
@@ -3992,7 +4215,7 @@ namespace {
               !masks.contains(entry.first);
           };
           if(std::any_of(sync_map->begin(), sync_map->end(), is_missing)) {
-            edit_sync_map(context.second, [&] (auto& sync_map) {
+            edit_sync_map(context, [&] (auto& sync_map) {
               std::erase_if(sync_map, is_missing);
             });
           }
@@ -4001,14 +4224,20 @@ namespace {
 
       void conform_sync_maps(const std::vector<NodeId>& ids,
           const std::vector<std::pair<NodeId, NodeId>>& displaced) {
-        auto entries = std::map<NodeId, std::map<NodeId, NodeId>>();
-        auto removed = std::map<NodeId, std::unordered_set<NodeId>>();
-        auto contexts = std::map<NodeId, Context>();
+        struct Entries {
+          Context m_context;
+          std::vector<std::pair<NodeId, NodeId>> m_sources;
+          std::unordered_set<NodeId> m_removed;
+        };
+        auto contexts = std::map<NodeId, Entries>();
+        auto find_entries = [&] (const Context& context) -> auto& {
+          return contexts.try_emplace(
+            context.m_root, Entries(context, {}, {})).first->second;
+        };
         auto references = std::unordered_map<NodeId, Reference>();
         for(auto& entry : displaced) {
           if(auto context = find_context(entry.first)) {
-            contexts.emplace(entry.first, *context);
-            removed[entry.first].insert(entry.second);
+            find_entries(*context).m_removed.insert(entry.second);
           }
         }
         auto found = find_conformed_nodes(ids);
@@ -4018,14 +4247,12 @@ namespace {
           if(!scope) {
             continue;
           }
-          contexts.emplace(scope->m_root, *scope);
           for(auto& outer : found[i].m_outers) {
-            contexts.emplace(outer.m_root, outer);
-            removed[outer.m_root].insert(id);
+            find_entries(outer).m_removed.insert(id);
           }
           auto& source = found[i].m_source;
-          if(m_document->find(source)) {
-            entries[scope->m_root].insert_or_assign(id, source);
+          if(found[i].m_is_found) {
+            find_entries(*scope).m_sources.emplace_back(id, source);
             auto reference = m_document->get(id).get_reference();
             if(reference && reference->m_source != source) {
               auto payload = *reference;
@@ -4037,24 +4264,31 @@ namespace {
         for(auto& reference : references) {
           m_transaction->replace_payload(reference.first, reference.second);
         }
+        auto changed = std::vector<const Entries*>();
         for(auto& context : contexts) {
-          auto sync_map = get_sync_map(context.second);
-          if(!sync_map) {
-            continue;
-          }
-          auto conformed = *sync_map;
-          for(auto& entry : entries[context.first]) {
-            conformed.insert_or_assign(entry.first, entry.second);
-          }
-          auto& ids = removed[context.first];
-          std::erase_if(conformed, [&] (const auto& entry) {
-            return ids.contains(entry.first);
+          changed.push_back(&context.second);
+        }
+        auto is_conformed = [&] (const auto& entries) {
+          auto sync_map = get_sync_map(entries->m_context);
+          return !sync_map || std::ranges::all_of(entries->m_sources,
+            [&] (const auto& source) {
+              auto entry = sync_map->find(source.first);
+              return entry != sync_map->end() &&
+                entry->second == source.second;
+            }) && std::ranges::none_of(entries->m_removed,
+              [&] (const auto& id) { return sync_map->contains(id); });
+        };
+        changed.erase(std::remove_if(std::execution::par, changed.begin(),
+          changed.end(), is_conformed), changed.end());
+        for(auto& entries : changed) {
+          edit_sync_map(entries->m_context, [&] (auto& sync_map) {
+            for(auto& source : entries->m_sources) {
+              sync_map.insert_or_assign(source.first, source.second);
+            }
+            for(auto& id : entries->m_removed) {
+              sync_map.erase(id);
+            }
           });
-          if(conformed != *sync_map) {
-            edit_sync_map(context.second, [&] (auto& sync_map) {
-              sync_map = conformed;
-            });
-          }
         }
       }
 
@@ -4078,9 +4312,13 @@ namespace {
               for(auto outer = find_outer_context(*entry.m_scope);
                   outer && outer->m_kind != ContextKind::MASTER;
                   outer = find_outer_context(*outer)) {
-                entry.m_outers.push_back(*outer);
+                if(auto sync_map = get_sync_map(*outer);
+                    sync_map && sync_map->contains(ids[i])) {
+                  entry.m_outers.push_back(*outer);
+                }
               }
               entry.m_source = find_conformed_source(ids[i], sources);
+              entry.m_is_found = m_document->find(entry.m_source);
             }
           });
         return found;
@@ -4649,6 +4887,7 @@ namespace {
       void index_originals() {
         if(!m_originals) {
           m_originals.emplace();
+          m_originals->reserve(m_document->get_original_records().size());
           for(auto& entry : m_document->get_original_records()) {
             m_originals->emplace(entry.first, entry.second.get());
           }
@@ -4998,7 +5237,8 @@ namespace {
           }
           auto is_removed = std::ranges::all_of(nodes,
             [&] (const auto& node) {
-              return remove(inverse->second, node, get_source(*current, node));
+              auto source = get_source(*current, node);
+              return source.is_nil() || inverse->second.remove(source, node);
             });
           if(!is_removed) {
             m_inverses.erase(inverse);
@@ -5035,21 +5275,6 @@ namespace {
         }
       }
 
-      bool remove(
-          Inverse& inverse, const NodeId& copy, const NodeId& source) const {
-        if(source.is_nil()) {
-          return true;
-        }
-        auto copies = inverse.find(source);
-        if(copies == inverse.end() || std::erase(copies->second, copy) == 0) {
-          return false;
-        }
-        if(copies->second.empty()) {
-          inverse.erase(copies);
-        }
-        return true;
-      }
-
       void reorder_copies(const Context& context, const NodeId& id) {
         if(auto outer = find_outer_context(context)) {
           invalidate(*outer);
@@ -5063,9 +5288,9 @@ namespace {
         collect_subtree(*m_document, id, nodes);
         auto is_ordered = std::ranges::all_of(nodes, [&] (const auto& node) {
           auto source = get_source(context, node);
-          auto copies = inverse->second.find(source);
-          return source.is_nil() || copies != inverse->second.end() &&
-            copies->second == std::vector{node};
+          auto& copies = inverse->second.find(source);
+          return source.is_nil() ||
+            copies.size() == 1 && copies.front() == node;
         });
         if(!is_ordered) {
           m_inverses.erase(inverse);
@@ -5078,8 +5303,9 @@ namespace {
             inverse != m_inverses.end()) {
           auto is_removed = std::ranges::all_of(sources,
             [&] (const auto& entry) {
-              return remove(inverse->second, entry.first,
-                get_source(context, entry.first));
+              auto source = get_source(context, entry.first);
+              return source.is_nil() ||
+                inverse->second.remove(source, entry.first);
             });
           if(!is_removed) {
             m_inverses.erase(inverse);
@@ -5098,8 +5324,8 @@ namespace {
         }
         m_materialized_inverses.erase(context.m_root);
         if(auto inverse = m_inverses.find(context.m_root);
-            inverse != m_inverses.end() && !inverse->second.emplace(
-              source, std::vector{id}).second) {
+            inverse != m_inverses.end() &&
+              !inverse->second.insert(source, id)) {
           m_inverses.erase(inverse);
         }
       }
@@ -5163,10 +5389,18 @@ namespace {
       void edit_sync_map(const Context& context, auto edit) {
         write_sync_map(context.m_root);
         auto known = m_known_sources.find(context.m_root);
-        auto previous = std::map<NodeId, NodeId>();
+        auto record = std::shared_ptr<const Node>();
+        auto copied = std::map<NodeId, NodeId>();
+        auto previous = static_cast<const std::map<NodeId, NodeId>*>(&copied);
         if(known != m_known_sources.end()) {
           if(auto sync_map = get_sync_map(context)) {
-            previous = *sync_map;
+            if(context.m_kind == ContextKind::INSTANCE ||
+                context.m_kind == ContextKind::MAIN) {
+              record = m_document->get_nodes().get_record(context.m_root);
+              previous = sync_map;
+            } else {
+              copied = *sync_map;
+            }
           }
         }
         if(context.m_kind == ContextKind::STATE) {
@@ -5186,9 +5420,12 @@ namespace {
         }
         if(known != m_known_sources.end()) {
           if(auto sync_map = get_sync_map(context)) {
+            auto kept = previous->begin();
             for(auto& entry : *sync_map) {
-              if(auto kept = previous.find(entry.first);
-                  kept == previous.end() || kept->second != entry.second) {
+              while(kept != previous->end() && kept->first < entry.first) {
+                ++kept;
+              }
+              if(kept == previous->end() || *kept != entry) {
                 known->second.insert_or_assign(entry.first, entry.second);
               }
             }
@@ -6344,7 +6581,7 @@ namespace {
         return dependents;
       }
 
-      const std::vector<NodeId>& get_copies(
+      const Inverse::Copies& get_copies(
           const Context& context, const NodeId& source) {
         auto entry = m_inverses.find(context.m_root);
         if(entry == m_inverses.end()) {
@@ -6357,21 +6594,35 @@ namespace {
               context.m_root, invert(context, nodes)).first;
           }
         }
-        return find_copies(entry->second, source);
+        return entry->second.find(source);
       }
 
-      const std::vector<NodeId>& get_materialized_copies(
+      void prepare_copies(const std::vector<Context>& contexts) {
+        auto unprepared = std::vector<const Context*>();
+        for(auto& context : contexts) {
+          if(!m_inverses.contains(context.m_root) &&
+              !m_prepared_inverses.contains(context.m_root)) {
+            unprepared.push_back(&context);
+          }
+        }
+        auto inverses = make_inverses(unprepared);
+        for(auto i = std::size_t(0); i != unprepared.size(); ++i) {
+          m_inverses.emplace(unprepared[i]->m_root, std::move(inverses[i]));
+        }
+      }
+
+      const Inverse::Copies& get_materialized_copies(
           const Context& context, const NodeId& source) {
         if(auto entry = m_inverses.find(context.m_root);
             entry != m_inverses.end()) {
-          return find_copies(entry->second, source);
+          return entry->second.find(source);
         }
         auto entry = m_materialized_inverses.find(context.m_root);
         if(entry == m_materialized_inverses.end()) {
           prepare_materialized_copies({context});
           entry = m_materialized_inverses.find(context.m_root);
         }
-        return find_copies(entry->second, source);
+        return entry->second.find(source);
       }
 
       std::vector<std::vector<NodeId>> find_placed_copies(
@@ -6388,7 +6639,8 @@ namespace {
         }
         if(inverse) {
           for(auto& [source, index] : indices) {
-            copies[index] = find_copies(*inverse, source);
+            auto& found = inverse->find(source);
+            copies[index].assign(found.begin(), found.end());
           }
           return copies;
         }
@@ -6427,16 +6679,6 @@ namespace {
         }
       }
 
-      const std::vector<NodeId>& find_copies(
-          const Inverse& inverse, const NodeId& source) const {
-        static const auto none = std::vector<NodeId>();
-        auto copies = inverse.find(source);
-        if(copies == inverse.end()) {
-          return none;
-        }
-        return copies->second;
-      }
-
       std::vector<NodeId> get_sources(
           const Context& context, const std::vector<NodeId>& nodes) const {
         auto sources = std::vector<NodeId>(nodes.size());
@@ -6455,10 +6697,10 @@ namespace {
       Inverse invert(
           const Context& context, const std::vector<NodeId>& nodes) const {
         auto sources = get_sources(context, nodes);
-        auto inverse = Inverse();
+        auto inverse = Inverse(nodes.size());
         for(auto i = std::size_t(0); i != nodes.size(); ++i) {
           if(!sources[i].is_nil()) {
-            inverse[sources[i]].push_back(nodes[i]);
+            inverse.append(sources[i], nodes[i]);
           }
         }
         return inverse;
@@ -6697,6 +6939,12 @@ namespace {
         auto stored = std::vector<StoredCopy>();
         if(is_structural) {
           m_materialized_inverses.clear();
+          auto stable = std::vector<Context>();
+          std::ranges::copy_if(dependents, std::back_inserter(stable),
+            [&] (const auto& dependent) {
+              return m_stable_contexts.contains(dependent.m_root);
+            });
+          prepare_copies(stable);
           stored = find_stored_copies(dependents, event.m_id);
         } else {
           prepare_materialized_copies(dependents);
@@ -7503,13 +7751,8 @@ namespace {
         m_prepared_inverses.clear();
       }
 
-      void prepare_inverses(const std::vector<LayoutJob>& jobs) {
-        auto contexts = std::vector<const Context*>();
-        for(auto& job : jobs) {
-          if(!m_inverses.contains(job.m_context->m_root)) {
-            contexts.push_back(job.m_context);
-          }
-        }
+      std::vector<Inverse> make_inverses(
+          const std::vector<const Context*>& contexts) const {
         auto inverses = std::vector<Inverse>(contexts.size());
         std::transform(std::execution::par, contexts.begin(), contexts.end(),
           inverses.begin(), [&] (const auto& context) {
@@ -7517,6 +7760,17 @@ namespace {
             collect_subtree(*m_document, context->m_root, nodes);
             return invert(*context, nodes);
           });
+        return inverses;
+      }
+
+      void prepare_inverses(const std::vector<LayoutJob>& jobs) {
+        auto contexts = std::vector<const Context*>();
+        for(auto& job : jobs) {
+          if(!m_inverses.contains(job.m_context->m_root)) {
+            contexts.push_back(job.m_context);
+          }
+        }
+        auto inverses = make_inverses(contexts);
         for(auto i = std::size_t(0); i != contexts.size(); ++i) {
           m_prepared_inverses.emplace(
             contexts[i]->m_root, std::move(inverses[i]));
@@ -7633,7 +7887,7 @@ namespace {
       }
 
       bool place_compound(const Context& context,
-          const std::vector<NodeId>& copies, const NodeId& source,
+          const Inverse::Copies& copies, const NodeId& source,
           const Document& layout, Point offset, const Rect& bounds,
           const TextMeasurer& measurer) {
         auto original = resolve(*m_document, source);
@@ -8293,8 +8547,6 @@ namespace {
         if(!group && !node->get_reference() || group && !group->m_stack) {
           return is_changed;
         }
-        auto children = std::unordered_set<NodeId>(
-          node->m_children.begin(), node->m_children.end());
         auto arrived = std::vector<NodeId>();
         auto known = group ? std::unordered_set<NodeId>(
           previous.m_children.begin(), previous.m_children.end()) :
@@ -8324,6 +8576,8 @@ namespace {
           }
           return is_changed;
         }
+        auto children = std::unordered_set<NodeId>(
+          node->m_children.begin(), node->m_children.end());
         auto payload = *group;
         auto& spacing = payload.m_stack->m_spacing;
         std::erase_if(spacing, [&] (const auto& entry) {
@@ -9387,6 +9641,7 @@ namespace {
           source_children.begin(), source_children.end());
         auto tree = find_tree(source);
         auto copies = std::unordered_map<NodeId, NodeId>();
+        copies.reserve(m_document->get(id).m_children.size());
         for(auto& child : m_document->get(id).m_children) {
           auto child_source = get_source(context, child);
           if(!child_source.is_nil()) {
@@ -9394,7 +9649,8 @@ namespace {
           }
         }
         auto inserted = std::map<NodeId, NodeId>();
-        auto former_cells = find_former_cells(source);
+        auto former_cells = std::optional<FormerCells>();
+        auto is_sought = false;
         auto cloned = std::vector<ClonedCell>();
         auto previous = NodeId();
         for(auto i = std::size_t(0); i != source_children.size(); ++i) {
@@ -9428,6 +9684,9 @@ namespace {
             }
           }
           auto is_cloned = false;
+          if(copy.is_nil() && !std::exchange(is_sought, true)) {
+            former_cells = find_former_cells(source);
+          }
           if(copy.is_nil() && former_cells) {
             auto cell = copies.find(
               find_former_cell(*former_cells, source_children, i));
@@ -9536,26 +9795,24 @@ namespace {
           ranks.emplace(source_children[i], i);
         }
         auto slots = std::vector<std::size_t>();
-        auto mapped = std::vector<NodeId>();
+        auto mapped = std::vector<std::pair<std::size_t, NodeId>>();
         for(auto i = std::size_t(0); i != children.size(); ++i) {
-          auto source = get_source(context, children[i]);
-          if(ranks.contains(source)) {
+          auto rank = ranks.find(get_source(context, children[i]));
+          if(rank != ranks.end()) {
             slots.push_back(i);
-            mapped.push_back(children[i]);
+            mapped.emplace_back(rank->second, children[i]);
           }
         }
-        auto sorted = mapped;
-        std::stable_sort(sorted.begin(), sorted.end(),
-          [&] (const auto& left, const auto& right) {
-            return ranks.at(get_source(context, left)) <
-              ranks.at(get_source(context, right));
-          });
-        if(sorted == mapped) {
+        auto is_before = [] (const auto& left, const auto& right) {
+          return left.first < right.first;
+        };
+        if(std::ranges::is_sorted(mapped, is_before)) {
           return false;
         }
+        std::ranges::stable_sort(mapped, is_before);
         auto order = children;
         for(auto i = std::size_t(0); i != slots.size(); ++i) {
-          order[slots[i]] = sorted[i];
+          order[slots[i]] = mapped[i].second;
         }
         for(auto i = std::size_t(0); i != order.size(); ++i) {
           if(m_document->get(id).m_children[i] != order[i]) {
@@ -10763,6 +11020,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
   }
   measure_sizes(document, wanted, measurer, measured);
+  baseline.measure(wanted);
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
     auto group = *document.get(id).get_group();
