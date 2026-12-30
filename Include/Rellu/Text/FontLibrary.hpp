@@ -214,7 +214,6 @@ namespace Rellu {
       FontLibrary(const FontLibrary&) = delete;
       FontLibrary& operator =(const FontLibrary&) = delete;
       void scan() const;
-      void scan(const std::filesystem::path& file) const;
       void add(FontFace face) const;
       std::shared_ptr<const Typeface> load(std::size_t index) const;
       std::shared_ptr<const Typeface> load(
@@ -255,6 +254,12 @@ namespace Rellu {
    * set_default_font_files.
    */
   const FontLibrary& get_default_font_library();
+
+  /**
+   * Starts finding the default FontLibrary's faces in the background, so
+   * that its first use needn't wait for them.
+   */
+  void prepare_default_font_library();
 
   /**
    * Returns the name of a FontMatch.
