@@ -6,6 +6,7 @@
 #include <exception>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -155,7 +156,7 @@ namespace {
     const TextMeasurer* m_measurer;
     bool m_is_changed;
     mutable std::size_t m_count = 0;
-    mutable Originals m_originals;
+    std::shared_ptr<Originals> m_originals = std::make_shared<Originals>();
     const std::unordered_set<ComponentId>* m_components = nullptr;
     bool m_is_followed = false;
   };
@@ -858,18 +859,22 @@ namespace {
     }
   }
 
+  std::optional<Size> combine(
+      const std::optional<Size>& left, const std::optional<Size>& right) {
+    if(!left || !right) {
+      return left ? left : right;
+    }
+    return Size(std::max(left->m_width, right->m_width),
+      std::max(left->m_height, right->m_height));
+  }
+
   std::optional<Size> get_cell_extent(
       const std::vector<NodeId>& cells, auto measure) {
     auto extent = std::optional<Size>();
     for(auto& cell : cells) {
       if(auto bounds = measure(cell)) {
-        auto size = Size(std::ceil(bounds->m_width - TOLERANCE),
-          std::ceil(bounds->m_height - TOLERANCE));
-        if(extent) {
-          size = Size(std::max(extent->m_width, size.m_width),
-            std::max(extent->m_height, size.m_height));
-        }
-        extent = size;
+        extent = combine(extent, Size(std::ceil(bounds->m_width - TOLERANCE),
+          std::ceil(bounds->m_height - TOLERANCE)));
       }
     }
     return extent;
@@ -996,10 +1001,10 @@ namespace {
     auto& records = context.m_transaction->get_original_records();
     for(; context.m_count != records.size(); ++context.m_count) {
       auto& entry = records[context.m_count];
-      add_original(*context.m_document, context.m_originals, entry.first,
+      add_original(*context.m_document, *context.m_originals, entry.first,
         entry.second.get());
     }
-    return context.m_originals;
+    return *context.m_originals;
   }
 
   const Node* find_pass_record(const Context& context, const NodeId& id) {
@@ -1846,6 +1851,47 @@ namespace {
     return cleared;
   }
 
+  void measure_items(
+      const Context& context, std::size_t count, auto measure) {
+    get_pass_originals(context);
+    measure_nodes(*context.m_document, count, *context.m_measurer,
+      [&] (auto i, const auto& measurer) {
+        auto item_context = context;
+        item_context.m_measurer = &measurer;
+        measure(item_context, i);
+      });
+  }
+
+  std::optional<Size> get_original_extent(const Context& context,
+      const Originals& originals, const NodeId& id,
+      const std::vector<NodeId>& cells) {
+    auto& pass = get_pass_originals(context);
+    auto changed = std::vector<std::size_t>();
+    for(auto i = std::size_t(0); i != cells.size(); ++i) {
+      if(originals.m_dirty.contains(cells[i]) ||
+          pass.m_dirty.contains(cells[i])) {
+        changed.push_back(i);
+      }
+    }
+    auto bounds = std::unordered_map<NodeId, std::optional<Rect>>();
+    for(auto& i : changed) {
+      bounds.emplace(cells[i], std::nullopt);
+    }
+    measure_items(context, changed.size(),
+      [&] (const Context& context, std::size_t i) {
+        auto& cell = cells[changed[i]];
+        bounds.find(cell)->second = get_original_child_bounds(
+          context, originals, id, cell, BoundsType::DRAW);
+      });
+    return get_cell_extent(cells, [&] (const auto& cell) {
+      if(auto entry = bounds.find(cell); entry != bounds.end()) {
+        return entry->second;
+      }
+      return get_original_child_bounds(
+        context, originals, id, cell, BoundsType::DRAW);
+    });
+  }
+
   std::optional<OriginalCell> get_original_cell(const Context& context,
       const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
@@ -1860,10 +1906,8 @@ namespace {
     if(record->m_children.empty()) {
       return std::nullopt;
     }
-    auto extent = get_cell_extent(record->m_children, [&] (const auto& cell) {
-      return get_original_child_bounds(
-        context, originals, record->get_id(), cell, BoundsType::DRAW);
-    });
+    auto extent = get_original_extent(
+      context, originals, record->get_id(), record->m_children);
     if(!extent) {
       return std::nullopt;
     }
@@ -4122,6 +4166,7 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     auto baselines = std::unordered_map<NodeId, Baseline>();
     auto shifted = std::vector<NodeId>();
     auto cells = std::unordered_map<NodeId, OriginalCell>();
+    auto kept = std::vector<NodeId>();
     for(auto& id : groups) {
       auto node = document.find(id);
       if(!node || !node->get_group()) {
@@ -4141,9 +4186,17 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
       }
       if(!is_set(mask, ChangeMask::ROLES) &&
           !is_new_layout(context, originals, id, payload)) {
-        if(auto baseline = make_baseline(context, originals, id)) {
-          baselines.emplace(id, std::move(*baseline));
-        }
+        kept.push_back(id);
+      }
+    }
+    auto measured = std::vector<std::optional<Baseline>>(kept.size());
+    measure_items(context, kept.size(),
+      [&] (const Context& context, std::size_t i) {
+        measured[i] = make_baseline(context, originals, kept[i]);
+      });
+    for(auto i = std::size_t(0); i != kept.size(); ++i) {
+      if(measured[i]) {
+        baselines.emplace(kept[i], std::move(*measured[i]));
       }
     }
     for(auto& id : groups) {

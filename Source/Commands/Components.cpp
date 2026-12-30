@@ -85,7 +85,6 @@ namespace {
   constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
-  constexpr auto PARALLEL_SIZES = std::size_t(8);
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
@@ -2310,7 +2309,7 @@ namespace {
           const TextMeasurer& measurer)
           : m_document(&document),
             m_transaction(&transaction),
-            m_measurer(&measurer),
+            m_pass(&measurer),
             m_count(0) {
         for(auto& entry : document.get_original_records()) {
           m_records.emplace(entry.first, entry.second.get());
@@ -2377,23 +2376,22 @@ namespace {
         return std::nullopt;
       }
 
-      std::optional<Size> measure(const NodeId& id) {
-        auto record = find(id);
-        if(!record) {
-          return std::nullopt;
+      void prepare(const std::vector<NodeId>& ids) {
+        synchronize();
+        auto sizes = std::vector<std::optional<std::optional<Size>>>(
+          ids.size());
+        measure_nodes(*m_document, ids.size(), *m_pass.m_measurer,
+          [&] (auto i, const auto& measurer) {
+            auto pass = Pass(&measurer);
+            if(is_affected(pass, ids[i], 0)) {
+              sizes[i] = measure(pass, ids[i]);
+            }
+          });
+        for(auto i = std::size_t(0); i != ids.size(); ++i) {
+          if(sizes[i]) {
+            m_measured.insert_or_assign(ids[i], *sizes[i]);
+          }
         }
-        auto bounds = std::optional<Rect>();
-        if(!is_affected(id, 0)) {
-          bounds = get_local_bounds(
-            *m_document, id, BoundsType::GEOMETRY, *m_measurer);
-        } else if(auto placement = place(*record)) {
-          add_content(bounds, *placement->m_source, *placement->m_children,
-            Matrix(), 0);
-        }
-        if(!bounds) {
-          return std::nullopt;
-        }
-        return Size(bounds->m_width, bounds->m_height);
       }
 
       std::optional<Size> follow(const NodeId& id,
@@ -2402,10 +2400,13 @@ namespace {
           return size;
         } else if(!find(id)) {
           return size;
-        } else if(!is_affected(id, 0)) {
+        }
+        auto measured = m_measured.find(id);
+        if(measured == m_measured.end() && !is_affected(m_pass, id, 0)) {
           return start;
         }
-        auto original = measure(id);
+        auto original = measured == m_measured.end() ?
+          measure(m_pass, id) : measured->second;
         if(!original) {
           return size;
         }
@@ -2426,14 +2427,37 @@ namespace {
         const std::vector<NodeId>* m_children;
         Matrix m_transform;
       };
+      struct Pass {
+        const TextMeasurer* m_measurer;
+        std::unordered_map<NodeId, bool> m_affected;
+      };
       const Document* m_document;
       const Transaction* m_transaction;
-      const TextMeasurer* m_measurer;
+      Pass m_pass;
       std::size_t m_count;
       std::unordered_map<NodeId, const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
       std::unordered_set<NodeId> m_changed;
-      std::unordered_map<NodeId, bool> m_affected;
+      std::unordered_map<NodeId, std::optional<Size>> m_measured;
+
+      std::optional<Size> measure(Pass& pass, const NodeId& id) {
+        auto record = find(id);
+        if(!record) {
+          return std::nullopt;
+        }
+        auto bounds = std::optional<Rect>();
+        if(!is_affected(pass, id, 0)) {
+          bounds = get_local_bounds(
+            *m_document, id, BoundsType::GEOMETRY, *pass.m_measurer);
+        } else if(auto placement = place(*record)) {
+          add_content(pass, bounds, *placement->m_source,
+            *placement->m_children, Matrix(), 0);
+        }
+        if(!bounds) {
+          return std::nullopt;
+        }
+        return Size(bounds->m_width, bounds->m_height);
+      }
 
       void synchronize() {
         auto& records = m_transaction->get_original_records();
@@ -2446,7 +2470,7 @@ namespace {
             mark(entry.first);
           }
         }
-        m_affected.clear();
+        m_pass.m_affected.clear();
       }
 
       void mark(const NodeId& id) {
@@ -2467,16 +2491,16 @@ namespace {
         }
       }
 
-      bool is_affected(const NodeId& id, int depth) {
+      bool is_affected(Pass& pass, const NodeId& id, int depth) const {
         if(m_changed.contains(id)) {
           return true;
         } else if(depth > MAXIMUM_DEPTH) {
           return false;
-        } else if(auto entry = m_affected.find(id);
-            entry != m_affected.end()) {
+        } else if(auto entry = pass.m_affected.find(id);
+            entry != pass.m_affected.end()) {
           return entry->second;
         }
-        m_affected.emplace(id, false);
+        pass.m_affected.emplace(id, false);
         auto node = m_document->find(id);
         if(!node) {
           return false;
@@ -2508,9 +2532,9 @@ namespace {
         }
         for(auto i = children->begin(); !is_changed && i != children->end();
             ++i) {
-          is_changed = is_affected(*i, depth + 1);
+          is_changed = is_affected(pass, *i, depth + 1);
         }
-        m_affected[id] = is_changed;
+        pass.m_affected[id] = is_changed;
         return is_changed;
       }
 
@@ -2549,8 +2573,8 @@ namespace {
           record.m_header.m_transform);
       }
 
-      void add_child(std::optional<Rect>& bounds, const NodeId& id,
-          const Matrix& parent, int depth) {
+      void add_child(Pass& pass, std::optional<Rect>& bounds,
+          const NodeId& id, const Matrix& parent, int depth) {
         if(depth > MAXIMUM_DEPTH) {
           return;
         }
@@ -2563,20 +2587,20 @@ namespace {
           return;
         }
         auto matrix = parent * placement->m_transform;
-        if(!is_affected(id, 0)) {
-          if(auto child = get_bounds(
-              *m_document, id, matrix, BoundsType::GEOMETRY, *m_measurer)) {
+        if(!is_affected(pass, id, 0)) {
+          if(auto child = get_bounds(*m_document, id, matrix,
+              BoundsType::GEOMETRY, *pass.m_measurer)) {
             accumulate(bounds, *child);
           }
           return;
         }
-        add_content(bounds, *placement->m_source, *placement->m_children,
-          matrix, depth + 1);
+        add_content(pass, bounds, *placement->m_source,
+          *placement->m_children, matrix, depth + 1);
       }
 
-      void add_content(std::optional<Rect>& bounds, const Node& source,
-          const std::vector<NodeId>& children, const Matrix& matrix,
-          int depth) {
+      void add_content(Pass& pass, std::optional<Rect>& bounds,
+          const Node& source, const std::vector<NodeId>& children,
+          const Matrix& matrix, int depth) {
         if(auto artboard = source.get_artboard()) {
           accumulate(bounds, matrix.map(
             Rect(0, 0, artboard->m_frame.m_width, artboard->m_frame.m_height)));
@@ -2586,7 +2610,7 @@ namespace {
             accumulate(bounds, get_bounds(path, matrix));
           }
         } else if(auto text = source.get_text()) {
-          accumulate(bounds, matrix.map((*m_measurer)(*text)));
+          accumulate(bounds, matrix.map((*pass.m_measurer)(*text)));
         } else if(auto group = source.get_group();
             group && group->m_mask && !group->m_mask->m_shapes.empty()) {
           for(auto& shape : group->m_mask->m_shapes) {
@@ -2600,7 +2624,7 @@ namespace {
             group && group->m_scroll_group) {
           auto content = std::optional<Rect>();
           for(auto& child : children) {
-            add_child(content, child, Matrix(), depth);
+            add_child(pass, content, child, Matrix(), depth);
           }
           if(content) {
             accumulate(bounds, matrix.map(
@@ -2608,7 +2632,7 @@ namespace {
           }
         } else {
           for(auto& child : children) {
-            add_child(bounds, child, matrix, depth);
+            add_child(pass, bounds, child, matrix, depth);
           }
         }
       }
@@ -10301,44 +10325,19 @@ namespace {
     return std::nullopt;
   }
 
-  void measure_sizes(const Document& document,
-      const std::vector<NodeId>& nodes, const TextMeasurer& measurer,
-      std::unordered_map<NodeId, std::optional<Size>>& sizes) {
-    if(nodes.size() < PARALLEL_SIZES) {
-      return;
-    }
-    auto mutex = std::mutex();
-    auto texts = std::unordered_map<const Text*, Rect>();
-    auto collector = TextMeasurer([&] (const auto& text) {
-      auto lock = std::lock_guard(mutex);
-      texts.emplace(&text, Rect());
-      return Rect();
-    });
+  std::unordered_map<NodeId, std::optional<Size>> measure_sizes(
+      const Document& document, const std::vector<NodeId>& nodes,
+      const TextMeasurer& measurer) {
     auto measured = std::vector<std::optional<Size>>(nodes.size());
-    {
-      auto memo = BoundsMemo(document);
-      std::for_each(std::execution::par, nodes.begin(), nodes.end(),
-        [&] (const auto& id) {
-          measure_size(document, id, collector);
-        });
-    }
-    for(auto& entry : texts) {
-      entry.second = measurer(*entry.first);
-    }
-    auto shared_measurer = TextMeasurer([&] (const auto& text) {
-      if(auto entry = texts.find(&text); entry != texts.end()) {
-        return entry->second;
-      }
-      auto lock = std::lock_guard(mutex);
-      return measurer(text);
-    });
-    std::transform(std::execution::par, nodes.begin(), nodes.end(),
-      measured.begin(), [&] (const auto& id) {
-        return measure_size(document, id, shared_measurer);
+    measure_nodes(document, nodes.size(), measurer,
+      [&] (auto i, const auto& measurer) {
+        measured[i] = measure_size(document, nodes[i], measurer);
       });
+    auto sizes = std::unordered_map<NodeId, std::optional<Size>>();
     for(auto i = std::size_t(0); i != nodes.size(); ++i) {
-      sizes.insert_or_assign(nodes[i], measured[i]);
+      sizes.emplace(nodes[i], measured[i]);
     }
+    return sizes;
   }
 }
 
@@ -10419,12 +10418,19 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     return measure_size(document, id, measurer);
   };
+  auto is_property_missing = [&] (const auto& entry) {
+    return !document.find(entry.first);
+  };
+  auto is_owner_missing = [&] (const auto& entry) {
+    return !document.find(entry.second);
+  };
+  auto has_missing = [&] (const Overrides& overrides) {
+    return std::ranges::any_of(overrides.m_properties, is_property_missing) ||
+      std::ranges::any_of(overrides.m_owners, is_owner_missing);
+  };
   auto drop_missing = [&] (Overrides& overrides) {
-    auto properties = std::erase_if(overrides.m_properties,
-      [&] (const auto& entry) { return !document.find(entry.first); });
-    auto owners = std::erase_if(overrides.m_owners,
-      [&] (const auto& entry) { return !document.find(entry.second); });
-    return properties + owners != 0;
+    std::erase_if(overrides.m_properties, is_property_missing);
+    std::erase_if(overrides.m_owners, is_owner_missing);
   };
   auto growths = std::unordered_map<NodeId, Growth>();
   auto get_growth = [&] (const NodeId& tree) {
@@ -10435,10 +10441,11 @@ bool Rellu::refresh_component_sizes(Document& document,
   };
   for(auto& id : roots) {
     auto size = baseline.follow(id, measure(id), baseline.get_tree_size(id));
-    auto component = components.at(masters.at(id));
-    if(!size || *size == component.m_size) {
+    auto& current = components.at(masters.at(id));
+    if(!size || *size == current.m_size) {
       continue;
     }
+    auto component = current;
     if(is_known(component.m_size)) {
       growths.emplace(
         id, Growth(subtract(*size, component.m_size), Size(0, 0)));
@@ -10453,44 +10460,50 @@ bool Rellu::refresh_component_sizes(Document& document,
     transaction.replace_component(std::move(component));
     is_changed = true;
   }
-  auto fit_state = [&] (auto& candidates, const NodeId& id,
-      const Growth& growth, const std::optional<Size>& start) {
-    auto is_edited = false;
-    for(auto& state : candidates) {
+  auto fit_state = [&] (const auto& candidates, const NodeId& id,
+      const Growth& growth, const std::optional<Size>& start, auto edit) {
+    for(auto i = std::size_t(0); i != candidates.size(); ++i) {
+      auto& state = candidates[i];
       if(state.m_tree != id) {
         continue;
       }
+      auto is_edited = false;
       auto size = state.m_size;
-      auto overflow = get_total(state.m_overflow);
+      auto overflow = state.m_overflow;
       if(!is_known(size)) {
         if(auto measured = measure(id); measured && *measured != size) {
-          state.m_size = *measured;
+          size = *measured;
           is_edited = true;
         }
-      } else if(fit(state.m_size, state.m_overflow,
+      } else if(fit(size, overflow,
           baseline.follow(id, measure(id), start), growth)) {
-        growths.emplace(id, Growth(subtract(state.m_size, size),
-          subtract(get_total(state.m_overflow), overflow)));
+        growths.emplace(id, Growth(subtract(size, state.m_size),
+          subtract(get_total(overflow), get_total(state.m_overflow))));
         is_edited = true;
       }
-      if(drop_missing(state.m_overrides)) {
-        is_edited = true;
+      if(is_edited || has_missing(state.m_overrides)) {
+        edit([&] (auto& states) {
+          states[i].m_size = size;
+          states[i].m_overflow = overflow;
+          drop_missing(states[i].m_overrides);
+        });
+        is_changed = true;
+        return;
       }
     }
-    return is_edited;
   };
   std::erase_if(trees, [&] (const auto& id) {
     auto entry = states.find(id);
     if(entry == states.end()) {
       return false;
     }
-    auto component = components.at(entry->second);
-    auto growth = get_growth(component.m_master);
-    if(fit_state(component.m_states, id, growth,
-        baseline.get_tree_size(id))) {
-      transaction.replace_component(std::move(component));
-      is_changed = true;
-    }
+    auto& component = components.at(entry->second);
+    fit_state(component.m_states, id, get_growth(component.m_master),
+      baseline.get_tree_size(id), [&] (auto edit) {
+        auto edited = component;
+        edit(edited.m_states);
+        transaction.replace_component(std::move(edited));
+      });
     return true;
   });
   auto touched_count = instances.size();
@@ -10522,18 +10535,25 @@ bool Rellu::refresh_component_sizes(Document& document,
       wanted.push_back(instances[i]);
     }
   }
-  measure_sizes(document, wanted, measurer, measured);
+  for(auto& id : trees) {
+    if(owners.contains(id)) {
+      wanted.push_back(id);
+    }
+  }
+  measured = measure_sizes(document, wanted, measurer);
+  baseline.prepare(wanted);
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
-    auto group = *document.get(id).get_group();
-    auto& role = *group.m_component_instance;
-    auto is_edited = drop_missing(role.m_overrides);
+    auto& role = *get_instance_role(document.get(id));
+    auto is_edited = has_missing(role.m_overrides);
+    auto role_size = role.m_size;
+    auto overflow = role.m_overflow;
     if(role.m_is_main || !is_known(role.m_size)) {
       auto size =
         baseline.follow(id, measure(id), baseline.get_role_size(id));
       if(size && *size != role.m_size || role.m_overflow != Margins()) {
-        role.m_size = size.value_or(role.m_size);
-        role.m_overflow = Margins();
+        role_size = size.value_or(role.m_size);
+        overflow = Margins();
         is_edited = true;
       }
     } else {
@@ -10541,9 +10561,14 @@ bool Rellu::refresh_component_sizes(Document& document,
       auto size = i < touched_count || role.m_overrides != Overrides() ?
         baseline.follow(id, measure(id), baseline.get_role_size(id)) :
         std::nullopt;
-      is_edited |= fit(role.m_size, role.m_overflow, size, growth);
+      is_edited |= fit(role_size, overflow, size, growth);
     }
     if(is_edited) {
+      auto group = *document.get(id).get_group();
+      auto& edited = *group.m_component_instance;
+      edited.m_size = role_size;
+      edited.m_overflow = overflow;
+      drop_missing(edited.m_overrides);
       transaction.replace_payload(id, std::move(group));
       is_changed = true;
     }
@@ -10553,19 +10578,19 @@ bool Rellu::refresh_component_sizes(Document& document,
     if(owner == owners.end()) {
       continue;
     }
-    auto group = *document.get(owner->second).get_group();
-    auto& role = *group.m_component_instance;
+    auto& role = *get_instance_role(document.get(owner->second));
     auto growth = Growth(Size(0, 0), Size(0, 0));
     for(auto& state : role.m_states) {
       if(state.m_tree == id) {
         growth = get_growth(get_state_tree(document, role, state.m_id));
       }
     }
-    if(fit_state(role.m_states, id, growth,
-        baseline.get_role_state_size(owner->second, id))) {
-      transaction.replace_payload(owner->second, std::move(group));
-      is_changed = true;
-    }
+    fit_state(role.m_states, id, growth,
+      baseline.get_role_state_size(owner->second, id), [&] (auto edit) {
+        auto group = *document.get(owner->second).get_group();
+        edit(group.m_component_instance->m_states);
+        transaction.replace_payload(owner->second, std::move(group));
+      });
   }
   if(is_changed) {
     transaction.amend();

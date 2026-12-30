@@ -1,3 +1,7 @@
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Fixture.hpp"
 
@@ -561,6 +565,61 @@ TEST_SUITE("Bounds") {
       other) == Rect(0, 0, 20, 20));
     REQUIRE(get_local_bounds(document, scene.m_text, BoundsType::GEOMETRY,
       measurer) == Rect(0, 0, 10, 10));
+  }
+
+  TEST_CASE("node_measurements") {
+    auto document = Document();
+    auto nodes = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != 100; ++i) {
+        auto group = transaction.append(NodeId(),
+          make_header("Group", make_translation(0, i)), Group());
+        transaction.append(group, make_header("Shape"),
+          make_rectangle_shape(10 + i, 20));
+        if(i % 3 == 0) {
+          transaction.append(group,
+            make_header("Text", make_translation(0, 20)), Text());
+        }
+        nodes.push_back(group);
+      }
+      transaction.commit();
+    }
+    auto count = 0;
+    auto thread = std::this_thread::get_id();
+    auto is_same_thread = true;
+    auto measurer = TextMeasurer([&] (const Text&) {
+      ++count;
+      is_same_thread =
+        is_same_thread && std::this_thread::get_id() == thread;
+      return Rect(0, 0, 5, 10);
+    });
+    auto cache = BoundsCache();
+    auto memo = BoundsMemo(document, cache);
+    auto measure = [&] {
+      auto bounds = std::vector<std::optional<Rect>>(nodes.size());
+      measure_nodes(document, nodes.size(), measurer,
+        [&] (auto i, const auto& measurer) {
+          bounds[i] = get_local_bounds(
+            document, nodes[i], BoundsType::GEOMETRY, measurer);
+        });
+      return bounds;
+    };
+    auto bounds = measure();
+    REQUIRE(count == 34);
+    REQUIRE(is_same_thread);
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      REQUIRE(bounds[i] == Rect(0, 0, 10.0 + i, i % 3 == 0 ? 30 : 20));
+      REQUIRE(get_local_bounds(document, nodes[i], BoundsType::GEOMETRY,
+        measurer) == bounds[i]);
+    }
+    REQUIRE(count == 68);
+    REQUIRE(measure() == bounds);
+    REQUIRE(count == 68);
+    REQUIRE_THROWS_AS(measure_nodes(document, nodes.size(), measurer,
+      [&] (auto i, const auto&) {
+        document.get(i == 70 ? NodeId() : nodes[i]);
+      }), std::out_of_range);
   }
 
   TEST_CASE("text_estimate") {

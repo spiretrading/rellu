@@ -209,10 +209,13 @@ namespace Rellu {
         std::vector<Result> m_results;
         std::vector<Contribution> m_contributions;
       };
+      friend class BoundsMemo;
+      friend class SharedBounds;
       friend struct BoundsMeasurement;
       friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
         const Matrix&, BoundsType, const TextMeasurer&);
       const Document* m_document;
+      const BoundsCache* m_base;
       std::uint64_t m_position;
       std::unordered_map<NodeId, Entries> m_entries;
       std::unordered_set<NodeId> m_dirty;
@@ -222,12 +225,36 @@ namespace Rellu {
       std::size_t m_size;
       std::size_t m_outline_size;
 
+      bool is_dirty(const NodeId& id) const;
+      const Result* find_result(const NodeId& id, BoundsType type,
+        const MatrixBits& matrix) const;
+      const Contribution* find_contribution(const NodeId& id,
+        BoundsType type, const MatrixBits& matrix, int depth) const;
       void synchronize(const Document& document);
       void store(const NodeId& id, Result result);
       void store(const NodeId& id, Contribution contribution);
       void erase(const NodeId& id);
       void erase_references();
       void clear_measurements();
+  };
+
+  /**
+   * The bounds remembered on the thread constructing it, for BoundsMemos of
+   * other threads to use for as long as that thread measures nothing and the
+   * document isn't modified.
+   */
+  class SharedBounds {
+    public:
+
+      /**
+       * Constructs a SharedBounds.
+       * @param document The document whose bounds are shared.
+       */
+      explicit SharedBounds(const Document& document);
+
+    private:
+      friend class BoundsMemo;
+      const BoundsCache* m_cache;
   };
 
   /**
@@ -262,9 +289,18 @@ namespace Rellu {
       BoundsMemo(const Document& document, BoundsCache& cache,
         const TextMeasurer& measurer);
 
+      /**
+       * Constructs a BoundsMemo that also uses the bounds of another thread,
+       * forgetting its own measurements once destroyed.
+       * @param document The document whose bounds are remembered.
+       * @param shared The bounds of the other thread.
+       */
+      BoundsMemo(const Document& document, const SharedBounds& shared);
+
       ~BoundsMemo();
 
     private:
+      friend class SharedBounds;
       friend struct BoundsMeasurement;
       friend std::optional<Rect> get_bounds(const Document&, const NodeId&,
         const Matrix&, BoundsType, const TextMeasurer&);
@@ -277,6 +313,20 @@ namespace Rellu {
       BoundsMemo(const BoundsMemo&) = delete;
       BoundsMemo& operator =(const BoundsMemo&) = delete;
   };
+
+  /**
+   * Measures many nodes of a document that isn't modified meanwhile, on
+   * several threads but for their text, which the calling thread measures.
+   * @param document The document holding the nodes.
+   * @param count The number of measurements.
+   * @param measurer The function measuring text.
+   * @param measure Makes the measurement with a given index, measuring text
+   *        with a given function; the last call for an index is the one that
+   *        counts.
+   */
+  void measure_nodes(const Document& document, std::size_t count,
+    const TextMeasurer& measurer, const std::function<
+      void (std::size_t, const TextMeasurer&)>& measure);
 
   /**
    * Makes the transform mapping one rect onto another, keeping the scale of
