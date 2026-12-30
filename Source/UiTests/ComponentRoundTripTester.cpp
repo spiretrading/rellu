@@ -435,6 +435,131 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_names(document) == expected);
   }
 
+  TEST_CASE("masked_in_main") {
+    for(auto [is_restored, is_reopened] : {std::pair(false, false),
+        std::pair(false, true), std::pair(true, false),
+        std::pair(true, true)}) {
+      CAPTURE(is_restored);
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto main = NodeId();
+      auto component = ComponentId();
+      auto copies = std::vector<NodeId>();
+      {
+        auto editor = Editor(built);
+        auto card = NodeId();
+        {
+          auto transaction = Transaction(built);
+          card = transaction.append(NodeId(), make_header("Card"), Group());
+          transaction.append(card, make_header("Plate"),
+            make_rectangle(300, 90, make_color(255, 255, 255)));
+          transaction.append(card, make_header("Photo", make_translation(
+            130, 10)), make_rectangle(100, 60, make_color(255, 0, 0)));
+          transaction.append(card, make_header("Window", make_translation(
+            140, 15)), make_rectangle(60, 40, make_color(0, 0, 255)));
+          transaction.commit();
+        }
+        auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{card})));
+        component = made.get_component();
+        main = made.get_main();
+        for(auto i = 0; i != 3; ++i) {
+          copies.push_back(insert(editor, component, NodeId()));
+        }
+        execute(editor, copies[1], std::make_unique<TransformCommand>(
+          std::vector{copies[1]}, make_rect_mapping(
+            Rect(0, 0, 300, 90), Rect(0, 0, 200, 90)), "Resize",
+          TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+        auto photo = find_layer(built, copies[2], "Photo");
+        execute(editor, photo, std::make_unique<TranslateCommand>(
+          std::vector{photo}, Point(12, 7)));
+        if(is_restored) {
+          execute(editor, main,
+            std::make_unique<DeleteCommand>(std::vector{main}));
+          main = static_cast<const RestoreMainComponentCommand&>(
+            *editor.execute(std::make_unique<RestoreMainComponentCommand>(
+              component, make_translation(500, 0)))).get_main();
+        }
+      }
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(built)), reopened);
+      auto& document = is_reopened ? reopened : built;
+      auto editor = Editor(document);
+      auto roots = copies;
+      roots.push_back(main);
+      roots.push_back(document.get_resources().m_components.at(
+        component).m_master);
+      auto get_boxes = [&] (const Document& document) {
+        auto boxes = std::vector<Rect>();
+        for(auto& root : roots) {
+          auto frame = *invert(get_world_transform(document, root));
+          auto photo = find_layer(document, root, "Photo");
+          boxes.push_back(*get_bounds(document, photo,
+            frame * get_world_transform(document, photo)));
+          auto window = find_layer(document, root, "Window");
+          if(!window.is_nil()) {
+            boxes.push_back(*get_bounds(document, window,
+              frame * get_world_transform(document, window)));
+            continue;
+          }
+          auto group = document.get(photo).m_parent;
+          CAPTURE(&root - roots.data());
+          REQUIRE(find_rendered_node(document, group)->get_group()->m_mask);
+          auto& mask = *find_rendered_node(document, group)->get_group()->
+            m_mask;
+          REQUIRE(mask.m_shapes.size() == 1);
+          REQUIRE(mask.m_shapes.front().m_name == "Window");
+          boxes.push_back((frame * get_world_transform(document, group) *
+            mask.m_shapes.front().m_transform).map(std::get<RectangleShape>(
+              mask.m_shapes.front().m_geometry).m_bounds));
+        }
+        return boxes;
+      };
+      auto require_boxes = [&] (const Document& document,
+          const std::vector<Rect>& expected) {
+        auto boxes = get_boxes(document);
+        REQUIRE(boxes.size() == expected.size());
+        for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+          CAPTURE(i);
+          REQUIRE(boxes[i].m_x == doctest::Approx(expected[i].m_x));
+          REQUIRE(boxes[i].m_y == doctest::Approx(expected[i].m_y));
+          REQUIRE(boxes[i].m_width == doctest::Approx(expected[i].m_width));
+          REQUIRE(boxes[i].m_height == doctest::Approx(expected[i].m_height));
+        }
+      };
+      auto original = get_boxes(document);
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto photo = find_layer(document, main, "Photo");
+      auto window = find_layer(document, main, "Window");
+      auto expected = original;
+      expected[2].m_x = expected[3].m_x - 10;
+      REQUIRE(static_cast<bool>(
+        document.get(window).get_reference()) == is_restored);
+      auto command =
+        make_mask_command(document, {photo, window}, estimate_text_bounds);
+      REQUIRE(command);
+      editor.execute(std::move(command));
+      REQUIRE(editor.get_history().get_undo_label() == "Mask with Shape");
+      for(auto& root : roots) {
+        CAPTURE(&root - roots.data());
+        REQUIRE(find_layer(document, root, "Window").is_nil());
+      }
+      require_boxes(document, expected);
+      require_round_trip(document);
+      auto saved = Document();
+      import_xd(XdPackage(write_xd(document)), saved);
+      require_boxes(saved, expected);
+      auto after = Document();
+      import_xd(XdPackage(write_xd(document)), after);
+      REQUIRE(editor.undo());
+      require_boxes(document, original);
+      require_same_file(document, before);
+      REQUIRE(editor.redo());
+      REQUIRE(join(filter(find_differences(document, after))) == "");
+    }
+  }
+
   TEST_CASE("layer_changed_in_group_in_another_frame") {
     enum class Edit { MOVE, RESIZE, ROTATE, MOVE_GROUP };
     for(auto edit : {

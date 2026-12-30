@@ -590,7 +590,7 @@ std::string MaskCommand::get_label() const {
 }
 
 void MaskCommand::apply(const Document& document, Transaction& transaction) {
-  auto node = document.find(m_mask);
+  auto node = find_rendered_node(document, m_mask);
   if(!node || !node->get_shape() ||
       std::find(m_nodes.begin(), m_nodes.end(), m_mask) == m_nodes.end()) {
     throw std::invalid_argument("There is no shape to mask with.");
@@ -599,10 +599,10 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
     std::string(localize("name", "Mask Group")) + ' '), m_measurer);
   group.apply(document, transaction);
   m_group = group.get_group();
-  auto& mask_node = document.get(m_mask);
+  auto& mask_node = *find_rendered_node(document, m_mask);
   auto& source = *mask_node.get_shape();
   auto shape = MaskShape();
-  shape.m_transform = mask_node.m_header.m_transform;
+  shape.m_transform = get_transform(document, m_mask);
   shape.m_geometry = source.m_geometry;
   shape.m_id = m_mask;
   shape.m_name = mask_node.m_header.m_name;
@@ -632,7 +632,8 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
   }
   sort_by_z_order(document, items);
   auto is_media = [&] (const NodeId& id) {
-    auto shape = document.get(id).get_shape();
+    auto node = find_rendered_node(document, id);
+    auto shape = node ? node->get_shape() : nullptr;
     return shape && (shape->m_video ||
       std::holds_alternative<ImageFill>(shape->m_style.m_fill));
   };
@@ -640,7 +641,8 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
   if(items.size() == 2 && !is_media(items.front()) && is_media(items.back())) {
     mask = items.front();
   }
-  auto shape = document.get(mask).get_shape();
+  auto node = find_rendered_node(document, mask);
+  auto shape = node ? node->get_shape() : nullptr;
   if(!shape || is_media(mask) ||
       std::holds_alternative<LineShape>(shape->m_geometry) ||
       std::holds_alternative<CompoundShape>(shape->m_geometry)) {
