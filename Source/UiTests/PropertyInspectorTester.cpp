@@ -28,6 +28,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <QWidget>
@@ -48,6 +50,7 @@
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
+#include "Rellu/Ui/Theme.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
 #include "FocusWindow.hpp"
 #include "LayoutChecks.hpp"
@@ -1917,6 +1920,37 @@ TEST_SUITE("PropertyInspector") {
     QApplication::processEvents();
     REQUIRE(fixture.is_overridden(0));
     REQUIRE(!fixture.is_overridden(1));
+  }
+
+  TEST_CASE("state_hover") {
+    auto& application = static_cast<QApplication&>(*QApplication::instance());
+    auto style = application.style()->name();
+    auto style_sheet = application.styleSheet();
+    apply_theme(application);
+    {
+      auto fixture = StateFixture();
+      fixture.add_state();
+      press(Qt::Key_Escape);
+      auto get_color = [&] (int index) {
+        auto row = fixture.get_rows()[index];
+        row->setAttribute(Qt::WA_UnderMouse, true);
+        auto color = row->grab().toImage().pixelColor(1, 1);
+        row->setAttribute(Qt::WA_UnderMouse, false);
+        return color;
+      };
+      REQUIRE(fixture.get_state() == 1);
+      REQUIRE(get_color(0) == QColor(0xEE, 0xF9, 0xFF));
+      REQUIRE(get_color(1) == QColor(0xE0, 0xF0, 0xFA));
+      fixture.click(0);
+      REQUIRE(get_color(0) == QColor(0xE0, 0xF0, 0xFA));
+      REQUIRE(get_color(1) == QColor(0xEE, 0xF9, 0xFF));
+      auto row = fixture.get_rows()[1];
+      REQUIRE(row->testAttribute(Qt::WA_Hover));
+      row->setEnabled(false);
+      REQUIRE(get_color(1) != QColor(0xEE, 0xF9, 0xFF));
+    }
+    application.setStyleSheet(style_sheet);
+    QApplication::setStyle(QStyleFactory::create(style));
   }
 
   TEST_CASE("instance_component_section") {

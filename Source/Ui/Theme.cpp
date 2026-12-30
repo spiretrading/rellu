@@ -360,6 +360,9 @@ QLineEdit#component_name:disabled {
 QWidget#state_row {
   background: transparent;
 }
+QWidget#state_row[selected="false"]:hover:enabled {
+  background: #EEF9FF;
+}
 QWidget#state_row[selected="true"] {
   background: #E0F0FA;
 }

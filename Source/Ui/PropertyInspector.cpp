@@ -1826,6 +1826,7 @@ namespace {
     auto row = new StateRow();
     row->setObjectName("state_row");
     row->setAttribute(Qt::WA_StyledBackground);
+    row->setAttribute(Qt::WA_Hover);
     row->setFixedHeight(STATE_ROW_HEIGHT);
     auto layout = new QHBoxLayout(row);
     layout->setContentsMargins(STATE_ROW_LEFT +
