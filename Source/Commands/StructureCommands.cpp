@@ -653,6 +653,13 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
       std::find(m_nodes.begin(), m_nodes.end(), m_mask) == m_nodes.end()) {
     throw std::invalid_argument("There is no shape to mask with.");
   }
+  auto nodes = get_top_level(document, m_nodes);
+  sort_by_z_order(document, nodes);
+  if(nodes.back() != m_mask) {
+    auto parent = document.get(m_mask).m_parent;
+    transaction.move(
+      m_mask, parent, document.get_children(parent).size() - 1);
+  }
   auto group = GroupCommand(m_nodes, make_node_name(document,
     std::string(localize("name", "Mask Group")) + ' '), m_measurer);
   if(m_container) {

@@ -201,7 +201,8 @@ namespace Rellu {
    * Masks nodes with one of them, labelled Mask with Shape, as Adobe XD
    * does: the nodes are grouped in a new Mask Group N whose mask is the
    * mask node's shape, keeping its id, name and style, and the mask node is
-   * removed.
+   * removed. A mask node below another of the nodes counts as the topmost
+   * child of its parent when the group is placed.
    */
   class MaskCommand : public Command {
     public:

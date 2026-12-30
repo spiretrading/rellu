@@ -246,6 +246,41 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(is_congruent(-60, document.get(turned).m_header.m_transform));
   }
 
+  TEST_CASE("mask_with_shape_below_image") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto window = NodeId();
+    auto photo = NodeId();
+    auto above = NodeId();
+    {
+      auto transaction = Transaction(document);
+      window = transaction.append(
+        scene.m_group, make_header("Window"), make_rectangle_shape(20, 20));
+      auto image = ImageFill();
+      image.m_image = generate_node_id();
+      image.m_size = Size(40, 40);
+      auto shape = make_rectangle_shape(40, 40);
+      shape.m_style.m_fill = image;
+      photo =
+        transaction.append(scene.m_group, make_header("Photo"), shape);
+      above = transaction.append(
+        scene.m_group, make_header("Above"), make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto before = get_world_transform(document, photo);
+    auto recorded = require_undoable(
+      history, make_mask_command(document, {window, photo}));
+    auto group = static_cast<const MaskCommand*>(recorded)->get_group();
+    REQUIRE(document.get_children(scene.m_group) ==
+      std::vector{scene.m_ellipse, scene.m_text, above, group});
+    REQUIRE(document.get_children(group) == std::vector{photo});
+    REQUIRE(document.get(group).get_group()->m_mask->m_shapes.front().m_id ==
+      window);
+    require_near(get_world_transform(document, photo), before);
+  }
+
   TEST_CASE("mask_with_shape") {
     auto document = Document();
     auto scene = build_scene(document);
