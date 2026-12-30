@@ -635,6 +635,32 @@ TEST_SUITE("PrototypeInspector") {
     REQUIRE(!inspector.find_field("animation"));
   }
 
+  TEST_CASE("platform_easing") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto animation =
+      Animation(Transition::DISSOLVE, Easing::EASE_OUT, DEFAULT_DURATION);
+    animation.m_platform_easing = "ios-ease-out";
+    add_interaction(document, scene.m_button, TapTrigger(),
+      ArtboardTransition(scene.m_second, animation));
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    editor.get_selection().select(scene.m_button);
+    QApplication::processEvents();
+    choose(get<QComboBox>(inspector, "easing"), "Ease Out");
+    auto get_animation = [&] {
+      return std::get<ArtboardTransition>(
+        get_first(document, scene.m_button).m_action).m_animation;
+    };
+    REQUIRE(get_animation() ==
+      Animation(Transition::DISSOLVE, Easing::EASE_OUT, DEFAULT_DURATION));
+    REQUIRE(editor.undo());
+    REQUIRE(get_animation() == animation);
+    REQUIRE(editor.redo());
+    REQUIRE(get_animation().m_platform_easing.empty());
+  }
+
   TEST_CASE("states") {
     auto document = Document();
     auto scene = build_prototype_scene(document);

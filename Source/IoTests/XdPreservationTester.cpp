@@ -308,6 +308,38 @@ TEST_SUITE("XdPreservation") {
       "keysGamepadPrintedBaseKey"_L1));
   }
 
+  TEST_CASE("platform_easing") {
+    auto package = make_package();
+    package.m_interactions = parse_json(R"({"version": "0.24",
+      "interactions": {"00000000-0000-0000-0000-00000000000a": [
+      {"properties": {"transition": "dissolve",
+      "duration": 0.3, "easing": "ios-ease-out"}, "triggerEvent": "tap",
+      "action": "artboard-transition",
+      "id": "00000000-0000-0000-0000-0000000000a1"}]}})");
+    auto document = Document();
+    import_package(package, document);
+    auto write_easing = [&] {
+      return XdPackage(write_xd(document)).read_interactions().value(
+        "interactions"_L1).toObject().value(SHAPE).toArray().first().
+        toObject().value("properties"_L1).toObject().value(
+        "easing"_L1).toString().toStdString();
+    };
+    auto edit = [&] (auto change) {
+      auto interaction = document.get_prototype().m_interactions.front();
+      change(std::get<ArtboardTransition>(interaction.m_action).m_animation);
+      auto transaction = Transaction(document);
+      transaction.replace_interaction(interaction);
+      return static_cast<bool>(transaction.commit());
+    };
+    REQUIRE(write_easing() == "ios-ease-out");
+    REQUIRE(edit([] (auto& animation) { animation.m_duration = 0.5; }));
+    REQUIRE(write_easing() == "ios-ease-out");
+    REQUIRE(edit([] (auto& animation) {
+      animation.m_platform_easing.clear();
+    }));
+    REQUIRE(write_easing() == "ease-out");
+  }
+
   TEST_CASE("orphans") {
     auto document = Document();
     auto report = import_package(make_package(), document);

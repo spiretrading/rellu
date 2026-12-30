@@ -174,6 +174,11 @@ namespace {
     }
   }
 
+  void set_easing(Animation& animation, Easing easing) {
+    animation.m_easing = easing;
+    animation.m_platform_easing.clear();
+  }
+
   QString to_label(Easing easing) {
     switch(easing) {
       case Easing::EASE_IN:
@@ -1516,7 +1521,7 @@ void PrototypeInspector::rebuild() {
       QObject::connect(easing, &QComboBox::activated, this,
         [this, base] (int index) {
           auto changed = base;
-          get_animation(changed.m_action)->m_easing = EASINGS[index];
+          set_easing(*get_animation(changed.m_action), EASINGS[index]);
           apply(std::move(changed), "Easing");
         });
       add_field(*section.m_layout, "easing", "Easing", easing);
@@ -1933,7 +1938,7 @@ void PrototypeInspector::build_mixed(
       QObject::connect(easing, &QComboBox::activated, this,
         [this] (int index) {
           apply_all("Easing", [&] (Interaction interaction) {
-            get_animation(interaction.m_action)->m_easing = EASINGS[index];
+            set_easing(*get_animation(interaction.m_action), EASINGS[index]);
             return interaction;
           });
         });
