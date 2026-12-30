@@ -1295,6 +1295,32 @@ namespace {
     return true;
   }
 
+  NodeId find_canonical(
+      const Document& document, const NodeId& id, const StateId& state) {
+    auto& role = *get_instance_role(document.get(id));
+    if(role.m_is_main) {
+      return NodeId();
+    }
+    auto canonical = NodeId();
+    for(auto instance = find_instance(document, document.get(id).m_parent);
+        !instance.is_nil() &&
+          !get_instance_role(document.get(instance))->m_is_main;
+        instance = find_instance(document, document.get(instance).m_parent)) {
+      auto sources = find_sources(document, instance, std::vector{id});
+      auto source = sources.find(id);
+      auto shown = source == sources.end() ? nullptr :
+        find_rendered_node(document, source->second);
+      auto shown_role = shown ? get_instance_role(*shown) : nullptr;
+      if(shown_role && shown_role->m_component == role.m_component) {
+        auto& component = get_component(document, role.m_component);
+        canonical = get_shown_state(component, *shown_role) ==
+          (state.is_nil() ? component.m_default_state : state) ?
+          shown->get_id() : NodeId();
+      }
+    }
+    return canonical;
+  }
+
   bool is_in_repeat_grid(const Document& document, const NodeId& id) {
     auto current = document.get(id).m_parent;
     for(auto depth = 0; depth != 256 && !current.is_nil(); ++depth) {
@@ -1907,7 +1933,7 @@ void SetInstanceStateCommand::apply(
       continue;
     }
     auto rebuild = Rebuild(document, transaction, id);
-    rebuild.run(state, true, NodeId(), true);
+    rebuild.run(state, true, find_canonical(document, id, state), true);
   }
 }
 

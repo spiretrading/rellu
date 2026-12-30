@@ -2981,6 +2981,47 @@ TEST_SUITE("ComponentRoundTrip") {
     require_round_trip(reopened);
   }
 
+  TEST_CASE("nested_layers_changed_in_state_left_by_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto inner =
+      get_instance_role(document.get(card.m_button))->m_component;
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+      get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_button}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto label = find_layer(document, copy, "Label");
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Cancel")));
+    auto show = [&] (Document& document, Editor& editor,
+        const StateId& state) {
+      auto nested = document.get(copy).m_children.back();
+      execute(editor, nested, std::make_unique<SetInstanceStateCommand>(
+        std::vector{nested}, state));
+    };
+    show(document, editor, state);
+    auto nested = document.get(card.m_card).m_children.back();
+    execute(editor, nested, std::make_unique<InsertNodeCommand>("Rectangle",
+      nested, make_header("Star"),
+      make_rectangle(4, 4, make_color(255, 255, 0))));
+    auto background = find_layer(document, nested, "Background");
+    execute(editor, background,
+      std::make_unique<DeleteCommand>(std::vector{background}));
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto reopened_editor = Editor(reopened);
+    show(reopened, reopened_editor, StateId());
+    REQUIRE(!find_layer(reopened, copy, "Star").is_nil());
+    REQUIRE(find_layer(reopened, copy, "Background").is_nil());
+    REQUIRE(*find_rendered_node(reopened, find_layer(
+      reopened, copy, "Label"))->get_text()->m_content == u"Cancel");
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();
