@@ -5,6 +5,8 @@
 #include <span>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
 
@@ -13,6 +15,7 @@ using namespace Rellu;
 namespace {
   constexpr auto PATH_COLOR = make_color(38, 128, 235);
   constexpr auto WHITE = make_color(255, 255, 255);
+  constexpr auto OVERLAP_TOLERANCE = 0.1;
   constexpr auto SYMMETRY_TOLERANCE = 1e-3;
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto FLATNESS = 0.25;
@@ -103,6 +106,29 @@ std::unique_ptr<SetPathCommand> Rellu::make_path_command(
   return std::make_unique<SetPathCommand>(std::move(label), path.m_node,
     PathShape(Shared(to_path(path.m_contours, FillRule::NON_ZERO)),
       path.m_fill_rule));
+}
+
+std::unique_ptr<Command> Rellu::open_path(
+    std::string label, EditablePath& path) {
+  auto& contour = path.m_contours.back();
+  auto& anchors = contour.m_anchors;
+  auto start = anchors.front().m_point;
+  contour.m_is_closed = false;
+  anchors.front().m_in = start;
+  while(anchors.size() > 2 &&
+      std::abs(anchors.back().m_point.m_x - start.m_x) <= OVERLAP_TOLERANCE &&
+      std::abs(anchors.back().m_point.m_y - start.m_y) <= OVERLAP_TOLERANCE) {
+    anchors.pop_back();
+  }
+  anchors.back().m_out = anchors.back().m_point;
+  auto alignment = StrokeEdit();
+  alignment.m_alignment = StrokeAlignment::CENTER;
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  commands.push_back(std::make_unique<SetStrokeCommand>(
+    std::vector{path.m_node}, alignment));
+  commands.push_back(make_path_command(label, path));
+  return std::make_unique<CompositeCommand>(
+    std::move(label), std::move(commands));
 }
 
 Anchor Rellu::get_anchor(const EditablePath& path, const AnchorIndex& index) {

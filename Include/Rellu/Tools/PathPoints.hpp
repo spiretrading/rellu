@@ -93,6 +93,15 @@ namespace Rellu {
     std::string label, const EditablePath& path);
 
   /**
+   * Opens the last contour of a closed path at its first point and centers
+   * the node's stroke.
+   * @param label The label naming the operation.
+   * @param path The edited points, updated to the opened path.
+   * @return The command giving the node the opened outline.
+   */
+  std::unique_ptr<Command> open_path(std::string label, EditablePath& path);
+
+  /**
    * Returns the anchor at an index in document space.
    * @param path The points.
    * @param index The anchor's index.

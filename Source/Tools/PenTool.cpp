@@ -7,7 +7,6 @@
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
-#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
@@ -17,7 +16,6 @@ using namespace Rellu;
 namespace {
   constexpr auto ANGLE_STEP = 15.0;
   constexpr auto LINKED_TOLERANCE = 6.0;
-  constexpr auto OVERLAP_TOLERANCE = 0.1;
 
   bool is_shift(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ShiftModifier);
@@ -101,20 +99,6 @@ namespace {
     }
     return !contour.m_is_closed &&
       index.m_anchor + 1 == contour.m_anchors.size();
-  }
-
-  void open(Contour& contour) {
-    auto& anchors = contour.m_anchors;
-    auto start = anchors.front().m_point;
-    contour.m_is_closed = false;
-    anchors.front().m_in = start;
-    while(anchors.size() > 2 && std::abs(
-        anchors.back().m_point.m_x - start.m_x) <= OVERLAP_TOLERANCE &&
-        std::abs(anchors.back().m_point.m_y - start.m_y) <=
-          OVERLAP_TOLERANCE) {
-      anchors.pop_back();
-    }
-    anchors.back().m_out = anchors.back().m_point;
   }
 
   Anchor make_tail(Contour contour, bool is_reversed) {
@@ -603,16 +587,9 @@ void PenTool::extend(ToolContext& context, const EditablePath& path,
   auto& editor = context.get_editor();
   if(path.m_contours[index.m_contour].m_is_closed) {
     auto opened = path;
-    open(opened.m_contours[index.m_contour]);
-    auto alignment = StrokeEdit();
-    alignment.m_alignment = StrokeAlignment::CENTER;
-    auto commands = std::vector<std::unique_ptr<Command>>();
-    commands.push_back(std::make_unique<SetStrokeCommand>(
-      std::vector{path.m_node}, alignment));
-    commands.push_back(make_path_command("Extend Path", opened));
+    auto command = open_path("Extend Path", opened);
     editor.get_selection().select(path.m_node);
-    editor.execute(std::make_unique<CompositeCommand>(
-      "Extend Path", std::move(commands)));
+    editor.execute(std::move(command));
     m_is_drawing = true;
     m_node = path.m_node;
     m_contour = index.m_contour;

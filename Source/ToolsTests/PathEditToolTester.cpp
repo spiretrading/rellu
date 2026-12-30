@@ -254,6 +254,49 @@ TEST_SUITE("PathEditTool") {
     REQUIRE(setup.m_document.find(setup.m_rectangle));
   }
 
+  TEST_CASE("opening") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    {
+      auto transaction = Transaction(setup.m_document);
+      auto shape = make_rectangle_shape(100, 50);
+      shape.m_style.m_stroke = Stroke();
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::INSIDE;
+      transaction.replace_payload(setup.m_rectangle, shape);
+      transaction.commit();
+    }
+    setup.edit(setup.m_rectangle);
+    auto& tool = setup.get_tool();
+    auto original = setup.m_document.get(setup.m_rectangle);
+    auto event = KeyEvent(Qt::Key_Delete, Qt::AltModifier);
+    auto& history = setup.m_editor.get_history();
+    auto count = history.get_undo_count();
+    REQUIRE(tool.is_edit_key(tools.get_context(), event));
+    click(tools, Point(250, 200));
+    REQUIRE(tools.key_press(event));
+    auto contours = setup.get_contours(setup.m_rectangle);
+    REQUIRE(contours.size() == 1);
+    REQUIRE(!contours.front().m_is_closed);
+    REQUIRE(contours.front().m_anchors == std::vector({
+      make_anchor(Point(0, 0)), make_anchor(Point(100, 0)),
+      make_anchor(Point(100, 50)), make_anchor(Point(0, 50))}));
+    REQUIRE(setup.m_document.get(setup.m_rectangle).get_shape()->m_style.
+      m_stroke->m_alignment == StrokeAlignment::CENTER);
+    REQUIRE(tool.get_selection().empty());
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Delete");
+    click(tools, Point(250, 200));
+    REQUIRE(tools.key_press(event));
+    REQUIRE(setup.get_contours(setup.m_rectangle) == contours);
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Delete, Qt::NoModifier)));
+    REQUIRE(setup.get_contours(setup.m_rectangle).front().m_anchors.size() ==
+      3);
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_document.get(setup.m_rectangle) == original);
+  }
+
   TEST_CASE("handles") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

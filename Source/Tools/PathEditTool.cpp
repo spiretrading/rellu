@@ -94,8 +94,8 @@ std::optional<HandleIndex> PathEditTool::get_selected_handle() const {
 bool PathEditTool::is_edit_key(
     const ToolContext& context, const KeyEvent& event) const {
   return (event.m_key == Qt::Key_Delete ||
-    event.m_key == Qt::Key_Backspace) && !m_selection.empty() &&
-    load(context);
+    event.m_key == Qt::Key_Backspace) && (!m_selection.empty() ||
+      is_alt(event.m_modifiers)) && load(context);
 }
 
 void PathEditTool::press(ToolContext& context, const PointerEvent& event) {
@@ -273,7 +273,13 @@ bool PathEditTool::key_press(ToolContext& context, const KeyEvent& event) {
     return true;
   }
   if(event.m_key == Qt::Key_Delete || event.m_key == Qt::Key_Backspace) {
-    if(m_gesture != Gesture::NONE || m_selection.empty() || !load(context)) {
+    if(m_gesture != Gesture::NONE) {
+      return false;
+    }
+    if(is_alt(event.m_modifiers) && !get_selected_handle()) {
+      return open(context);
+    }
+    if(m_selection.empty() || !load(context)) {
       return false;
     }
     remove_selection(context);
@@ -565,6 +571,23 @@ void PathEditTool::click_away(ToolContext& context) {
     editor.get_context().enclose(std::vector{target});
     editor.get_selection().select(target);
   }
+}
+
+bool PathEditTool::open(ToolContext& context) {
+  auto path = load(context);
+  if(!path) {
+    return false;
+  }
+  if(path->m_contours.empty() || !path->m_contours.back().m_is_closed) {
+    return true;
+  }
+  m_selection.clear();
+  m_selected_handle = std::nullopt;
+  auto& history = context.get_editor().get_history();
+  history.seal();
+  context.get_editor().execute(open_path("Delete", *path));
+  history.seal();
+  return true;
 }
 
 void PathEditTool::remove_selection(ToolContext& context) {
