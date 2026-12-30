@@ -14804,6 +14804,229 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("nested_instance_layers_changed_in_other_state") {
+    enum class Change { ADDED, DELETED, GROUPED, DELETED_IN_GROUP };
+    for(auto change : {Change::ADDED, Change::DELETED, Change::GROUPED,
+        Change::DELETED_IN_GROUP}) {
+      CAPTURE(static_cast<int>(change));
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto icon = NodeId();
+      {
+        auto transaction = Transaction(document);
+        icon =
+          transaction.append(parts.m_artboard, make_header("Icon"), Group());
+        for(auto& name : {"Base", "Dot"}) {
+          transaction.append(
+            icon, make_header(name), make_rectangle_shape(9, 9));
+        }
+        auto marks =
+          transaction.append(icon, make_header("Marks"), Group());
+        for(auto& name : {"First", "Second"}) {
+          transaction.append(
+            marks, make_header(name), make_rectangle_shape(4, 4));
+        }
+        transaction.append(
+          icon, make_header("Pin"), make_rectangle_shape(9, 9));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto inner = make_component(history, icon);
+      auto on = static_cast<const AddStateCommand&>(*history.execute(
+        std::make_unique<AddStateCommand>(inner, "On", StateKind::NEW))).
+        get_state();
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{icon}, StateId()));
+      add_instance(history, inner, parts.m_group, 2, 2);
+      auto outer = make_component(history, parts.m_group);
+      auto main = parts.m_group;
+      auto plain = add_instance(history, outer, parts.m_artboard, 200, 0);
+      auto own = add_instance(history, outer, parts.m_artboard, 200, 50);
+      auto kept = add_instance(history, outer, parts.m_artboard, 200, 90);
+      auto get_nested = [&] (const NodeId& id) {
+        return document.get(id).m_children.back();
+      };
+      auto open = [&] (const NodeId& root) {
+        history.execute(std::make_unique<MakeEditableCommand>(
+          std::vector{get_nested(root)}, "Edit"));
+        return document.get(get_nested(root)).m_children;
+      };
+      auto show = [&] (const NodeId& root, const StateId& state) {
+        require_undoable(history, make_instance_edit(document,
+          std::vector{get_nested(root)},
+          std::make_unique<SetInstanceStateCommand>(
+            std::vector{get_nested(root)}, state)));
+      };
+      auto describe = [&] (const NodeId& root) {
+        auto text = std::string();
+        auto add = [&] (auto&& self, const NodeId& id) -> void {
+          auto& node = resolve_node(document, id);
+          text += node.m_header.m_name + "(";
+          auto& children = document.get(id).m_children;
+          for(auto& child : children.empty() ? node.m_children : children) {
+            self(self, child);
+          }
+          text += ")";
+        };
+        add(add, get_nested(root));
+        return text;
+      };
+      auto recolor = [&] (const NodeId& root) {
+        auto layer = open(root).back();
+        edit(history, layer, make_fill(layer, make_color(9, 9, 9)));
+      };
+      recolor(own);
+      recolor(kept);
+      auto before = describe(kept);
+      show(plain, on);
+      show(own, on);
+      auto layers = open(main);
+      if(change == Change::ADDED) {
+        require_undoable(history, std::make_unique<InsertNodeCommand>(
+          "Rectangle", get_nested(main), make_header("Late"),
+          make_rectangle_shape(2, 2)));
+      } else if(change == Change::DELETED) {
+        require_undoable(history, make_instance_edit(document,
+          std::vector{layers[1]},
+          std::make_unique<DeleteCommand>(std::vector{layers[1]})));
+      } else if(change == Change::GROUPED) {
+        require_undoable(history, std::make_unique<GroupCommand>(
+          std::vector{layers[0], layers[1]}));
+      } else {
+        history.execute(std::make_unique<MakeEditableCommand>(
+          std::vector{layers[2]}, "Edit"));
+        auto mark = document.get(open(main)[2]).m_children.front();
+        require_undoable(history, make_instance_edit(document,
+          std::vector{mark},
+          std::make_unique<DeleteCommand>(std::vector{mark})));
+      }
+      require_xd_form(document);
+      REQUIRE(describe(kept) != before);
+      REQUIRE(describe(plain) == before);
+      REQUIRE(describe(own) == before);
+      for(auto& copy : {plain, own}) {
+        show(copy, StateId());
+        REQUIRE(describe(copy) == describe(kept));
+        auto& overrides = get_instance_role(
+          resolve_node(document, get_nested(copy)))->m_overrides;
+        REQUIRE(overrides.m_added.empty());
+        REQUIRE(overrides.m_removed.empty());
+      }
+      auto pin = document.get(get_nested(own)).m_children;
+      auto colored = std::ranges::count_if(pin, [&] (const auto& layer) {
+        return resolve_node(document, layer).m_header.m_name == "Pin" &&
+          get_fill(document, layer) == make_color(9, 9, 9);
+      });
+      REQUIRE(colored == 1);
+      require_xd_form(document);
+      auto text = describe(kept);
+      show(own, on);
+      REQUIRE(describe(own) == before);
+      show(own, StateId());
+      REQUIRE(describe(own) == text);
+    }
+  }
+
+  TEST_CASE("state_switched_after_unwrapping_changed_layer") {
+    enum class Change { DELETED, DELETED_IN_WRAPPER, ADDED_IN_WRAPPER };
+    for(auto is_group : {false, true}) {
+      for(auto change : {Change::DELETED, Change::DELETED_IN_WRAPPER,
+          Change::ADDED_IN_WRAPPER}) {
+        CAPTURE(is_group);
+        CAPTURE(static_cast<int>(change));
+        auto document = Document();
+        auto artboard = NodeId();
+        auto card = NodeId();
+        {
+          auto transaction = Transaction(document);
+          auto frame = Artboard();
+          frame.m_frame = Rect(0, 0, 600, 300);
+          artboard =
+            transaction.append(NodeId(), make_header("Artboard"), frame);
+          card = transaction.append(artboard,
+            make_header("Card", make_translation(20, 20)), Group());
+          for(auto& name : {"Base", "Dot", "Pin"}) {
+            transaction.append(
+              card, make_header(name), make_rectangle_shape(20, 20));
+          }
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        auto find = [&] (const NodeId& root) {
+          auto pending = std::vector{root};
+          while(!pending.empty()) {
+            auto id = pending.back();
+            pending.pop_back();
+            if(resolve_node(document, id).m_header.m_name == "Dot") {
+              return id;
+            }
+            auto& children = document.get(id).m_children;
+            pending.insert(pending.end(), children.begin(), children.end());
+          }
+          return NodeId();
+        };
+        auto wrap = [&] {
+          auto layers = std::vector{find(card)};
+          if(is_group) {
+            require_undoable(history, std::make_unique<GroupCommand>(layers));
+          } else {
+            require_undoable(
+              history, std::make_unique<RepeatGridCommand>(layers));
+          }
+        };
+        if(change != Change::DELETED) {
+          wrap();
+        }
+        auto component = make_component(history, card);
+        auto state = static_cast<const AddStateCommand&>(*history.execute(
+          std::make_unique<AddStateCommand>(
+            component, "On", StateKind::NEW))).get_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card}, StateId()));
+        auto copy = add_instance(history, component, artboard, 300, 20);
+        auto dot = find(copy);
+        if(change == Change::ADDED_IN_WRAPPER) {
+          history.execute(std::make_unique<MakeEditableCommand>(
+            std::vector{document.get(dot).m_parent}, "Edit"));
+          history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+            document.get(find(copy)).m_parent, make_header("Extra"),
+            make_rectangle_shape(2, 2)));
+        } else {
+          edit(history, dot,
+            std::make_unique<DeleteCommand>(std::vector{dot}));
+          REQUIRE(find(copy).is_nil());
+        }
+        if(change == Change::DELETED) {
+          wrap();
+        }
+        auto wrapper = std::vector{document.get(card).m_children[1]};
+        if(is_group) {
+          require_undoable(
+            history, std::make_unique<UngroupCommand>(wrapper));
+        } else {
+          require_undoable(
+            history, std::make_unique<UngroupGridCommand>(wrapper));
+        }
+        auto require_whole = [&] {
+          REQUIRE(document.get(copy).m_children.size() == 3);
+          REQUIRE(!find(copy).is_nil());
+          auto& overrides = get_role(document, copy).m_overrides;
+          REQUIRE(overrides.m_added.empty());
+          REQUIRE(overrides.m_removed.empty());
+          REQUIRE(overrides.m_owners.empty());
+          require_xd_form(document);
+        };
+        require_whole();
+        for(auto& shown : {state, StateId()}) {
+          require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+            std::vector{copy}, shown));
+          require_whole();
+        }
+      }
+    }
+  }
+
   TEST_CASE("changed_nested_instance_switched_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

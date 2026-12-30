@@ -3345,6 +3345,75 @@ TEST_SUITE("ComponentRoundTrip") {
     require_round_trip(reopened);
   }
 
+  TEST_CASE("nested_layers_changed_in_state_left_by_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto inner =
+      get_instance_role(document.get(card.m_button))->m_component;
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+      get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_button}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto label = find_layer(document, copy, "Label");
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Cancel")));
+    auto show = [&] (Document& document, Editor& editor,
+        const StateId& state) {
+      auto nested = document.get(copy).m_children.back();
+      execute(editor, nested, std::make_unique<SetInstanceStateCommand>(
+        std::vector{nested}, state));
+    };
+    show(document, editor, state);
+    auto nested = document.get(card.m_card).m_children.back();
+    execute(editor, nested, std::make_unique<InsertNodeCommand>("Rectangle",
+      nested, make_header("Star"),
+      make_rectangle(4, 4, make_color(255, 255, 0))));
+    auto background = find_layer(document, nested, "Background");
+    execute(editor, background,
+      std::make_unique<DeleteCommand>(std::vector{background}));
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto reopened_editor = Editor(reopened);
+    show(reopened, reopened_editor, StateId());
+    REQUIRE(!find_layer(reopened, copy, "Star").is_nil());
+    REQUIRE(find_layer(reopened, copy, "Background").is_nil());
+    REQUIRE(*find_rendered_node(reopened, find_layer(
+      reopened, copy, "Label"))->get_text()->m_content == u"Cancel");
+  }
+
+  TEST_CASE("layer_back_after_unwrapping") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, copy, "Edge");
+    execute(
+      editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
+    auto main_edge = find_layer(document, card.m_card, "Edge");
+    editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{main_edge}));
+    auto grid = document.get(card.m_card).m_children.front();
+    editor.execute(std::make_unique<UngroupGridCommand>(std::vector{grid}));
+    REQUIRE(!find_layer(document, copy, "Edge").is_nil());
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto next = Editor(reopened);
+    for(auto& state : {card.m_state, StateId()}) {
+      next.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+      REQUIRE(!find_layer(reopened, copy, "Edge").is_nil());
+    }
+    require_round_trip(reopened);
+  }
+
   TEST_CASE("deleted") {
     auto document = Document();
     auto group = NodeId();
@@ -3483,6 +3552,56 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       REQUIRE(get_boxes(document) == expected);
     }
+  }
+
+  TEST_CASE("own_stroke_before_first_stroke_of_main") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto plain = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, card.m_card, "Edge");
+    auto own_edge = find_layer(document, copy, "Edge");
+    auto edit = StrokeEdit();
+    edit.m_color = make_color(255, 0, 0);
+    edit.m_width = 5;
+    edit.m_dashes = std::vector{4.0, 2.0};
+    execute(editor, own_edge,
+      std::make_unique<SetStrokeCommand>(std::vector{own_edge}, edit));
+    auto own_stroke =
+      find_rendered_node(document, own_edge)->get_shape()->m_style.m_stroke;
+    REQUIRE(own_stroke->m_width == 5);
+    REQUIRE(own_stroke->m_dashes == std::vector{4.0, 2.0});
+    edit = StrokeEdit();
+    edit.m_color = make_color(0, 0, 255);
+    execute(editor, edge,
+      std::make_unique<SetStrokeCommand>(std::vector{edge}, edit));
+    auto get_stroke = [&] (const Document& document, const NodeId& id) {
+      return *find_rendered_node(document, id)->get_shape()->m_style.m_stroke;
+    };
+    REQUIRE(get_stroke(document, edge).m_width == 1);
+    REQUIRE(get_stroke(document, find_layer(document, plain, "Edge")) ==
+      get_stroke(document, edge));
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    REQUIRE(editor.undo());
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    REQUIRE(editor.redo());
+    REQUIRE(get_stroke(document, own_edge) == *own_stroke);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
+    auto next = Editor(reopened);
+    edit = StrokeEdit();
+    edit.m_width = 3;
+    edit.m_dashes = std::vector{1.0};
+    execute(next, edge,
+      std::make_unique<SetStrokeCommand>(std::vector{edge}, edit));
+    REQUIRE(get_stroke(reopened, edge).m_width == 3);
+    REQUIRE(get_stroke(reopened, find_layer(reopened, plain, "Edge")) ==
+      get_stroke(reopened, edge));
+    REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
   }
 
   TEST_CASE("ungrouped") {

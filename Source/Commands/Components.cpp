@@ -355,9 +355,11 @@ namespace {
       [=] (const Node& node, const Node& source, Names& names) {
         auto style = get_style(node);
         auto source_style = get_style(source);
-        if(style && source_style && style->m_stroke &&
-            source_style->m_stroke && !is_same(
-              member(*style->m_stroke), member(*source_style->m_stroke))) {
+        if(!style || !source_style || !style->m_stroke) {
+          return;
+        }
+        auto stroke = source_style->m_stroke.value_or(Stroke());
+        if(!is_same(member(*style->m_stroke), member(stroke))) {
           add_name(names, name);
         }
       },
@@ -5002,7 +5004,35 @@ namespace {
             m_inverses.erase(inverse);
           }
         }
+        drop_records(m_document->get(id).m_parent, nodes);
         m_transaction->remove(id);
+      }
+
+      void drop_records(
+          const NodeId& parent, const std::vector<NodeId>& layers) {
+        for(auto scope = find_context(parent); scope;
+            scope = find_outer_context(*scope)) {
+          auto overrides = get_overrides(*scope);
+          if(!overrides || overrides->m_added.empty() &&
+              overrides->m_removed.empty()) {
+            continue;
+          }
+          auto kept = *overrides;
+          auto count = std::erase_if(kept.m_added, [&] (const auto& layer) {
+            return contains(layers, layer);
+          });
+          count += std::erase_if(kept.m_removed, [&] (const auto& layer) {
+            auto owner = kept.m_owners.find(layer);
+            return owner != kept.m_owners.end() &&
+              contains(layers, owner->second);
+          });
+          if(count != 0) {
+            drop_owners(kept);
+            edit_overrides(*scope, [&] (auto& overrides) {
+              overrides = std::move(kept);
+            });
+          }
+        }
       }
 
       bool remove(
@@ -6499,6 +6529,164 @@ namespace {
         }
       }
 
+      struct StoredCopy {
+        Context m_host;
+        Context m_context;
+      };
+
+      std::vector<StoredCopy> find_stored_copies(
+          const std::vector<Context>& contexts, const NodeId& id) {
+        auto stored = std::vector<StoredCopy>();
+        if(contexts.empty()) {
+          return stored;
+        }
+        for(auto host = find_instance(*m_document, id); !host.is_nil();
+            host = find_instance(
+              *m_document, m_document->get(host).m_parent)) {
+          auto host_context = *find_context(host);
+          auto tree = get_tree(host_context);
+          for(auto& context : contexts) {
+            for(auto& instance : get_copies(context, host)) {
+              auto role = get_nested_role(instance);
+              if(!role || get_source_tree(*m_document, *role) == tree) {
+                continue;
+              }
+              for(auto& state : role->m_states) {
+                if(m_document->find(state.m_tree) &&
+                    get_state_tree(role->m_component, state.m_id) == tree) {
+                  stored.push_back(StoredCopy(host_context,
+                    Context(ContextKind::COPY, state.m_tree,
+                      role->m_component, state.m_id)));
+                }
+              }
+            }
+          }
+        }
+        return stored;
+      }
+
+      NodeId find_stored_layer(const StoredCopy& stored, const NodeId& id) {
+        auto copies = get_copies(stored.m_context, id);
+        if(copies.empty()) {
+          if(auto source = get_source(stored.m_host, id); !source.is_nil()) {
+            copies = get_copies(stored.m_context, source);
+          }
+        }
+        if(copies.size() != 1) {
+          return NodeId();
+        }
+        return copies.front();
+      }
+
+      bool has_stored_layer(const StoredCopy& stored, const NodeId& id) {
+        return std::ranges::any_of(m_document->get(id).m_children,
+          [&] (const auto& child) {
+            return !find_stored_layer(stored, child).is_nil() ||
+              has_stored_layer(stored, child);
+          });
+      }
+
+      void insert_stored(const StoredCopy& stored, const NodeId& id,
+          const NodeId& parent, std::size_t index) {
+        auto& context = stored.m_context;
+        auto& node = m_document->get(id);
+        auto header = NodeHeader();
+        if(node.get_group() && !get_instance_role(node) &&
+            has_stored_layer(stored, id)) {
+          header = node.m_header;
+          header.m_id = generate_node_id();
+          auto payload = node.m_payload;
+          auto copy = m_transaction->insert(
+            parent, index, std::move(header), std::move(payload));
+          edit_sync_map(context, [&] (auto& sync_map) {
+            sync_map.insert_or_assign(copy, id);
+          });
+          auto mapping = std::unordered_map<NodeId, NodeId>();
+          auto children = m_document->get(id).m_children;
+          for(auto i = std::size_t(0); i != children.size(); ++i) {
+            put_stored(stored, children[i], copy, i);
+            mapping.emplace(children[i], m_document->get(copy).m_children[i]);
+          }
+          auto remapped = m_document->get(copy).m_payload;
+          remap_copy(remapped, mapping);
+          if(remapped != m_document->get(copy).m_payload) {
+            m_transaction->replace_payload(copy, std::move(remapped));
+          }
+          return;
+        }
+        header.m_id = generate_node_id();
+        auto copy = m_transaction->insert(
+          parent, index, std::move(header), Reference(id));
+        edit_sync_map(context, [&] (auto& sync_map) {
+          sync_map.insert_or_assign(copy, id);
+        });
+        if(auto rendered = find_rendered_node(*m_document, copy);
+            rendered && get_instance_role(*rendered)) {
+          editable(copy);
+        }
+        invalidate(context);
+      }
+
+      void put_stored(const StoredCopy& stored, const NodeId& id,
+          const NodeId& parent, std::size_t index) {
+        if(auto copy = find_stored_layer(stored, id); !copy.is_nil() &&
+            !is_ancestor(*m_document, copy, parent) && copy != parent) {
+          m_transaction->move(copy, parent, index);
+          invalidate(stored.m_context);
+        } else {
+          insert_stored(stored, id, parent, index);
+        }
+      }
+
+      void sync_stored_structure(
+          const StoredCopy& stored, const NodeId& source) {
+        auto previous = m_previous_children.find(source);
+        if(previous == m_previous_children.end()) {
+          return;
+        }
+        auto id = find_stored_layer(stored, source);
+        if(id.is_nil()) {
+          return;
+        }
+        id = editable(id);
+        auto children = m_document->get(source).m_children;
+        auto index = std::size_t(0);
+        for(auto& child : children) {
+          auto copy = find_stored_layer(stored, child);
+          if(contains(previous->second, child)) {
+            if(!copy.is_nil() && m_document->get(copy).m_parent == id) {
+              index = get_index(*m_document, copy) + 1;
+            }
+          } else {
+            put_stored(stored, child, id, index);
+            ++index;
+          }
+        }
+        if(std::ranges::all_of(previous->second, [&] (const auto& child) {
+              return contains(children, child);
+            })) {
+          return;
+        }
+        auto overrides = get_overrides(stored.m_context);
+        auto added = overrides ? overrides->m_added : std::vector<NodeId>();
+        auto layers = m_document->get(id).m_children;
+        for(auto& layer : layers) {
+          auto layer_source = find_mapped_source(stored.m_context, layer);
+          if(!contains(added, layer) && !layer_source.is_nil() &&
+              !(m_document->find(layer_source) && is_ancestor(
+                *m_document, stored.m_host.m_root, layer_source)) &&
+              get_copies(stored.m_host, layer_source).empty()) {
+            remove_copy(stored.m_context, layer);
+            invalidate(stored.m_context);
+          }
+        }
+        edit_sync_map(stored.m_context, [&] (auto& sync_map) {
+          std::erase_if(sync_map, [&] (const auto& entry) {
+            return !m_document->find(entry.first);
+          });
+        });
+      }
+
       void propagate(const Event& event) {
         auto tree = find_tree(event.m_id);
         if(tree.is_nil()) {
@@ -6506,8 +6694,10 @@ namespace {
         }
         auto is_structural = is_set(event.m_mask, ChangeMask::CHILDREN);
         auto dependents = get_dependents(tree);
+        auto stored = std::vector<StoredCopy>();
         if(is_structural) {
           m_materialized_inverses.clear();
+          stored = find_stored_copies(dependents, event.m_id);
         } else {
           prepare_materialized_copies(dependents);
         }
@@ -6517,6 +6707,9 @@ namespace {
           for(auto& copy : copies) {
             sync_copy(dependent, copy, event.m_id, event.m_mask);
           }
+        }
+        for(auto& copy : stored) {
+          sync_stored_structure(copy, event.m_id);
         }
         if(!is_structural && !dependents.empty()) {
           if(auto hosts = find_hosts(event.m_id); !hosts.empty()) {
@@ -8817,6 +9010,57 @@ namespace {
         }
       }
 
+      void clear_shown(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto tree = find_tree(source);
+        auto shown = std::vector<NodeId>();
+        auto layers = std::unordered_set<NodeId>();
+        auto is_shown = [&] (const NodeId& layer) {
+          if(shown.empty()) {
+            shown.push_back(source);
+            for(auto i = std::size_t(0); i != shown.size(); ++i) {
+              if(auto children = get_source_children(*m_document, shown[i])) {
+                shown.insert(shown.end(), children->begin(), children->end());
+              }
+            }
+            layers.insert(shown.begin(), shown.end());
+          }
+          if(layers.contains(layer)) {
+            return true;
+          }
+          if(!m_document->find(layer) || find_tree(layer) == tree) {
+            return false;
+          }
+          auto removed = std::unordered_set<NodeId>({layer});
+          mark_mirrored(removed, shown);
+          return removed.size() != 1;
+        };
+        for(auto scope = find_context(id); scope;
+            scope = find_outer_context(*scope)) {
+          if(auto overrides = get_overrides(*scope);
+              overrides && !overrides->m_removed.empty()) {
+            auto cleared = std::unordered_set<NodeId>();
+            for(auto& layer : overrides->m_removed) {
+              if(find_recorder(*scope, *overrides, layer) == id &&
+                  is_shown(layer)) {
+                cleared.insert(layer);
+              }
+            }
+            if(!cleared.empty()) {
+              edit_overrides(*scope, [&] (auto& overrides) {
+                std::erase_if(overrides.m_removed, [&] (const auto& layer) {
+                  return cleared.contains(layer);
+                });
+                drop_owners(overrides);
+              });
+            }
+          }
+          if(scope->m_root == context.m_root) {
+            break;
+          }
+        }
+      }
+
       std::optional<FormerCells> find_former_cells(const NodeId& source) {
         auto group = m_document->get(source).get_group();
         if(!group || !group->m_repeat_grid) {
@@ -9197,6 +9441,7 @@ namespace {
             }
           }
           if(copy.is_nil()) {
+            clear_shown(context, id, child);
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
               auto header = NodeHeader();
