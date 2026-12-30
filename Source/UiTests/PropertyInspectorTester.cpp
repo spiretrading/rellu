@@ -2717,6 +2717,13 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(window.m_canvas->hasFocus());
     REQUIRE(window.m_releases == 2);
     REQUIRE(history.get_undo_count() == 2);
+    auto& position = focus(*inspector, "transform.y");
+    auto shortcut = QKeyEvent(
+      QEvent::ShortcutOverride, Qt::Key_Tab, Qt::ControlModifier);
+    shortcut.ignore();
+    QApplication::sendEvent(&position, &shortcut);
+    REQUIRE(!shortcut.isAccepted());
+    REQUIRE(position.hasFocus());
     auto& opacity = focus(*inspector, "appearance.opacity");
     type("40");
     press(Qt::Key_Escape);

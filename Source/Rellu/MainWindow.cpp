@@ -1314,6 +1314,11 @@ void MainWindow::add_actions() {
     });
   }
   m_actions.add(ActionDefinition(
+    "mode.next", QString(), QKeySequence("Ctrl+Tab"), "", "modes"));
+  m_actions.set_handler("mode.next", [this] {
+    set_workspace(get_next_workspace(m_app_bar->get_workspace()));
+  });
+  m_actions.add(ActionDefinition(
     "edit.eyedropper", QString(), QKeySequence(Qt::Key_I), "", "canvas"));
   m_actions.set_handler("edit.eyedropper", [this] {
     if(m_inspector->isVisible()) {

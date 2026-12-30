@@ -15,6 +15,12 @@
 using namespace Rellu;
 
 TEST_SUITE("AppBar") {
+  TEST_CASE("next_workspace") {
+    REQUIRE(get_next_workspace(Workspace::DESIGN) == Workspace::PROTOTYPE);
+    REQUIRE(get_next_workspace(Workspace::PROTOTYPE) == Workspace::DESIGN);
+    REQUIRE(get_next_workspace(Workspace::SHARE) == Workspace::DESIGN);
+  }
+
   TEST_CASE("zoom_text") {
     REQUIRE(format_zoom(0.306) == "30.6%");
     REQUIRE(format_zoom(1.689) == "168.9%");
