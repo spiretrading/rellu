@@ -91,12 +91,15 @@ namespace {
   }
 
   bool is_extendable(const EditablePath& path, const AnchorIndex& index) {
-    auto& contour = path.m_contours[index.m_contour];
-    if(contour.m_is_closed) {
-      return index.m_anchor == 0 &&
-        index.m_contour + 1 == path.m_contours.size();
+    if(index.m_contour + 1 != path.m_contours.size()) {
+      return false;
     }
-    return index.m_anchor == 0 ||
+    auto& contour = path.m_contours[index.m_contour];
+    if(index.m_anchor == 0) {
+      return contour.m_is_closed || path.m_contours.size() == 1 ||
+        contour.m_anchors.size() == 1;
+    }
+    return !contour.m_is_closed &&
       index.m_anchor + 1 == contour.m_anchors.size();
   }
 
@@ -150,11 +153,13 @@ namespace {
       }
       auto add = [&] (std::size_t anchor) {
         auto index = AnchorIndex(contour, anchor);
-        ends.push_back(PathEnd(id, index,
-          context.get_view().map(get_anchor(*path, index).m_point)));
+        if(is_extendable(*path, index)) {
+          ends.push_back(PathEnd(id, index,
+            context.get_view().map(get_anchor(*path, index).m_point)));
+        }
       };
       add(0);
-      if(anchors.size() > 1 && !path->m_contours.back().m_is_closed) {
+      if(anchors.size() > 1) {
         add(anchors.size() - 1);
       }
     }

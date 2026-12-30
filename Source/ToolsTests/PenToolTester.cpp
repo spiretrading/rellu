@@ -533,6 +533,42 @@ TEST_SUITE("PenTool") {
     REQUIRE(!setup.get_contours(id).front().m_is_closed);
   }
 
+  TEST_CASE("continuation_with_several_contours") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(setup.m_document);
+      auto outline = Path();
+      outline.move_to(Point(20, 20));
+      outline.line_to(Point(80, 20));
+      outline.move_to(Point(20, 100));
+      outline.line_to(Point(80, 100));
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      id = transaction.append(
+        setup.m_artboard, make_header("Lines"), std::move(shape));
+      transaction.commit();
+    }
+    auto& pen = setup.get_pen();
+    auto original = setup.get_contours(id);
+    setup.m_editor.get_selection().select(id);
+    for(auto& point : {Point(120, 120), Point(180, 120), Point(120, 200)}) {
+      click(tools, point);
+      REQUIRE(pen.get_path(tools.get_context()).is_nil());
+      REQUIRE(setup.get_contours(id) == original);
+    }
+    click(tools, Point(180, 200));
+    REQUIRE(pen.get_path(tools.get_context()) == id);
+    click(tools, Point(180, 300));
+    auto contours = setup.get_contours(id);
+    REQUIRE(contours.size() == 2);
+    REQUIRE(contours[0] == original[0]);
+    REQUIRE(contours[1].m_anchors.size() == 3);
+    REQUIRE(contours[1].m_anchors[2] == make_anchor(Point(80, 200)));
+  }
+
   TEST_CASE("added_point") {
     auto setup = Setup();
     auto& tools = setup.m_tools;
