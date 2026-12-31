@@ -13617,6 +13617,152 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("item_grown_in_stack_with_own_order") {
+    for(auto is_nested : {false, true}) {
+      CAPTURE(is_nested);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto bar = NodeId();
+      {
+        auto transaction = Transaction(document);
+        bar = transaction.append(parts.m_artboard,
+          make_header("Bar", make_translation(20, 100)), Group());
+        auto row = bar;
+        if(is_nested) {
+          row = transaction.append(bar, make_header("Row"), Group());
+          transaction.append(bar, make_header("Foot", make_translation(0, 40)),
+            make_rectangle_shape(110, 5));
+        }
+        auto payload = Group();
+        payload.m_stack = Stack();
+        payload.m_stack->m_orientation = Orientation::HORIZONTAL;
+        auto place = 110.0;
+        for(auto width : {36.0, 24.0, 30.0}) {
+          place -= width;
+          auto item = transaction.append(row,
+            make_header("Item", make_translation(place, 0)),
+            make_rectangle_shape(width, 30));
+          if(width != 36) {
+            payload.m_stack->m_spacing.emplace(item, 10);
+          }
+          place -= 10;
+        }
+        transaction.replace_payload(row, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, bar);
+      auto get_row = [&] (const NodeId& root) {
+        return is_nested ? document.get(root).m_children.front() : root;
+      };
+      auto copies = std::vector<NodeId>();
+      for(auto i = 0; i != 3; ++i) {
+        copies.push_back(add_instance(
+          history, component, parts.m_artboard, 200, 60 * i));
+      }
+      auto last = document.get(get_row(copies[0])).m_children.front();
+      edit(history, last, std::make_unique<ReparentCommand>(
+        std::vector{last}, get_row(copies[0]), 2));
+      auto middle = document.get(get_row(copies[1])).m_children[1];
+      edit(history, middle,
+        std::make_unique<DeleteCommand>(std::vector{middle}));
+      auto first = document.get(get_row(copies[2])).m_children.back();
+      edit(history, first,
+        std::make_unique<DuplicateCommand>(std::vector{first}));
+      for(auto& copy : copies) {
+        auto items = document.get(get_row(copy)).m_children;
+        auto payload = *document.get(get_row(copy)).get_group();
+        for(auto& item : items) {
+          if(get_role(document, copy).m_sync_map.contains(item)) {
+            refer(document, item);
+          }
+        }
+        auto transaction = Transaction(document);
+        transaction.replace_payload(get_row(copy), payload);
+        transaction.commit();
+      }
+      document.clear_history();
+      auto editing = History(document);
+      auto get_spans = [&] (const NodeId& root) {
+        auto spans = std::vector<std::pair<double, double>>();
+        for(auto& item : document.get(get_row(root)).m_children) {
+          auto bounds = *get_world_bounds(document, item);
+          spans.emplace_back(bounds.m_x, bounds.get_right());
+        }
+        return spans;
+      };
+      auto items = document.get(get_row(bar)).m_children;
+      for(auto& item : items) {
+        CAPTURE(&item - items.data());
+        auto spans = std::vector<std::vector<std::pair<double, double>>>();
+        for(auto& copy : copies) {
+          spans.push_back(get_spans(copy));
+        }
+        auto bounds = *get_world_bounds(document, item);
+        require_undoable(editing, make_bounds_command(document, item,
+          Rect(bounds.m_x, bounds.m_y, bounds.m_width + 20, bounds.m_height),
+          estimate_text_bounds));
+        for(auto i = std::size_t(0); i != copies.size(); ++i) {
+          CAPTURE(i);
+          auto grown = get_spans(copies[i]);
+          REQUIRE(grown.size() == spans[i].size());
+          for(auto j = std::size_t(1); j < grown.size(); ++j) {
+            REQUIRE(grown[j - 1].first - grown[j].second ==
+              doctest::Approx(spans[i][j - 1].first - spans[i][j].second));
+          }
+        }
+        require_xd_form(document);
+        REQUIRE(editing.undo());
+      }
+    }
+  }
+
+  TEST_CASE("instances_grown_in_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto cell = NodeId();
+    auto bar = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      cell = transaction.append(parts.m_artboard,
+        make_header("Cell", make_translation(20, 100)), Group());
+      transaction.append(
+        cell, make_header("Plate"), make_rectangle_shape(60, 26));
+      auto handle = transaction.append(
+        cell, make_header("Handle", make_translation(50, 5)), Group());
+      bar = transaction.append(
+        handle, make_header("Bar"), make_rectangle_shape(8, 8));
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, cell);
+    auto instances = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      instances.push_back(
+        add_instance(history, component, row, 64 * i, 0));
+    }
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    for(auto& instance : instances) {
+      auto handle = document.get(instance).m_children.back();
+      refer(document, document.get(handle).m_children.front());
+    }
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{bar}, Point(20, 0)));
+    for(auto i = std::size_t(0); i != instances.size(); ++i) {
+      CAPTURE(i);
+      auto bounds = *get_world_bounds(document, instances[i]);
+      REQUIRE(bounds.m_width == doctest::Approx(78));
+      REQUIRE(bounds.m_x == doctest::Approx(20 + 82 * i));
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;

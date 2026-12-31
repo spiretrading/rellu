@@ -89,6 +89,8 @@ namespace {
   constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
+  constexpr auto RESHAPING_CHANGES = ChangeMask::GEOMETRY | ChangeMask::TEXT |
+    ChangeMask::CHILDREN | ChangeMask::ROLES;
   constexpr auto PARALLEL_SOURCES = std::size_t(32);
   constexpr auto CONFORMED_CHUNK = std::size_t(256);
   constexpr auto OVERFLOW_PRECISION = 1e-6;
@@ -2781,6 +2783,10 @@ namespace {
         return m_recloned;
       }
 
+      const std::unordered_set<NodeId>& get_reshaped() const {
+        return m_reshaped;
+      }
+
       const std::unordered_set<NodeId>& get_padded() const {
         return m_padded;
       }
@@ -3183,6 +3189,7 @@ namespace {
         m_is_deferring = false;
         write_structures();
         propagate_sources();
+        note_resized_instances(measurer);
         place_created_grids(measurer);
         write_sync_maps();
         sync_interactions(changes);
@@ -3666,6 +3673,9 @@ namespace {
       std::vector<Adoption> m_adoptions;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
+      std::unordered_set<NodeId> m_reshaped;
+      std::unordered_map<NodeId, bool> m_arranged_stacks;
+      std::unordered_set<NodeId> m_changed_trees;
       std::unordered_set<NodeId> m_kept_places;
       std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
         m_recorded_cells;
@@ -7070,6 +7080,10 @@ namespace {
         for(auto& copy : stored) {
           sync_stored_structure(copy, event.m_id);
         }
+        if(is_set(event.m_mask, RESHAPING_CHANGES | ChangeMask::TRANSFORM)) {
+          m_changed_trees.insert(tree);
+          note_reshaped(dependents, event.m_id, event.m_mask);
+        }
         if(!is_structural && !dependents.empty()) {
           if(auto hosts = find_hosts(event.m_id); !hosts.empty()) {
             for(auto& dependent : dependents) {
@@ -7081,6 +7095,93 @@ namespace {
             is_set(event.m_mask, LAYOUT_CHANGES | ChangeMask::TEXT)) {
           note_padded(event.m_id);
         }
+      }
+
+      void note_resized_instances(const TextMeasurer& measurer) {
+        for(auto& tree : m_changed_trees) {
+          auto extent = get_tree_extent(tree);
+          if(!extent || !is_known(extent->m_size) || !m_document->find(tree)) {
+            continue;
+          }
+          auto bounds = get_local_bounds(
+            *m_document, tree, BoundsType::GEOMETRY, measurer);
+          if(!bounds || is_near(bounds->m_width, extent->m_size.m_width) &&
+              is_near(bounds->m_height, extent->m_size.m_height)) {
+            continue;
+          }
+          for(auto& dependent : get_dependents(tree)) {
+            if(dependent.m_kind == ContextKind::INSTANCE &&
+                is_in_stack(dependent.m_root)) {
+              m_reshaped.insert(dependent.m_root);
+            }
+          }
+        }
+      }
+
+      bool is_in_stack(const NodeId& id) const {
+        auto node = m_document->find(id);
+        for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+          node = m_document->find(node->m_parent);
+          auto group = node ? node->get_group() : nullptr;
+          if(group && group->m_stack) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      void note_reshaped(const std::vector<Context>& dependents,
+          const NodeId& source, ChangeMask mask) {
+        auto item = source;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto node = m_document->find(item);
+          auto parent = node ? m_document->find(node->m_parent) : nullptr;
+          if(!parent) {
+            return;
+          }
+          auto& id = parent->get_id();
+          if(auto group = parent->get_group(); group && group->m_stack &&
+              (item != source || is_set(mask, RESHAPING_CHANGES))) {
+            for(auto& dependent : dependents) {
+              if(dependent.m_kind == ContextKind::MAIN) {
+                continue;
+              }
+              if(parent->m_parent.is_nil()) {
+                note_reshaped(dependent, dependent.m_root, id, item);
+                continue;
+              }
+              for(auto& copy : get_materialized_copies(dependent, id)) {
+                note_reshaped(dependent, copy, id, item);
+              }
+            }
+          }
+          item = id;
+        }
+      }
+
+      void note_reshaped(const Context& context, const NodeId& copy,
+          const NodeId& stack, const NodeId& item) {
+        auto node = m_document->find(copy);
+        if(!node || !node->get_group() || !node->get_group()->m_stack) {
+          return;
+        }
+        auto entry = m_arranged_stacks.find(copy);
+        if(entry == m_arranged_stacks.end()) {
+          entry = m_arranged_stacks.emplace(
+            copy, !is_stacked_alike(context, copy, stack)).first;
+        }
+        if(!entry->second) {
+          return;
+        }
+        if(node->m_children.empty()) {
+          return;
+        }
+        auto child = std::ranges::find_if(
+          node->m_children, [&] (const auto& child) {
+            return get_source(context, child) == item;
+          });
+        m_reshaped.insert(
+          child == node->m_children.end() ? node->m_children.front() : *child);
       }
 
       void index_unchanged() {
@@ -10845,7 +10946,8 @@ std::unordered_set<ComponentId> Rellu::find_edited_components(
 }
 
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned) {
+    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned,
+    std::unordered_set<NodeId>& reshaped) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
         changes.m_interactions.empty() && changes.m_moved.empty()) {
@@ -10876,6 +10978,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
     refresh.run(changes, measurer);
     recloned.insert(
       refresh.get_recloned().begin(), refresh.get_recloned().end());
+    reshaped = refresh.get_reshaped();
   }));
   return append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).conform(changes);
