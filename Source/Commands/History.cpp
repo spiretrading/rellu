@@ -348,6 +348,8 @@ const Command* History::execute(std::unique_ptr<Command> command) {
   }
   m_kept = command->get_kept_interiors();
   m_placed = command->get_placed();
+  auto mains = command->get_unedited_mains();
+  m_unedited_mains.insert(mains.begin(), mains.end());
   auto edited = command->get_edited();
   m_layout.m_edited.insert(edited.begin(), edited.end());
   auto is_settled = refresh(false);
@@ -678,6 +680,7 @@ bool History::refresh(bool is_merged) {
   m_layout.m_components = find_edited_components(*m_document, changes);
   auto reshaped = std::unordered_set<NodeId>();
   refresh_components(*m_document, changes, m_layout.m_measurer,
+    std::exchange(m_unedited_mains, std::unordered_set<NodeId>()),
     m_layout.m_recloned, reshaped);
   auto placed_groups = std::exchange(m_placed, std::vector<NodeId>());
   auto kept = std::exchange(m_kept, std::vector<NodeId>());

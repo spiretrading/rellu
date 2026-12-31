@@ -1773,12 +1773,44 @@ namespace {
     return items;
   }
 
+  NodeId find_state_source(const Document& document, const NodeId& id) {
+    auto root = id;
+    while(!document.get(root).m_parent.is_nil()) {
+      root = document.get(root).m_parent;
+    }
+    if(document.is_on_canvas(root)) {
+      return NodeId();
+    }
+    for(auto& entry : document.get_resources().m_components) {
+      for(auto& state : entry.second.m_states) {
+        if(state.m_tree == root) {
+          auto source = state.m_sync_map.find(id);
+          return source == state.m_sync_map.end() ? NodeId() : source->second;
+        }
+      }
+    }
+    return NodeId();
+  }
+
+  NodeId find_default_source(const Document& document, const NodeId& id) {
+    auto source = find_shown_source(document, id);
+    for(auto depth = 0; depth != MAXIMUM_DEPTH && document.find(source);
+        ++depth) {
+      auto state = find_state_source(document, source);
+      if(state.is_nil()) {
+        break;
+      }
+      source = find_shown_source(document, state);
+    }
+    return source;
+  }
+
   bool is_followed_in_main(
       const Document& document, NodeId edited, NodeId copy) {
     for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
       auto owner = find_instance(document, document.get(edited).m_parent);
-      if(owner.is_nil() || find_shown_source(document, edited) !=
-          find_shown_source(document, copy)) {
+      if(owner.is_nil() || find_default_source(document, edited) !=
+          find_default_source(document, copy)) {
         return false;
       } else if(get_instance_role(document.get(owner))->m_is_main) {
         return true;
@@ -1871,25 +1903,6 @@ namespace {
     }
     arrange_padding(context, id, nullptr);
     return true;
-  }
-
-  NodeId find_state_source(const Document& document, const NodeId& id) {
-    auto root = id;
-    while(!document.get(root).m_parent.is_nil()) {
-      root = document.get(root).m_parent;
-    }
-    if(document.is_on_canvas(root)) {
-      return NodeId();
-    }
-    for(auto& entry : document.get_resources().m_components) {
-      for(auto& state : entry.second.m_states) {
-        if(state.m_tree == root) {
-          auto source = state.m_sync_map.find(id);
-          return source == state.m_sync_map.end() ? NodeId() : source->second;
-        }
-      }
-    }
-    return NodeId();
   }
 
   bool is_rotation_followed(const Context& context,

@@ -2207,6 +2207,10 @@ namespace {
         return m_command->is_selection_edit();
       }
 
+      std::vector<NodeId> get_unedited_mains() const override {
+        return m_command->get_unedited_mains();
+      }
+
       std::vector<NodeId> get_edited() const override {
         return m_command->get_edited();
       }
@@ -3721,7 +3725,8 @@ namespace {
         m_is_following_layouts = true;
       }
 
-      void run(const ChangeSet& changes, const TextMeasurer& measurer) {
+      void run(const ChangeSet& changes, const TextMeasurer& measurer,
+          const std::unordered_set<NodeId>& unedited) {
         m_measurer = &measurer;
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
@@ -3748,7 +3753,7 @@ namespace {
         });
         m_is_deferring = true;
         for(auto& edit : edits) {
-          handle_edit(edit.m_id, edit.m_mask);
+          handle_edit(edit.m_id, edit.m_mask, unedited);
         }
         m_is_deferring = false;
         write_structures();
@@ -3778,8 +3783,13 @@ namespace {
         auto unplaced = IdSet();
         auto inserted =
           IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
+        auto parents = IdSet();
         for(auto& id : changes.m_inserted) {
           note_placement(id, unplaced);
+          if(auto layer = m_document->find(id);
+              layer && parents.insert(layer->m_parent)) {
+            note_expanded(layer->m_parent, inserted, measurer, unplaced);
+          }
           if(auto node = m_document->find(id);
               node && node->get_group() && is_plain(*node) &&
               std::ranges::any_of(node->m_children, [&] (const auto& child) {
@@ -6831,7 +6841,8 @@ namespace {
         return find_changes(previous, current);
       }
 
-      void handle_edit(const NodeId& id, ChangeMask mask) {
+      void handle_edit(const NodeId& id, ChangeMask mask,
+          const std::unordered_set<NodeId>& unedited) {
         auto context = find_context(id);
         if(!context) {
           return;
@@ -6844,9 +6855,11 @@ namespace {
           mask = mask & CONTENT_CHANGES | *changes;
         }
         auto recorded = mask;
+        auto copies = std::vector<Context>();
         while(context && (context->m_kind == ContextKind::INSTANCE ||
             context->m_kind == ContextKind::COPY)) {
           record_override(*context, id, recorded);
+          copies.push_back(*context);
           recorded = mask & PROPERTY_CHANGES;
           context = find_outer_context(*context);
         }
@@ -6854,6 +6867,13 @@ namespace {
           return;
         }
         if(context->m_kind == ContextKind::MAIN) {
+          if(unedited.contains(context->m_root)) {
+            for(auto& copy : copies) {
+              unlink_outside(copy);
+            }
+            unlink_outside(*context);
+            return;
+          }
           write_structures();
           push_main(*context, id, mask);
         } else if(context->m_kind == ContextKind::MASTER) {
@@ -7362,6 +7382,15 @@ namespace {
           }
         }
         target_group->m_stack->m_spacing = std::move(spacing);
+      }
+
+      void unlink_outside(const Context& context) {
+        edit_sync_map(context, [&] (auto& sync_map) {
+          erase_if(sync_map, [&] (const auto& entry) {
+            return m_document->find(entry.first) &&
+              !is_ancestor(*m_document, context.m_root, entry.first);
+          });
+        });
       }
 
       void push_main(const Context& context, const NodeId& id,
@@ -9170,6 +9199,39 @@ namespace {
           placement.m_is_whole = true;
         } else if(!contains(placement.m_children, child)) {
           placement.m_children.push_back(child);
+        }
+      }
+
+      void note_expanded(const NodeId& root, const IdSet& inserted,
+          const TextMeasurer& measurer, IdSet& unplaced) {
+        auto node = m_document->find(root);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+            !group->m_padding->m_is_content_aware || !is_definition(root)) {
+          return;
+        }
+        auto layers = std::vector<NodeId>();
+        auto bounds = std::optional<Rect>();
+        auto expanded = std::optional<Rect>();
+        for(auto& child : node->m_children | std::views::drop(1)) {
+          auto extent = get_bounds(*m_document, child,
+            get_transform(*m_document, child), BoundsType::GEOMETRY, measurer);
+          if(extent) {
+            accumulate(expanded, *extent);
+          }
+          if(inserted.contains(child)) {
+            continue;
+          }
+          layers.push_back(child);
+          if(extent) {
+            accumulate(bounds, *extent);
+          }
+        }
+        if(bounds && expanded &&
+            !is_near(bounds->get_size(), expanded->get_size())) {
+          for(auto& layer : layers) {
+            note_placement(layer, unplaced);
+          }
         }
       }
 
@@ -12641,7 +12703,8 @@ std::unordered_set<ComponentId> Rellu::find_edited_components(
 }
 
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& unedited,
+    std::unordered_set<NodeId>& recloned,
     std::unordered_set<NodeId>& reshaped) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
@@ -12670,7 +12733,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
   }
   is_changed |= append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
-    refresh.run(changes, measurer);
+    refresh.run(changes, measurer, unedited);
     recloned.insert(
       refresh.get_recloned().begin(), refresh.get_recloned().end());
     reshaped = refresh.get_reshaped();
@@ -12769,7 +12832,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
-    refresh.run(repeated, measurer);
+    refresh.run(repeated, measurer, std::unordered_set<NodeId>());
     padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
     refresh.record_structures(restructured);
   }));

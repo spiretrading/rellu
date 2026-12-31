@@ -73,6 +73,8 @@ namespace Rellu {
   /**
    * Sets properties of the first effect of a kind on shapes and text,
    * labelled Change Effect, adding the default effect to those without one.
+   * A boolean group and its layers share their effects, so that setting one
+   * on any of them sets it on all.
    */
   class SetEffectCommand : public Command {
     public:

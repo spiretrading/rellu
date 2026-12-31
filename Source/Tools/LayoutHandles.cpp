@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -706,7 +707,18 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     if(m_is_alt) {
       extent = std::max(2 * extent - m_initial, 0.0);
     }
-    if(m_is_shift && m_initial > 0) {
+    auto lock = find_rendered_header(document, m_node)->m_aspect_lock;
+    if(lock && !(lock->m_width > 0 && lock->m_height > 0)) {
+      lock = std::nullopt;
+    }
+    auto is_proportional = m_is_shift || lock;
+    if(lock && is_right) {
+      extent = std::max(extent, 0.0);
+      size = Size(extent, extent * lock->m_height / lock->m_width);
+    } else if(lock) {
+      extent = std::max(extent, 0.0);
+      size = Size(extent * lock->m_width / lock->m_height, extent);
+    } else if(m_is_shift && m_initial > 0) {
       auto ratio = std::max(extent, 0.0) / m_initial;
       size.m_width *= ratio;
       size.m_height *= ratio;
@@ -716,10 +728,10 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
       size.m_height = extent;
     }
     auto anchor = Point(0, 0);
-    if(m_is_alt || (m_is_shift && !is_right)) {
+    if(m_is_alt || (is_proportional && !is_right)) {
       anchor.m_x = 0.5;
     }
-    if(m_is_alt || (m_is_shift && is_right)) {
+    if(m_is_alt || (is_proportional && is_right)) {
       anchor.m_y = 0.5;
     }
     size.m_width =

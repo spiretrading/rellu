@@ -136,4 +136,52 @@ TEST_SUITE("CanvasRenderer") {
     REQUIRE(unconverted.pixelColor(3, 4) == red);
     REQUIRE(unconverted.pixelColor(0, 0) == CANVAS_BACKGROUND);
   }
+
+  TEST_CASE("overlay_drawing") {
+    auto renderer = CanvasRenderer();
+    renderer.set_background(QColor(255, 255, 255));
+    renderer.set_view(make_translation(10, 5));
+    auto make_fill = [] (const Rect& rect, Color color) {
+      return FillCommand(
+        share(make_rectangle(rect)), Matrix(), SolidPaint(color));
+    };
+    auto list = std::make_shared<DrawList>();
+    list->push_back(make_fill(Rect(0, 0, 20, 20), make_color(0, 0, 255)));
+    auto overlay = CanvasOverlay();
+    overlay.m_drawing.push_back(
+      make_fill(Rect(4, 2, 12, 6), make_color(255, 0, 0, 0.5)));
+    overlay.m_drawing.push_back(
+      make_fill(Rect(4, 2, 4, 6), make_color(255, 0, 0)));
+    auto box = OverlayShape();
+    box.m_center = Point(16, 9);
+    box.m_size = Size(2, 2);
+    box.m_fill = make_color(0, 255, 0);
+    overlay.m_shapes.push_back(box);
+    renderer.set_overlay(overlay);
+    auto offscreen = OffscreenRenderer(renderer);
+    auto require_drawn = [&] (QColor red) {
+      auto image = offscreen.render(QSize(40, 30), 1);
+      REQUIRE(is_near(image.pixelColor(14, 7), red));
+      REQUIRE(is_near(image.pixelColor(17, 12), red));
+      REQUIRE(image.pixelColor(16, 9) == QColor(0, 255, 0));
+      REQUIRE(image.pixelColor(18, 7).red() > 100);
+      REQUIRE(image.pixelColor(18, 7).red() < red.red());
+      REQUIRE(image.pixelColor(25, 12).blue() > 100);
+      REQUIRE(image.pixelColor(14, 6).red() < 100);
+      REQUIRE(image.pixelColor(14, 13).red() < 100);
+      REQUIRE(image.pixelColor(26, 12).red() < 100);
+      REQUIRE(is_near(image.pixelColor(35, 28), QColor(255, 255, 255)));
+    };
+    renderer.set_draw_list(list);
+    require_drawn(QColor(255, 0, 0));
+    auto drawing = std::make_shared<Drawing>();
+    drawing->set_lists({list});
+    renderer.set_drawing(drawing);
+    require_drawn(QColor(255, 0, 0));
+    renderer.set_conversion(make_adobe_rgb());
+    require_drawn(QColor(219, 0, 0));
+    renderer.set_view(make_translation(-30, 5));
+    auto image = offscreen.render(QSize(40, 30), 1);
+    REQUIRE(is_near(image.pixelColor(5, 7), QColor(255, 255, 255)));
+  }
 }

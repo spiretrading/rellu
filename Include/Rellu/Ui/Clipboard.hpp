@@ -366,10 +366,14 @@ namespace Rellu {
        * appearance of what is held, as Adobe XD's Paste Appearance does when
        * a single object or an image is held.
        * @param nodes The nodes to change.
+       * @param measurer The function measuring text, used to keep where text
+       *        appears when its alignment changes, or empty to keep where its
+       *        origin is.
        * @return The command, or <code>nullptr</code> if nothing applies.
        */
       std::unique_ptr<Command> make_paste_appearance_command(
-        std::vector<NodeId> nodes) const;
+        std::vector<NodeId> nodes,
+        TextMeasurer measurer = TextMeasurer()) const;
 
       /**
        * Makes a command labelled Replace Image... filling a node with the

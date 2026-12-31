@@ -2205,9 +2205,11 @@ class Clipboard::PasteCommand : public Command {
 
 class Clipboard::AppearanceCommand : public Command {
   public:
-    AppearanceCommand(Appearance appearance, std::vector<NodeId> nodes)
+    AppearanceCommand(Appearance appearance, std::vector<NodeId> nodes,
+      TextMeasurer measurer = TextMeasurer())
       : m_appearance(std::move(appearance)),
-        m_nodes(std::move(nodes)) {}
+        m_nodes(std::move(nodes)),
+        m_measurer(std::move(measurer)) {}
 
     static std::optional<Appearance> make_appearance(const Content& content) {
       if(content.m_is_text || content.m_trees.size() != 1) {
@@ -2283,6 +2285,7 @@ class Clipboard::AppearanceCommand : public Command {
   private:
     Appearance m_appearance;
     std::vector<NodeId> m_nodes;
+    TextMeasurer m_measurer;
 
     static bool visit(const std::vector<Content::Entry>& entries,
         const NodeId& parent, LeafStyles& styles) {
@@ -2405,9 +2408,10 @@ class Clipboard::AppearanceCommand : public Command {
       }
       if(auto text = std::get_if<Box<Text>>(&payload);
           text && appearance.m_text) {
+        auto edit = make_text_edit(*appearance.m_text);
+        align(document, transaction, id, **text, edit);
         auto edited = edit_text_style(**text,
-          TextRange(0, (*text)->m_content->size()),
-          make_text_edit(*appearance.m_text));
+          TextRange(0, (*text)->m_content->size()), std::move(edit));
         auto& paragraph = appearance.m_text->m_paragraph_style;
         auto paragraph_edit = ParagraphStyleEdit();
         paragraph_edit.m_alignment = paragraph.m_alignment;
@@ -2417,6 +2421,31 @@ class Clipboard::AppearanceCommand : public Command {
       }
       if(payload != document.get(id).m_payload) {
         transaction.replace_payload(id, std::move(payload));
+      }
+    }
+
+    void align(const Document& document, Transaction& transaction,
+        const NodeId& id, const Text& text, const TextStyleEdit& edit) const {
+      auto alignment = m_appearance.m_text->m_paragraph_style.m_alignment;
+      if(!m_measurer || text.m_paragraph_style.m_alignment == alignment) {
+        return;
+      }
+      auto font = TextStyleEdit();
+      font.m_family = edit.m_family;
+      font.m_style = edit.m_style;
+      font.m_postscript_name = edit.m_postscript_name;
+      font.m_size = edit.m_size;
+      auto before = edit_text_style(
+        text, TextRange(0, text.m_content->size()), std::move(font));
+      auto paragraph = ParagraphStyleEdit();
+      paragraph.m_alignment = alignment;
+      auto after = edit_paragraph_style(before, paragraph);
+      auto offset = m_measurer(before).m_x - m_measurer(after).m_x;
+      if(offset != 0) {
+        auto header = document.get(id).m_header;
+        header.m_transform =
+          header.m_transform * make_translation(offset, 0);
+        transaction.replace_header(std::move(header));
       }
     }
 
@@ -3121,7 +3150,7 @@ int Clipboard::count_missing_mains(
 }
 
 std::unique_ptr<Command> Clipboard::make_paste_appearance_command(
-    std::vector<NodeId> nodes) const {
+    std::vector<NodeId> nodes, TextMeasurer measurer) const {
   if(!m_content || nodes.empty()) {
     return nullptr;
   }
@@ -3130,7 +3159,7 @@ std::unique_ptr<Command> Clipboard::make_paste_appearance_command(
     return nullptr;
   }
   return std::make_unique<AppearanceCommand>(
-    std::move(*appearance), std::move(nodes));
+    std::move(*appearance), std::move(nodes), std::move(measurer));
 }
 
 std::unique_ptr<Command> Clipboard::make_replace_image_command(

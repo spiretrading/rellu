@@ -1172,6 +1172,37 @@ TEST_SUITE("AssetsPanel") {
     panel.hide();
   }
 
+  TEST_CASE("overlay_scroll_bar_of_fitting_content") {
+    auto panel = AssetsPanel();
+    panel.resize(242, 800);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto scroll = panel.findChild<QScrollArea*>("assets_scroll");
+    REQUIRE(scroll);
+    REQUIRE(scroll->verticalScrollBar()->maximum() == 0);
+    auto bar = panel.findChild<QScrollBar*>("assets_overlay_bar");
+    REQUIRE(bar);
+    scroll->setAttribute(Qt::WA_UnderMouse, true);
+    auto enter = QEnterEvent(QPointF(10, 10), QPointF(10, 10),
+      scroll->mapToGlobal(QPointF(10, 10)));
+    QCoreApplication::sendEvent(scroll, &enter);
+    REQUIRE(!bar->isVisible());
+    panel.hide();
+  }
+
+  TEST_CASE("list_view_icon") {
+    auto panel = AssetsPanel();
+    panel.set_grid_view(true);
+    auto image =
+      panel.get_view_button().icon().pixmap(QSize(24, 24), 1).toImage();
+    for(auto y : {7, 12, 17}) {
+      REQUIRE(qAlpha(image.pixel(6, y)) == 255);
+      REQUIRE(qAlpha(image.pixel(9, y)) == 0);
+      REQUIRE(qAlpha(image.pixel(15, y)) == 255);
+      REQUIRE(qAlpha(image.pixel(6, y + 2)) == 0);
+    }
+  }
+
   TEST_CASE("highlight_on_canvas") {
     auto document = Document();
     auto ids = build_test_document(document);

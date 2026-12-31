@@ -8,6 +8,7 @@
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 
 using namespace Rellu;
 
@@ -45,6 +46,17 @@ namespace {
       }
     }
   }
+
+  std::vector<NodeId> get_blended(const Document& document,
+      Transaction& transaction, const std::vector<NodeId>& nodes) {
+    auto targets = extend_to_compounds(document, transaction, nodes);
+    std::erase_if(targets, [&] (const auto& id) {
+      auto node = document.find(id);
+      return node && node->get_group() &&
+        std::ranges::find(nodes, id) == nodes.end();
+    });
+    return targets;
+  }
 }
 
 SetOpacityCommand::SetOpacityCommand(
@@ -58,7 +70,8 @@ std::string SetOpacityCommand::get_label() const {
 
 void SetOpacityCommand::apply(
     const Document& document, Transaction& transaction) {
-  edit_headers(document, transaction, m_nodes, [&] (auto& header) {
+  auto nodes = get_blended(document, transaction, m_nodes);
+  edit_headers(document, transaction, nodes, [&] (auto& header) {
     header.m_opacity = m_opacity;
   });
 }
@@ -88,7 +101,8 @@ std::string SetBlendModeCommand::get_label() const {
 
 void SetBlendModeCommand::apply(
     const Document& document, Transaction& transaction) {
-  edit_headers(document, transaction, m_nodes, [&] (auto& header) {
+  auto nodes = get_blended(document, transaction, m_nodes);
+  edit_headers(document, transaction, nodes, [&] (auto& header) {
     header.m_blend_mode = m_blend_mode;
     if(m_is_isolated) {
       header.m_is_isolated = *m_is_isolated;

@@ -1678,6 +1678,7 @@ void MakeComponentCommand::apply(
     name = make_node_name(document, get_prefix("Component"));
   }
   m_placed.clear();
+  m_unedited_mains.clear();
   if(nodes.size() == 1 && is_plain_group(document.get(nodes.front())) &&
       !has_visual_styles(document.get(nodes.front()))) {
     m_main = renew(document, transaction, nodes.front());
@@ -1694,6 +1695,7 @@ void MakeComponentCommand::apply(
     }
     group.apply(document, transaction);
     m_main = group.get_group();
+    m_unedited_mains = group.get_unedited_mains();
     if(constraints) {
       auto header = document.get(m_main).m_header;
       header.m_constraints = *constraints;
@@ -1778,6 +1780,10 @@ std::optional<std::vector<NodeId>> MakeComponentCommand::get_selection() const {
 
 std::vector<NodeId> MakeComponentCommand::get_placed() const {
   return m_placed;
+}
+
+std::vector<NodeId> MakeComponentCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 UngroupComponentCommand::UngroupComponentCommand(

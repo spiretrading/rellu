@@ -4,9 +4,11 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Compounds.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
 #include "Rellu/Model/IdSet.hpp"
+#include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
@@ -33,6 +35,37 @@ namespace {
 
     bool operator ==(const Entry&) const = default;
   };
+
+  const Node* find_compound_source(
+      const Document& document, const Node& node) {
+    auto reference = node.get_reference();
+    if(!reference || !reference->m_has_children) {
+      return nullptr;
+    }
+    auto resolution = resolve_reference(document.get_nodes(), node.get_id());
+    if(!resolution) {
+      return nullptr;
+    }
+    auto source = document.find(resolution->m_source);
+    return source && get_compound(*source) ? source : nullptr;
+  }
+
+  bool is_reshaped(const Document& document, const Node& node,
+      const CompoundFilter& filter, const TextOutliner& outliner) {
+    auto source = find_compound_source(document, node);
+    if(!source) {
+      return false;
+    }
+    auto own = *source;
+    own.m_children = node.m_children;
+    if(filter && !filter(own)) {
+      return false;
+    }
+    auto result =
+      combine_operands(document.get_nodes(), own, TOLERANCE, {}, outliner);
+    return result && result != combine_operands(
+      document.get_nodes(), *source, TOLERANCE, {}, outliner);
+  }
 
   Entry make_entry(const Document& document, const Node& node) {
     auto depth = 0;
@@ -86,7 +119,7 @@ namespace {
           !visited.insert(parent->get_id())) {
         return;
       }
-      if(get_compound(*parent)) {
+      if(get_compound(*parent) || find_compound_source(document, *parent)) {
         compounds.push_back(make_entry(document, *parent));
       }
       node = parent;
@@ -196,6 +229,13 @@ bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
     auto node = document.find(entry.m_id);
     if(!node) {
       continue;
+    }
+    if(is_reshaped(document, *node, filter, outliner)) {
+      if(!transaction) {
+        transaction.emplace(document, TransactionPurpose::AMEND);
+      }
+      materialize_reference(document, *transaction, entry.m_id);
+      node = document.find(entry.m_id);
     }
     auto compound = get_compound(*node);
     if(!compound || (filter && !filter(*node))) {

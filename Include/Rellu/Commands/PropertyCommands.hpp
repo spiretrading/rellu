@@ -10,7 +10,11 @@
 
 namespace Rellu {
 
-  /** Sets the opacity of nodes, labelled Opacity. */
+  /**
+   * Sets the opacity of nodes, labelled Opacity. A boolean group and the
+   * shapes and text within it share one opacity, so that setting it on any of
+   * them sets it on all.
+   */
   class SetOpacityCommand : public Command {
     public:
 
@@ -32,7 +36,11 @@ namespace Rellu {
       double m_opacity;
   };
 
-  /** Sets the blend mode of nodes, labelled Set Blend Mode. */
+  /**
+   * Sets the blend mode of nodes, labelled Set Blend Mode. A boolean group
+   * and the shapes and text within it share one blend mode, so that setting
+   * it on any of them sets it on all.
+   */
   class SetBlendModeCommand : public Command {
     public:
 

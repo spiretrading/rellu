@@ -471,6 +471,8 @@ void RepeatGridCommand::apply(
     !has_visual_styles(document.get(nodes.front()).m_header);
   auto [parent, index] = find_wrapper_placement(
     document, nodes, is_cell ? std::nullopt : m_container);
+  m_unedited_mains = m_container ?
+    find_left_mains(document, nodes, parent) : std::vector<NodeId>();
   auto inverse = invert(get_world_transform(document, parent));
   if(!inverse) {
     throw std::invalid_argument("The container's transform is singular.");
@@ -563,6 +565,10 @@ void RepeatGridCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {
   return std::vector{m_grid};
+}
+
+std::vector<NodeId> RepeatGridCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 UngroupGridCommand::UngroupGridCommand(

@@ -2848,6 +2848,47 @@ TEST_SUITE("Clipboard") {
     REQUIRE(!clipboard.make_paste_appearance_command({ids.m_card}));
   }
 
+  TEST_CASE("text_appearance_alignment") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto measurer = [] (const Text& text) {
+      auto width = 5 * get_runs(text).front().m_style.m_font.m_size;
+      auto alignment = text.m_paragraph_style.m_alignment;
+      if(alignment == TextAlignment::CENTER) {
+        return Rect(-width / 2, -12, width, 16);
+      } else if(alignment == TextAlignment::RIGHT) {
+        return Rect(-width, -12, width, 16);
+      }
+      return Rect(0, -12, width, 16);
+    };
+    auto source = *document.get(ids.m_label).get_text();
+    source.m_paragraph_style.m_alignment = TextAlignment::RIGHT;
+    auto edit = TextStyleEdit();
+    edit.m_size = 30;
+    source = edit_text_style(
+      source, TextRange(0, source.m_content->size()), edit);
+    auto text = NodeId();
+    {
+      auto transaction = Transaction(document);
+      text = transaction.append(
+        ids.m_artboard, make_header("Source"), source);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    auto before = document.get(ids.m_label).m_header.m_transform;
+    REQUIRE(clipboard.copy(document, {text}));
+    REQUIRE(editor.execute(
+      clipboard.make_paste_appearance_command({ids.m_label}, measurer)));
+    auto& label = document.get(ids.m_label);
+    REQUIRE(label.get_text()->m_paragraph_style.m_alignment ==
+      TextAlignment::RIGHT);
+    REQUIRE(label.m_header.m_transform ==
+      before * make_translation(150, 0));
+    REQUIRE(editor.undo());
+    REQUIRE(document.get(ids.m_label).m_header.m_transform == before);
+  }
+
   TEST_CASE("group_appearance") {
     auto document = Document();
     auto ids = build_test_document(document);

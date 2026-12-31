@@ -166,6 +166,12 @@ TEST_SUITE("ToolTips") {
     auto lines = std::lround((box.height() - 14) / line_height);
     REQUIRE(lines >= 2);
     REQUIRE(box.height() == std::lround(14 + lines * line_height));
+    label->setToolTip("Heading\nSegoe UI - Bold\n20 pt");
+    hover(*label, QPoint(5, 5));
+    box = find_box(tip->grab().toImage());
+    REQUIRE(box.height() == std::lround(14 + 3 * line_height));
+    REQUIRE(box.width() == 18 + static_cast<int>(
+      std::ceil(metrics.horizontalAdvance("Segoe UI - Bold") - 1e-6)));
     QCoreApplication::instance()->removeEventFilter(&filter);
   }
 }
