@@ -15801,6 +15801,7 @@ TEST_SUITE("ComponentCommands") {
       auto command = commands[i]();
       command->set_container(NodeId());
       auto before = take_snapshot(document);
+      auto is_grouped = dynamic_cast<const GroupCommand*>(command.get());
       history.execute(make_instance_edit(document, nodes, std::move(command)));
       REQUIRE(document.find(nested));
       REQUIRE(find_artboard(document, nested) == parts.m_artboard);
@@ -15809,7 +15810,8 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(get_fill(document, base) == Color(255, 0, 0));
       REQUIRE(get_world_bounds(document, nested) == bounds);
       REQUIRE(document.get(parts.m_group).m_children.size() == count - 1);
-      REQUIRE(document.get(copy).m_children.size() == count - 1);
+      REQUIRE(document.get(copy).m_children.size() ==
+        (is_grouped ? count : count - 1));
       require_xd_form(document);
       auto dots = document.get(icon).m_children.back();
       history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
@@ -15929,6 +15931,77 @@ TEST_SUITE("ComponentCommands") {
       std::make_unique<UngroupCommand>(std::vector{group}));
     REQUIRE(document.get(rectangle).m_parent == instance);
     require_unlinked(rectangle);
+  }
+
+  TEST_CASE("group_out_of_unedited_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto inner = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      inner = transaction.append(parts.m_group,
+        make_header("Inner", make_translation(90, 0)), Group());
+      dot = transaction.append(
+        inner, make_header("Dot"), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto wide = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto bounds = *get_world_bounds(document, wide);
+    edit(history, wide, std::make_unique<TransformCommand>(std::vector{wide},
+      make_rect_mapping(bounds,
+        Rect(bounds.m_x, bounds.m_y, 200, bounds.m_height)), "Resize",
+      TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto get_layers = [&] (const NodeId& id) {
+      auto layers = std::vector<std::tuple<std::string, Rect>>();
+      auto visit = [&] (this auto& self, const NodeId& layer) -> void {
+        layers.emplace_back(resolve_node(document, layer).m_header.m_name,
+          *get_world_bounds(document, layer));
+        for(auto& child : document.get_children(layer)) {
+          self(child);
+        }
+      };
+      visit(id);
+      return layers;
+    };
+    auto before = std::vector{
+      get_layers(master), get_layers(instance), get_layers(wide)};
+    auto main = get_layers(parts.m_group);
+    auto group = std::make_unique<GroupCommand>(
+      std::vector{parts.m_label, dot});
+    group->set_container(NodeId());
+    auto id = static_cast<const GroupCommand&>(
+      *history.execute(std::move(group))).get_group();
+    auto require_grouped = [&] {
+      REQUIRE(document.get(id).m_parent == parts.m_artboard);
+      REQUIRE(document.get_children(id) == std::vector{parts.m_label, dot});
+      REQUIRE(document.get_children(parts.m_group) ==
+        std::vector{parts.m_rectangle});
+      REQUIRE(std::vector{get_layers(master), get_layers(instance),
+        get_layers(wide)} == before);
+      require_xd_form(document);
+    };
+    require_grouped();
+    history.undo();
+    REQUIRE(get_layers(parts.m_group) == main);
+    REQUIRE(std::vector{get_layers(master), get_layers(instance),
+      get_layers(wide)} == before);
+    history.redo();
+    require_grouped();
+    history.execute(make_fill(parts.m_rectangle, make_color(0, 0, 255)));
+    REQUIRE(get_fill(document, document.get_children(instance).front()) ==
+      make_color(0, 0, 255));
+    require_grouped();
+    auto entered = std::make_unique<GroupCommand>(
+      std::vector{parts.m_rectangle});
+    entered->set_container(parts.m_group);
+    history.execute(std::move(entered));
+    REQUIRE(document.get_children(parts.m_group).size() == 1);
+    REQUIRE(document.get_children(instance).size() == 1);
   }
 
   TEST_CASE("nested_instance_moved_within_instance") {

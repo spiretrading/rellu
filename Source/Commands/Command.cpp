@@ -24,6 +24,10 @@ std::vector<NodeId> Command::get_placed() const {
   return {};
 }
 
+std::vector<NodeId> Command::get_unedited_mains() const {
+  return {};
+}
+
 std::vector<NodeId> Command::get_edited() const {
   return {};
 }

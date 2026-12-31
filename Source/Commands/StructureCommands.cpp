@@ -43,6 +43,22 @@ namespace {
     return false;
   }
 
+  std::vector<NodeId> find_left_mains(const Document& document,
+      const std::vector<NodeId>& nodes, const NodeId& destination) {
+    auto mains = std::vector<NodeId>();
+    for(auto& id : nodes) {
+      auto instance = find_instance(document, document.get(id).m_parent);
+      if(!instance.is_nil() &&
+          get_instance_role(document.get(instance))->m_is_main &&
+          instance != destination &&
+          !is_ancestor(document, instance, destination) &&
+          std::ranges::find(mains, instance) == mains.end()) {
+        mains.push_back(instance);
+      }
+    }
+    return mains;
+  }
+
   void place_after(Transaction& transaction, std::vector<NodeId>& children,
       const NodeId& parent, const NodeId& id, const NodeId& predecessor) {
     auto position = std::find(children.begin(), children.end(), id);
@@ -632,6 +648,8 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
     header.m_transform = get_transform(document, nodes.front());
   }
   m_group = transaction.insert(parent, index, std::move(header), Group());
+  m_unedited_mains = m_container ?
+    find_left_mains(document, nodes, parent) : std::vector<NodeId>();
   auto parents = get_parents(document, nodes);
   reparent(document, transaction, nodes, m_group, 0, false);
   remove_emptied(document, transaction, parents, EmptiedParents::GROUPS);
@@ -643,6 +661,10 @@ void GroupCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> GroupCommand::get_selection() const {
   return std::vector{m_group};
+}
+
+std::vector<NodeId> GroupCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 MaskCommand::MaskCommand(std::vector<NodeId> nodes, const NodeId& mask,

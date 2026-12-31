@@ -2179,6 +2179,10 @@ namespace {
         return m_command->is_selection_edit();
       }
 
+      std::vector<NodeId> get_unedited_mains() const override {
+        return m_command->get_unedited_mains();
+      }
+
       std::vector<NodeId> get_edited() const override {
         return m_command->get_edited();
       }
@@ -3685,7 +3689,8 @@ namespace {
         m_is_following_layouts = true;
       }
 
-      void run(const ChangeSet& changes, const TextMeasurer& measurer) {
+      void run(const ChangeSet& changes, const TextMeasurer& measurer,
+          const std::unordered_set<NodeId>& unedited) {
         m_measurer = &measurer;
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
@@ -3712,7 +3717,7 @@ namespace {
         });
         m_is_deferring = true;
         for(auto& edit : edits) {
-          handle_edit(edit.m_id, edit.m_mask);
+          handle_edit(edit.m_id, edit.m_mask, unedited);
         }
         m_is_deferring = false;
         write_structures();
@@ -6736,7 +6741,8 @@ namespace {
         return find_changes(previous, current);
       }
 
-      void handle_edit(const NodeId& id, ChangeMask mask) {
+      void handle_edit(const NodeId& id, ChangeMask mask,
+          const std::unordered_set<NodeId>& unedited) {
         auto context = find_context(id);
         if(!context) {
           return;
@@ -6759,6 +6765,10 @@ namespace {
           return;
         }
         if(context->m_kind == ContextKind::MAIN) {
+          if(unedited.contains(context->m_root)) {
+            unlink_outside(*context);
+            return;
+          }
           write_structures();
           push_main(*context, id, mask);
         } else if(context->m_kind == ContextKind::MASTER) {
@@ -7266,6 +7276,15 @@ namespace {
           }
         }
         target_group->m_stack->m_spacing = std::move(spacing);
+      }
+
+      void unlink_outside(const Context& context) {
+        edit_sync_map(context, [&] (auto& sync_map) {
+          erase_if(sync_map, [&] (const auto& entry) {
+            return m_document->find(entry.first) &&
+              !is_ancestor(*m_document, context.m_root, entry.first);
+          });
+        });
       }
 
       void push_main(const Context& context, const NodeId& id,
@@ -12485,7 +12504,8 @@ std::unordered_set<ComponentId> Rellu::find_edited_components(
 }
 
 bool Rellu::refresh_components(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& unedited,
+    std::unordered_set<NodeId>& recloned,
     std::unordered_set<NodeId>& reshaped) {
   if(document.get_resources().m_components.empty() ||
       changes.m_modified.empty() && changes.m_inserted.empty() &&
@@ -12514,7 +12534,7 @@ bool Rellu::refresh_components(Document& document, ChangeSet& changes,
   }
   is_changed |= append(changes, amend(document, [&] (auto& transaction) {
     auto refresh = Refresh(document, &transaction);
-    refresh.run(changes, measurer);
+    refresh.run(changes, measurer, unedited);
     recloned.insert(
       refresh.get_recloned().begin(), refresh.get_recloned().end());
     reshaped = refresh.get_reshaped();
@@ -12613,7 +12633,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
-    refresh.run(repeated, measurer);
+    refresh.run(repeated, measurer, std::unordered_set<NodeId>());
     padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
     refresh.record_structures(restructured);
   }));

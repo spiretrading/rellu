@@ -411,6 +411,8 @@ namespace Rellu {
    * @param changes The changes the most recent revision made, to which the
    *        changes made here are appended.
    * @param measurer The function measuring text.
+   * @param unedited The main components that lost layers without being
+   *        edited, whose components keep those layers.
    * @param recloned The layers of instances cloned again from a main's
    *        layers that arrived in another parent, to which they are added.
    * @param reshaped Set to the items taking another size from a main in the
@@ -418,7 +420,8 @@ namespace Rellu {
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_components(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned,
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& unedited,
+    std::unordered_set<NodeId>& recloned,
     std::unordered_set<NodeId>& reshaped);
 
   /**
