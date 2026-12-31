@@ -1483,6 +1483,7 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(rows() == 0);
     panel.set_missing_fonts_collapsed(false);
     REQUIRE(rows() == 1);
+    REQUIRE(panel.findChild<QWidget*>("missing_font_row")->height() == 40);
     panel.set_search_text("hello");
     REQUIRE(rows() == 0);
     panel.set_search_text("");

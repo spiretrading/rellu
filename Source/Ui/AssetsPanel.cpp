@@ -205,7 +205,7 @@ namespace {
   constexpr auto MISSING_TOP = 4;
   constexpr auto MISSING_ALERT_DROP = -0.7;
   constexpr auto MISSING_ALERT_RADIUS = 7.0;
-  constexpr auto MISSING_ROW_HEIGHT = 32;
+  constexpr auto MISSING_ROW_HEIGHT = 40;
   constexpr auto MISSING_ROW_LEFT = 12;
   constexpr auto MISSING_THUMBNAIL_LEFT = 24;
   constexpr auto MISSING_THUMBNAIL_RIGHT = 2;
