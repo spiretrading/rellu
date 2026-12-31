@@ -398,21 +398,17 @@ namespace {
       return moves;
     }
     auto& nodes = document.get_nodes();
-    auto inserted = std::unordered_set<NodeId>();
-    auto originals = std::unordered_map<NodeId, const Node*>();
-    for(auto& entry : revision.m_nodes) {
-      if(entry.second) {
-        originals.emplace(entry.first, entry.second.get());
-      } else if(nodes.contains(entry.first)) {
-        inserted.insert(entry.first);
-      }
-    }
+    auto& originals = revision.index();
+    auto is_inserted = [&] (const NodeId& id) {
+      auto original = originals.find(id);
+      return original != originals.end() && !original->second;
+    };
     auto relisted = std::unordered_map<NodeId, bool>();
     auto is_relisted = [&] (const NodeId& parent) {
       auto [entry, is_new] = relisted.try_emplace(parent, false);
       if(is_new) {
         auto original = originals.find(parent);
-        entry->second = original != originals.end() &&
+        entry->second = original != originals.end() && original->second &&
           original->second->m_children != document.get_children(parent);
       }
       return entry->second;
@@ -420,7 +416,7 @@ namespace {
     auto is_moved = [&] (const NodeId& id) {
       auto& parent = nodes.get(id).m_parent;
       if(auto original = originals.find(id); original != originals.end() &&
-          original->second->m_parent != parent) {
+          original->second && original->second->m_parent != parent) {
         return true;
       }
       if(parent.is_nil()) {
@@ -431,7 +427,7 @@ namespace {
     };
     auto listed = std::unordered_set<NodeId>();
     for(auto& id : moved) {
-      if(nodes.contains(id) && !inserted.contains(id) &&
+      if(nodes.contains(id) && !is_inserted(id) &&
           listed.insert(id).second && is_moved(id)) {
         moves.push_back(id);
       }
@@ -524,8 +520,18 @@ namespace {
     }
   }
 
+  void merge_nodes(auto& revision, auto& amendment) {
+    auto& originals = revision.index();
+    for(auto& entry : amendment.m_nodes) {
+      if(!originals.contains(entry.first)) {
+        revision.m_nodes.push_back(std::move(entry));
+        revision.index();
+      }
+    }
+  }
+
   void merge_revisions(auto& revision, auto& amendment) {
-    merge(revision.m_nodes, amendment.m_nodes);
+    merge_nodes(revision, amendment);
     merge(revision.m_canvas, amendment.m_canvas);
     merge(revision.m_components, amendment.m_components);
     merge(revision.m_images, amendment.m_images);
@@ -990,6 +996,9 @@ bool Transaction::record() {
   }
   auto& document = *m_document;
   m_revision.m_changes = std::move(changes);
+  if(!document.m_undo.empty()) {
+    document.m_undo.back().clear_index();
+  }
   document.m_undo.push_back(std::move(m_revision));
   document.m_discarded_redo = std::move(document.m_redo);
   document.m_redo.clear();
@@ -1015,8 +1024,14 @@ bool Transaction::amend() {
   merge_revisions(revision, m_revision);
   if(has_removals) {
     std::erase_if(revision.m_nodes, [&] (const auto& entry) {
-      return !entry.second && !document.m_nodes.contains(entry.first);
+      auto is_erased =
+        !entry.second && !document.m_nodes.contains(entry.first);
+      if(is_erased) {
+        revision.m_index.erase(entry.first);
+      }
+      return is_erased;
     });
+    revision.m_indexed_count = revision.m_nodes.size();
   }
   auto moved = std::vector<NodeId>();
   if(revision.m_deferred_moves) {
@@ -1397,7 +1412,8 @@ void Transaction::remove_subtree(const NodeId& id) {
   auto parent = nodes.get(id).m_parent;
   if(!parent.is_nil() || m_document->is_on_canvas(id)) {
     auto& children = edit_children(parent);
-    children.erase(std::find(children.begin(), children.end(), id));
+    children.erase(
+      std::find(children.rbegin(), children.rend(), id).base() - 1);
   }
   if(!parent.is_nil()) {
     m_document->modify(parent);

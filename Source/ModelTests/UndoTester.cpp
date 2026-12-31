@@ -634,6 +634,66 @@ TEST_SUITE("Undo") {
     REQUIRE(find(sample.m_loose) == records.end());
   }
 
+  TEST_CASE("indexed_original_records") {
+    auto document = Document();
+    auto other = Document();
+    auto require_indexed = [] (const Document& document) {
+      auto& records = document.get_original_records();
+      auto& index = document.index_original_records();
+      REQUIRE(index.size() == records.size());
+      for(auto& record : records) {
+        REQUIRE(index.at(record.first) == record.second.get());
+      }
+    };
+    require_indexed(document);
+    auto sample = build_sample(document);
+    require_indexed(document);
+    auto rename = [&] (const NodeId& id, std::string name, bool is_amended) {
+      auto transaction = Transaction(document);
+      auto header = document.get(id).m_header;
+      header.m_name = std::move(name);
+      transaction.replace_header(header);
+      REQUIRE((is_amended ? transaction.amend() : transaction.commit()));
+    };
+    rename(sample.m_text, "First", false);
+    require_indexed(document);
+    REQUIRE(document.index_original_records().size() == 1);
+    build_sample(other);
+    require_indexed(other);
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      added = transaction.append(
+        sample.m_artboard, make_header("Added"), Group());
+      transaction.append(added, make_header("Child"), Group());
+      REQUIRE(transaction.amend());
+    }
+    require_indexed(document);
+    REQUIRE(!document.index_original_records().at(added));
+    rename(sample.m_text, "Second", true);
+    rename(sample.m_loose, "Third", true);
+    require_indexed(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(added);
+      REQUIRE(transaction.amend());
+    }
+    require_indexed(document);
+    REQUIRE(!document.index_original_records().contains(added));
+    REQUIRE(document.undo());
+    require_indexed(document);
+    REQUIRE(document.redo());
+    require_indexed(document);
+    rename(sample.m_text, "Fourth", false);
+    require_indexed(document);
+    REQUIRE(document.undo());
+    require_indexed(document);
+    rename(sample.m_stack, "Fifth", true);
+    require_indexed(document);
+    document.clear_history();
+    require_indexed(document);
+  }
+
   TEST_CASE("original_components") {
     auto document = Document();
     REQUIRE(document.get_original_components().empty());

@@ -580,6 +580,16 @@ std::optional<Rect> Rellu::get_bounds(const Document& document,
   return measurement.m_accumulator.m_bounds;
 }
 
+std::vector<Rect> Rellu::get_part_bounds(const Document& document,
+    const NodeId& id, const Matrix& parent, BoundsType type,
+    const TextMeasurer& measurer) {
+  auto parts = std::vector<Rect>();
+  auto measurement = BoundsMeasurement(document, type, measurer, nullptr);
+  measurement.m_accumulator.m_record = &parts;
+  measurement.add_child(id, parent, 0, false);
+  return parts;
+}
+
 std::optional<Rect> Rellu::get_content_bounds(const Document& document,
     const NodeId& id, BoundsType type, const TextMeasurer& measurer) {
   auto node = document.find(id);

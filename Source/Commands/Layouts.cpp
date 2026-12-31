@@ -3493,13 +3493,7 @@ namespace {
     for(auto& change : changes.m_modified) {
       analysis.m_masks[change.m_id] |= change.m_mask;
     }
-    auto originals = std::unordered_map<NodeId, const Node*>();
-    originals.reserve(document.get_original_records().size());
-    for(auto& entry : document.get_original_records()) {
-      if(entry.second) {
-        originals.emplace(entry.first, entry.second.get());
-      }
-    }
+    auto& originals = document.index_original_records();
     auto expansions = Expansions(document, changes);
     for(auto& [id, mask] : analysis.m_masks) {
       auto original = originals.find(id);
@@ -3596,7 +3590,7 @@ namespace {
       if(is_instance(*node) && !is_arrived &&
           !is_set(mask, INSTANCE_CHANGES)) {
         auto original = originals.find(id);
-        if(original == originals.end() ||
+        if(original == originals.end() || !original->second ||
             !is_switched(*node, original->second)) {
           enter(*node);
         }

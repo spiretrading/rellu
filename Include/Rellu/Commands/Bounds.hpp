@@ -112,6 +112,19 @@ namespace Rellu {
     const Matrix& matrix, BoundsType type);
 
   /**
+   * Returns the bounds of each part of a layer, in the order that they're
+   * united in to make the bounds of its parent.
+   * @param document The document.
+   * @param id The layer.
+   * @param parent The matrix mapping the parent's coordinates.
+   * @param type The type of the bounds.
+   * @param measurer Measures texts.
+   * @return The bounds, none for a hidden layer.
+   */
+  std::vector<Rect> get_part_bounds(const Document& document, const NodeId& id,
+    const Matrix& parent, BoundsType type, const TextMeasurer& measurer);
+
+  /**
    * Measures the content of a container, its visible children, in its local
    * space.
    * @param document The document holding the container.

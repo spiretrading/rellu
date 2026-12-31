@@ -47,6 +47,21 @@ namespace {
   }
 }
 
+const std::unordered_map<NodeId, const Node*>&
+    Document::Revision::index() const {
+  m_index.reserve(m_nodes.size());
+  for(; m_indexed_count != m_nodes.size(); ++m_indexed_count) {
+    auto& entry = m_nodes[m_indexed_count];
+    m_index.emplace(entry.first, entry.second.get());
+  }
+  return m_index;
+}
+
+void Document::Revision::clear_index() {
+  m_index = {};
+  m_indexed_count = 0;
+}
+
 Document::Document()
   : m_observers(std::make_shared<Observers>()),
     m_transactions(0),
@@ -145,6 +160,15 @@ const std::vector<std::pair<NodeId, std::shared_ptr<const Node>>>&
   return m_undo.back().m_nodes;
 }
 
+const std::unordered_map<NodeId, const Node*>&
+    Document::index_original_records() const {
+  static const auto EMPTY = std::unordered_map<NodeId, const Node*>();
+  if(m_undo.empty()) {
+    return EMPTY;
+  }
+  return m_undo.back().index();
+}
+
 const std::vector<std::pair<ComponentId, std::optional<Component>>>&
     Document::get_original_components() const {
   static const auto EMPTY =
@@ -224,6 +248,7 @@ void Document::modify(const NodeId& id) {
 
 void Document::swap(Revision& revision) {
   ++m_version;
+  revision.clear_index();
   for(auto& entry : revision.m_nodes) {
     modify(entry.first);
     auto current = m_nodes.get_record(entry.first);
