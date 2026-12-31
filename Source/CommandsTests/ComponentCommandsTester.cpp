@@ -4143,6 +4143,62 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("moved_layer_kept_as_boolean_becomes_mask_in_main") {
+    auto document = Document();
+    auto card = NodeId();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(
+        card, make_header("Plate"), make_rectangle_shape(300, 300));
+      layers.push_back(transaction.append(card,
+        make_header("Content", make_translation(60, 60)),
+        make_rectangle_shape(100, 100)));
+      layers.push_back(transaction.append(card,
+        make_header("Left", make_translation(50, 50)),
+        make_rectangle_shape(100, 100)));
+      layers.push_back(transaction.append(card,
+        make_header("Right", make_translation(100, 100)),
+        make_rectangle_shape(100, 100)));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto made = history.execute(std::make_unique<BooleanCommand>(
+      std::vector{layers[1], layers[2]}, CompoundOperation::UNION));
+    auto compound = made->get_selection()->front();
+    auto component = make_component(history, card);
+    auto moved = add_instance(history, component, NodeId(), 400, 0);
+    auto plain = add_instance(history, component, NodeId(), 800, 0);
+    auto outline = document.get(moved).m_children[2];
+    auto left = document.get(outline).m_children.front();
+    edit(history, left, std::make_unique<TranslateCommand>(
+      std::vector{left}, Point(0, -40)));
+    REQUIRE(get_world_bounds(document, outline) == Rect(450, 10, 150, 190));
+    auto get_bounds = [&] (const NodeId& id) {
+      auto& mask =
+        *document.get(document.get(id).m_children[1]).get_group()->m_mask;
+      auto& shape = mask.m_shapes.front();
+      return Rellu::get_bounds(to_path(shape.m_geometry), get_world_transform(
+        document, document.get(id).m_children[1]) * shape.m_transform);
+    };
+    require_undoable(history,
+      make_mask_command(document, std::vector{layers[0], compound}));
+    REQUIRE(get_bounds(card) == Rect(50, 50, 150, 150));
+    REQUIRE(get_bounds(plain) == Rect(850, 50, 150, 150));
+    REQUIRE(get_bounds(moved) == Rect(450, 10, 150, 190));
+    require_undoable(history, make_flip_command(document,
+      std::vector{document.get(card).m_children[1]}, true));
+    REQUIRE(get_bounds(moved).m_height == 190);
+    require_undoable(history, std::make_unique<UngroupCommand>(
+      std::vector{document.get(card).m_children[1]}));
+    REQUIRE(get_world_bounds(document,
+      document.get(plain).m_children.back())->m_height == 150);
+    REQUIRE(get_world_bounds(document,
+      document.get(moved).m_children.back())->m_height == 190);
+    require_xd_form(document);
+  }
+
   TEST_CASE("masks_ungrouped_together_in_main") {
     auto document = Document();
     auto parts = build_parts(document);
