@@ -418,6 +418,57 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(count_nodes(document) == count + layers * 3);
   }
 
+  TEST_CASE("component_of_nested_grid_in_cell") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto row = NodeId();
+    auto label = NodeId();
+    auto box = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(board.m_artboard,
+        make_header("Row", make_translation(40, 140)), Group());
+      label = transaction.append(row, make_header("Label"), Group());
+      transaction.append(label, make_header("Mark"),
+        make_rectangle_shape(12, 27));
+      box = transaction.append(row,
+        make_header("Box", make_translation(66, 0)),
+        make_rectangle_shape(20, 27));
+      transaction.commit();
+    }
+    auto make_grid = [&] (const NodeId& node, Size size) {
+      auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{node}))).get_grid();
+      history.execute(std::make_unique<ResizeRepeatGridCommand>(grid, size));
+      return grid;
+    };
+    auto inner = make_grid(label, Size(44, 27));
+    auto outer = make_grid(row, Size(86, 74));
+    auto cells = document.get(outer).m_children;
+    REQUIRE(cells.size() == 2);
+    auto grid = get_grid(document, outer);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{inner, box}))).get_main();
+    auto component =
+      document.get(main).get_group()->m_component_instance->m_component;
+    REQUIRE(document.get(outer).m_children == cells);
+    REQUIRE(get_grid(document, outer) == grid);
+    for(auto& cell : cells) {
+      auto& children = document.get(cell).m_children;
+      REQUIRE(children.size() == 1);
+      auto role = document.get(children.front()).get_group();
+      REQUIRE(role);
+      REQUIRE(role->m_component_instance);
+      REQUIRE(role->m_component_instance->m_component == component);
+      REQUIRE(document.get(children.front()).m_children.size() == 2);
+    }
+    history.undo();
+    REQUIRE(get_grid(document, outer) == grid);
+    REQUIRE(document.get(cells.back()).m_children.size() == 2);
+  }
+
   TEST_CASE("cell_layers_in_states") {
     auto document = Document();
     auto board = build_board(document);

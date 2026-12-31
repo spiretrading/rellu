@@ -2626,6 +2626,19 @@ namespace {
     return group && group->m_component_instance;
   }
 
+  bool is_in_instance(
+      const Document& document, const NodeId& id, const NodeId& cell) {
+    auto node = document.find(id);
+    for(auto depth = 0; node && node->m_parent != cell &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      node = document.find(node->m_parent);
+      if(node && is_instance(*node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   const std::vector<NodeId>& find_pass_children(
       Context& context, const Node& node) {
     auto record = find_pass_record(context, node.get_id());
@@ -2699,7 +2712,8 @@ namespace {
     auto kept = std::set<NodeId>();
     for(auto& entry : sync.m_counterparts) {
       if(entry.second != id && is_within(document, entry.second, id) &&
-          is_within(document, entry.first, sync.m_source)) {
+          is_within(document, entry.first, sync.m_source) &&
+          !is_in_instance(document, entry.first, sync.m_source)) {
         kept.insert(entry.second);
       }
     }
