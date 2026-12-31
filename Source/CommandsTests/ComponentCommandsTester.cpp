@@ -2993,8 +2993,11 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("own_padding_kept_when_main_background_and_content_move") {
-    for(auto [is_placed, is_overflowing] : {std::pair(false, false),
-        std::pair(true, false), std::pair(true, true)}) {
+    for(auto [is_placed, is_overflowing, is_framed] : {
+        std::tuple(false, false, false), std::tuple(true, false, false),
+        std::tuple(true, true, false), std::tuple(false, true, true)}) {
+      CAPTURE(is_placed);
+      CAPTURE(is_overflowing);
       auto document = Document();
       auto view = NodeId();
       auto button = NodeId();
@@ -3056,6 +3059,19 @@ TEST_SUITE("ComponentCommands") {
         transaction.replace_header(header);
         transaction.commit();
       }
+      if(is_framed) {
+        refer_with_layers(document, content);
+        auto transaction = Transaction(document);
+        auto reference = *document.get(content).get_reference();
+        reference.m_transform = std::nullopt;
+        transaction.replace_payload(content, reference);
+        for(auto& id : {nested, document.get_children(nested).front()}) {
+          auto header = document.get(id).m_header;
+          header.m_transform = make_translation(id == nested ? 10 : -10, 0);
+          transaction.replace_header(header);
+        }
+        transaction.commit();
+      }
       auto measure = [&] {
         auto bounds = std::vector<Rect>();
         for(auto& layer : document.get_children(nested)) {
@@ -3063,13 +3079,13 @@ TEST_SUITE("ComponentCommands") {
         }
         return bounds;
       };
-      auto left = is_placed ? 0 : -10;
+      auto left = is_placed || is_framed ? 0 : -10;
       auto before = std::vector{
         Rect(left, 300, 280, 70), Rect(left + 80, 308, 120, 48)};
       auto after = std::vector{
         Rect(left + 7, 303, 280, 70), Rect(left + 87, 311, 120, 48)};
       REQUIRE(measure() == before);
-      if(is_overflowing) {
+      if(is_overflowing && !is_framed) {
         after = before;
       }
       auto layers = document.get_children(button);

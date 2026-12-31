@@ -3616,6 +3616,16 @@ namespace {
         return content == children.end() ? NodeId() : *content;
       }
 
+      bool has_own_background(const Context& context, const NodeId& id,
+          const NodeId& background) const {
+        auto& children = m_document->get(id).m_children;
+        return children.size() > 1 &&
+          get_source(context, children.front()) == background &&
+          !m_document->get(children.front()).get_reference() &&
+          contains(get_overridden(context, id), "contentPadding") &&
+          contains(get_overridden(context, children.front()), "transform");
+      }
+
       std::unordered_set<NodeId> find_fitted(
           std::vector<NodeId> backgrounds) {
         index_unchanged();
@@ -8282,6 +8292,9 @@ namespace {
           auto& id = parent->get_id();
           auto& background = parent->m_children.front();
           if(is_padded(id) && item != background) {
+            index_unchanged();
+            auto is_moved = !is_near(find_former_transform(background),
+              get_transform(*m_document, background));
             for(auto& dependent : dependents) {
               if(dependent.m_kind == ContextKind::MAIN) {
                 continue;
@@ -8293,6 +8306,9 @@ namespace {
                 auto content = find_own_content(dependent, copy, background);
                 if(!content.is_nil()) {
                   m_reshaped.insert(content);
+                } else if(is_moved &&
+                    has_own_background(dependent, copy, background)) {
+                  m_reshaped.insert(m_document->get(copy).m_children[1]);
                 }
               }
             }
@@ -9238,9 +9254,18 @@ namespace {
         }
       }
 
+      bool has_mirrored_layer(const NodeId& id) const {
+        return std::ranges::any_of(m_document->get(id).m_children,
+          [&] (const auto& child) {
+            auto reference = m_document->get(child).get_reference();
+            return reference && !reference->m_transform;
+          });
+      }
+
       Point find_shift(const NodeId& id, Point corner,
           const TextMeasurer& measurer) const {
-        if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0)) {
+        if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
+            has_mirrored_layer(id)) {
           return Point(0, 0);
         }
         auto bounds =
