@@ -643,6 +643,74 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(!section->findChild<QWidget*>("padding_block"));
   }
 
+  TEST_CASE("content_fields") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(ids.m_card).m_header;
+      header.m_constraints.m_is_enabled = true;
+      transaction.replace_header(header);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_stack = Stack();
+      group.m_stack->m_orientation = Orientation::VERTICAL;
+      group.m_stack->m_has_background = true;
+      group.m_stack->m_padding = Margins(8, 8, 8, 8);
+      transaction.replace_payload(ids.m_card, group);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+    inspector.show();
+    editor.get_selection().select(ids.m_card);
+    QCoreApplication::processEvents();
+    auto require_in_row = [&] (const char* path, const char* name) {
+      auto field = inspector.find_display(path);
+      auto block =
+        inspector.find_section("layout")->findChild<QWidget*>(name);
+      REQUIRE(field);
+      REQUIRE(block);
+      REQUIRE(block->isAncestorOf(field));
+      REQUIRE(field->width() == 48);
+      auto button = block->findChildren<QToolButton*>("segment").back();
+      auto center = [&] (const QWidget& widget) {
+        return widget.mapTo(block, widget.rect().center());
+      };
+      REQUIRE(std::abs(center(*field).y() - center(*button).y()) <= 8);
+      REQUIRE(center(*field).x() > center(*button).x());
+    };
+    require_in_row("layout.stack.spacing", "stack_block");
+    require_in_row("layout.padding.all", "padding_block");
+    REQUIRE(!inspector.find_display("layout.padding.top"));
+    auto get_icon_image = [&] {
+      auto block =
+        inspector.find_section("layout")->findChild<QWidget*>("stack_block");
+      for(auto label : block->findChildren<QLabel*>()) {
+        if(!label->pixmap().isNull()) {
+          return label->pixmap().toImage();
+        }
+      }
+      return QImage();
+    };
+    auto vertical = get_icon_image();
+    REQUIRE(!vertical.isNull());
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(ids.m_card).get_group();
+      group.m_stack->m_orientation = Orientation::HORIZONTAL;
+      group.m_stack->m_padding = Margins(8, 4, 8, 4);
+      transaction.replace_payload(ids.m_card, group);
+      transaction.commit();
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    REQUIRE(get_icon_image() != vertical);
+    REQUIRE(!inspector.find_display("layout.padding.all"));
+    REQUIRE(inspector.find_display("layout.padding.top"));
+  }
+
   TEST_CASE("choice_chevron") {
     auto theme = ThemeScope();
     auto document = Document();
