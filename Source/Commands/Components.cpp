@@ -10091,16 +10091,17 @@ namespace {
         auto is_own = [&] (const auto& child) {
           return !m_document->get(child).get_reference();
         };
-        auto find = [&] (auto child) {
-          if(children.size() < PARALLEL_LOOKUPS) {
-            return std::find_if(child, children.end(), is_own);
+        if(children.size() < PARALLEL_LOOKUPS) {
+          std::ranges::for_each(children | std::views::filter(is_own), f);
+          return;
+        }
+        auto owned = std::vector<char>(children.size());
+        std::transform(std::execution::par, children.begin(), children.end(),
+          owned.begin(), is_own);
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          if(owned[i]) {
+            f(children[i]);
           }
-          return std::find_if(
-            std::execution::par, child, children.end(), is_own);
-        };
-        for(auto child = find(children.begin()); child != children.end();
-            child = find(child + 1)) {
-          f(*child);
         }
       }
 
