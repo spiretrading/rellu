@@ -387,8 +387,14 @@ void BoundsMeasurement::add_content(const Node& source,
       m_accumulator.add(
         matrix.map(get_scroll_frame(*group->m_scroll_group, *content)));
     }
-  } else if(auto viewport = get_viewport(source); viewport &&
-      (m_type == BoundsType::DRAW || source.get_group()->m_repeat_grid)) {
+  } else if(auto group = source.get_group(); group &&
+      group->m_repeat_grid && m_type != BoundsType::DRAW) {
+    if(measure_inner(children, matrix, depth, is_traced)) {
+      auto& size = group->m_repeat_grid->m_size;
+      m_accumulator.add(matrix.map(Rect(0, 0, size.m_width, size.m_height)));
+    }
+  } else if(auto viewport = get_viewport(source);
+      viewport && m_type == BoundsType::DRAW) {
     if(auto bounds = measure_inner(children, matrix, depth, is_traced)) {
       auto clip = matrix.map(*viewport);
       auto left = std::max(bounds->get_left(), clip.get_left());

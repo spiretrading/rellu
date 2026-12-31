@@ -1156,6 +1156,9 @@ namespace {
     } else if(group && group->m_repeat_grid && bounds) {
       auto& size = group->m_repeat_grid->m_size;
       auto clip = matrix.map(Rect(0, 0, size.m_width, size.m_height));
+      if(type != BoundsType::DRAW) {
+        return clip;
+      }
       auto left = std::max(bounds->get_left(), clip.get_left());
       auto top = std::max(bounds->get_top(), clip.get_top());
       auto right = std::min(bounds->get_right(), clip.get_right());
