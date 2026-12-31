@@ -5119,8 +5119,7 @@ namespace {
           *m_document, get_source(*scope, id)) : nullptr;
         auto source_shape = source ? source->get_shape() : nullptr;
         return source_shape &&
-          !std::holds_alternative<PathShape>(source_shape->m_geometry) &&
-          !std::holds_alternative<CompoundShape>(source_shape->m_geometry);
+          !std::holds_alternative<PathShape>(source_shape->m_geometry);
       }
 
       std::vector<NodeId> unlink_converted(const ChangeSet& changes) {

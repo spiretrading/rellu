@@ -3333,6 +3333,126 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("compound_converted_in_copy") {
+    auto is_nested = false;
+    auto is_repeated = false;
+    SUBCASE("copy") {}
+    SUBCASE("nested_copy") {
+      is_nested = true;
+    }
+    SUBCASE("repeat_grid") {
+      is_repeated = true;
+    }
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 900, 900);
+    auto board =
+      transaction.append(NodeId(), make_header("Board"), artboard);
+    auto card = transaction.append(
+      board, make_header("Card", make_translation(20, 20)), Group());
+    transaction.append(card, make_header("Fill"),
+      make_rectangle(300, 200, make_color(10, 20, 30)));
+    auto first = transaction.append(
+      card, make_header("First", make_translation(20, 20)),
+      make_rectangle(40, 40, make_color(40, 50, 60)));
+    auto second = transaction.append(
+      card, make_header("Second", make_translation(40, 30)),
+      make_rectangle(40, 40, make_color(40, 50, 60)));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto mark = static_cast<const BooleanCommand&>(*wrap(editor, first,
+      std::make_unique<BooleanCommand>(std::vector{first, second},
+        CompoundOperation::UNION, TextOutliner()))).get_compound();
+    if(is_repeated) {
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, mark,
+        std::make_unique<RepeatGridCommand>(std::vector{mark}))).get_grid();
+      editor.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(140, 50)));
+      REQUIRE(document.get_children(grid).size() > 1);
+    }
+    auto make = [&] (const NodeId& node) {
+      return static_cast<const MakeComponentCommand&>(*wrap(editor, node,
+        std::make_unique<MakeComponentCommand>(
+          std::vector{node}))).get_component();
+    };
+    auto insert = [&] (const ComponentId& component, Point position) {
+      editor.get_context().enclose({});
+      return static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(component, board,
+          make_translation(position.m_x, position.m_y)))).get_instance();
+    };
+    auto component = make(card);
+    if(is_nested) {
+      component = make(insert(component, Point(450, 20)));
+    }
+    auto instance = insert(component, Point(20, 300));
+    auto sibling = insert(component, Point(20, 600));
+    auto collect = [&] (const Document& document, const NodeId& root) {
+      auto marks = std::vector<NodeId>();
+      auto nodes = std::vector{root};
+      while(!nodes.empty()) {
+        auto node = nodes.back();
+        nodes.pop_back();
+        auto shape = find_rendered_node(document, node)->get_shape();
+        if(shape && find_rendered_header(document, node)->m_name != "Fill") {
+          marks.push_back(node);
+          continue;
+        }
+        auto& children = document.get_children(node);
+        nodes.insert(nodes.end(), children.begin(), children.end());
+      }
+      return marks;
+    };
+    auto marks = collect(document, instance);
+    REQUIRE(!marks.empty());
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    execute(editor, marks.front(), std::make_unique<ConvertToPathCommand>(
+      std::vector{marks.front()}));
+    auto after = Document();
+    import_xd(XdPackage(write_xd(document)), after);
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+    REQUIRE(editor.redo());
+    require_same_file(document, after);
+    auto require_marks = [&] (const Document& document) {
+      REQUIRE(collect(document, instance).size() == marks.size());
+      for(auto& id : collect(document, instance)) {
+        auto shape = find_rendered_node(document, id)->get_shape();
+        REQUIRE(std::holds_alternative<PathShape>(shape->m_geometry));
+        REQUIRE(document.get_children(id).empty());
+      }
+      for(auto& id : collect(document, sibling)) {
+        auto shape = find_rendered_node(document, id)->get_shape();
+        REQUIRE(std::holds_alternative<CompoundShape>(shape->m_geometry));
+        REQUIRE(document.get_children(id).size() == 2);
+      }
+    };
+    require_marks(document);
+    for(auto& id : collect(document, instance)) {
+      REQUIRE(find_mirrored_node(document, id).is_nil());
+    }
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(join(filter(find_differences(document, reopened))) == "");
+    for(auto target : {&document, &reopened}) {
+      auto editor = Editor(*target);
+      auto main = mark;
+      execute(editor, main, std::make_unique<SetOpacityCommand>(
+        std::vector{main}, 0.5));
+      for(auto& id : collect(*target, instance)) {
+        REQUIRE(find_rendered_header(*target, id)->m_opacity == 1);
+      }
+      for(auto& id : collect(*target, sibling)) {
+        REQUIRE(find_rendered_header(*target, id)->m_opacity == 0.5);
+      }
+      execute(editor, first, std::make_unique<TransformCommand>(
+        std::vector{first}, make_translation(-5, -5), "Move"));
+      require_marks(*target);
+    }
+  }
+
   TEST_CASE("layer_removed_from_group_wrapped_in_main") {
     auto document = Document();
     auto card = NodeId();
