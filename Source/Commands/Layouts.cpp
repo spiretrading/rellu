@@ -1529,6 +1529,36 @@ namespace {
     return is_holder;
   }
 
+  bool is_followed_in_main(
+      const Document& document, NodeId edited, NodeId copy) {
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      auto owner = find_instance(document, document.get(edited).m_parent);
+      if(owner.is_nil() || find_shown_source(document, edited) !=
+          find_shown_source(document, copy)) {
+        return false;
+      } else if(get_instance_role(document.get(owner))->m_is_main) {
+        return true;
+      }
+      edited = owner;
+      copy = find_instance(document, document.get(copy).m_parent);
+      if(copy.is_nil()) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  NodeId find_followed_in_main(const Document& document,
+      const LayoutOptions& options, const NodeId& id) {
+    for(auto& edited : options.m_edited) {
+      if(edited != id && document.find(edited) &&
+          is_followed_in_main(document, edited, id)) {
+        return document.get(edited).m_parent;
+      }
+    }
+    return NodeId();
+  }
+
   NodeId find_followed_main(const Document& document,
       const LayoutOptions& options, const NodeId& id) {
     auto source = find_shown_source(document, id);
@@ -1625,11 +1655,11 @@ namespace {
     if(transform.m_b == 0 && transform.m_c == 0) {
       return false;
     }
-    auto main = find_followed_main(document, options, background);
+    auto main = find_followed_in_main(document, options, background);
     if(main.is_nil()) {
       auto source = find_state_source(document, background);
       if(!source.is_nil()) {
-        main = find_followed_main(document, options, source);
+        main = find_followed_in_main(document, options, source);
       }
     }
     auto record =

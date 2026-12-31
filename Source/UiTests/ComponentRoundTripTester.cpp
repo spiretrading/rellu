@@ -3828,6 +3828,18 @@ TEST_SUITE("ComponentRoundTrip") {
     auto reopened = Editor(after);
     edit(reopened, Rect(0, 0, 70, 30));
     require_layouts(after, Size(70, 30), Margins(7, 28, 9, 8));
+    auto mark = find_layer(after, sibling, "Mark");
+    execute(reopened, mark, make_bounds_command(
+      after, mark, Rect(0, 0, 30, 14), estimate_text_bounds));
+    auto plate = find_layer(after, is_main ? main : copy, "Plate");
+    execute(reopened, plate,
+      make_rotate_command(std::vector{plate}, 0.4, Point(35, 15)));
+    for(auto& root : {main, copy, sibling}) {
+      auto rotation =
+        get_transform(after, find_layer(after, root, "Plate")).m_b;
+      REQUIRE(rotation ==
+        doctest::Approx(is_main || root == copy ? std::sin(0.4) : 0));
+    }
   }
 
   TEST_CASE("layer_removed_from_group_wrapped_in_main") {
