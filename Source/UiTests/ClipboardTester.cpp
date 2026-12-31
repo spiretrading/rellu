@@ -289,9 +289,8 @@ TEST_SUITE("Clipboard") {
       REQUIRE(copy.m_children.size() == 1);
       return target.get(copy.m_children.front());
     };
-    auto linked = paste(document);
-    REQUIRE(linked.get_reference());
-    REQUIRE(linked.get_reference()->m_source == ids.m_master_shape);
+    REQUIRE(paste(document).m_payload ==
+      document.get(ids.m_master_shape).m_payload);
     auto other = Document();
     add_artboard(other, "Board", Rect(0, 0, 400, 400));
     auto shape = paste(other);
@@ -1174,9 +1173,15 @@ TEST_SUITE("Clipboard") {
     auto copy = editor.get_selection().get_primary();
     REQUIRE(get_mask(document, copy).m_id != mask.m_id);
     require_kept(document, copy);
+    REQUIRE(editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{instance})));
+    auto duplicate = editor.get_selection().get_primary();
+    REQUIRE(get_mask(document, duplicate).m_id != mask.m_id);
+    require_kept(document, duplicate);
     resize(main, Rect(0, 0, 10, 10));
     require_kept(document, instance);
     require_kept(document, copy);
+    require_kept(document, duplicate);
     auto other = Document();
     add_artboard(other, "Board", Rect(0, 0, 400, 400));
     auto other_editor = Editor(other);
@@ -1192,6 +1197,405 @@ TEST_SUITE("Clipboard") {
     auto reopened = Document();
     import_xd(XdPackage(write_xd(other)), reopened);
     require_kept(reopened, copy);
+  }
+
+  TEST_CASE("layer_changed_by_outer_component") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 1000, 1000));
+    auto button = NodeId();
+    {
+      auto transaction = Transaction(document);
+      button = transaction.append(board, make_header("Button"), Group());
+      transaction.append(
+        button, make_header("Plate"), make_rectangle_shape(80, 30));
+      transaction.append(
+        button, make_header("Icon"), make_rectangle_shape(10, 10));
+      transaction.append(button, make_header("Label"), make_text(u"Label"));
+      transaction.append(
+        button, make_header("Dot"), make_rectangle_shape(6, 6));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make_main = [&] (const NodeId& id) {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{id})));
+      return editor.get_selection().get_primary();
+    };
+    auto insert = [&] (const NodeId& main, double y) {
+      REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+        get_role(document, main).m_component, board, make_translation(0, y))));
+      return editor.get_selection().get_primary();
+    };
+    auto wrap = [&] (const NodeId& id) {
+      REQUIRE(editor.execute(
+        std::make_unique<GroupCommand>(std::vector{id})));
+      return make_main(editor.get_selection().get_primary());
+    };
+    auto edit = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+      REQUIRE(editor.execute(
+        make_instance_edit(document, {id}, std::move(command))));
+    };
+    auto get_layer = [] (const Document& document, const NodeId& id,
+        const std::vector<std::size_t>& path) {
+      auto layer = id;
+      for(auto index : path) {
+        layer = document.get(layer).m_children.at(index);
+      }
+      return layer;
+    };
+    button = make_main(button);
+    auto card = wrap(insert(button, 100));
+    edit(get_layer(document, card, {0, 0}), make_bounds_command(document,
+      get_layer(document, card, {0, 0}), Rect(0, 100, 120, 40),
+      estimate_text_bounds));
+    edit(get_layer(document, card, {0, 1}),
+      std::make_unique<SetVisibilityCommand>(
+        std::vector{get_layer(document, card, {0, 1})}, false));
+    edit(get_layer(document, card, {0, 2}), std::make_unique<EditTextCommand>(
+      get_layer(document, card, {0, 2}), make_text(u"Buy")));
+    auto page = wrap(insert(card, 200));
+    edit(get_layer(document, page, {0, 0, 0}),
+      std::make_unique<SetFillCommand>(
+        std::vector{get_layer(document, page, {0, 0, 0})},
+        SolidFill(Color(1, 2, 3))));
+    auto card_copy = insert(card, 300);
+    auto page_copy = insert(page, 400);
+    using Look = std::vector<std::tuple<std::string, bool, Matrix,
+      std::optional<Rect>, std::u16string, std::optional<Fill>>>;
+    auto get_look = [] (const Document& document, const NodeId& root) {
+      auto look = Look();
+      auto add = [&] (const NodeId& id, const auto& add) -> void {
+        auto& layer = *find_rendered_node(document, id);
+        auto text = layer.get_text();
+        auto shape = layer.get_shape();
+        look.emplace_back(id == root ? std::string() : layer.m_header.m_name,
+          layer.m_header.m_is_visible,
+          id == root ? Matrix() : get_transform(document, id),
+          text ? std::nullopt : get_local_bounds(document, id),
+          text ? *text->m_content : std::u16string(),
+          shape ? std::optional(shape->m_style.m_fill) : std::nullopt);
+        for(auto& child : document.get(id).m_children) {
+          add(child, add);
+        }
+      };
+      add(root, add);
+      return look;
+    };
+    auto require_own = [&] (const Document& document, const NodeId& id) {
+      auto& role = get_role(document, id);
+      auto& layers = document.get(id).m_children;
+      auto& properties = role.m_overrides.m_properties;
+      auto& component =
+        document.get_resources().m_components.at(role.m_component);
+      auto& sources = document.get(component.m_master).m_children;
+      REQUIRE(layers.size() == 4);
+      for(auto i = std::size_t(0); i != layers.size(); ++i) {
+        auto source = role.m_sync_map.find(layers[i]);
+        REQUIRE(source != role.m_sync_map.end());
+        REQUIRE(source->second == sources[i]);
+        REQUIRE(properties.contains(layers[i]) == (i != 3));
+      }
+    };
+    auto source = XdClipboardSource("A", "C:\\Designs\\A.xd");
+    for(auto& nested : {get_layer(document, card_copy, {0}),
+        get_layer(document, page_copy, {0, 0})}) {
+      auto look = get_look(document, nested);
+      REQUIRE(std::get<4>(look.at(3)) == u"Buy");
+      REQUIRE(!std::get<1>(look.at(2)));
+      auto original = take_snapshot(document);
+      for(auto is_cut : {false, true}) {
+        auto clipboard = Clipboard();
+        REQUIRE(clipboard.copy(document, {nested}, estimate_text_bounds, {},
+          source));
+        if(is_cut) {
+          edit(nested, std::make_unique<DeleteCommand>(std::vector{nested}));
+        }
+        auto inside = PasteTarget();
+        inside.m_container = document.get(card_copy).get_id();
+        for(auto i = 0; i != (is_cut ? 2 : 3); ++i) {
+          REQUIRE(editor.execute(i == 2 ?
+            make_instance_edit(document, {nested},
+              std::make_unique<DuplicateCommand>(std::vector{nested})) :
+            clipboard.make_paste_command(i == 0 ? PasteTarget() : inside)));
+          auto copy = editor.get_selection().get_primary();
+          REQUIRE(get_look(document, copy) == look);
+          require_own(document, copy);
+          auto reopened = Document();
+          import_xd(XdPackage(write_xd(document)), reopened);
+          REQUIRE(get_look(reopened, copy) == look);
+          require_own(reopened, copy);
+          auto pasted = take_snapshot(document);
+          REQUIRE(editor.undo());
+          REQUIRE(editor.redo());
+          REQUIRE(take_snapshot(document) == pasted);
+          for(auto& layer : document.get(button).m_children) {
+            edit(layer, std::make_unique<SetFillCommand>(
+              std::vector{layer}, SolidFill(Color(4, 5, 6))));
+          }
+          auto changed = get_look(document, copy);
+          REQUIRE(std::get<5>(changed.at(4)) ==
+            Fill(SolidFill(Color(4, 5, 6))));
+          std::get<5>(changed.at(4)) = std::get<5>(look.at(4));
+          std::get<5>(changed.at(2)) = std::get<5>(look.at(2));
+          if(std::get<5>(look.at(1)) != Fill(SolidFill(Color(1, 2, 3)))) {
+            std::get<5>(changed.at(1)) = std::get<5>(look.at(1));
+          }
+          REQUIRE(changed == look);
+          for(auto i = std::size_t(0); i != 5; ++i) {
+            REQUIRE(editor.undo());
+          }
+        }
+        auto other = Document();
+        add_artboard(other, "Board", Rect(0, 0, 400, 400));
+        auto other_editor = Editor(other);
+        auto target = PasteTarget();
+        target.m_document = "B";
+        REQUIRE(
+          other_editor.execute(clipboard.make_paste_command(target)));
+        auto copy = other_editor.get_selection().get_primary();
+        REQUIRE(get_look(other, copy) == look);
+        require_own(other, copy);
+        auto reopened = Document();
+        import_xd(XdPackage(write_xd(other)), reopened);
+        REQUIRE(get_look(reopened, copy) == look);
+        require_own(reopened, copy);
+        if(is_cut) {
+          REQUIRE(editor.undo());
+        }
+        REQUIRE(take_snapshot(document) == original);
+      }
+    }
+    auto outer = get_layer(document, page_copy, {0});
+    auto look = get_look(document, outer);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(
+      document, {outer}, estimate_text_bounds, {}, source));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_look(document, copy) == look);
+    auto plate = get_layer(document, copy, {0, 0});
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_role(reopened, copy).m_overrides ==
+      get_role(document, copy).m_overrides);
+    edit(document.get(button).m_children.front(),
+      std::make_unique<SetFillCommand>(
+        std::vector{document.get(button).m_children.front()},
+        SolidFill(Color(4, 5, 6))));
+    REQUIRE(find_rendered_node(document, plate)->
+      get_shape()->m_style.m_fill == Fill(SolidFill(Color(1, 2, 3))));
+  }
+
+  TEST_CASE("layers_added_removed_and_reordered_by_outer_component") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 1000, 1000));
+    auto button = NodeId();
+    auto star = NodeId();
+    {
+      auto transaction = Transaction(document);
+      button = transaction.append(board, make_header("Button"), Group());
+      for(auto& name : {"Plate", "Icon", "Label", "Dot"}) {
+        transaction.append(
+          button, make_header(name), make_rectangle_shape(80, 30));
+      }
+      star = transaction.append(
+        board, make_header("Star"), make_rectangle_shape(5, 5));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make_main = [&] (const NodeId& id) {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{id})));
+      return editor.get_selection().get_primary();
+    };
+    auto insert = [&] (const NodeId& main, double y) {
+      REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+        get_role(document, main).m_component, board, make_translation(0, y))));
+      return editor.get_selection().get_primary();
+    };
+    auto edit = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+      REQUIRE(editor.execute(
+        make_instance_edit(document, {id}, std::move(command))));
+    };
+    button = make_main(button);
+    REQUIRE(editor.execute(std::make_unique<GroupCommand>(
+      std::vector{insert(button, 100)})));
+    auto card = make_main(editor.get_selection().get_primary());
+    auto nested = document.get(card).m_children.front();
+    auto layers = document.get(nested).m_children;
+    edit(layers[1], std::make_unique<DeleteCommand>(std::vector{layers[1]}));
+    edit(layers[3], std::make_unique<ArrangeCommand>(
+      std::vector{layers[3]}, Arrangement::SEND_TO_BACK));
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {star}));
+    auto inside = PasteTarget();
+    inside.m_container = nested;
+    REQUIRE(editor.execute(clipboard.make_paste_command(inside)));
+    auto copy = document.get(insert(card, 300)).m_children.front();
+    auto get_names = [] (const Document& document, const NodeId& id) {
+      auto names = std::vector<std::string>();
+      for(auto& child : document.get(id).m_children) {
+        names.push_back(find_rendered_node(document, child)->m_header.m_name);
+      }
+      return names;
+    };
+    auto names = std::vector<std::string>({"Dot", "Plate", "Label", "Star"});
+    REQUIRE(get_names(document, copy) == names);
+    auto source = XdClipboardSource("A", "C:\\Designs\\A.xd");
+    REQUIRE(
+      clipboard.copy(document, {copy}, estimate_text_bounds, {}, source));
+    auto require_kept = [&] (Document& document, const NodeId& id) {
+      REQUIRE(get_names(document, id) == names);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      for(auto target : {&document, &reopened}) {
+        REQUIRE(get_names(*target, id) == names);
+        auto& component = target->get_resources().m_components.at(
+          get_role(*target, id).m_component);
+        auto editor = Editor(*target);
+        for(auto& layer : target->get(component.m_master).m_children) {
+          REQUIRE(editor.execute(make_instance_edit(*target, {layer},
+            std::make_unique<SetFillCommand>(
+              std::vector{layer}, SolidFill(Color(4, 5, 6))))));
+        }
+        REQUIRE(get_names(*target, id) == names);
+        for(auto& layer : target->get(id).m_children) {
+          auto& rendered = *find_rendered_node(*target, layer);
+          REQUIRE((rendered.get_shape()->m_style.m_fill ==
+            Fill(SolidFill(Color(4, 5, 6)))) ==
+            (rendered.m_header.m_name != "Star"));
+        }
+      }
+    };
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    require_kept(document, editor.get_selection().get_primary());
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto other_editor = Editor(other);
+    auto target = PasteTarget();
+    target.m_document = "B";
+    REQUIRE(other_editor.execute(clipboard.make_paste_command(target)));
+    require_kept(other, other_editor.get_selection().get_primary());
+  }
+
+  TEST_CASE("state_changed_by_outer_component") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 1000, 1000));
+    auto button = NodeId();
+    {
+      auto transaction = Transaction(document);
+      button = transaction.append(board, make_header("Button"), Group());
+      transaction.append(
+        button, make_header("Plate"), make_rectangle_shape(80, 30));
+      transaction.append(
+        button, make_header("Icon"), make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make_main = [&] (const NodeId& id) {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{id})));
+      return editor.get_selection().get_primary();
+    };
+    auto insert = [&] (const NodeId& main, double y) {
+      REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+        get_role(document, main).m_component, board, make_translation(0, y))));
+      return editor.get_selection().get_primary();
+    };
+    button = make_main(button);
+    auto component = get_role(document, button).m_component;
+    auto command = std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER);
+    auto& added = *command;
+    REQUIRE(editor.execute(std::move(command)));
+    auto hover = added.get_state();
+    auto show = [&] (Editor& editor, const NodeId& id, const StateId& state) {
+      REQUIRE(editor.execute(make_instance_edit(editor.get_document(), {id},
+        std::make_unique<SetInstanceStateCommand>(std::vector{id}, state))));
+    };
+    show(editor, button, component);
+    REQUIRE(editor.execute(std::make_unique<GroupCommand>(
+      std::vector{insert(button, 100)})));
+    auto card = make_main(editor.get_selection().get_primary());
+    auto nested = document.get(card).m_children.front();
+    show(editor, nested, hover);
+    auto plate = document.get(nested).m_children.front();
+    REQUIRE(editor.execute(make_instance_edit(document, {plate},
+      std::make_unique<SetFillCommand>(
+        std::vector{plate}, SolidFill(Color(1, 2, 3))))));
+    auto get_fills = [] (const Document& document, const NodeId& id) {
+      auto fills = std::vector<Fill>();
+      for(auto& child : document.get(id).m_children) {
+        fills.push_back(find_rendered_node(document, child)->
+          get_shape()->m_style.m_fill);
+      }
+      return fills;
+    };
+    auto changed = get_fills(document, nested);
+    REQUIRE(changed.front() == Fill(SolidFill(Color(1, 2, 3))));
+    for(auto is_shown : {true, false}) {
+      if(!is_shown) {
+        show(editor, nested, component);
+      }
+      REQUIRE(editor.execute(std::make_unique<GroupCommand>(
+        std::vector{insert(card, 200)})));
+      auto page = make_main(editor.get_selection().get_primary());
+      auto page_copy = document.get(insert(page, 400)).m_children.front();
+      for(auto& host : {insert(card, 300), page_copy}) {
+        auto copy = document.get(host).m_children.front();
+        auto look = get_fills(document, copy);
+        REQUIRE((look == changed) == is_shown);
+        if(!is_shown) {
+          show(editor, copy, hover);
+          REQUIRE(get_fills(document, copy) == changed);
+          REQUIRE(editor.undo());
+        }
+        auto clipboard = Clipboard();
+        REQUIRE(clipboard.copy(document, {copy}, estimate_text_bounds, {},
+          XdClipboardSource("A", "C:\\Designs\\A.xd")));
+        auto require_kept = [&] (Editor& editor) {
+          auto& document = editor.get_document();
+          auto id = editor.get_selection().get_primary();
+          REQUIRE(get_fills(document, id) == look);
+          auto reopened = Document();
+          import_xd(XdPackage(write_xd(document)), reopened);
+          auto reopened_editor = Editor(reopened);
+          for(auto target : {&editor, &reopened_editor}) {
+            auto& document = target->get_document();
+            REQUIRE(get_fills(document, id) == look);
+            auto& component = document.get_resources().m_components.at(
+              get_role(document, id).m_component);
+            show(*target, id, is_shown ? component.m_default_state : hover);
+            REQUIRE((get_fills(document, id) == changed) == !is_shown);
+            if(is_shown) {
+              show(*target, id, hover);
+              REQUIRE(get_fills(document, id) == changed);
+            }
+          }
+        };
+        REQUIRE(editor.execute(clipboard.make_paste_command()));
+        auto pasted = editor.get_selection().get_primary();
+        require_kept(editor);
+        show(editor, button, hover);
+        auto color = Fill(SolidFill(Color(4, 5, 6)));
+        for(auto& layer : document.get(button).m_children) {
+          REQUIRE(editor.execute(make_instance_edit(document, {layer},
+            std::make_unique<SetFillCommand>(std::vector{layer}, color))));
+        }
+        REQUIRE(get_fills(document, pasted) ==
+          std::vector{changed.front(), color});
+        for(auto i = 0; i != 3; ++i) {
+          REQUIRE(editor.undo());
+        }
+        auto other = Document();
+        add_artboard(other, "Board", Rect(0, 0, 400, 400));
+        auto other_editor = Editor(other);
+        auto target = PasteTarget();
+        target.m_document = "B";
+        REQUIRE(other_editor.execute(clipboard.make_paste_command(target)));
+        require_kept(other_editor);
+      }
+    }
   }
 
   TEST_CASE("kept_interior_margins") {
