@@ -1190,6 +1190,19 @@ TEST_SUITE("AssetsPanel") {
     panel.hide();
   }
 
+  TEST_CASE("list_view_icon") {
+    auto panel = AssetsPanel();
+    panel.set_grid_view(true);
+    auto image =
+      panel.get_view_button().icon().pixmap(QSize(24, 24), 1).toImage();
+    for(auto y : {7, 12, 17}) {
+      REQUIRE(qAlpha(image.pixel(6, y)) == 255);
+      REQUIRE(qAlpha(image.pixel(9, y)) == 0);
+      REQUIRE(qAlpha(image.pixel(15, y)) == 255);
+      REQUIRE(qAlpha(image.pixel(6, y + 2)) == 0);
+    }
+  }
+
   TEST_CASE("highlight_on_canvas") {
     auto document = Document();
     auto ids = build_test_document(document);

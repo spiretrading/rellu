@@ -393,11 +393,9 @@ namespace {
         arrow_head(painter, color, QPointF(18, 20), 0, 1);
         break;
       case Glyph::LIST_VIEW:
-        line(painter, color, QPointF(4, 19), QPointF(9, 5));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        for(auto x : {12.0, 15.5, 19.0}) {
-          painter.drawEllipse(QPointF(x, 18), 1, 1);
+        for(auto y : {5.0, 10.0, 15.0}) {
+          fill_rect(painter, color, QRectF(5, y, 4, 4));
+          fill_rect(painter, color, QRectF(11, y + 1, 8, 2));
         }
         break;
       case Glyph::GRID_VIEW:
