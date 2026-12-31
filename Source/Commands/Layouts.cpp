@@ -1742,7 +1742,11 @@ namespace {
         return false;
       }
       auto front_record = find_original(context, originals, front);
-      if(!analysis.m_arrived.contains(front) &&
+      auto is_kept = front_record &&
+        std::ranges::contains(record->m_children, front) &&
+        (!group->m_stack || is_near(get_transform(document, front),
+          get_original_transform(context, originals, *front_record)));
+      if(is_kept || !analysis.m_arrived.contains(front) &&
           (!front_record || front_record->m_parent == id)) {
         drop_background(context, id, background);
         return true;

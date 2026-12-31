@@ -2631,6 +2631,85 @@ TEST_SUITE("ComponentCommands") {
       m_states.empty());
   }
 
+  TEST_CASE("background_moved_out_of_group_with_references") {
+    for(auto [is_stack, is_referenced] : {std::pair(false, false),
+        std::pair(false, true), std::pair(true, false),
+        std::pair(true, true)}) {
+      auto before = std::vector{Rect(0, 0, 88, 32), Rect(8, 10, 72, 11),
+        Rect(11, 9, 3, 3), Rect(37, 20, 3, 3)};
+      auto after = std::vector{
+        Rect(0, 1, 72, 11), Rect(3, 0, 3, 3), Rect(29, 11, 3, 3)};
+      if(is_stack) {
+        before = std::vector{Rect(0, 0, 88, 35), Rect(8, 15, 72, 11),
+          Rect(11, 12, 3, 3), Rect(37, 9, 3, 3)};
+        after = std::vector{
+          Rect(0, 6, 72, 11), Rect(3, 3, 3, 3), Rect(29, 0, 3, 3)};
+      }
+      auto document = Document();
+      auto view = NodeId();
+      auto chart = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        auto group = Group();
+        if(is_stack) {
+          group.m_stack = Stack(Orientation::VERTICAL);
+          group.m_stack->m_padding = Margins(9, 8, 9, 8);
+          group.m_stack->m_has_background = true;
+        } else {
+          group.m_padding = Padding(Margins(9, 8, 9, 8), true, true);
+        }
+        chart = transaction.append(
+          view, make_header("Chart", make_translation(30, 40)), group);
+        for(auto& box : before) {
+          transaction.append(chart,
+            make_header("Layer", make_translation(box.m_x, box.m_y)),
+            make_rectangle_shape(box.m_width, box.m_height));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy).front();
+      auto line = document.get_children(nested)[1];
+      auto stroke = StrokeEdit();
+      stroke.m_width = 1;
+      edit(history, line, std::make_unique<SetStrokeCommand>(
+        std::vector{line}, stroke));
+      if(is_referenced) {
+        for(auto& layer : std::vector(document.get_children(chart))) {
+          refer(document, layer);
+        }
+        refer_with_layers(document, chart);
+      }
+      auto measure = [&] (const NodeId& id) {
+        auto bounds = std::vector<Rect>();
+        auto frame = *get_world_bounds(document, id);
+        for(auto& layer : document.get_children(id)) {
+          auto box = *get_world_bounds(document, layer);
+          bounds.push_back(Rect(box.m_x - frame.m_x, box.m_y - frame.m_y,
+            box.m_width, box.m_height));
+        }
+        return bounds;
+      };
+      REQUIRE(measure(chart) == before);
+      REQUIRE(measure(nested) == before);
+      auto background = document.get_children(chart).front();
+      edit(history, background, std::make_unique<ReparentCommand>(
+        std::vector{background}, view, 0));
+      REQUIRE(measure(chart) == after);
+      REQUIRE(measure(document.get_children(copy).back()) == after);
+      history.undo();
+      REQUIRE(measure(chart) == before);
+      REQUIRE(measure(nested) == before);
+      history.redo();
+      REQUIRE(measure(chart) == after);
+      REQUIRE(measure(document.get_children(copy).back()) == after);
+    }
+  }
+
   TEST_CASE("nested_background_moved_out") {
     auto document = Document();
     auto artboard = NodeId();
