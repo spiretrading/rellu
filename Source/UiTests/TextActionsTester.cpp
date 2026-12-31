@@ -117,6 +117,14 @@ TEST_SUITE("TextActions") {
     REQUIRE(!fixture.is_checked("object.text.uppercase"));
   }
 
+  TEST_CASE("size_shortcuts") {
+    auto fixture = Fixture();
+    REQUIRE(fixture.m_actions.get("object.text.increase_size").shortcuts() ==
+      QList<QKeySequence>({QKeySequence("Ctrl+>")}));
+    REQUIRE(fixture.m_actions.get("object.text.decrease_size").shortcuts() ==
+      QList<QKeySequence>({QKeySequence("Ctrl+<")}));
+  }
+
   TEST_CASE("weights") {
     auto fixture = Fixture();
     auto document = Document();
