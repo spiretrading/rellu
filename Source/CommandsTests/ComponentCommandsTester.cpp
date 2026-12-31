@@ -15298,4 +15298,61 @@ TEST_SUITE("ComponentCommands") {
     require_plates(75, 34);
     require_xd_form(document);
   }
+
+  TEST_CASE("nested_instance_with_outdated_links_resized_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto chip = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      chip = transaction.append(
+        parts.m_artboard, make_header("Chip"), Group());
+      transaction.append(
+        chip, make_header("Base"), make_rectangle_shape(40, 20));
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(100, 0)), Group());
+      transaction.append(
+        card, make_header("Edge"), make_rectangle_shape(200, 100));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, chip);
+    add_instance(history, inner, card, 10, 10);
+    auto outer = make_component(history, card);
+    auto state = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        outer, "Second", StateKind::NEW))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
+    auto tree =
+      document.get_resources().m_components.at(outer).m_states.front().m_tree;
+    auto nested = document.get(tree).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      for(auto& child : document.get(nested).m_children) {
+        materialize_reference(document, transaction, child);
+      }
+      auto payload = *document.get(nested).get_group();
+      for(auto& entry : payload.m_component_instance->m_sync_map) {
+        entry.second = generate_node_id();
+      }
+      transaction.replace_payload(nested, payload);
+      transaction.commit();
+    }
+    auto source = document.get(card).m_children.back();
+    require_undoable(history, make_bounds_command(
+      document, source, Rect(0, 0, 60, 30), estimate_text_bounds));
+    auto require_size = [&] (const NodeId& id) {
+      auto bounds = *get_world_bounds(document, id);
+      REQUIRE(bounds.m_width == doctest::Approx(60));
+      REQUIRE(bounds.m_height == doctest::Approx(30));
+    };
+    require_size(source);
+    require_size(nested);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, state));
+    require_size(document.get(card).m_children.back());
+  }
 }

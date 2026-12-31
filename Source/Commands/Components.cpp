@@ -3133,6 +3133,7 @@ namespace {
       }
 
       void run(const ChangeSet& changes, const TextMeasurer& measurer) {
+        m_measurer = &measurer;
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
         deduplicate_mains(changes);
@@ -3644,6 +3645,7 @@ namespace {
         m_recorded_cells;
       std::optional<Context> m_stored;
       bool m_is_deferring = false;
+      const TextMeasurer* m_measurer = nullptr;
       std::map<NodeId, std::pair<Context, std::vector<Structure>>>
         m_structures;
       std::unordered_set<NodeId> m_created;
@@ -7662,6 +7664,10 @@ namespace {
           mask = mask & static_cast<ChangeMask>(
             ~static_cast<std::uint32_t>(ChangeMask::TRANSFORM));
         }
+        if(is_set(mask, ChangeMask::ROLES)) {
+          resize_unlinked(context, id, source);
+          node = m_document->find(id);
+        }
         auto is_changed = false;
         auto previous =
           is_set(mask, ChangeMask::CHILDREN | ChangeMask::ROLES) ?
@@ -8444,6 +8450,23 @@ namespace {
         collect_subtree(*m_document, id, nodes);
         for(auto& node : nodes) {
           note_placed(node);
+        }
+      }
+
+      void resize_unlinked(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto& node = m_document->get(id);
+        if(!m_measurer || id == context.m_root || node.get_reference() ||
+            node.m_children.empty() || !get_instance_role(node) ||
+            !was_resized(source) || std::ranges::any_of(node.m_children,
+              [&] (const auto& child) {
+                return m_document->find(get_source(context, child));
+              })) {
+          return;
+        }
+        auto values = resolve(*m_document, source);
+        if(values && !has_own_layout(context, id, *values)) {
+          fit_nested(id, *values, *m_measurer);
         }
       }
 
