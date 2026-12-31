@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QImage>
 #include <QKeyEvent>
@@ -1911,6 +1912,21 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(find_area()->verticalScrollBar()->value() == 0);
     fixture.drag(1, 130);
     REQUIRE(find_area()->verticalScrollBar()->value() == 2);
+    auto indicator = area->findChild<QFrame*>("state_drop_indicator");
+    fixture.drag(1, -6);
+    REQUIRE(indicator->isVisible());
+    REQUIRE(indicator->y() == 0);
+    fixture.drag(1, 160);
+    auto offset = area->verticalScrollBar()->value();
+    auto timer = QElapsedTimer();
+    timer.start();
+    while(area->verticalScrollBar()->value() == offset &&
+        timer.elapsed() < 5000) {
+      QApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
+    }
+    REQUIRE(area->verticalScrollBar()->value() > offset);
+    area->verticalScrollBar()->setValue(2);
+    fixture.drag(1, 130);
     fixture.send(QEvent::MouseButtonRelease, 1, QPointF(100, 146));
     REQUIRE(fixture.get_names()[5] == "State 2");
     fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
@@ -2727,6 +2743,28 @@ TEST_SUITE("PropertyInspector") {
       make_initial_grid(*document.get(ids.m_artboard).get_artboard()));
     REQUIRE(!history.can_undo());
     REQUIRE(!history.is_dirty());
+  }
+
+  TEST_CASE("typed_value_in_mode_switch") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    inspector.show();
+    inspector.activateWindow();
+    auto& line = get_line(inspector, "transform.width");
+    line.setFocus();
+    QApplication::processEvents();
+    REQUIRE(QApplication::focusWidget() == &line);
+    line.selectAll();
+    line.insert("150");
+    REQUIRE(get_text(inspector, "transform.width") == "100");
+    inspector.set_workspace(Workspace::PROTOTYPE);
+    inspector.set_workspace(Workspace::DESIGN);
+    REQUIRE(get_text(inspector, "transform.width") == "150");
+    REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
   TEST_CASE("group_style") {

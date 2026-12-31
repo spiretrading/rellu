@@ -114,6 +114,7 @@ namespace {
   constexpr auto STATE_NAME_HEIGHT = 24;
   constexpr auto STATE_NAME_LENGTH = 150;
   constexpr auto STATE_DROP_INDICATOR_HEIGHT = 2;
+  constexpr auto STATE_SCROLL_INTERVAL = 50;
   constexpr auto CONTENT_BLOCK_TOP = 6;
   constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
   constexpr auto BOOLEAN_ICON_SIZE = 23;
@@ -885,7 +886,16 @@ namespace {
           grabKeyboard();
         }
         if(m_is_dragging) {
-          m_drag(event->globalPosition().toPoint());
+          m_position = event->globalPosition().toPoint();
+          m_drag(m_position);
+          if(!m_timer) {
+            m_timer = new QTimer(this);
+            m_timer->setInterval(STATE_SCROLL_INTERVAL);
+            QObject::connect(m_timer, &QTimer::timeout, this, [this] {
+              m_drag(m_position);
+            });
+          }
+          m_timer->start();
         }
         event->accept();
       }
@@ -936,11 +946,14 @@ namespace {
     private:
       QLineEdit* m_line = nullptr;
       std::optional<QPoint> m_press;
+      QPoint m_position;
+      QTimer* m_timer = nullptr;
       bool m_is_dragging = false;
 
       void end_drag(bool is_dropped) {
         m_press.reset();
         m_is_dragging = false;
+        m_timer->stop();
         releaseKeyboard();
         m_end_drag(is_dropped);
       }
@@ -985,8 +998,10 @@ namespace {
       }
 
       void show_indicator(int edge) {
-        m_indicator->setGeometry(0, edge - STATE_DROP_INDICATOR_HEIGHT / 2,
-          m_content->width(), STATE_DROP_INDICATOR_HEIGHT);
+        auto top = std::clamp(edge - STATE_DROP_INDICATOR_HEIGHT / 2, 0,
+          m_content->height() - STATE_DROP_INDICATOR_HEIGHT);
+        m_indicator->setGeometry(
+          0, top, m_content->width(), STATE_DROP_INDICATOR_HEIGHT);
         m_indicator->raise();
         m_indicator->show();
       }
@@ -3301,6 +3316,10 @@ void PropertyInspector::set_grid_actions(GridActions* actions) {
 }
 
 void PropertyInspector::set_workspace(Workspace workspace) {
+  if(auto focus = QApplication::focusWidget();
+      focus && m_content && m_content->isAncestorOf(focus)) {
+    focus->clearFocus();
+  }
   m_workspace = workspace;
   give_initial_grids();
   rebuild();
