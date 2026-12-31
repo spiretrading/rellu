@@ -4149,6 +4149,60 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("resized_layer_moved_into_stack_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(parts.m_label);
+      transaction.remove(parts.m_rectangle);
+      transaction.append(parts.m_group, make_header("Plate"),
+        make_rectangle_shape(220, 20));
+      list = transaction.append(parts.m_group,
+        make_header("List", make_translation(-300, -18)), Group());
+      for(auto x : {480, 420, 360, 300}) {
+        transaction.append(list, make_header("Item", make_translation(x, 18)),
+          make_rectangle_shape(40, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    auto plate = document.get(parts.m_group).m_children.front();
+    list = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    auto copy_plate = document.get(instance).m_children.front();
+    auto copy_list = document.get(instance).m_children.back();
+    auto resize = [&] (const NodeId& id, double width) {
+      edit(history, id, make_bounds_command(
+        document, id, Rect(0, 0, width, 20), estimate_text_bounds));
+    };
+    resize(document.get(copy_list).m_children.back(), 25);
+    resize(copy_plate, 205);
+    REQUIRE(get_transform(document,
+      document.get(copy_list).m_children.front()) == make_translation(465, 18));
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{plate}, list, 1));
+    auto& children = document.get(list).m_children;
+    REQUIRE(children[1] == plate);
+    auto& copies = document.get(copy_list).m_children;
+    REQUIRE(copies.size() == children.size());
+    REQUIRE(copies[1] == copy_plate);
+    auto& sync_map = get_role(document, instance).m_sync_map;
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      REQUIRE(get_master_node(document, parts.m_group, children[i]) ==
+        sync_map.at(copies[i]));
+      auto place = get_transform(document, children[i]);
+      auto shift = i == 4 ? 0 : i == 0 ? -30 : -15;
+      REQUIRE(get_transform(document, copies[i]) ==
+        place * make_translation(shift, 0));
+    }
+  }
+
   TEST_CASE("layouts_shown_by_references") {
     for(auto is_stack : {false, true}) {
       auto document = Document();

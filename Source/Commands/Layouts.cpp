@@ -1642,6 +1642,12 @@ namespace {
       group->m_padding->m_padding == node.get_group()->m_padding->m_padding;
   }
 
+  bool has_arrival(const Analysis& analysis, const Node& node) {
+    return std::ranges::any_of(node.m_children, [&] (const auto& child) {
+      return analysis.m_arrived.contains(child);
+    });
+  }
+
   bool is_background_edited(const Context& context,
       const Originals& originals, const LayoutOptions& options,
       const NodeId& id) {
@@ -4396,9 +4402,11 @@ namespace {
                 plan.m_frozen.insert(holder->get_id());
               }
             }
-            for(auto& item : entry.m_translated) {
-              if(!entry.m_reshaped.contains(item)) {
-                plan.m_moved.insert(item);
+            if(!has_arrival(analysis, *node)) {
+              for(auto& item : entry.m_translated) {
+                if(!entry.m_reshaped.contains(item)) {
+                  plan.m_moved.insert(item);
+                }
               }
             }
             if(!followed.m_components.empty() &&
