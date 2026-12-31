@@ -1971,11 +1971,17 @@ namespace {
         }
         continue;
       }
-      auto record = find_original(context, originals, child);
-      if(record && record->m_parent == id &&
-          !entry.m_reshaped.contains(child)) {
-        place(context, child,
-          get_original_transform(context, originals, *record));
+      auto record = entry.m_reshaped.contains(child) ? nullptr :
+        find_original(context, originals, child);
+      auto transform = Matrix();
+      for(auto depth = 0; record && depth != MAXIMUM_DEPTH; ++depth) {
+        transform =
+          get_original_transform(context, originals, *record) * transform;
+        if(record->m_parent == id) {
+          place(context, child, transform);
+          break;
+        }
+        record = find_original(context, originals, record->m_parent);
       }
     }
   }

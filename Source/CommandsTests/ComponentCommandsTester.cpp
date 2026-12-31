@@ -15077,6 +15077,61 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("ungrouped_item_in_hidden_stack_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto indicator = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      auto controls =
+        transaction.append(card, make_header("Controls"), payload);
+      transaction.append(controls,
+        make_header("Button", make_translation(9, 0)),
+        make_rectangle_shape(16, 16));
+      indicator = transaction.append(controls,
+        make_header("Indicator", make_translation(0, 5)), Group());
+      transaction.append(
+        indicator, make_header("Icon"), make_rectangle_shape(5, 6));
+      transaction.append(indicator,
+        make_header("Arrow", make_translation(5, 12) *
+          make_rotation(std::numbers::pi, Point())),
+        make_rectangle_shape(5, 6));
+      payload.m_stack->m_spacing.emplace(indicator, 4);
+      transaction.replace_payload(controls, payload);
+      transaction.append(card, make_header("Label", make_translation(60, 0)),
+        make_rectangle_shape(30, 16));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto hidden = add_instance(history, component, parts.m_artboard, 200, 0);
+    edit(history, hidden, std::make_unique<SetVisibilityCommand>(
+      std::vector{document.get(hidden).m_children.front()}, false));
+    auto require_places = [&] (
+        const NodeId& root, const std::vector<double>& expected) {
+      auto places = std::vector<double>();
+      auto controls = document.get(root).m_children.front();
+      for(auto& child : document.get(controls).m_children) {
+        places.push_back(get_transform(document, child).m_tx);
+      }
+      REQUIRE(places == expected);
+    };
+    require_places(card, {9, 0});
+    require_places(hidden, {9, 0});
+    history.execute(std::make_unique<UngroupCommand>(std::vector{indicator}));
+    require_places(card, {14, 5, 5});
+    require_places(hidden, {9, 0, 5});
+    REQUIRE(history.undo());
+    require_places(card, {9, 0});
+    require_places(hidden, {9, 0});
+  }
+
   TEST_CASE("background_moved_off_content_in_main") {
     auto document = Document();
     auto parts = build_parts(document);
