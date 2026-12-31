@@ -17,7 +17,6 @@
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/Document.hpp"
-#include "Rellu/Model/Node.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/Style.hpp"
 
@@ -131,15 +130,6 @@ namespace Rellu {
   std::optional<Rect> get_frame(const Document& document,
     const std::vector<NodeId>& nodes,
     const TextMeasurer& measurer = estimate_text_bounds);
-
-  /**
-   * Returns the size shown for a node: the size stored for a component
-   * instance, even where its content has another one, as in Adobe XD, or
-   * otherwise the size of its content.
-   * @param node The node.
-   * @param content The size of the node's content.
-   */
-  Size get_shown_size(const Node& node, Size content);
 
   /**
    * Finds a property by its path.
