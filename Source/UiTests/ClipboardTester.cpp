@@ -1028,6 +1028,50 @@ TEST_SUITE("Clipboard") {
       get_union(other, target.get_selection().get_primary()) != stored);
   }
 
+  TEST_CASE("kept_interior_from_another_document") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto stored = get_union(document, badge);
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    auto source = XdClipboardSource("A", "C:\\Designs\\A.xd");
+    REQUIRE(clipboard.copy(document, {badge}, {}, {}, source));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto other_editor = Editor(other);
+    auto target = PasteTarget();
+    target.m_document = "B";
+    auto paste = other_editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(paste);
+    auto copy = other_editor.get_selection().get_primary();
+    REQUIRE(paste->get_kept_interiors() == std::vector{copy});
+    REQUIRE(get_union(other, copy) == stored);
+    REQUIRE(other_editor.undo());
+    REQUIRE(!other.find(copy));
+    REQUIRE(other_editor.redo());
+    REQUIRE(get_union(other, copy) == stored);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{badge})));
+    REQUIRE(editor.execute(std::make_unique<DuplicateCommand>(
+      editor.get_selection().get_nodes())));
+    auto instance = editor.get_selection().get_primary();
+    stored = get_union(document, document.get_resources().m_components.at(
+      document.get(instance).get_group()->m_component_instance->m_component).
+        m_master);
+    REQUIRE(clipboard.copy(document, {instance}, {}, {}, source));
+    paste = other_editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(paste);
+    copy = other_editor.get_selection().get_primary();
+    auto component =
+      other.get(copy).get_group()->m_component_instance->m_component;
+    auto main = other.get_resources().m_components.at(component).m_master;
+    auto kept = paste->get_kept_interiors();
+    REQUIRE(std::ranges::contains(kept, copy));
+    REQUIRE(std::ranges::contains(kept, main));
+    REQUIRE(get_union(other, main) == stored);
+  }
+
   TEST_CASE("kept_interior_margins") {
     auto document = Document();
     auto ids = build_test_document(document);

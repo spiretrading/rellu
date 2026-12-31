@@ -1643,8 +1643,8 @@ class Clipboard::PasteCommand : public Command {
           })) {
         m_content = m_content->m_detached;
       }
-      auto is_intact = is_same_document() && m_content->m_anchored.empty() &&
-        is_unchanged_since_copy(document);
+      auto is_intact = m_content->m_anchored.empty() &&
+        (!is_same_document() || is_unchanged_since_copy(document));
       if(!m_content->m_source.empty() && !m_target.m_document.empty() &&
           m_content->m_source != m_target.m_document) {
         for(auto& component : m_content->m_components) {
@@ -1680,8 +1680,12 @@ class Clipboard::PasteCommand : public Command {
           }
         }
       }
-      if(is_intact && m_localization.empty() && m_pasted_masters.empty()) {
-        m_kept = find_kept_interiors(document, m_roots);
+      if(is_intact && (is_same_document() ? m_pasted_masters.empty() :
+          m_content->m_components.empty() || !m_localization.empty())) {
+        auto pasted = m_roots;
+        pasted.insert(
+          pasted.end(), m_pasted_masters.begin(), m_pasted_masters.end());
+        m_kept = find_kept_interiors(document, pasted);
       }
       resync_dangling(document, transaction);
       for(auto& copy : m_copies) {
