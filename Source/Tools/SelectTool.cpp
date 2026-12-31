@@ -741,6 +741,12 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
     select(title, title);
     return;
   }
+  auto& labels = context.get_flow_labels();
+  if(auto artboard = labels.find(context, m_press); !artboard.is_nil()) {
+    labels.focus(context, artboard);
+    m_gesture = Gesture::PENDING;
+    return;
+  }
   auto hit = find_hit(context, m_press_document);
   auto background = NodeId();
   if(!hit.is_nil() && is_artboard(document, hit)) {
@@ -1478,7 +1484,8 @@ void SelectTool::update_hover(
   auto measured = hover;
   m_inner_hover = NodeId();
   m_locked_hover = NodeId();
-  if(hover.is_nil()) {
+  if(hover.is_nil() &&
+      context.get_flow_labels().find(context, event.m_position).is_nil()) {
     auto point = context.to_document(event.m_position);
     auto hit = find_hit(context, point);
     if(is_artboard(context.get_document(), hit)) {

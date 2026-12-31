@@ -12,6 +12,7 @@ ToolContext::ToolContext(
     : m_editor(&editor),
       m_hit_tester(&hit_tester),
       m_titles(&titles),
+      m_flow_labels(std::make_unique<FlowLabels>()),
       m_default_snap_service(std::make_unique<SmartGuides>(*this)),
       m_snap_service(m_default_snap_service.get()),
       m_measurer(estimate_text_bounds),
@@ -40,6 +41,10 @@ HitTester& ToolContext::get_hit_tester() const {
 
 ArtboardTitles& ToolContext::get_titles() const {
   return *m_titles;
+}
+
+FlowLabels& ToolContext::get_flow_labels() const {
+  return *m_flow_labels;
 }
 
 SnapService& ToolContext::get_snap_service() const {

@@ -27,7 +27,6 @@
 #include "Rellu/Tools/CanvasBounds.hpp"
 #include "Rellu/Tools/CanvasCursors.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
-#include "Rellu/Tools/PrototypeTool.hpp"
 #include "Rellu/Tools/ViewFit.hpp"
 #include "Rellu/Tools/ZoomAnimation.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
@@ -909,10 +908,9 @@ bool DocumentView::start_rename(Point position) {
   if(!m_tools || !m_editor) {
     return false;
   }
-  auto& titles = m_tools->get_context().get_titles();
-  auto tool = dynamic_cast<const PrototypeTool*>(&m_tools->get_tool());
-  auto id = tool ? tool->find_flow_label(m_tools->get_context(), position) :
-    NodeId();
+  auto& context = m_tools->get_context();
+  auto& titles = context.get_titles();
+  auto id = context.get_flow_labels().find(context, position);
   auto is_flow = !id.is_nil();
   if(!is_flow) {
     id = titles.find(position);
@@ -1008,10 +1006,9 @@ void DocumentView::place_title_editor() {
     return;
   }
   if(m_is_flow_renamed) {
-    auto tool = dynamic_cast<const PrototypeTool*>(&m_tools->get_tool());
-    auto label = tool ?
-      tool->get_flow_label(m_tools->get_context(), m_renamed) : std::nullopt;
-    if(label) {
+    auto& context = m_tools->get_context();
+    if(auto label =
+        context.get_flow_labels().get_label(context, m_renamed)) {
       auto advance = QFontMetricsF(m_title_editor->font()).horizontalAdvance(
         m_title_editor->text());
       auto width =

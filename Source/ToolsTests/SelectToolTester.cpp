@@ -9,6 +9,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
+#include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
@@ -143,6 +144,42 @@ namespace {
 }
 
 TEST_SUITE("SelectTool") {
+  TEST_CASE("flow_label") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(800, 100, 300, 400);
+    auto next = transaction.append(NodeId(), make_header("Next"), artboard);
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1200, 800));
+    auto count = tools.draw().m_images.size();
+    editor.execute(std::make_unique<AddInteractionCommand>(Interaction(
+      NodeId(), board.m_rectangle, TapTrigger(),
+      ArtboardTransition(next, make_default_animation()))));
+    editor.execute(std::make_unique<AddFlowCommand>(board.m_artboard, "Tour"));
+    REQUIRE(tools.draw().m_images.size() == count + 1);
+    auto& context = tools.get_context();
+    auto& labels = context.get_flow_labels();
+    auto& selection = editor.get_selection();
+    auto label = labels.get_label(context, board.m_artboard)->get_center();
+    REQUIRE(!labels.is_focused(context, board.m_artboard));
+    click(tools, label);
+    REQUIRE(selection.get_nodes() == std::vector{next, board.m_artboard});
+    REQUIRE(labels.is_focused(context, board.m_artboard));
+    selection.select(board.m_rectangle);
+    REQUIRE(!labels.is_focused(context, board.m_artboard));
+    drag(tools, label, label + Point(0, 200));
+    REQUIRE(document.get(board.m_artboard).get_artboard()->m_frame ==
+      Rect(100, 300, 600, 400));
+    REQUIRE(document.get(next).get_artboard()->m_frame ==
+      Rect(800, 300, 300, 400));
+    tools.set_view(make_translation(0, 2000), 1, Size(1200, 800));
+    REQUIRE(tools.draw().m_images.empty());
+  }
+
   TEST_CASE("click") {
     auto document = Document();
     auto board = build_board(document);
