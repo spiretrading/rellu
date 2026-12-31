@@ -4785,7 +4785,7 @@ namespace {
                 }
               }
             }
-            if(!followed.m_components.empty() &&
+            if(!followed.m_components.empty() && !is_shown(document, id) &&
                 !is_followed_stack(document, followed, id)) {
               for(auto& child : node->m_children) {
                 if(holds_followed_copy(document, followed, child, 0)) {

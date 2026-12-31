@@ -6925,7 +6925,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(padding(copy) == Margins(7, 13, 7, 3));
   }
 
-  TEST_CASE("followed_background_in_other_stack") {
+  TEST_CASE("followed_background_in_hidden_stack") {
     auto document = Document();
     auto parts = build_parts(document);
     auto key = NodeId();
@@ -6969,6 +6969,8 @@ TEST_SUITE("ComponentCommands") {
       walk(root, walk);
       return found;
     };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{bar, copy}, false));
     auto mark = *get_world_bounds(document, find(copy, "Mark"));
     auto next = *get_world_bounds(document, find(copy, "Next"));
     auto background = document.get(key).m_children.front();
@@ -7024,7 +7026,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(transform.m_ty == doctest::Approx(4));
   }
 
-  TEST_CASE("followed_background_deep_in_other_stack") {
+  TEST_CASE("followed_background_deep_in_hidden_stack") {
     auto document = Document();
     auto parts = build_parts(document);
     auto card = NodeId();
@@ -7080,6 +7082,8 @@ TEST_SUITE("ComponentCommands") {
       }
       return Rect();
     };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{bar}, false));
     auto next = next_of();
     data = document.get(card).m_children.front();
     for(auto& child : document.get(data).m_children) {
@@ -7093,7 +7097,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(next_of() == next);
   }
 
-  TEST_CASE("followed_background_of_restored_main") {
+  TEST_CASE("followed_background_of_restored_main_in_hidden_stack") {
     auto document = Document();
     auto parts = build_parts(document);
     auto card = NodeId();
@@ -7149,6 +7153,8 @@ TEST_SUITE("ComponentCommands") {
       }
       return Rect();
     };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{bar}, false));
     auto next = next_of();
     history.execute(std::make_unique<DeleteCommand>(std::vector{card}));
     card = static_cast<const RestoreMainComponentCommand&>(*history.execute(
@@ -7169,7 +7175,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(next_of() == next);
   }
 
-  TEST_CASE("own_background_copy_in_other_stack") {
+  TEST_CASE("own_background_copy_in_hidden_stack") {
     auto document = Document();
     auto parts = build_parts(document);
     auto key = NodeId();
@@ -7223,11 +7229,97 @@ TEST_SUITE("ComponentCommands") {
       }
       return Rect();
     };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{bar}, false));
     auto next = next_of();
     auto background = document.get(key).m_children.front();
     history.execute(std::make_unique<TranslateCommand>(
       std::vector{background}, Point(5, 0)));
     REQUIRE(next_of() == next);
+  }
+
+  TEST_CASE("grown_background_in_other_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto row = NodeId();
+    auto lists = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto add_background = [&] (const NodeId& parent) {
+        transaction.append(parent, make_header("Background"),
+          make_rectangle_shape(120, 40));
+        transaction.append(parent, make_header("Label",
+          make_translation(10, 10)), make_rectangle_shape(60, 20));
+      };
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(40, 40)), Group());
+      add_background(row);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(40, 100)), Group());
+      add_background(
+        transaction.append(card, make_header("Panel"), Group()));
+      transaction.append(card, make_header("Foot", make_translation(130, 0)),
+        make_rectangle_shape(10, 10));
+      for(auto i = 0; i != 3; ++i) {
+        auto list = transaction.append(parts.m_artboard,
+          make_header("List", make_translation(40 + 200 * i, 200)), Group());
+        transaction.append(list, make_header("First",
+          make_translation(0, 50)), make_rectangle_shape(100, 20));
+        transaction.append(list, make_header("Second",
+          make_translation(0, 80)), make_rectangle_shape(100, 20));
+        lists.push_back(list);
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(std::vector{
+      row, document.get(card).m_children.front()}, true,
+      estimate_text_bounds));
+    auto row_component = make_component(history, row);
+    auto card_component = make_component(history, card);
+    add_instance(history, row_component, lists[0], 0, 0);
+    add_instance(history, row_component, lists[1], 0, 0);
+    add_instance(history, card_component, lists[2], 0, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      lists, Orientation::VERTICAL, estimate_text_bounds));
+    auto list_component = make_component(history, lists[1]);
+    auto deep_component = make_component(history, lists[2]);
+    lists.push_back(add_instance(
+      history, list_component, parts.m_artboard, 640, 200));
+    lists.push_back(add_instance(
+      history, deep_component, parts.m_artboard, 840, 200));
+    auto get_places = [&] {
+      auto places = std::vector<double>();
+      for(auto& list : lists) {
+        auto& children = document.get(list).m_children;
+        places.push_back(get_world_bounds(document, children[1])->m_y);
+        places.push_back(get_world_bounds(document, children[0])->m_y);
+      }
+      return places;
+    };
+    auto grow = [&] (const NodeId& id) {
+      history.execute(make_bounds_command(
+        document, id, Rect(0, 0, 120, 50), estimate_text_bounds));
+    };
+    auto initial = get_places();
+    REQUIRE(initial ==
+      std::vector<double>({250, 280, 250, 280, 250, 280, 250, 280, 250, 280}));
+    grow(document.get(row).m_children.front());
+    auto pushed = get_places();
+    REQUIRE(pushed ==
+      std::vector<double>({260, 290, 260, 290, 250, 280, 260, 290, 250, 280}));
+    grow(document.get(document.get(card).m_children.front()).
+      m_children.front());
+    REQUIRE(get_places() ==
+      std::vector<double>({260, 290, 260, 290, 260, 290, 260, 290, 260, 290}));
+    REQUIRE(history.undo());
+    REQUIRE(get_places() == pushed);
+    REQUIRE(history.undo());
+    REQUIRE(get_places() == initial);
+    REQUIRE(history.redo());
+    REQUIRE(get_places() == pushed);
   }
 
   TEST_CASE("deleted_background_copy_in_other_stack") {
