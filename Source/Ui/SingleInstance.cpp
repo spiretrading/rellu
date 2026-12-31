@@ -34,11 +34,11 @@ bool SingleInstance::forward(const QStringList& paths) const {
     return false;
   }
   socket.write(encode_paths(paths));
-  if(!socket.waitForBytesWritten(TIMEOUT)) {
+  if(!socket.waitForBytesWritten(REPLY_TIMEOUT)) {
     return false;
   }
   while(socket.bytesAvailable() == 0) {
-    if(!socket.waitForReadyRead(TIMEOUT)) {
+    if(!socket.waitForReadyRead(REPLY_TIMEOUT)) {
       return false;
     }
   }

@@ -17,8 +17,14 @@ namespace Rellu {
   class SingleInstance {
     public:
 
-      /** The milliseconds a launch waits for the running instance. */
+      /** The milliseconds a launch waits to reach a running instance. */
       static constexpr auto TIMEOUT = 3000;
+
+      /**
+       * The milliseconds a launch waits for a running instance it reached to
+       * receive the files, long enough for one that is busy.
+       */
+      static constexpr auto REPLY_TIMEOUT = 30000;
 
       /**
        * Constructs a SingleInstance neither forwarding nor listening.

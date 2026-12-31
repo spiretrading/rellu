@@ -11,6 +11,7 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Geometry/BooleanOperation.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
@@ -157,16 +158,14 @@ namespace {
     return is_outlinable(document, node, outliner);
   }
 
-  const Style* find_style_source(
+  const Node* find_style_source(
       const Document& document, const std::vector<NodeId>& nodes) {
     for(auto& id : nodes) {
       auto& node = document.get(id);
-      if(auto shape = node.get_shape()) {
-        return &shape->m_style;
-      } else if(auto text = node.get_text()) {
-        return &text->m_style;
-      } else if(auto style = find_style_source(document, node.m_children)) {
-        return style;
+      if(node.get_shape() || node.get_text()) {
+        return &node;
+      } else if(auto source = find_style_source(document, node.m_children)) {
+        return source;
       }
     }
     return nullptr;
@@ -257,6 +256,54 @@ namespace {
     }
     stroke->m_alignment = alignment;
     transaction.replace_payload(id, std::move(payload));
+  }
+
+  void materialize_operand(const Document& document,
+      Transaction& transaction, const NodeId& id) {
+    if(auto& node = document.get(id); node.get_reference() &&
+        !find_instance(document, node.m_parent).is_nil()) {
+      materialize_reference(document, transaction, id);
+    }
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      materialize_operand(document, transaction, child);
+    }
+  }
+
+  void apply_look(const Document& document, Transaction& transaction,
+      const NodeId& id, const NodeHeader& source, const Style& style) {
+    auto children = document.get(id).m_children;
+    for(auto& child : children) {
+      apply_look(document, transaction, child, source, style);
+    }
+    if(!find_own_style(document.get(id))) {
+      return;
+    }
+    replace_fill(document, transaction, id, style.m_fill);
+    auto& node = document.get(id);
+    auto payload = node.m_payload;
+    if(auto shape = std::get_if<Box<Shape>>(&payload)) {
+      auto& target = shape->edit().m_style;
+      auto fill = target.m_fill;
+      target = style;
+      target.m_fill = std::move(fill);
+    } else if(auto text = std::get_if<Box<Text>>(&payload)) {
+      auto& target = text->edit().m_style;
+      auto is_stroked = target.m_stroke && target.m_stroke->m_is_enabled;
+      target.m_stroke = style.m_stroke;
+      if(target.m_stroke) {
+        target.m_stroke->m_is_enabled = is_stroked;
+      }
+      target.m_effects = style.m_effects;
+    }
+    auto header = node.m_header;
+    header.m_opacity = source.m_opacity;
+    header.m_blend_mode = source.m_blend_mode;
+    if(payload != node.m_payload) {
+      transaction.replace_payload(id, std::move(payload));
+    }
+    if(header != document.get(id).m_header) {
+      transaction.replace_header(std::move(header));
+    }
   }
 
   CommandFactory make_boolean_factory(
@@ -554,6 +601,44 @@ void ConvertToPathCommand::apply(
   }
 }
 
+void Rellu::adopt_compound_look(
+    const Document& document, Transaction& transaction, const NodeId& id) {
+  auto compound = static_cast<const Node*>(nullptr);
+  for(auto parent = document.find(document.get(id).m_parent); parent;
+      parent = document.find(parent->m_parent)) {
+    auto rendered = find_rendered_node(document, parent->get_id());
+    if(rendered && get_compound(*rendered)) {
+      compound = rendered;
+      break;
+    }
+  }
+  if(!compound) {
+    return;
+  }
+  auto header = compound->m_header;
+  auto style = compound->get_shape()->m_style;
+  auto adopt = [&] (this auto& self, const NodeId& id) -> void {
+    auto& node = document.get(id);
+    if(!node.get_group()) {
+      apply_look(document, transaction, id, header, style);
+      return;
+    }
+    auto is_instance = get_instance_role(node) != nullptr;
+    auto adopted = node.m_header;
+    adopted.m_opacity = header.m_opacity;
+    adopted.m_blend_mode = header.m_blend_mode;
+    if(adopted != node.m_header) {
+      transaction.replace_header(std::move(adopted));
+    }
+    if(!is_instance) {
+      for(auto& child : std::vector(document.get(id).m_children)) {
+        self(child);
+      }
+    }
+  };
+  adopt(id);
+}
+
 BooleanCommand::BooleanCommand(std::vector<NodeId> nodes,
   CompoundOperation operation, TextOutliner outliner) noexcept
   : m_nodes(std::move(nodes)),
@@ -580,8 +665,13 @@ void BooleanCommand::apply(
     }
   }
   sort_by_z_order(document, nodes);
+  for(auto& id : nodes) {
+    materialize_operand(document, transaction, id);
+  }
   auto [parent, index] = find_wrapper_placement(
     document, nodes, m_container, WrapperLevel::BOTTOMMOST);
+  m_unedited_mains = m_container ?
+    find_left_mains(document, nodes, parent) : std::vector<NodeId>();
   if(!invert(get_world_transform(document, parent))) {
     throw std::invalid_argument("The container's transform is singular.");
   }
@@ -592,9 +682,12 @@ void BooleanCommand::apply(
     make_node_name(document, std::string(localize("name", kind)) + ' ');
   header.m_stack_margin = get_wrapper_margin(document, parent, nodes);
   auto shape = Shape(CompoundShape(m_operation, Shared(Path())));
-  if(auto style = find_style_source(document, nodes)) {
-    shape.m_style = *style;
-    auto alignment = get_alignment(*style);
+  if(auto source = find_style_source(document, nodes)) {
+    auto look = source->m_header;
+    header.m_opacity = look.m_opacity;
+    header.m_blend_mode = look.m_blend_mode;
+    shape.m_style = *find_own_style(*source);
+    auto alignment = get_alignment(shape.m_style);
     if(has_varying_alignment(document, nodes, alignment)) {
       alignment = StrokeAlignment::CENTER;
     }
@@ -603,6 +696,9 @@ void BooleanCommand::apply(
     }
     if(shape.m_style.m_stroke) {
       shape.m_style.m_stroke->m_alignment = alignment;
+    }
+    for(auto& id : nodes) {
+      apply_look(document, transaction, id, look, shape.m_style);
     }
   }
   m_compound = transaction.insert(parent, index, std::move(header), shape);
@@ -620,6 +716,10 @@ void BooleanCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> BooleanCommand::get_selection() const {
   return std::vector{m_compound};
+}
+
+std::vector<NodeId> BooleanCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 SetCompoundOperationCommand::SetCompoundOperationCommand(

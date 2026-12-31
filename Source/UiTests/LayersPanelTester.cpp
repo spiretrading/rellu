@@ -536,6 +536,52 @@ TEST_SUITE("LayersPanel") {
       std::vector{editor.get_selection().get_primary(), last});
   }
 
+  TEST_CASE("search_cleared") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto outer = NodeId();
+    auto inner = NodeId();
+    auto entry = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outer = transaction.append(
+        ids.m_artboard, make_header("Outer"), Group());
+      inner = transaction.append(outer, make_header("Inner"), Group());
+      entry = transaction.append(
+        inner, make_header("Entry"), make_rectangle_shape(40, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.set_current(ids.m_background);
+    auto& view = panel.get_view();
+    auto is_expanded = [&] (const NodeId& id) {
+      return view.isExpanded(panel.get_model().find(id));
+    };
+    REQUIRE(is_expanded(ids.m_card));
+    REQUIRE(!is_expanded(outer));
+    panel.set_search("entry");
+    auto& results = panel.get_results();
+    results.setCurrentIndex(results.model()->index(1, LayersModel::NAME));
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{entry});
+    auto container = editor.get_context().get_container();
+    panel.set_search("");
+    REQUIRE(panel.get_scope() == ids.m_artboard);
+    REQUIRE(is_expanded(ids.m_card));
+    REQUIRE(is_expanded(outer));
+    REQUIRE(is_expanded(inner));
+    REQUIRE(view.selectionModel()->selectedRows(LayersModel::NAME) ==
+      QModelIndexList({panel.get_model().find(entry)}));
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{entry});
+    REQUIRE(editor.get_context().get_container() == container);
+    panel.set_search("entry");
+    editor.get_selection().clear();
+    panel.set_search("");
+    REQUIRE(panel.get_scope().is_nil());
+    REQUIRE(!is_expanded(ids.m_artboard));
+  }
+
   TEST_CASE("toggles") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -1214,7 +1260,7 @@ TEST_SUITE("LayersPanel") {
     context.enclose(std::vector<NodeId>());
     selection.select(ids.m_card);
     REQUIRE(model.find(layers[0]).isValid());
-    REQUIRE(panel.move({ids.m_ellipse}, cells[0], 1));
+    REQUIRE(!panel.move({ids.m_ellipse}, cells[0], 1));
     selection.select(ids.m_ellipse);
     require_selected(ids.m_ellipse);
   }

@@ -39,7 +39,9 @@ namespace {
 
   std::vector<QString> wrap(const QString& text, const QFont& font,
       double width) {
-    auto layout = QTextLayout(text, font);
+    auto broken_text = text;
+    broken_text.replace('\n', QChar::LineSeparator);
+    auto layout = QTextLayout(broken_text, font);
     auto option = QTextOption();
     option.setWrapMode(QTextOption::WordWrap);
     layout.setTextOption(option);

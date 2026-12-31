@@ -312,6 +312,34 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
+  TEST_CASE("grid_resize_locked_aspect") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto header = document.get(board.m_grid).m_header;
+    header.m_aspect_lock = Size(100, 40);
+    auto transaction = Transaction(document);
+    transaction.replace_header(header);
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_grid);
+    auto require_frame = [&] (Point position, Size size) {
+      REQUIRE(get_transform(document, board.m_grid) ==
+        make_translation(position.m_x, position.m_y));
+      REQUIRE(get_grid(document, board.m_grid).m_size == size);
+    };
+    drag(tools, Point(200, 120), Point(300, 120));
+    require_frame(Point(100, 80), Size(200, 80));
+    REQUIRE(document.get(board.m_grid).m_header.m_aspect_lock ==
+      Size(100, 40));
+    editor.undo();
+    require_frame(Point(100, 100), Size(100, 40));
+    drag(tools, Point(150, 140), Point(150, 180));
+    require_frame(Point(50, 100), Size(200, 80));
+  }
+
   TEST_CASE("grid_resize_snaps") {
     auto document = Document();
     auto board = build_board(document);

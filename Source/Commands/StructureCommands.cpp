@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -15,6 +16,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CopyNames.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/Detachment.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -37,17 +39,6 @@ namespace {
     for(auto node = document.find(id); node;
         node = document.find(node->m_parent)) {
       if(auto group = node->get_group(); group && group->m_component_instance) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool is_in_instance_or_grid(const Document& document, const NodeId& id) {
-    for(auto node = document.find(document.get(id).m_parent); node;
-        node = document.find(node->m_parent)) {
-      if(auto group = node->get_group(); group &&
-          (group->m_component_instance || group->m_repeat_grid)) {
         return true;
       }
     }
@@ -250,8 +241,13 @@ namespace {
       }
       if(group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
-          shape.m_id = NodeId();
+          remap(shape.m_id, mapping);
           auto ids = Mapping();
+          for(auto& id : get_ids(shape.m_layers)) {
+            auto renewed = id;
+            remap(renewed, mapping);
+            ids.emplace(id, renewed);
+          }
           shape.m_layers = renew_ids(shape.m_layers, ids);
         }
       }
@@ -279,6 +275,37 @@ namespace {
     }
   }
 
+  bool is_in_copy(const Document& document, const NodeId& id) {
+    auto host = find_instance(document, document.get(id).m_parent);
+    return !host.is_nil() &&
+      !get_instance_role(document.get(host))->m_is_main;
+  }
+
+  std::unique_ptr<Document> detach(
+      const Document& document, const std::vector<NodeId>& roots) {
+    if(std::ranges::none_of(roots, [&] (const auto& root) {
+          return is_in_copy(document, root);
+        })) {
+      return nullptr;
+    }
+    auto detached = detach_layers(document, roots);
+    if(!detached) {
+      return nullptr;
+    }
+    auto transaction = Transaction(*detached);
+    for(auto& root : roots) {
+      if(is_in_copy(document, root)) {
+        for(auto& role : find_detached_roles(*detached, root)) {
+          auto group = *detached->get(role.first).get_group();
+          group.m_component_instance = role.second;
+          transaction.replace_payload(role.first, std::move(group));
+        }
+      }
+    }
+    transaction.commit();
+    return detached;
+  }
+
   std::vector<NodeId> collect_subtree(const Document& document,
       const NodeId& root, Mapping& mapping, std::vector<NodeId>& trees) {
     auto subtree = std::vector<NodeId>();
@@ -292,6 +319,17 @@ namespace {
       }
       subtree.push_back(id);
       auto& node = document.get(id);
+      if(auto group = node.get_group(); group && group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          auto ids = get_ids(shape.m_layers);
+          ids.push_back(shape.m_id);
+          for(auto& id : ids) {
+            if(!id.is_nil()) {
+              mapping.emplace(id, generate_node_id());
+            }
+          }
+        }
+      }
       if(auto group = node.get_group(); group && group->m_component_instance) {
         for(auto& state : group->m_component_instance->m_states) {
           if(document.find(state.m_tree)) {
@@ -595,6 +633,23 @@ WrapperPlacement Rellu::find_wrapper_placement(const Document& document,
   return WrapperPlacement(parent, index);
 }
 
+std::vector<NodeId> Rellu::find_left_mains(const Document& document,
+    const std::vector<NodeId>& nodes, const NodeId& destination) {
+  auto mains = std::vector<NodeId>();
+  for(auto& id : nodes) {
+    auto instance = find_instance(document, document.get(id).m_parent);
+    while(!instance.is_nil() && instance != destination &&
+        !is_ancestor(document, instance, destination)) {
+      if(get_instance_role(document.get(instance))->m_is_main &&
+          std::ranges::find(mains, instance) == mains.end()) {
+        mains.push_back(instance);
+      }
+      instance = find_instance(document, document.get(instance).m_parent);
+    }
+  }
+  return mains;
+}
+
 GroupCommand::GroupCommand(std::vector<NodeId> nodes, TextMeasurer measurer)
   : GroupCommand(std::move(nodes), std::string(), std::move(measurer)) {}
 
@@ -643,6 +698,8 @@ void GroupCommand::apply(const Document& document, Transaction& transaction) {
     header.m_transform = get_transform(document, nodes.front());
   }
   m_group = transaction.insert(parent, index, std::move(header), Group());
+  m_unedited_mains = m_container ?
+    find_left_mains(document, nodes, parent) : std::vector<NodeId>();
   auto parents = get_parents(document, nodes);
   reparent(document, transaction, nodes, m_group, 0, false);
   remove_emptied(document, transaction, parents, EmptiedParents::GROUPS);
@@ -654,6 +711,10 @@ void GroupCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> GroupCommand::get_selection() const {
   return std::vector{m_group};
+}
+
+std::vector<NodeId> GroupCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 MaskCommand::MaskCommand(std::vector<NodeId> nodes, const NodeId& mask,
@@ -690,6 +751,7 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   }
   group.apply(document, transaction);
   m_group = group.get_group();
+  m_unedited_mains = group.get_unedited_mains();
   auto& mask_node = *find_rendered_node(document, m_mask);
   auto& source = *mask_node.get_shape();
   auto shape = MaskShape();
@@ -716,6 +778,10 @@ void MaskCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> MaskCommand::get_selection() const {
   return std::vector{m_group};
+}
+
+std::vector<NodeId> MaskCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
@@ -1096,17 +1162,20 @@ void DuplicateCommand::apply(
     return is_tree_root(document, id);
   });
   sort_by_z_order(document, roots);
+  auto detached = m_mode == DuplicateMode::CLONE ?
+    std::unique_ptr<Document>() : detach(document, roots);
+  auto& source = detached ? *detached : document;
   auto subtrees = std::vector<std::vector<NodeId>>();
   auto trees = std::vector<NodeId>();
   for(auto& root : roots) {
-    subtrees.push_back(collect_subtree(document, root, m_mapping, trees));
+    subtrees.push_back(collect_subtree(source, root, m_mapping, trees));
   }
   auto tree_subtrees = std::vector<std::vector<NodeId>>();
   for(auto i = std::size_t(0); i != trees.size(); ++i) {
     auto tree = trees[i];
     if(!m_mapping.contains(tree)) {
       tree_subtrees.push_back(
-        collect_subtree(document, tree, m_mapping, trees));
+        collect_subtree(source, tree, m_mapping, trees));
     }
   }
   auto is_placed = m_view && !roots.empty() &&
@@ -1129,7 +1198,7 @@ void DuplicateCommand::apply(
     if(is_placed) {
       index = get_artboard_index(document);
     }
-    auto copy = make_copy(document, root, m_mapping);
+    auto copy = make_copy(source, root, m_mapping);
     if(auto container = document.find(parent)) {
       if(auto group = container->get_group(); group && group->m_stack) {
         if(auto margin = group->m_stack->m_spacing.find(root);
@@ -1140,18 +1209,20 @@ void DuplicateCommand::apply(
     }
     m_copies.push_back(transaction.insert(
       parent, index, std::move(copy.first), std::move(copy.second)));
-    insert_descendants(document, transaction, subtree, m_mapping);
+    insert_descendants(source, transaction, subtree, m_mapping);
   }
   for(auto& subtree : tree_subtrees) {
-    auto copy = make_copy(document, subtree.front(), m_mapping);
+    auto copy = make_copy(source, subtree.front(), m_mapping);
     transaction.insert_root(std::move(copy.first), std::move(copy.second));
-    insert_descendants(document, transaction, subtree, m_mapping);
+    insert_descendants(source, transaction, subtree, m_mapping);
   }
-  auto interactions = document.get_prototype().m_interactions;
-  for(auto& interaction : interactions) {
-    if(m_mapping.contains(interaction.m_owner) &&
-        (m_mode != DuplicateMode::DESIGN ||
-          is_in_instance(document, interaction.m_owner))) {
+  auto owners = std::unordered_set<NodeId>();
+  for(auto& entry : m_mapping) {
+    owners.insert(entry.first);
+  }
+  for(auto& interaction : transaction.find_interactions(owners)) {
+    if(m_mode != DuplicateMode::DESIGN ||
+        is_in_instance(document, interaction.m_owner)) {
       interaction.m_id = NodeId();
       remap(interaction.m_owner, m_mapping);
       remap(interaction.m_action, m_mapping);
@@ -1164,11 +1235,7 @@ void DuplicateCommand::apply(
   if(m_mode == DuplicateMode::CLONE) {
     return;
   }
-  if(std::ranges::none_of(m_copies, [&] (const auto& copy) {
-        return is_in_instance_or_grid(document, copy);
-      })) {
-    m_kept = find_kept_interiors(document, m_copies);
-  }
+  m_kept = find_kept_interiors(document, m_copies);
   auto namer = CopyNamer();
   for(auto& copy : m_copies) {
     if(!is_placed) {

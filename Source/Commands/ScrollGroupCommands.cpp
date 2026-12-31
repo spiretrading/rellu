@@ -598,6 +598,7 @@ void ScrollGroupCommand::apply(
     const Document& document, Transaction& transaction) {
   m_group = NodeId();
   m_selection = std::nullopt;
+  m_unedited_mains.clear();
   auto nodes = get_top_level(document, m_nodes);
   if(nodes.empty()) {
     throw std::invalid_argument("There is nothing to scroll.");
@@ -623,6 +624,7 @@ void ScrollGroupCommand::apply(
   }
   group.apply(document, transaction);
   m_group = group.get_group();
+  m_unedited_mains = group.get_unedited_mains();
   set_direction(document, transaction, m_group, m_direction, true, m_measurer);
   m_selection = std::vector{m_group};
 }
@@ -633,6 +635,10 @@ void ScrollGroupCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> ScrollGroupCommand::get_selection() const {
   return m_selection;
+}
+
+std::vector<NodeId> ScrollGroupCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 SetScrollViewportCommand::SetScrollViewportCommand(

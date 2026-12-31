@@ -1323,6 +1323,17 @@ void LayersPanel::synchronize() {
   }
   auto guard = Guard(m_is_synchronizing);
   show_cells();
+  auto primary = select_rows();
+  on_current(primary);
+  if(primary.isValid()) {
+    m_view->scrollTo(primary);
+  }
+  if(is_searching()) {
+    select_results();
+  }
+}
+
+QModelIndex LayersPanel::select_rows() {
   auto& selection = m_editor->get_selection();
   auto items = QItemSelection();
   for(auto& id : selection.get_nodes()) {
@@ -1343,13 +1354,7 @@ void LayersPanel::synchronize() {
   if(primary.isValid()) {
     model->setCurrentIndex(primary, QItemSelectionModel::NoUpdate);
   }
-  on_current(primary);
-  if(primary.isValid()) {
-    m_view->scrollTo(primary);
-  }
-  if(is_searching()) {
-    select_results();
-  }
+  return primary;
 }
 
 bool LayersPanel::show_cells() {
@@ -1454,6 +1459,7 @@ void LayersPanel::on_current(const QModelIndex& index) {
 }
 
 void LayersPanel::update_scope() {
+  auto was_filtered = false;
   auto document = m_model->get_document();
   auto scope = NodeId();
   auto is_searching = this->is_searching();
@@ -1478,9 +1484,7 @@ void LayersPanel::update_scope() {
       std::vector<ResultsModel::Row>());
     m_matches.clear();
     m_is_results_stale = true;
-    m_view->collapseAll();
-    m_scope = NodeId();
-    m_view->setRootIndex(QModelIndex());
+    was_filtered = true;
   }
   if(document && !m_current.is_nil() && document->find(m_current)) {
     auto artboard = find_artboard(*document, m_current);
@@ -1515,6 +1519,9 @@ void LayersPanel::update_scope() {
       document->get_canvas().end(), [&] (const auto& id) {
         return static_cast<bool>(document->get(id).get_artboard());
       });
+  if(was_filtered && m_scope.is_nil() && !is_canvas) {
+    m_view->collapseAll();
+  }
   m_view->setItemsExpandable(!m_scope.is_nil() || is_canvas);
   if(is_canvas) {
     m_heading->setText(translate("layers", "CANVAS"));
@@ -1533,6 +1540,13 @@ void LayersPanel::update_scope() {
       get_display_name(*document, document->get(m_scope)).toUpper());
     m_back->setVisible(true);
     m_heading->setContentsMargins(GROUP_HEADING_INDENT, 0, 0, 0);
+  }
+  if(was_filtered && m_editor) {
+    auto guard = Guard(m_is_synchronizing);
+    show_cells();
+    if(auto primary = select_rows(); primary.isValid()) {
+      m_view->scrollTo(primary);
+    }
   }
 }
 

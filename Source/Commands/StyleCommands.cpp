@@ -1,4 +1,5 @@
 #include <unordered_set>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 
 using namespace Rellu;
@@ -19,14 +20,39 @@ namespace {
     }
   }
 
-  std::vector<NodeId> get_styled(
-      const Document& document, const std::vector<NodeId>& nodes) {
-    auto visited = std::unordered_set<NodeId>();
-    auto targets = std::vector<NodeId>();
-    for(auto& id : nodes) {
-      collect_styled(document, id, visited, targets);
+  NodeId find_outermost_compound(const Document& document, const NodeId& id) {
+    auto compound = NodeId();
+    for(auto node = document.find(id); node;
+        node = document.find(node->m_parent)) {
+      auto rendered = find_rendered_node(document, node->get_id());
+      auto shape = rendered ? rendered->get_shape() : nullptr;
+      if(shape && std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+        compound = node->get_id();
+      }
     }
-    return targets;
+    return compound;
+  }
+
+  void append_compound(const Document& document, Transaction& transaction,
+      const NodeId& id, std::vector<NodeId>& targets) {
+    if(auto& node = document.get(id); node.get_reference() &&
+        !find_instance(document, node.m_parent).is_nil()) {
+      materialize_reference(document, transaction, id);
+    }
+    targets.push_back(id);
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      append_compound(document, transaction, child, targets);
+    }
+  }
+
+  std::vector<NodeId> get_styled(const Document& document,
+      Transaction& transaction, const std::vector<NodeId>& nodes) {
+    auto visited = std::unordered_set<NodeId>();
+    auto styled = std::vector<NodeId>();
+    for(auto& id : nodes) {
+      collect_styled(document, id, visited, styled);
+    }
+    return extend_to_compounds(document, transaction, styled);
   }
 
   template<typename T>
@@ -57,6 +83,55 @@ namespace {
   }
 }
 
+std::vector<NodeId> Rellu::extend_to_compounds(const Document& document,
+    Transaction& transaction, const std::vector<NodeId>& nodes) {
+  auto compounds = std::unordered_set<NodeId>();
+  auto targets = std::vector<NodeId>();
+  for(auto& id : nodes) {
+    auto compound = find_outermost_compound(document, id);
+    if(compound.is_nil()) {
+      targets.push_back(id);
+    } else if(compounds.insert(compound).second) {
+      append_compound(document, transaction, compound, targets);
+    }
+  }
+  return targets;
+}
+
+void Rellu::replace_fill(const Document& document, Transaction& transaction,
+    const NodeId& id, const Fill& fill) {
+  auto& node = document.get(id);
+  if(auto shape = node.get_shape()) {
+    if(std::holds_alternative<LineShape>(shape->m_geometry)) {
+      return;
+    }
+    if(shape->m_style.m_fill != fill) {
+      auto payload = *shape;
+      payload.m_style.m_fill = fill;
+      transaction.replace_payload(id, std::move(payload));
+    }
+  } else if(auto text = node.get_text();
+      text && !std::holds_alternative<GradientFill>(fill)) {
+    auto payload = *text;
+    payload.m_style.m_fill = fill;
+    if(auto solid = std::get_if<SolidFill>(&fill)) {
+      payload.m_base_style.m_color = solid->m_color;
+      for(auto& run : payload.m_runs) {
+        run.m_style.m_color = solid->m_color;
+      }
+    }
+    if(payload != *text) {
+      transaction.replace_payload(id, std::move(payload));
+    }
+  } else if(auto artboard = node.get_artboard()) {
+    if(artboard->m_background != fill) {
+      auto payload = *artboard;
+      payload.m_background = fill;
+      transaction.replace_payload(id, std::move(payload));
+    }
+  }
+}
+
 SetFillCommand::SetFillCommand(std::vector<NodeId> nodes, Fill fill) noexcept
   : SetFillCommand(std::move(nodes), std::move(fill), "Change Fill") {}
 
@@ -71,37 +146,8 @@ std::string SetFillCommand::get_label() const {
 }
 
 void SetFillCommand::apply(const Document& document, Transaction& transaction) {
-  for(auto& id : get_styled(document, m_nodes)) {
-    auto& node = document.get(id);
-    if(auto shape = node.get_shape()) {
-      if(std::holds_alternative<LineShape>(shape->m_geometry)) {
-        continue;
-      }
-      if(shape->m_style.m_fill != m_fill) {
-        auto payload = *shape;
-        payload.m_style.m_fill = m_fill;
-        transaction.replace_payload(id, std::move(payload));
-      }
-    } else if(auto text = node.get_text();
-        text && !std::holds_alternative<GradientFill>(m_fill)) {
-      auto payload = *text;
-      payload.m_style.m_fill = m_fill;
-      if(auto solid = std::get_if<SolidFill>(&m_fill)) {
-        payload.m_base_style.m_color = solid->m_color;
-        for(auto& run : payload.m_runs) {
-          run.m_style.m_color = solid->m_color;
-        }
-      }
-      if(payload != *text) {
-        transaction.replace_payload(id, std::move(payload));
-      }
-    } else if(auto artboard = node.get_artboard()) {
-      if(artboard->m_background != m_fill) {
-        auto payload = *artboard;
-        payload.m_background = m_fill;
-        transaction.replace_payload(id, std::move(payload));
-      }
-    }
+  for(auto& id : get_styled(document, transaction, m_nodes)) {
+    replace_fill(document, transaction, id, m_fill);
   }
 }
 
@@ -125,7 +171,7 @@ std::string SetStrokeCommand::get_label() const {
 
 void SetStrokeCommand::apply(
     const Document& document, Transaction& transaction) {
-  for(auto& id : get_styled(document, m_nodes)) {
+  for(auto& id : get_styled(document, transaction, m_nodes)) {
     auto& node = document.get(id);
     if(auto shape = node.get_shape()) {
       auto payload = *shape;

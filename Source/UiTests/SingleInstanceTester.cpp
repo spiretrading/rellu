@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QThread>
 #include <QUuid>
 #include "Rellu/Ui/SingleInstance.hpp"
 
@@ -17,7 +18,7 @@ namespace {
   void wait_until(const auto& condition) {
     auto timer = QElapsedTimer();
     timer.start();
-    while(!condition() && timer.elapsed() < 2 * SingleInstance::TIMEOUT) {
+    while(!condition() && timer.elapsed() < 2 * SingleInstance::REPLY_TIMEOUT) {
       QApplication::processEvents(QEventLoop::AllEvents, 10);
     }
   }
@@ -68,5 +69,30 @@ TEST_SUITE("SingleInstance") {
       REQUIRE(received.back() == paths);
     }
     REQUIRE(received.size() == 2);
+  }
+
+  TEST_CASE("forward_to_busy_instance") {
+    auto key = make_test_key();
+    auto running = SingleInstance(key);
+    auto received = std::vector<QStringList>();
+    REQUIRE(running.listen([&] (const auto& paths) {
+      received.push_back(paths);
+    }));
+    auto is_done = std::atomic_bool(false);
+    auto is_forwarded = std::atomic_bool(false);
+    auto paths = QStringList({"C:\\Designs\\A.xd"});
+    auto launch = std::thread([&] {
+      is_forwarded = SingleInstance(key).forward(paths);
+      is_done = true;
+    });
+    QThread::msleep(SingleInstance::TIMEOUT + 1000);
+    auto is_waiting = !is_done.load();
+    wait_until([&] {
+      return is_done.load();
+    });
+    launch.join();
+    REQUIRE(is_waiting);
+    REQUIRE(is_forwarded);
+    REQUIRE(received == std::vector{paths});
   }
 }

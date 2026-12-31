@@ -44,6 +44,18 @@ namespace {
     return group && group->m_repeat_grid;
   }
 
+  NodeId find_enclosing_cell(const Document& document, const NodeId& id) {
+    auto cell = document.find(id);
+    while(cell) {
+      auto parent = document.find(cell->m_parent);
+      if(parent && is_grid(document, *parent)) {
+        return cell->get_id();
+      }
+      cell = parent;
+    }
+    return NodeId();
+  }
+
   std::unordered_set<NodeId> make_set(
       const std::vector<NodeId>& ids, std::size_t first, std::size_t last) {
     return std::unordered_set<NodeId>(
@@ -495,11 +507,14 @@ bool LayersModel::is_movable(
       return false;
     }
   }
+  auto cell = find_enclosing_cell(*m_document, parent);
   for(auto& id : nodes) {
     auto node = m_document->find(id);
     if(!node || (node->m_parent.is_nil() && !m_document->is_on_canvas(id))) {
       return false;
     } else if(container && node->get_artboard()) {
+      return false;
+    } else if(find_enclosing_cell(*m_document, node->m_parent) != cell) {
       return false;
     }
     if(auto owner = m_document->find(node->m_parent)) {

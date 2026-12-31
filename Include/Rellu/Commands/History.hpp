@@ -292,6 +292,7 @@ namespace Rellu {
       std::vector<NodeId> m_kept;
       std::unordered_map<NodeId, bool> m_grids;
       std::vector<NodeId> m_placed;
+      std::unordered_set<NodeId> m_unedited_mains;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
       std::optional<Point> m_pointer;

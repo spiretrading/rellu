@@ -899,7 +899,7 @@ void EditActions::paste_appearance() {
     }
     if(auto command = m_clipboard.make_paste_appearance_command(
         get_editable(m_editor->get_document(),
-          m_editor->get_selection().get_nodes()))) {
+          m_editor->get_selection().get_nodes()), m_measurer)) {
       m_editor->execute(std::move(command));
       remember_text(*m_editor);
     }

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 #include "Rellu/Rendering/CanvasRenderer.hpp"
@@ -17,6 +18,7 @@ CanvasRenderer::CanvasRenderer()
     m_descriptor(nullptr),
     m_sample_count(1),
     m_is_initialized(false),
+    m_is_overlay_initialized(false),
     m_is_prepared(false),
     m_is_complete(true),
     m_scale(0) {}
@@ -106,12 +108,17 @@ void CanvasRenderer::initialize(
   m_is_initialized = false;
   m_tiles.initialize(rhi, descriptor, sample_count);
   m_overlays.initialize(rhi);
+  m_overlay_regions.initialize(rhi);
+  m_is_overlay_initialized = false;
   m_converter.initialize(rhi);
   m_is_prepared = false;
 }
 
 void CanvasRenderer::release() {
   m_converter.release();
+  m_overlay_regions.release();
+  m_overlay_paths.release();
+  m_is_overlay_initialized = false;
   m_overlays.release();
   m_tiles.release();
   m_paths.release();
@@ -129,8 +136,7 @@ void CanvasRenderer::render(
     m_tiles.render(buffer, target, *m_drawing, view, m_background);
     m_is_complete = m_tiles.is_complete();
     m_is_prepared = false;
-    m_converter.render(buffer, target);
-    m_overlays.render(buffer, target, scale, m_overlay);
+    render_overlay(buffer, target, scale, view);
     return;
   }
   m_is_complete = true;
@@ -153,8 +159,7 @@ void CanvasRenderer::render(
     m_scale = scale;
   }
   get_paths().render(buffer, target, m_background, batch);
-  m_converter.render(buffer, target);
-  m_overlays.render(buffer, target, scale, m_overlay);
+  render_overlay(buffer, target, scale, view);
 }
 
 void CanvasRenderer::render(QRhiCommandBuffer& buffer, QRhiTexture& texture,
@@ -204,4 +209,35 @@ PathRenderer& CanvasRenderer::get_paths() {
     m_is_initialized = true;
   }
   return m_paths;
+}
+
+void CanvasRenderer::render_overlay(QRhiCommandBuffer& buffer,
+    QRhiRenderTarget& target, double scale, Matrix view) {
+  if(!m_overlay.m_drawing.empty()) {
+    if(is_tileable(view)) {
+      view.m_tx = std::round(view.m_tx);
+      view.m_ty = std::round(view.m_ty);
+    }
+    auto size = target.pixelSize();
+    auto drawing = Drawing();
+    drawing.set_lists(
+      {std::make_shared<const DrawList>(m_overlay.m_drawing)});
+    auto bounds = inflate(view.map(drawing.get_bounds()), 1);
+    auto region = (QRectF(bounds.m_x, bounds.m_y, bounds.m_width,
+      bounds.m_height) & QRectF(QPointF(0, 0), QSizeF(size))).toAlignedRect();
+    if(!region.isEmpty()) {
+      if(!m_is_overlay_initialized) {
+        m_overlay_paths.initialize(*m_rhi, *m_descriptor, m_sample_count);
+        m_is_overlay_initialized = true;
+      }
+      auto batch = m_rhi->nextResourceUpdateBatch();
+      m_overlay_paths.prepare(
+        *batch, to_sequence(m_overlay.m_drawing), view, size, region);
+      m_overlay_paths.render(buffer, QColor(0, 0, 0, 0), batch);
+      m_overlay_regions.render(
+        buffer, target, m_overlay_paths.get_region_texture(), region);
+    }
+  }
+  m_converter.render(buffer, target);
+  m_overlays.render(buffer, target, scale, m_overlay);
 }

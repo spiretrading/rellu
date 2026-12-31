@@ -5,11 +5,13 @@
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/BooleanOperation.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -611,6 +613,132 @@ TEST_SUITE("PathCommands") {
       std::vector{board.m_ellipse, board.m_line}));
     REQUIRE(document.get(static_cast<const BooleanCommand*>(
       second)->get_compound()).m_header.m_name == "Union 2");
+  }
+
+  TEST_CASE("boolean_look") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto style = get_shape(document, board.m_bottom).m_style;
+    style.m_fill = SolidFill(make_color(200, 60, 60));
+    style.m_stroke = Stroke(make_color(0, 90, 0), 3);
+    style.m_effects.push_back(
+      DropShadow(Point(0, 3), 6, make_color(0, 0, 0), true));
+    {
+      auto transaction = Transaction(document);
+      auto bottom = get_shape(document, board.m_bottom);
+      bottom.m_style = style;
+      transaction.replace_payload(board.m_bottom, bottom);
+      auto header = document.get(board.m_bottom).m_header;
+      header.m_opacity = 0.5;
+      header.m_blend_mode = BlendMode::MULTIPLY;
+      transaction.replace_header(header);
+      auto top = get_shape(document, board.m_top);
+      top.m_style.m_fill = SolidFill(make_color(60, 60, 200));
+      top.m_style.m_stroke = std::nullopt;
+      transaction.replace_payload(board.m_top, top);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_top, board.m_ellipse})))->get_group();
+    auto recorded = require_undoable(history, registry.make(
+      "object.path.subtract", document, std::vector{group, board.m_bottom}));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    for(auto& shape : {id, board.m_bottom, board.m_top, board.m_ellipse}) {
+      REQUIRE(get_shape(document, shape).m_style == style);
+      REQUIRE(document.get(shape).m_header.m_opacity == 0.5);
+      REQUIRE(document.get(shape).m_header.m_blend_mode ==
+        BlendMode::MULTIPLY);
+    }
+    REQUIRE(document.get(group).m_header.m_opacity == 1);
+  }
+
+  TEST_CASE("boolean_style") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    auto combine = [&] (std::vector<NodeId> nodes) {
+      return static_cast<const BooleanCommand*>(history.execute(registry.make(
+        "object.path.add", document, std::move(nodes))))->get_compound();
+    };
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_top, board.m_ellipse})))->get_group();
+    auto inner = combine({group, board.m_bottom});
+    auto other = static_cast<const DuplicateCommand*>(history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{inner})))->
+        get_copies().front();
+    auto outer = combine({inner, other});
+    auto shapes = std::vector{
+      outer, inner, board.m_bottom, board.m_top, board.m_ellipse};
+    auto blue = Fill(SolidFill(make_color(0, 0, 255)));
+    require_undoable(
+      history, std::make_unique<SetFillCommand>(std::vector{outer}, blue));
+    for(auto& shape : shapes) {
+      REQUIRE(get_shape(document, shape).m_style.m_fill == blue);
+    }
+    auto edit = StrokeEdit();
+    edit.m_color = make_color(255, 0, 0);
+    edit.m_width = 7;
+    require_undoable(history,
+      std::make_unique<SetStrokeCommand>(std::vector{board.m_top}, edit));
+    for(auto& shape : shapes) {
+      auto& stroke = get_shape(document, shape).m_style.m_stroke;
+      REQUIRE(stroke);
+      REQUIRE(stroke->m_color == make_color(255, 0, 0));
+      REQUIRE(stroke->m_width == 7);
+    }
+  }
+
+  TEST_CASE("boolean_opacity_blend_mode_and_effects") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    auto combine = [&] (std::vector<NodeId> nodes) {
+      return static_cast<const BooleanCommand*>(history.execute(registry.make(
+        "object.path.add", document, std::move(nodes))))->get_compound();
+    };
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_top, board.m_ellipse})))->get_group();
+    auto inner = combine({group, board.m_bottom});
+    auto other = static_cast<const DuplicateCommand*>(history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{inner})))->
+        get_copies().front();
+    auto outer = combine({inner, other});
+    auto shapes = std::vector{
+      outer, inner, board.m_bottom, board.m_top, board.m_ellipse};
+    for(auto& id : {board.m_top, outer}) {
+      auto opacity = id == outer ? 0.25 : 0.5;
+      require_undoable(history,
+        std::make_unique<SetOpacityCommand>(std::vector{id}, opacity));
+      auto mode = id == outer ? BlendMode::SCREEN : BlendMode::MULTIPLY;
+      require_undoable(history,
+        std::make_unique<SetBlendModeCommand>(std::vector{id}, mode));
+      auto edit = EffectEdit();
+      edit.m_blur = id == outer ? 4 : 9;
+      require_undoable(history, std::make_unique<SetEffectCommand>(
+        std::vector{id}, EffectKind::DROP_SHADOW, edit));
+      for(auto& shape : shapes) {
+        auto& header = document.get(shape).m_header;
+        REQUIRE(header.m_opacity == opacity);
+        REQUIRE(header.m_blend_mode == mode);
+        auto effect = find_effect(get_shape(document, shape).m_style.m_effects,
+          EffectKind::DROP_SHADOW);
+        REQUIRE(effect);
+        REQUIRE(std::get<DropShadow>(*effect).m_blur == *edit.m_blur);
+      }
+      REQUIRE(document.get(group).m_header.m_opacity == 1);
+      REQUIRE(document.get(group).m_header.m_blend_mode == BlendMode::NORMAL);
+    }
   }
 
   TEST_CASE("boolean_stroke_positions") {

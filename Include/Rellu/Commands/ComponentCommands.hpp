@@ -45,6 +45,7 @@ namespace Rellu {
       void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
       std::vector<NodeId> get_placed() const override;
+      std::vector<NodeId> get_unedited_mains() const override;
 
     private:
       std::vector<NodeId> m_nodes;
@@ -53,6 +54,7 @@ namespace Rellu {
       ComponentId m_component;
       NodeId m_main;
       std::vector<NodeId> m_placed;
+      std::vector<NodeId> m_unedited_mains;
   };
 
   /**

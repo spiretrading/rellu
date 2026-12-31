@@ -24,7 +24,7 @@ namespace Rellu {
    * Renders the contents of the canvas: either a draw list, rendered whole
    * every time the frame changes, or a drawing, rendered through a
    * TileCache so that a frame renders only what it has not drawn before,
-   * with an overlay drawn over it in screen space.
+   * with an overlay drawn over it.
    */
   class CanvasRenderer : public Renderer {
     public:
@@ -104,8 +104,9 @@ namespace Rellu {
 
       /**
        * Sets the conversion of the colors drawn from sRGB to a display's,
-       * which applies to the background and what is drawn over it but not
-       * to the overlay, and never redraws the drawing's tiles.
+       * which applies to the background and what is drawn over it and to the
+       * overlay's drawing but not to its images and shapes, and never redraws
+       * the drawing's tiles.
        * @param conversion The conversion, or null to draw colors as they are.
        */
       void set_conversion(std::shared_ptr<const DisplayConversion> conversion);
@@ -137,6 +138,8 @@ namespace Rellu {
       PathRenderer m_paths;
       TileCache m_tiles;
       OverlayRenderer m_overlays;
+      PathRenderer m_overlay_paths;
+      OverlayRenderer m_overlay_regions;
       DisplayConverter m_converter;
       CanvasOverlay m_overlay;
       std::shared_ptr<const DrawList> m_list;
@@ -149,12 +152,15 @@ namespace Rellu {
       QRhiRenderPassDescriptor* m_descriptor;
       int m_sample_count;
       bool m_is_initialized;
+      bool m_is_overlay_initialized;
       bool m_is_prepared;
       bool m_is_complete;
       QSize m_size;
       double m_scale;
 
       PathRenderer& get_paths();
+      void render_overlay(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
+        double scale, Matrix view);
   };
 }
 

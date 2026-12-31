@@ -155,6 +155,16 @@ namespace Rellu {
     WrapperLevel level = WrapperLevel::TOPMOST);
 
   /**
+   * Finds the main components that layers leave without being edited when a
+   * new node outside of them wraps the layers.
+   * @param document The document holding the layers.
+   * @param nodes The layers.
+   * @param destination The parent of the new node.
+   */
+  std::vector<NodeId> find_left_mains(const Document& document,
+    const std::vector<NodeId>& nodes, const NodeId& destination);
+
+  /**
    * Groups nodes, labelled Group. The group goes where find_wrapper_placement
    * places it, and every node keeps where it appears on the canvas. A parent
    * other than an artboard that the nodes leave empty is removed as
@@ -188,6 +198,7 @@ namespace Rellu {
       void apply(const Document& document, Transaction& transaction) override;
       void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
+      std::vector<NodeId> get_unedited_mains() const override;
 
     private:
       std::vector<NodeId> m_nodes;
@@ -195,6 +206,7 @@ namespace Rellu {
       TextMeasurer m_measurer;
       std::optional<NodeId> m_container;
       NodeId m_group;
+      std::vector<NodeId> m_unedited_mains;
   };
 
   /**
@@ -223,6 +235,7 @@ namespace Rellu {
       void apply(const Document& document, Transaction& transaction) override;
       void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
+      std::vector<NodeId> get_unedited_mains() const override;
 
     private:
       std::vector<NodeId> m_nodes;
@@ -230,6 +243,7 @@ namespace Rellu {
       TextMeasurer m_measurer;
       std::optional<NodeId> m_container;
       NodeId m_group;
+      std::vector<NodeId> m_unedited_mains;
   };
 
   /**

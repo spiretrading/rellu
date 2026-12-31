@@ -4,6 +4,7 @@
 #include <numbers>
 #include <optional>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/ArtboardCommands.hpp"
@@ -920,14 +921,12 @@ std::vector<NodeId> Rellu::settle_nodes(const Document& document,
       [&] (const auto& target) { return target.first == id; });
   };
   auto artboards = std::vector<NodeId>();
-  auto checked = std::vector<NodeId>();
+  auto checked = std::unordered_set<NodeId>();
   for(auto& id : nodes) {
     auto top = find_top_level(document, id);
-    if(top.is_nil() ||
-        std::find(checked.begin(), checked.end(), top) != checked.end()) {
+    if(top.is_nil() || !checked.insert(top).second) {
       continue;
     }
-    checked.push_back(top);
     if(document.get(top).get_artboard()) {
       artboards.push_back(top);
       continue;

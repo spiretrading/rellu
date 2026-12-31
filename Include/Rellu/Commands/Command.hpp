@@ -72,6 +72,13 @@ namespace Rellu {
       virtual std::vector<NodeId> get_placed() const;
 
       /**
+       * Returns the main components the last application took layers out of
+       * without editing them, whose components and other instances keep
+       * those layers, as Adobe XD keeps them.
+       */
+      virtual std::vector<NodeId> get_unedited_mains() const;
+
+      /**
        * Returns the nodes the last application set, whether or not their
        * values changed, which layouts treat as edited.
        */

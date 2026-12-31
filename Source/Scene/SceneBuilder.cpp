@@ -1436,16 +1436,21 @@ void SceneBuilder::mark_ancestors(const Node& node) {
       auto& tree = subtree->second;
       tree.m_is_stale = true;
       auto& siblings = parent->m_children;
-      auto index = static_cast<std::size_t>(std::distance(siblings.begin(),
-        std::find(siblings.begin(), siblings.end(), child->get_id())));
+      auto contains = [&] (std::size_t begin, std::size_t end) {
+        auto last = siblings.begin() + std::min(end, siblings.size());
+        return std::find(siblings.begin() + std::min(begin, siblings.size()),
+          last, child->get_id()) != last;
+      };
       auto segment = std::find_if(tree.m_segments.begin(),
         tree.m_segments.end(), [&] (const auto& segment) {
-          return segment.m_begin <= index && index < segment.m_end;
+          return !segment.m_is_stale &&
+            contains(segment.m_begin, segment.m_end);
         });
-      if(segment == tree.m_segments.end()) {
-        forget(parent->get_id());
-      } else {
+      if(segment != tree.m_segments.end()) {
         segment->m_is_stale = true;
+      } else if(contains(tree.m_segments.empty() ?
+          0 : tree.m_segments.back().m_end, siblings.size())) {
+        forget(parent->get_id());
       }
     }
     child = parent;

@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include <utility>
 #include "Rellu/Commands/EffectCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 
 using namespace Rellu;
 
@@ -119,7 +120,7 @@ std::string SetEffectCommand::get_label() const {
 void SetEffectCommand::apply(
     const Document& document, Transaction& transaction) {
   auto visited = std::unordered_set<NodeId>();
-  for(auto& id : m_nodes) {
+  for(auto& id : extend_to_compounds(document, transaction, m_nodes)) {
     auto node = document.find(id);
     if(!node || !visited.insert(id).second) {
       continue;

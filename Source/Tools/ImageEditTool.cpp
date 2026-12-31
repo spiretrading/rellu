@@ -349,12 +349,17 @@ void ImageEditTool::draw(
   auto outline = to_path(shape.m_geometry);
   auto bounds = get_bounds(outline);
   auto view = context.get_view() * placement->m_transform;
-  if(auto ghost = get_ghost(placement->m_image)) {
-    auto image = OverlayImage(ghost);
-    image.m_transform = view * get_image_transform(
-      std::get<ImageFill>(shape.m_style.m_fill), bounds, ghost->size());
-    overlay.m_images.push_back(std::move(image));
-  }
+  auto paint = ImagePaint(placement->m_image, get_image_transform(
+    std::get<ImageFill>(shape.m_style.m_fill), bounds,
+    placement->m_image->get_size()));
+  auto ghost = paint;
+  ghost.m_opacity = GHOST_OPACITY;
+  overlay.m_drawing.push_back(FillCommand(
+    std::make_shared<const Path>(make_rectangle(placement->m_frame)),
+    placement->m_transform, std::move(ghost)));
+  overlay.m_drawing.push_back(FillCommand(
+    std::make_shared<const Path>(outline), placement->m_transform,
+    std::move(paint)));
   draw_path_outline(transform(make_rectangle(
     unite(bounds, placement->m_frame)), view), CONTEXT_COLOR, overlay);
   draw_path_outline(transform(outline, view), SHAPE_COLOR, overlay);
@@ -421,34 +426,6 @@ std::optional<ImageEditTool::Placement> ImageEditTool::load(
   return Placement(std::move(*target), std::move(image), transform, natural,
     Rect(center.m_x - width / 2, center.m_y - height / 2, width, height),
     is_proportional);
-}
-
-std::shared_ptr<const QImage> ImageEditTool::get_ghost(
-    const std::shared_ptr<const ImageSource>& image) const {
-  if(m_ghost_source == image) {
-    return m_ghost;
-  }
-  m_ghost_source = image;
-  m_ghost = nullptr;
-  auto source = image->get_premultiplied();
-  if(!source || source->isNull()) {
-    return nullptr;
-  }
-  auto ghost = *source;
-  if(std::max(ghost.width(), ghost.height()) > GHOST_SIZE) {
-    ghost = ghost.scaled(GHOST_SIZE, GHOST_SIZE, Qt::KeepAspectRatio,
-      Qt::SmoothTransformation);
-  }
-  ghost.convertTo(QImage::Format_RGBA8888_Premultiplied);
-  for(auto y = 0; y != ghost.height(); ++y) {
-    auto line = ghost.scanLine(y);
-    std::transform(line, line + 4 * ghost.width(), line,
-      [] (auto value) {
-        return static_cast<uchar>(std::lround(value * GHOST_OPACITY));
-      });
-  }
-  m_ghost = std::make_shared<const QImage>(std::move(ghost));
-  return m_ghost;
 }
 
 void ImageEditTool::drag_image(
@@ -594,7 +571,5 @@ void ImageEditTool::exit(ToolContext& context) {
   finish(context);
   m_target = std::nullopt;
   m_hover = std::nullopt;
-  m_ghost_source = nullptr;
-  m_ghost = nullptr;
   context.request_tool("select");
 }

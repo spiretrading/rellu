@@ -2,6 +2,7 @@
 #define RELLU_MODEL_TRANSACTION_HPP
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -121,6 +122,15 @@ namespace Rellu {
        * @param payload The new payload.
        */
       void replace_payload(const NodeId& id, Payload payload);
+
+      /**
+       * Edits the role that a group plays as an instance of a component.
+       * Throws std::invalid_argument if the node isn't an instance.
+       * @param id The instance's id.
+       * @param edit The function changing the role.
+       */
+      void edit_instance(const NodeId& id,
+        const std::function<void (ComponentInstance&)>& edit);
 
       /**
        * Replaces a node's header and payload, whose kind may differ from the
