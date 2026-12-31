@@ -1,6 +1,7 @@
 #ifndef RELLU_MODEL_NODE_ID_HPP
 #define RELLU_MODEL_NODE_ID_HPP
 #include <array>
+#include <bit>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -35,9 +36,11 @@ namespace Rellu {
       /** Returns <code>true</code> iff every byte is zero. */
       constexpr bool is_nil() const;
 
+      constexpr bool operator ==(const NodeId& id) const;
       auto operator <=>(const NodeId&) const = default;
 
     private:
+      using Words = std::array<std::uint64_t, 2>;
       std::array<std::uint8_t, SIZE> m_bytes;
   };
 
@@ -102,26 +105,24 @@ namespace Rellu {
   }
 
   constexpr bool NodeId::is_nil() const {
-    for(auto byte : m_bytes) {
-      if(byte != 0) {
-        return false;
-      }
-    }
-    return true;
+    auto words = std::bit_cast<Words>(m_bytes);
+    return (words[0] | words[1]) == 0;
+  }
+
+  constexpr bool NodeId::operator ==(const NodeId& id) const {
+    auto left = std::bit_cast<Words>(m_bytes);
+    auto right = std::bit_cast<Words>(id.m_bytes);
+    return ((left[0] ^ right[0]) | (left[1] ^ right[1])) == 0;
   }
 }
 
 template<>
 struct std::hash<Rellu::NodeId> {
   std::size_t operator ()(const Rellu::NodeId& id) const noexcept {
-    auto& bytes = id.get_bytes();
-    auto high = std::uint64_t(0);
-    auto low = std::uint64_t(0);
-    for(auto i = std::size_t(0); i != 8; ++i) {
-      high = (high << 8) | bytes[i];
-      low = (low << 8) | bytes[i + 8];
-    }
-    auto hash = high ^ (low * 0x9E3779B97F4A7C15ULL);
+    auto words =
+      std::bit_cast<std::array<std::uint64_t, 2>>(id.get_bytes());
+    auto hash = std::byteswap(words[0]) ^
+      (std::byteswap(words[1]) * 0x9E3779B97F4A7C15ULL);
     hash ^= hash >> 32;
     return static_cast<std::size_t>(hash);
   }

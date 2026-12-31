@@ -5,6 +5,8 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Geometry/Equality.hpp"
+#include "Rellu/Model/IdMap.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
 using namespace Rellu;
@@ -307,7 +309,7 @@ namespace {
       std::size_t m_index;
       std::size_t m_depth;
     };
-    auto members = std::unordered_map<NodeId, Member>();
+    auto members = IdMap<Member>();
     members.reserve(ids.size());
     for(auto i = std::size_t(0); i != ids.size(); ++i) {
       members.emplace(ids[i], Member(i, END));
@@ -403,9 +405,9 @@ namespace {
       auto original = originals.find(id);
       return original != originals.end() && !original->second;
     };
-    auto relisted = std::unordered_map<NodeId, bool>();
+    auto relisted = IdMap<bool>();
     auto is_relisted = [&] (const NodeId& parent) {
-      auto [entry, is_new] = relisted.try_emplace(parent, false);
+      auto [entry, is_new] = relisted.emplace(parent, false);
       if(is_new) {
         auto original = originals.find(parent);
         entry->second = original != originals.end() && original->second &&
@@ -425,10 +427,10 @@ namespace {
       }
       return is_relisted(parent);
     };
-    auto listed = std::unordered_set<NodeId>();
+    auto listed = IdSet();
     for(auto& id : moved) {
       if(nodes.contains(id) && !is_inserted(id) &&
-          listed.insert(id).second && is_moved(id)) {
+          listed.insert(id) && is_moved(id)) {
         moves.push_back(id);
       }
     }
@@ -722,6 +724,21 @@ void Transaction::replace_payload(const NodeId& id, Payload payload) {
   touch(slot);
   m_document->modify(id);
   nodes.edit_slot(slot).m_payload = std::move(payload);
+}
+
+void Transaction::edit_instance(const NodeId& id,
+    const std::function<void (ComponentInstance&)>& edit) {
+  check_open();
+  auto& nodes = m_document->m_nodes;
+  auto slot = find_slot(id);
+  auto group = slot == NodeStore::NONE ?
+    nullptr : nodes.m_slots[slot].m_record->get_group();
+  if(!group || !group->m_component_instance) {
+    throw make_error("Not an instance of a component", id);
+  }
+  touch(slot);
+  m_document->modify(id);
+  edit(*std::get<Group>(nodes.edit_slot(slot).m_payload).m_component_instance);
 }
 
 void Transaction::replace_node(NodeHeader header, Payload payload) {

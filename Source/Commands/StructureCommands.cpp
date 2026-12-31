@@ -1147,11 +1147,13 @@ void DuplicateCommand::apply(
     transaction.insert_root(std::move(copy.first), std::move(copy.second));
     insert_descendants(document, transaction, subtree, m_mapping);
   }
-  auto interactions = document.get_prototype().m_interactions;
-  for(auto& interaction : interactions) {
-    if(m_mapping.contains(interaction.m_owner) &&
-        (m_mode != DuplicateMode::DESIGN ||
-          is_in_instance(document, interaction.m_owner))) {
+  auto owners = std::unordered_set<NodeId>();
+  for(auto& entry : m_mapping) {
+    owners.insert(entry.first);
+  }
+  for(auto& interaction : transaction.find_interactions(owners)) {
+    if(m_mode != DuplicateMode::DESIGN ||
+        is_in_instance(document, interaction.m_owner)) {
       interaction.m_id = NodeId();
       remap(interaction.m_owner, m_mapping);
       remap(interaction.m_action, m_mapping);

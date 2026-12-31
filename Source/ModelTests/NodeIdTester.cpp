@@ -1,3 +1,7 @@
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <sstream>
 #include <unordered_set>
 #include <doctest/doctest.h>
@@ -61,6 +65,27 @@ TEST_SUITE("NodeId") {
     REQUIRE(NodeId() < low);
     REQUIRE(low == low);
     REQUIRE(low != high);
+  }
+
+  TEST_CASE("every_byte_counts") {
+    auto bytes = std::array<std::uint8_t, NodeId::SIZE>();
+    for(auto i = std::size_t(0); i != bytes.size(); ++i) {
+      bytes[i] = static_cast<std::uint8_t>(17 * i);
+    }
+    auto id = NodeId(bytes);
+    REQUIRE(id == NodeId(bytes));
+    REQUIRE(
+      std::hash<NodeId>()(id) == std::hash<NodeId>()(NodeId(bytes)));
+    for(auto i = std::size_t(0); i != bytes.size(); ++i) {
+      auto changed = bytes;
+      changed[i] ^= 0x80;
+      REQUIRE(NodeId(changed) != id);
+      REQUIRE((NodeId(changed) < id) == (changed < bytes));
+      auto single = std::array<std::uint8_t, NodeId::SIZE>();
+      single[i] = 1;
+      REQUIRE(!NodeId(single).is_nil());
+      REQUIRE(NodeId(single) != NodeId());
+    }
   }
 
   TEST_CASE("stream") {

@@ -885,9 +885,9 @@ void History::measure_grids() {
 
 bool History::settle(std::vector<NodeId> nodes) {
   if(m_settle_provider) {
+    auto known = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
     for(auto& id : m_settle_provider()) {
-      if(m_document->find(id) &&
-          std::find(nodes.begin(), nodes.end(), id) == nodes.end()) {
+      if(m_document->find(id) && known.insert(id).second) {
         nodes.push_back(id);
       }
     }
