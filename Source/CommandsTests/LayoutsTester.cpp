@@ -659,6 +659,41 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_b, Rect(0, 50, 100, 30));
   }
 
+  TEST_CASE("hidden_stack") {
+    auto document = Document();
+    auto scene = build_stack(document, Orientation::VERTICAL, true);
+    auto history = History(document);
+    auto require_places = [&] {
+      require_frame(document, scene.m_b, Rect(0, 50, 100, 30));
+      require_frame(document, scene.m_a, Rect(0, 90, 100, 20));
+      require_frame(
+        document, scene.m_background, Rect(-10, -10, 120, 130));
+    };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{scene.m_stack}, false));
+    history.execute(std::make_unique<TransformCommand>(
+      std::vector{scene.m_c}, make_translation(0, -100) * make_scale(1, 2),
+      "Resize", TransformMode::DRAG, ResizeRule::RESPONSIVE,
+      estimate_text_bounds));
+    require_frame(document, scene.m_c, Rect(0, 0, 100, 80));
+    require_places();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{scene.m_c}, Point(0, 200)));
+    require_frame(document, scene.m_c, Rect(0, 200, 100, 80));
+    REQUIRE(document.get(scene.m_stack).m_children ==
+      std::vector{scene.m_background, scene.m_a, scene.m_b, scene.m_c});
+    require_places();
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{scene.m_c}));
+    require_places();
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{scene.m_stack}, true));
+    require_places();
+    while(history.undo()) {}
+    require_frame(document, scene.m_c, Rect(0, 0, 100, 40));
+    require_places();
+  }
+
   TEST_CASE("stack_reorder") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

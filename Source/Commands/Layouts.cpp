@@ -1889,6 +1889,47 @@ namespace {
     return options.m_edited.contains(background);
   }
 
+  bool is_edited_layer(const Document& document,
+      const std::unordered_set<NodeId>& edited, const NodeId& id) {
+    if(edited.contains(id)) {
+      return true;
+    }
+    auto source = find_shown_source(document, id);
+    return std::ranges::any_of(edited, [&] (const auto& layer) {
+      return document.find(layer) &&
+        find_shown_source(document, layer) == source;
+    });
+  }
+
+  void keep_places(Context& context, const Originals& originals,
+      const LayoutOptions& options, const Entry& entry, const NodeId& id,
+      const Baseline* baseline) {
+    auto& document = *context.m_document;
+    auto stack = *document.get(id).get_group()->m_stack;
+    auto children = document.get(id).m_children;
+    auto background = stack.m_has_background && !children.empty() ?
+      children.front() : NodeId();
+    for(auto& child : children) {
+      if(find_mirrored_node(document, child).is_nil() ||
+          is_edited_layer(document, options.m_edited, child)) {
+        continue;
+      }
+      if(child == background) {
+        if(baseline && baseline->m_content) {
+          fit_background(context, id, background, *baseline->m_content,
+            stack.m_padding, baseline);
+        }
+        continue;
+      }
+      auto record = find_original(context, originals, child);
+      if(record && record->m_parent == id &&
+          !entry.m_reshaped.contains(child)) {
+        place(context, child,
+          get_original_transform(context, originals, *record));
+      }
+    }
+  }
+
   void derive_padding(Context& context, const NodeId& id) {
     auto& document = *context.m_document;
     auto padding = measure_padding(context, id, true);
@@ -4964,7 +5005,9 @@ namespace {
           }
           auto plan = StackPlan();
           plan.m_is_copied = !entry.m_is_changed;
+          auto is_hidden = false;
           if(!is_new_layout(context, originals, id, payload)) {
+            is_hidden = entry.m_is_changed && !is_shown(document, id);
             if(baseline != baselines.end()) {
               plan.m_baseline = baseline->second;
             }
@@ -5015,8 +5058,15 @@ namespace {
               plan.m_moved.insert(child);
             }
           }
+          if(is_hidden) {
+            plan.m_is_copied = true;
+            plan.m_moved.clear();
+          }
           arrange_stack(context, id, plan);
-          if(plan.m_shift != 0) {
+          if(is_hidden) {
+            keep_places(context, originals, options, entry, id,
+              plan.m_baseline ? &*plan.m_baseline : nullptr);
+          } else if(plan.m_shift != 0) {
             shifted.push_back(id);
           }
         } else if(payload.m_padding && entry.m_is_changed) {
