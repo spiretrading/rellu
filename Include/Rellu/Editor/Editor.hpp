@@ -115,6 +115,14 @@ namespace Rellu {
        */
       void select_all();
 
+      /**
+       * Adds a node clicked to the selection. A node in another cell of a
+       * repeat grid than the nodes selected selects the grid instead, as in
+       * Adobe XD.
+       * @param node The node to add.
+       */
+      void add_to_selection(const NodeId& node);
+
     private:
       struct Record;
       Document* m_document;

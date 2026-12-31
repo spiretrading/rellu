@@ -38,6 +38,12 @@ namespace {
     return Span(prefix, old.size() - suffix, current.size() - suffix);
   }
 
+  bool is_grid(const Document& document, const Node& node) {
+    auto displayed = get_displayed_node(document, node);
+    auto group = displayed ? displayed->get_group() : nullptr;
+    return group && group->m_repeat_grid;
+  }
+
   std::unordered_set<NodeId> make_set(
       const std::vector<NodeId>& ids, std::size_t first, std::size_t last) {
     return std::unordered_set<NodeId>(
@@ -60,6 +66,7 @@ void LayersModel::set_document(Document* document) {
   beginResetModel();
   m_subscription.release();
   m_items.clear();
+  m_cells.clear();
   m_root = std::make_unique<Item>();
   m_document = document;
   if(m_document) {
@@ -72,6 +79,58 @@ void LayersModel::set_document(Document* document) {
 
 bool LayersModel::is_updating() const {
   return m_is_updating;
+}
+
+NodeId LayersModel::get_cell(const NodeId& grid) const {
+  auto node = m_document ? m_document->find(grid) : nullptr;
+  if(!node || node->m_children.empty() || !is_grid(*m_document, *node)) {
+    return NodeId();
+  }
+  if(auto i = m_cells.find(grid); i != m_cells.end()) {
+    if(auto cell = m_document->find(i->second);
+        cell && cell->m_parent == grid) {
+      return i->second;
+    }
+  }
+  return node->m_children.front();
+}
+
+bool LayersModel::show_cells(const NodeId& node) {
+  if(!m_document) {
+    return false;
+  }
+  auto cells = std::unordered_map<NodeId, NodeId>();
+  auto current = m_document->find(node);
+  while(current) {
+    auto parent = m_document->find(current->m_parent);
+    if(parent && is_grid(*m_document, *parent)) {
+      cells.emplace(parent->get_id(), current->get_id());
+    }
+    current = parent;
+  }
+  if(cells == m_cells) {
+    return false;
+  }
+  auto grids = std::vector<NodeId>();
+  for(auto entries : {&cells, &m_cells}) {
+    for(auto& entry : *entries) {
+      grids.push_back(entry.first);
+    }
+  }
+  m_cells = std::move(cells);
+  auto is_changed = false;
+  m_is_updating = true;
+  for(auto& grid : grids) {
+    auto item = find_item(grid);
+    if(item && item->m_is_populated && item->m_child_ids != get_rows(*item)) {
+      is_changed = true;
+      remove_children(*item);
+      reorder_children(*item);
+      insert_children(*item);
+    }
+  }
+  m_is_updating = false;
+  return is_changed;
 }
 
 void LayersModel::set_rename_handler(RenameHandler handler) {
@@ -105,7 +164,11 @@ QModelIndex LayersModel::find(const NodeId& id, int column) {
     if(!node) {
       return QModelIndex();
     }
-    path.push_back(current);
+    if(get_row(current) == current) {
+      path.push_back(current);
+    } else if(current == id || get_cell(node->m_parent) != current) {
+      return QModelIndex();
+    }
     current = node->m_parent;
   }
   if(!m_document->is_on_canvas(path.back())) {
@@ -177,7 +240,7 @@ bool LayersModel::hasChildren(const QModelIndex& parent) const {
     return false;
   } else if(&item == m_root.get() || item.m_id == PASTEBOARD) {
     return !m_document->get_canvas().empty();
-  } else if(auto node = m_document->find(item.m_id)) {
+  } else if(auto node = m_document->find(get_container(item.m_id))) {
     return !node->m_children.empty();
   }
   return false;
@@ -310,7 +373,7 @@ Qt::ItemFlags LayersModel::flags(const QModelIndex& index) const {
   }
   if(m_move_handler) {
     flags |= Qt::ItemIsDragEnabled;
-    auto id = get_id(index);
+    auto id = get_container(get_id(index));
     if(auto node = m_document ? m_document->find(id) : nullptr) {
       auto group = node->get_group();
       if(node->get_artboard() || (group && !group->m_component_instance &&
@@ -360,7 +423,7 @@ bool LayersModel::canDropMimeData(const QMimeData* data,
       nodes.push_back(*id);
     }
   }
-  return !nodes.empty() && is_movable(nodes, get_id(parent));
+  return !nodes.empty() && is_movable(nodes, get_container(get_id(parent)));
 }
 
 bool LayersModel::dropMimeData(const QMimeData* data, Qt::DropAction action,
@@ -377,7 +440,7 @@ bool LayersModel::dropMimeData(const QMimeData* data, Qt::DropAction action,
       }
     }
   }
-  auto parent_id = get_id(parent);
+  auto parent_id = get_container(get_id(parent));
   auto is_moved = [&] (const NodeId& id) {
     return id == PASTEBOARD ||
       std::find(nodes.begin(), nodes.end(), id) != nodes.end();
@@ -492,6 +555,22 @@ LayersModel::Item* LayersModel::find_item(const NodeId& id) const {
   return i->second.get();
 }
 
+NodeId LayersModel::get_container(const NodeId& id) const {
+  if(auto cell = get_cell(id); !cell.is_nil()) {
+    return cell;
+  }
+  return id;
+}
+
+NodeId LayersModel::get_row(const NodeId& id) const {
+  auto node = m_document->find(id);
+  auto parent = node ? m_document->find(node->m_parent) : nullptr;
+  if(parent && is_grid(*m_document, *parent)) {
+    return parent->get_id();
+  }
+  return id;
+}
+
 QModelIndex LayersModel::make_index(Item& item, int column) const {
   if(&item == m_root.get()) {
     return QModelIndex();
@@ -530,7 +609,7 @@ std::vector<NodeId> LayersModel::get_rows(const Item& item) const {
       rows.push_back(PASTEBOARD);
     }
     return rows;
-  } else if(auto node = m_document->find(item.m_id)) {
+  } else if(auto node = m_document->find(get_container(item.m_id))) {
     return std::vector<NodeId>(
       node->m_children.rbegin(), node->m_children.rend());
   }
@@ -703,7 +782,10 @@ void LayersModel::on_change(const ChangeSet& changes) {
   auto visited = std::unordered_set<NodeId>();
   auto add = [&] (const NodeId& id) {
     if(visited.insert(id).second) {
-      parents.push_back(id);
+      auto row = get_row(id);
+      if(row == id || visited.insert(row).second) {
+        parents.push_back(row);
+      }
     }
     if(id.is_nil() && visited.insert(PASTEBOARD).second) {
       parents.push_back(PASTEBOARD);

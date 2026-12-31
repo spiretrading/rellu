@@ -23,7 +23,8 @@ namespace Rellu {
    * the topmost first, kept up to date as the document changes. As in Adobe
    * XD, while the canvas holds both artboards and other layers, the canvas
    * lists the artboards followed by a Pasteboard row listing the other
-   * layers.
+   * layers, and a repeat grid lists the layers of one of its cells in place
+   * of its cells: the cell being edited, or else its first.
    */
   class LayersModel : public QAbstractItemModel {
     public:
@@ -122,8 +123,28 @@ namespace Rellu {
        */
       void set_document(Document* document);
 
-      /** Returns whether a change of the document is being taken on. */
+      /**
+       * Returns whether the rows are being updated to a change of the
+       * document or of the cells listed.
+       */
       bool is_updating() const;
+
+      /**
+       * Returns the cell whose layers a repeat grid lists.
+       * @param grid The repeat grid's id.
+       * @return The cell's id, or nil if the <i>grid</i> is not a repeat grid
+       *         or has no cells.
+       */
+      NodeId get_cell(const NodeId& grid) const;
+
+      /**
+       * Lists the layers of the cells holding a node, and of the first cell
+       * of every other repeat grid.
+       * @param node The node's id, or nil for the first cell of every repeat
+       *        grid.
+       * @return <code>true</code> iff rows changed.
+       */
+      bool show_cells(const NodeId& node);
 
       /**
        * Sets the function called when the user renames a node, the names
@@ -164,7 +185,8 @@ namespace Rellu {
        * @param id The node's id, or PASTEBOARD for the Pasteboard row.
        * @param column The column.
        * @return The node's index, or an invalid index if the node is not on
-       *         the canvas.
+       *         the canvas, is a repeat grid's cell or is inside a cell not
+       *         listed.
        */
       QModelIndex find(const NodeId& id, int column = NAME);
 
@@ -205,12 +227,15 @@ namespace Rellu {
       Subscription m_subscription;
       std::unique_ptr<Item> m_root;
       mutable std::unordered_map<NodeId, std::unique_ptr<Item>> m_items;
+      std::unordered_map<NodeId, NodeId> m_cells;
       bool m_is_updating = false;
 
       LayersModel(const LayersModel&) = delete;
       LayersModel& operator =(const LayersModel&) = delete;
       Item* get_item(const QModelIndex& index) const;
       Item* find_item(const NodeId& id) const;
+      NodeId get_container(const NodeId& id) const;
+      NodeId get_row(const NodeId& id) const;
       bool has_pasteboard() const;
       QModelIndex make_index(Item& item, int column) const;
       void populate(Item& item) const;

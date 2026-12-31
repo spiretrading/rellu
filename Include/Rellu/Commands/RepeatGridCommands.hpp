@@ -67,6 +67,16 @@ namespace Rellu {
     const NodeId& cell, std::size_t index);
 
   /**
+   * Finds the repeat grid two nodes lie in different cells of.
+   * @param document The document holding the nodes.
+   * @param first The first node's id.
+   * @param second The second node's id.
+   * @return The grid's id, or nil if there is none.
+   */
+  NodeId find_spanned_grid(
+    const Document& document, const NodeId& first, const NodeId& second);
+
+  /**
    * Turns nodes into a repeat grid of one cell, labelled Make Repeat Grid,
    * named Repeat Grid with the next free number. Hidden nodes are shown. A
    * single group, stacked or padded or not, other than a component
