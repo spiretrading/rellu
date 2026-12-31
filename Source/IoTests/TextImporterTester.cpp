@@ -147,6 +147,30 @@ TEST_SUITE("TextImporter") {
     REQUIRE(text.m_runs[1].m_character_style.is_nil());
   }
 
+  TEST_CASE("shared_run_attributes") {
+    auto underlined = make_range(2);
+    underlined.replace(underlined.find(R"("underline": false)"), 18,
+      R"("underline": true)");
+    underlined.replace(underlined.find(R"("textTransform": "none")"), 23,
+      R"("textTransform": "uppercase")");
+    auto get_base_style = [] (const std::string& ranges) {
+      auto document = Document();
+      return import_text(document, ranges,
+        R"({"frame": {"type": "positioned"}, "rawText": "abcd"})").
+        m_base_style;
+    };
+    for(auto& ranges : {"[" + underlined + "]",
+        "[" + underlined + "," + underlined + "]"}) {
+      auto style = get_base_style(ranges);
+      REQUIRE(style.m_is_underlined);
+      REQUIRE(style.m_transform == TextTransform::UPPERCASE);
+      REQUIRE(!style.m_is_struck_through);
+    }
+    auto style = get_base_style("[" + underlined + "," + make_range(2) + "]");
+    REQUIRE(!style.m_is_underlined);
+    REQUIRE(style.m_transform == TextTransform::NONE);
+  }
+
   TEST_CASE("run_lengths") {
     auto lengths = [] (const std::string& ranges, const char* content) {
       auto document = Document();
