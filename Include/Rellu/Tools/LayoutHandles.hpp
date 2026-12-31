@@ -25,13 +25,13 @@ namespace Rellu {
    * of it. While the context has the padding hint enabled, those gaps are
    * filled and labelled as well while the grid's width or height is dragged
    * and for a moment after, until a gap is hovered, and dragging a gap
-   * dismisses the hint. Only the first gap between columns or rows is shown when they
-   * lie too close together for its label. The gaps between the items of
-   * the stack entered, and of a stack selected alone while an activation
-   * key is held, are dragged to change the spacing after the item before
-   * the gap, or after every item while Shift is held, labelled Stack
-   * Spacing. The gap under the pointer is filled in pink and labelled with
-   * its size, a selected stack's in a deeper pink lined along its sides,
+   * dismisses the hint. Only the first gap between columns or rows is
+   * shown when they lie too close together for its label. The gaps between
+   * the items of the stack entered, and of a stack selected alone while an
+   * activation key is held, are dragged to change the spacing after the
+   * item before the gap, or after every item while Shift is held, labelled
+   * Stack Spacing. The gap under the pointer is filled in pink and labelled
+   * with its size, a selected stack's in a deeper pink lined along its sides,
    * and while Shift is held the stack's other gaps are filled in pale pink.
    * While an activation key is held, the padding of the container entered,
    * or else of a container selected alone, is dragged side by side,
