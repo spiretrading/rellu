@@ -8961,6 +8961,13 @@ namespace {
             context.m_kind != ContextKind::COPY) {
           return;
         }
+        if(auto source = get_source(context, id); was_cell(source)) {
+          auto values = resolve(*m_document, source);
+          if(values && !has_own_layout(context, id, *values)) {
+            set_place(id, find_main_place(context, source, *values));
+          }
+          return;
+        }
         auto top = id;
         for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
           auto& parent = m_document->get(top).m_parent;
@@ -9456,6 +9463,16 @@ namespace {
           id = reference->m_source;
         }
         return false;
+      }
+
+      bool was_cell(const NodeId& id) {
+        if(!m_document->find(id)) {
+          return false;
+        }
+        index_unchanged();
+        auto former = find_former(id);
+        return former && former->m_parent != m_document->get(id).m_parent &&
+          !m_document->find(former->m_parent) && was_grid(former->m_parent);
       }
 
       struct HandedPlace {

@@ -13852,6 +13852,83 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_ungrouped_around_layers_moved_in_copies") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto bar = NodeId();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 200)), Group());
+      transaction.append(bar, make_header("Foot", make_translation(0, 60)),
+        make_rectangle_shape(100, 5));
+      layers.push_back(transaction.append(bar,
+        make_header("First", make_translation(10, 0)),
+        make_rectangle_shape(30, 20)));
+      layers.push_back(transaction.append(bar,
+        make_header("Second", make_translation(50, 10)),
+        make_rectangle_shape(30, 20)));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, bar);
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      copies.push_back(
+        add_instance(history, component, parts.m_artboard, 200, 100 * i));
+    }
+    auto first = document.get(copies[1]).m_children[1];
+    edit(history, first, std::make_unique<TranslateCommand>(
+      std::vector{first}, Point(12, 6)));
+    first = document.get(copies[2]).m_children[1];
+    edit(history, first, std::make_unique<TranslateCommand>(
+      std::vector{first}, Point(12, 6)));
+    auto second = document.get(copies[2]).m_children[2];
+    edit(history, second, std::make_unique<TranslateCommand>(
+      std::vector{second}, Point(20, 3)));
+    auto get_places = [&] (const NodeId& root) {
+      auto places = std::vector<Rect>();
+      auto pending = std::vector<NodeId>({root});
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        auto& children = document.get(id).m_children;
+        if(children.empty()) {
+          places.push_back(*get_world_bounds(document, id));
+        }
+        pending.insert(pending.end(), children.begin(), children.end());
+      }
+      return places;
+    };
+    auto places = std::vector<std::vector<Rect>>();
+    for(auto& copy : copies) {
+      places.push_back(get_places(copy));
+      REQUIRE(places.back().size() == 3);
+    }
+    auto require_places = [&] {
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        CAPTURE(i);
+        auto current = get_places(copies[i]);
+        REQUIRE(current.size() == 3);
+        for(auto j = std::size_t(0); j != current.size(); ++j) {
+          CAPTURE(j);
+          REQUIRE(current[j].m_x == doctest::Approx(places[i][j].m_x));
+          REQUIRE(current[j].m_y == doctest::Approx(places[i][j].m_y));
+        }
+      }
+    };
+    require_undoable(history,
+      std::make_unique<RepeatGridCommand>(layers, estimate_text_bounds));
+    require_places();
+    auto grid = document.get(bar).m_children[1];
+    require_undoable(history, make_ungroup_grid_command(
+      document, std::vector{grid}, estimate_text_bounds));
+    require_places();
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;

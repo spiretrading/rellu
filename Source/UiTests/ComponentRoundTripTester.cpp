@@ -2108,10 +2108,7 @@ TEST_SUITE("ComponentRoundTrip") {
       require_round_trip(document);
       execute(editor, grid,
         std::make_unique<UngroupGridCommand>(std::vector{grid}));
-      auto dissolved = expected;
-      auto index = name == std::string_view("Knob") ? 0 : 1;
-      dissolved[index + 2] = expected[index];
-      REQUIRE(get_boxes(document) == dissolved);
+      REQUIRE(get_boxes(document) == expected);
       REQUIRE(editor.undo());
       REQUIRE(get_boxes(document) == expected);
       execute(editor, grid, std::make_unique<TranslateCommand>(
