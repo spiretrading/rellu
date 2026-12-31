@@ -6812,6 +6812,60 @@ TEST_SUITE("ComponentCommands") {
       == make_translation(5, 0));
   }
 
+  TEST_CASE("layer_expanding_padded_main_with_resized_instance") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tag = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(parts.m_artboard,
+        make_header("Tag", make_translation(40, 100)), Group());
+      auto text = make_text(u"OK");
+      text.m_frame = AreaFrame(Size(22, 19));
+      auto label = transaction.append(
+        tag, make_header("Label", make_translation(10, 2)), text);
+      auto bounds = *get_local_bounds(document, label);
+      transaction.insert(tag, 0, make_header("Background"),
+        make_rectangle_shape(bounds.m_width + 28, bounds.m_height + 5));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{tag}, true, estimate_text_bounds));
+    auto component = make_component(history, tag);
+    auto plain = add_instance(history, component, parts.m_artboard, 100, 0);
+    auto wide = add_instance(history, component, parts.m_artboard, 200, 0);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(wide).get_group();
+      group.m_component_instance->m_overflow.m_right = -70;
+      transaction.replace_payload(wide, group);
+      transaction.commit();
+    }
+    auto before = take_snapshot(document);
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle", tag,
+      make_header("Chip", make_translation(0, 100)),
+      make_rectangle_shape(40, 20)));
+    auto after = take_snapshot(document);
+    auto get_offset = [&] (const NodeId& id) {
+      auto& layers = document.get_children(id);
+      return get_world_bounds(document, layers[1])->m_x -
+        get_world_bounds(document, layers[2])->m_x;
+    };
+    auto width = get_world_bounds(
+      document, document.get_children(tag)[1])->m_width;
+    REQUIRE(get_offset(tag) == doctest::Approx(10));
+    REQUIRE(get_offset(plain) == doctest::Approx(10));
+    REQUIRE(get_offset(wide) ==
+      doctest::Approx(10 * (110 - width) / (40 - width)));
+    require_xd_form(document);
+    history.undo();
+    REQUIRE(take_snapshot(document) == before);
+    history.redo();
+    REQUIRE(take_snapshot(document) == after);
+  }
+
   TEST_CASE("moved_background_in_resized_instance") {
     auto document = Document();
     auto parts = build_parts(document);

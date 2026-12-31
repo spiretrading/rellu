@@ -3749,6 +3749,7 @@ namespace {
           IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
         for(auto& id : changes.m_inserted) {
           note_placement(id, unplaced);
+          note_expanded(id, inserted, measurer, unplaced);
           if(auto node = m_document->find(id);
               node && node->get_group() && is_plain(*node) &&
               std::ranges::any_of(node->m_children, [&] (const auto& child) {
@@ -9083,6 +9084,41 @@ namespace {
           placement.m_is_whole = true;
         } else if(!contains(placement.m_children, child)) {
           placement.m_children.push_back(child);
+        }
+      }
+
+      void note_expanded(const NodeId& id, const IdSet& inserted,
+          const TextMeasurer& measurer, IdSet& unplaced) {
+        auto layer = m_document->find(id);
+        auto root = layer ? layer->m_parent : NodeId();
+        auto node = m_document->find(root);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+            !group->m_padding->m_is_content_aware || !is_definition(root)) {
+          return;
+        }
+        auto layers = std::vector<NodeId>();
+        auto bounds = std::optional<Rect>();
+        auto expanded = std::optional<Rect>();
+        for(auto& child : node->m_children | std::views::drop(1)) {
+          auto extent = get_bounds(*m_document, child,
+            get_transform(*m_document, child), BoundsType::GEOMETRY, measurer);
+          if(extent) {
+            accumulate(expanded, *extent);
+          }
+          if(inserted.contains(child)) {
+            continue;
+          }
+          layers.push_back(child);
+          if(extent) {
+            accumulate(bounds, *extent);
+          }
+        }
+        if(bounds && expanded &&
+            !is_near(bounds->get_size(), expanded->get_size())) {
+          for(auto& layer : layers) {
+            note_placement(layer, unplaced);
+          }
         }
       }
 
