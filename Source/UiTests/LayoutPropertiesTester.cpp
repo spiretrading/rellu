@@ -373,6 +373,34 @@ TEST_SUITE("LayoutProperties") {
     require_padding(8, true);
   }
 
+  TEST_CASE("stack_size_fields") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    inspector.set_property_editors(make_editors());
+    inspector.set_editor(&editor);
+    editor.get_selection().select(board.m_stack);
+    auto require_enabled = [&] (bool is_width_enabled, bool is_height_enabled) {
+      auto width = inspector.find_display("transform.width");
+      auto height = inspector.find_display("transform.height");
+      REQUIRE(width);
+      REQUIRE(height);
+      REQUIRE(width->isEnabled() == is_width_enabled);
+      REQUIRE(height->isEnabled() == is_height_enabled);
+    };
+    require_enabled(true, true);
+    editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{board.m_stack}, Orientation::VERTICAL, estimate_text_bounds));
+    require_enabled(true, false);
+    editor.execute(std::make_unique<SetStackCommand>(std::vector{board.m_stack},
+      Orientation::HORIZONTAL, estimate_text_bounds));
+    require_enabled(false, true);
+    editor.undo();
+    editor.undo();
+    require_enabled(true, true);
+  }
+
   TEST_CASE("padding_mode") {
     auto document = Document();
     auto board = build_board(document);

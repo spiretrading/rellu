@@ -1171,7 +1171,7 @@ namespace {
     line->setObjectName("number_field");
     line->setProperty("inspector", true);
     line->setAccessibleName(translate("inspector", property->m_label));
-    line->setEnabled(binding.m_is_enabled);
+    line->setEnabled(binding.m_is_enabled && !property->m_is_read_only);
     line->setReadOnly(!editor);
     if(width > 0) {
       line->setFixedWidth(width);
