@@ -132,6 +132,28 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(panel.is_empty_shown());
   }
 
+  TEST_CASE("section_hover") {
+    auto document = Document();
+    auto panel = AssetsPanel();
+    panel.set_document(&document);
+    panel.resize(240, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto toggle = panel.findChild<QToolButton*>("section_toggle");
+    REQUIRE(toggle);
+    auto header = toggle->parentWidget();
+    auto get_color = [&] (int y) {
+      return header->grab().toImage().pixelColor(header->width() - 2, y);
+    };
+    auto bottom = header->height() - 2;
+    auto color = get_color(bottom);
+    header->setAttribute(Qt::WA_UnderMouse, true);
+    REQUIRE(get_color(bottom) != color);
+    REQUIRE(get_color(1) == color);
+    header->setAttribute(Qt::WA_UnderMouse, false);
+    REQUIRE(get_color(bottom) == color);
+  }
+
   TEST_CASE("component_thumbnails") {
     auto document = Document();
     auto ids = build_test_document(document);

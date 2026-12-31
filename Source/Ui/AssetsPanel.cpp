@@ -650,6 +650,26 @@ namespace {
       }
   };
 
+  class SectionHeader : public QWidget {
+    public:
+      explicit SectionHeader(int gap)
+          : m_gap(gap) {
+        setAttribute(Qt::WA_Hover);
+        setFixedHeight(m_gap + SECTION_HEIGHT);
+      }
+
+    protected:
+      void paintEvent(QPaintEvent*) override {
+        if(underMouse()) {
+          auto painter = QPainter(this);
+          painter.fillRect(rect().adjusted(0, m_gap, 0, 0), HOVERED_ROW);
+        }
+      }
+
+    private:
+      int m_gap;
+  };
+
   class AssetRow : public QWidget {
     public:
       std::function<void (Qt::KeyboardModifiers)> m_click;
@@ -4172,8 +4192,7 @@ void AssetsPanel::add_section(AssetSection section, const QString& title) {
   if(m_content_layout->count() == 0 && m_missing_layout->count() != 0) {
     gap -= MISSING_TOP;
   }
-  auto header = new QWidget();
-  header->setFixedHeight(gap + SECTION_HEIGHT);
+  auto header = new SectionHeader(gap);
   if(section == AssetSection::COLORS) {
     header->setProperty("asset_group", QString::fromStdString(COLOR_SECTION));
   } else if(section == AssetSection::CHARACTER_STYLES) {
