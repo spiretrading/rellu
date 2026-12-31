@@ -613,6 +613,48 @@ TEST_SUITE("PathCommands") {
       second)->get_compound()).m_header.m_name == "Union 2");
   }
 
+  TEST_CASE("boolean_look") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto style = get_shape(document, board.m_bottom).m_style;
+    style.m_fill = SolidFill(make_color(200, 60, 60));
+    style.m_stroke = Stroke(make_color(0, 90, 0), 3);
+    style.m_effects.push_back(
+      DropShadow(Point(0, 3), 6, make_color(0, 0, 0), true));
+    {
+      auto transaction = Transaction(document);
+      auto bottom = get_shape(document, board.m_bottom);
+      bottom.m_style = style;
+      transaction.replace_payload(board.m_bottom, bottom);
+      auto header = document.get(board.m_bottom).m_header;
+      header.m_opacity = 0.5;
+      header.m_blend_mode = BlendMode::MULTIPLY;
+      transaction.replace_header(header);
+      auto top = get_shape(document, board.m_top);
+      top.m_style.m_fill = SolidFill(make_color(60, 60, 200));
+      top.m_style.m_stroke = std::nullopt;
+      transaction.replace_payload(board.m_top, top);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_top, board.m_ellipse})))->get_group();
+    auto recorded = require_undoable(history, registry.make(
+      "object.path.subtract", document, std::vector{group, board.m_bottom}));
+    auto id = static_cast<const BooleanCommand*>(recorded)->get_compound();
+    for(auto& shape : {id, board.m_bottom, board.m_top, board.m_ellipse}) {
+      REQUIRE(get_shape(document, shape).m_style == style);
+      REQUIRE(document.get(shape).m_header.m_opacity == 0.5);
+      REQUIRE(document.get(shape).m_header.m_blend_mode ==
+        BlendMode::MULTIPLY);
+    }
+    REQUIRE(document.get(group).m_header.m_opacity == 1);
+  }
+
   TEST_CASE("boolean_stroke_positions") {
     auto document = Document();
     auto board = build_board(document);
