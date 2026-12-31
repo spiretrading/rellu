@@ -9890,11 +9890,10 @@ TEST_SUITE("ComponentCommands") {
     edit(history, icon_dot, make_fill(icon_dot, make_color(0, 0, 255)));
     auto nested = document.get(copy).m_children.back();
     REQUIRE(get_instance_role(document.get(nested)));
-    auto resolution = resolve_reference(
-      document.get_nodes(), document.get(nested).m_children.front());
-    REQUIRE(resolution);
-    REQUIRE(get_fill(document, resolution->m_source) ==
-      make_color(0, 0, 255));
+    auto rendered = find_rendered_node(
+      document, document.get(nested).m_children.front());
+    REQUIRE(rendered);
+    REQUIRE(get_fill(document, rendered->get_id()) == make_color(0, 0, 255));
   }
 
   TEST_CASE("missing_source") {

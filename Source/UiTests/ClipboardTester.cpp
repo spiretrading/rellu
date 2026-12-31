@@ -1173,9 +1173,15 @@ TEST_SUITE("Clipboard") {
     auto copy = editor.get_selection().get_primary();
     REQUIRE(get_mask(document, copy).m_id != mask.m_id);
     require_kept(document, copy);
+    REQUIRE(editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{instance})));
+    auto duplicate = editor.get_selection().get_primary();
+    REQUIRE(get_mask(document, duplicate).m_id != mask.m_id);
+    require_kept(document, duplicate);
     resize(main, Rect(0, 0, 10, 10));
     require_kept(document, instance);
     require_kept(document, copy);
+    require_kept(document, duplicate);
     auto other = Document();
     add_artboard(other, "Board", Rect(0, 0, 400, 400));
     auto other_editor = Editor(other);
@@ -1306,8 +1312,11 @@ TEST_SUITE("Clipboard") {
         }
         auto inside = PasteTarget();
         inside.m_container = document.get(card_copy).get_id();
-        for(auto& target : {PasteTarget(), inside}) {
-          REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+        for(auto i = 0; i != (is_cut ? 2 : 3); ++i) {
+          REQUIRE(editor.execute(i == 2 ?
+            make_instance_edit(document, {nested},
+              std::make_unique<DuplicateCommand>(std::vector{nested})) :
+            clipboard.make_paste_command(i == 0 ? PasteTarget() : inside)));
           auto copy = editor.get_selection().get_primary();
           REQUIRE(get_look(document, copy) == look);
           require_own(document, copy);
@@ -1356,6 +1365,25 @@ TEST_SUITE("Clipboard") {
         REQUIRE(take_snapshot(document) == original);
       }
     }
+    auto outer = get_layer(document, page_copy, {0});
+    auto look = get_look(document, outer);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(
+      document, {outer}, estimate_text_bounds, {}, source));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_look(document, copy) == look);
+    auto plate = get_layer(document, copy, {0, 0});
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_role(reopened, copy).m_overrides ==
+      get_role(document, copy).m_overrides);
+    edit(document.get(button).m_children.front(),
+      std::make_unique<SetFillCommand>(
+        std::vector{document.get(button).m_children.front()},
+        SolidFill(Color(4, 5, 6))));
+    REQUIRE(find_rendered_node(document, plate)->
+      get_shape()->m_style.m_fill == Fill(SolidFill(Color(1, 2, 3))));
   }
 
   TEST_CASE("layers_added_removed_and_reordered_by_outer_component") {
