@@ -87,6 +87,7 @@ namespace {
   struct Baseline {
     std::unordered_map<NodeId, Rect> m_bounds;
     std::vector<NodeId> m_order;
+    std::unordered_set<NodeId> m_blanks;
     std::map<NodeId, double> m_spacing;
     std::optional<Rect> m_background;
     std::optional<Rect> m_content;
@@ -253,6 +254,71 @@ namespace {
       return source && source->m_header.m_is_visible;
     }
     return node->m_header.m_is_visible;
+  }
+
+  bool can_be_blank(const Group* group) {
+    return group && !group->m_mask && !group->m_scroll_group &&
+      !group->m_repeat_grid && !group->m_component_instance;
+  }
+
+  bool is_blank(const Document& document, const NodeId& id) {
+    auto rendered = find_rendered_node(document, id);
+    if(!rendered || !can_be_blank(rendered->get_group())) {
+      return false;
+    }
+    auto& own = document.get(id).m_children;
+    return std::ranges::any_of(own.empty() ? rendered->m_children : own,
+      [&] (const auto& child) {
+        return is_shown(document, child);
+      });
+  }
+
+  void place_blanks(const std::vector<NodeId>& order,
+      const std::unordered_set<NodeId>& blanks,
+      const std::unordered_map<NodeId, Rect>* before, bool is_vertical,
+      auto get_margin, std::unordered_map<NodeId, Rect>& bounds) {
+    auto get_end = [&] (const Rect& rect) {
+      return is_vertical ? rect.get_bottom() : rect.get_right();
+    };
+    auto make_blank = [&] (Rect rect, double start) {
+      if(is_vertical) {
+        rect.m_y = start;
+        rect.m_height = 0;
+      } else {
+        rect.m_x = start;
+        rect.m_width = 0;
+      }
+      return rect;
+    };
+    for(auto i = order.begin(); i != order.end(); ++i) {
+      if(!blanks.contains(*i)) {
+        continue;
+      }
+      if(before && before->contains(*i)) {
+        auto& rect = before->at(*i);
+        bounds.emplace(
+          *i, make_blank(rect, is_vertical ? rect.m_y : rect.m_x));
+        continue;
+      }
+      auto previous = std::find_if(std::make_reverse_iterator(i),
+        order.rend(), [&] (const auto& item) {
+          return bounds.contains(item);
+        });
+      if(previous != order.rend()) {
+        auto& rect = bounds.at(*previous);
+        bounds.emplace(
+          *i, make_blank(rect, get_end(rect) + get_margin(*previous)));
+        continue;
+      }
+      auto next = std::find_if(i, order.end(), [&] (const auto& item) {
+        return bounds.contains(item);
+      });
+      if(next != order.end()) {
+        auto& rect = bounds.at(*next);
+        bounds.emplace(*i, make_blank(rect,
+          (is_vertical ? rect.m_y : rect.m_x) - get_margin(*i)));
+      }
+    }
   }
 
   std::optional<Rect> measure_child(const Document& document,
@@ -579,6 +645,7 @@ namespace {
       entries.pop_back();
     }
     auto bounds = std::unordered_map<NodeId, Rect>();
+    auto blanks = std::unordered_set<NodeId>();
     for(auto& entry : entries) {
       if(is_shown(document, entry) &&
           !(plan.m_is_detached && plan.m_floating.contains(entry))) {
@@ -587,9 +654,16 @@ namespace {
           bounds.emplace(entry, get_item_bounds(
             rendered ? rendered->get_group() : nullptr,
             get_transform(document, entry), *rect, stack.m_orientation));
+        } else if(is_blank(document, entry)) {
+          blanks.insert(entry);
         }
       }
     }
+    place_blanks(entries, blanks,
+      plan.m_baseline ? &plan.m_baseline->m_bounds : nullptr, is_vertical,
+      [&] (const auto& item) {
+        return std::max(get_stack_margin(document, stack, item), 0.0);
+      }, bounds);
     if(plan.m_baseline) {
       for(auto& item : plan.m_frozen) {
         auto before = plan.m_baseline->m_bounds.find(item);
@@ -747,7 +821,9 @@ namespace {
       auto get_gap = [&] (const NodeId& previous, const NodeId& item) {
         auto margin = get_stack_margin(document, stack, previous);
         if(!baseline || plan.m_released.contains(previous) ||
-            plan.m_released.contains(item)) {
+            plan.m_released.contains(item) ||
+            baseline->m_blanks.contains(previous) &&
+              !blanks.contains(previous)) {
           return margin;
         }
         auto before = old_indexes.find(previous);
@@ -811,7 +887,9 @@ namespace {
     if(!background.is_nil() && !plan.m_is_copied) {
       auto content = std::optional<Rect>();
       for(auto& item : items) {
-        content = unite(content, bounds.at(item));
+        if(!blanks.contains(item)) {
+          content = unite(content, bounds.at(item));
+        }
       }
       if(content) {
         fit_background(
@@ -1107,6 +1185,29 @@ namespace {
     return source ? source->get_group() : nullptr;
   }
 
+  bool is_original_shown(const Context& context, const Originals& originals,
+      const NodeId& id) {
+    auto record = find_original(context, originals, id);
+    auto source = find_original_source(context, originals, record);
+    return record && record->m_header.m_is_visible && source &&
+      source->m_header.m_is_visible;
+  }
+
+  bool is_original_blank(const Context& context, const Originals& originals,
+      const NodeId& id) {
+    auto record = find_original(context, originals, id);
+    auto source = find_original_source(context, originals, record);
+    if(!source || !is_original_shown(context, originals, id) ||
+        !can_be_blank(source->get_group())) {
+      return false;
+    }
+    return std::ranges::any_of(
+      record->m_children.empty() ? source->m_children : record->m_children,
+      [&] (const auto& child) {
+        return is_original_shown(context, originals, child);
+      });
+  }
+
   enum class Following {
     NONE,
     DIRECT,
@@ -1305,6 +1406,7 @@ namespace {
       return bounds;
     };
     auto followed = std::unordered_map<NodeId, Rect>();
+    auto order = std::vector<NodeId>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
       auto bounds = measure(*i, Following::NONE);
       auto original = is_fitted ? measure(*i, Following::DEEP) :
@@ -1316,6 +1418,12 @@ namespace {
         if(original && !is_near(*original, *bounds)) {
           followed.emplace(*i, *original);
         }
+        order.push_back(*i);
+      } else if(!original && group->m_stack &&
+          is_original_blank(context, originals, *i) &&
+          !measure(*i, Following::DEEP)) {
+        baseline.m_blanks.insert(*i);
+        order.push_back(*i);
       }
       baseline.m_content = unite(baseline.m_content, original);
     }
@@ -1332,6 +1440,19 @@ namespace {
       for(auto& entry : followed) {
         baseline.m_bounds.at(entry.first) = entry.second;
       }
+    }
+    if(!baseline.m_blanks.empty()) {
+      place_blanks(order, baseline.m_blanks, nullptr,
+        group->m_stack->m_orientation == Orientation::VERTICAL,
+        [&] (const auto& item) {
+          auto entry = baseline.m_spacing.find(item);
+          return entry == baseline.m_spacing.end() ? 0.0 :
+            std::max(entry->second, 0.0);
+        }, baseline.m_bounds);
+      std::erase_if(order, [&] (const auto& item) {
+        return !baseline.m_bounds.contains(item);
+      });
+      baseline.m_order = std::move(order);
     }
     if(!background.is_nil()) {
       baseline.m_background = get_original_child_bounds(
