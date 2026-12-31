@@ -192,7 +192,33 @@ namespace {
     std::vector<NodeId> m_copies;
   };
 
-  PhotoCard build_photo_card(Document& document) {
+  NodeId build_boolean_window(Editor& editor, const NodeId& card) {
+    auto& document = editor.get_document();
+    auto operands = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      operands.push_back(transaction.append(card,
+        make_header("Left", make_translation(140, 15)),
+        make_rectangle(20, 40, make_color(0, 0, 255))));
+      operands.push_back(transaction.append(card,
+        make_header("Right", make_translation(170, 15)),
+        make_rectangle(30, 40, make_color(0, 0, 255))));
+      transaction.commit();
+    }
+    auto window =
+      static_cast<const BooleanCommand&>(*wrap(editor, operands.front(),
+        std::make_unique<BooleanCommand>(
+          operands, CompoundOperation::UNION))).get_compound();
+    auto transaction = Transaction(document);
+    auto header = document.get(window).m_header;
+    header.m_name = "Window";
+    header.m_has_custom_name = true;
+    transaction.replace_header(std::move(header));
+    transaction.commit();
+    return window;
+  }
+
+  PhotoCard build_photo_card(Document& document, bool is_boolean = false) {
     auto editor = Editor(document);
     auto card = NodeId();
     {
@@ -202,9 +228,15 @@ namespace {
         make_rectangle(300, 90, make_color(255, 255, 255)));
       transaction.append(card, make_header("Photo", make_translation(130, 10)),
         make_rectangle(100, 60, make_color(255, 0, 0)));
-      transaction.append(card, make_header("Window", make_translation(140, 15)),
-        make_rectangle(60, 40, make_color(0, 0, 255)));
+      if(!is_boolean) {
+        transaction.append(card,
+          make_header("Window", make_translation(140, 15)),
+          make_rectangle(60, 40, make_color(0, 0, 255)));
+      }
       transaction.commit();
+    }
+    if(is_boolean) {
+      build_boolean_window(editor, card);
     }
     auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
       std::make_unique<MakeComponentCommand>(std::vector{card})));
@@ -3969,6 +4001,95 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.undo());
       REQUIRE(find_layer(document, card.m_main, "Window").is_nil());
       REQUIRE(get_window_places(document, card) == places);
+    }
+  }
+
+  TEST_CASE("boolean_mask_in_main") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = build_photo_card(built, true);
+      auto own_left = find_layer(built, card.m_copies[2], "Left");
+      {
+        auto builder = Editor(built);
+        execute(builder, own_left, std::make_unique<TranslateCommand>(
+          std::vector{own_left}, Point(0, 9)));
+      }
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto places = get_window_places(document, card);
+      auto get_boxes = [&] (const Document& document) {
+        auto roots = card.m_copies;
+        roots.push_back(card.m_main);
+        auto boxes = std::vector<Rect>();
+        for(auto& root : roots) {
+          auto window = find_layer(document, root, "Window");
+          auto geometry = ShapeGeometry();
+          auto place = Matrix();
+          if(window.is_nil()) {
+            auto group =
+              document.get(find_layer(document, root, "Photo")).m_parent;
+            auto& mask = find_rendered_node(document, group)->get_group()->
+              m_mask->m_shapes.front();
+            geometry = mask.m_geometry;
+            place = get_world_transform(document, group) * mask.m_transform;
+          } else {
+            geometry =
+              find_rendered_node(document, window)->get_shape()->m_geometry;
+            place = get_world_transform(document, window);
+          }
+          boxes.push_back(get_bounds(transform(to_path(geometry), place)));
+        }
+        return boxes;
+      };
+      auto boxes = get_boxes(document);
+      auto editor = Editor(document);
+      auto photo = find_layer(document, card.m_main, "Photo");
+      wrap(editor, photo, make_mask_command(document,
+        {photo, find_layer(document, card.m_main, "Window")},
+        estimate_text_bounds));
+      REQUIRE(find_layer(document, card.m_main, "Window").is_nil());
+      REQUIRE(get_window_places(document, card) == places);
+      REQUIRE(get_boxes(document) == boxes);
+      auto get_layers = [&] (const Document& document, const NodeId& root) {
+        auto group =
+          document.get(find_layer(document, root, "Photo")).m_parent;
+        return get_ids(find_rendered_node(document, group)->get_group()->
+          m_mask->m_shapes.front().m_layers);
+      };
+      REQUIRE(get_layers(document, card.m_main).size() == 2);
+      REQUIRE(get_layers(document, card.m_copies[2]).front() == own_left);
+      REQUIRE(get_layers(document, card.m_copies[2]).size() == 2);
+      require_round_trip(document);
+      auto masked = Document();
+      import_xd(XdPackage(write_xd(document)), masked);
+      REQUIRE(get_boxes(masked) == boxes);
+      auto next = Editor(masked);
+      auto group =
+        masked.get(find_layer(masked, card.m_main, "Photo")).m_parent;
+      next.execute(std::make_unique<UngroupCommand>(
+        std::vector{group}, "Ungroup Mask", estimate_text_bounds));
+      REQUIRE(get_boxes(masked) == boxes);
+      for(auto& copy : card.m_copies) {
+        REQUIRE(!find_layer(masked, copy, "Left").is_nil());
+        REQUIRE(!find_layer(masked, copy, "Right").is_nil());
+      }
+      require_round_trip(masked);
+      auto right = find_layer(masked, card.m_main, "Right");
+      execute(next, right, std::make_unique<TranslateCommand>(
+        std::vector{right}, Point(5, 0)));
+      auto widened = get_boxes(masked);
+      for(auto i = std::size_t(0); i != boxes.size(); ++i) {
+        REQUIRE(widened[i].m_width ==
+          doctest::Approx(boxes[i].m_width + 5));
+      }
+      REQUIRE(editor.undo());
+      require_same_file(document, before);
+      REQUIRE(editor.redo());
+      REQUIRE(get_boxes(document) == boxes);
     }
   }
 

@@ -135,6 +135,8 @@ namespace {
       if(group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
           shape.m_id = NodeId();
+          auto ids = Mapping();
+          shape.m_layers = renew_ids(shape.m_layers, ids);
         }
       }
       if(auto& instance = group->m_component_instance) {
@@ -434,6 +436,10 @@ namespace {
       for(auto& shape : group->m_mask->m_shapes) {
         if(shape.m_style) {
           add(shape.m_style->m_fill);
+        }
+        for(auto& layer : shape.m_layers.get_nodes()) {
+          auto nested = get_images(layer.m_payload);
+          images.insert(images.end(), nested.begin(), nested.end());
         }
       }
     }

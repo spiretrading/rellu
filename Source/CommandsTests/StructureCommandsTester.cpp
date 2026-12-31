@@ -6,6 +6,8 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/HeaderCommands.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Fixture.hpp"
@@ -340,6 +342,76 @@ TEST_SUITE("StructureCommands") {
     auto children = document.get_children(scene.m_artboard);
     REQUIRE(std::find(children.begin(), children.end(), top) ==
       std::find(children.begin(), children.end(), scene.m_rectangle) + 1);
+  }
+
+  TEST_CASE("mask_with_boolean") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto left = NodeId();
+    auto right = NodeId();
+    {
+      auto transaction = Transaction(document);
+      left = transaction.append(scene.m_artboard,
+        make_header("Left", make_translation(20, 15)),
+        make_rectangle_shape(10, 30));
+      right = transaction.append(scene.m_artboard,
+        make_header("Right", make_translation(35, 15)),
+        make_rectangle_shape(10, 20));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto compound = static_cast<const BooleanCommand*>(
+      history.execute(std::make_unique<BooleanCommand>(
+        std::vector{left, right}, CompoundOperation::UNION)))->get_compound();
+    auto original = document.get(compound);
+    auto places = std::vector{get_world_transform(document, compound),
+      get_world_transform(document, left),
+      get_world_transform(document, right)};
+    auto require_restored = [&] (const NodeId& id) {
+      auto& restored = document.get(id);
+      REQUIRE(restored.m_payload == original.m_payload);
+      REQUIRE(restored.m_header.m_name == original.m_header.m_name);
+      REQUIRE(restored.m_children.size() == 2);
+      auto ids = std::vector{
+        id, restored.m_children.front(), restored.m_children.back()};
+      for(auto i = std::size_t(0); i != ids.size(); ++i) {
+        require_near(get_world_transform(document, ids[i]), places[i]);
+      }
+      REQUIRE(document.get(ids[1]).m_header.m_name == "Left");
+      REQUIRE(document.get(ids[2]).m_header.m_name == "Right");
+    };
+    auto command = make_mask_command(document, {compound, scene.m_rectangle});
+    REQUIRE(command);
+    auto group = static_cast<const MaskCommand*>(
+      require_undoable(history, std::move(command)))->get_group();
+    REQUIRE(!document.find(compound));
+    REQUIRE(!document.find(left));
+    auto get_mask = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_mask->m_shapes.front();
+    };
+    auto mask = get_mask(group);
+    REQUIRE(get_ids(mask.m_layers) == std::vector{left, right});
+    REQUIRE(mask.m_geometry == original.get_shape()->m_geometry);
+    auto duplicate = static_cast<const DuplicateCommand*>(
+      require_undoable(history, std::make_unique<DuplicateCommand>(
+        std::vector{group})))->get_copies().front();
+    auto ids = get_ids(get_mask(duplicate).m_layers);
+    REQUIRE(ids.size() == 2);
+    REQUIRE(ids != std::vector{left, right});
+    require_undoable(history, std::make_unique<UngroupCommand>(
+      std::vector{duplicate}));
+    require_restored(document.get(ids.front()).m_parent);
+    auto flip = [&] {
+      require_undoable(
+        history, make_flip_command(document, std::vector{group}, true));
+    };
+    flip();
+    REQUIRE(get_ids(get_mask(group).m_layers) == std::vector{left, right});
+    flip();
+    require_undoable(
+      history, std::make_unique<UngroupCommand>(std::vector{group}));
+    require_restored(compound);
+    REQUIRE(document.get(compound).m_children == std::vector{left, right});
   }
 
   TEST_CASE("ungroupable") {

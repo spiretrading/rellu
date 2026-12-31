@@ -328,11 +328,13 @@ namespace {
     }
   }
 
-  void import_masks(XdNode& node, const QJsonObject& ux) {
-    auto shapes = ux.value("clipPathResources"_L1).toObject().value(
-      "children"_L1).toArray();
+  void import_masks(XdNode& node, const QJsonArray& shapes) {
     for(auto value : shapes) {
       auto shape = value.toObject();
+      for(auto key : {"shape"_L1, "group"_L1}) {
+        import_masks(
+          node, shape.value(key).toObject().value("children"_L1).toArray());
+      }
       auto properties = shape.value("meta"_L1).toObject().value(
         "ux"_L1).toObject().value("symbolOverrides"_L1).toObject().value(
         "propertyNames"_L1).toArray();
@@ -445,7 +447,8 @@ void Rellu::add_component_importer(XdImporter& importer) {
     } else {
       import_descendant(node, *ux);
     }
-    import_masks(node, ux->get_json());
+    import_masks(node, ux->get_json().value("clipPathResources"_L1).toObject().
+      value("children"_L1).toArray());
   });
   importer.add_finisher([] (XdNode& node) {
     auto& import = *node.m_import;

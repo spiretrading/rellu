@@ -11,6 +11,7 @@
 #include "Rellu/Model/Box.hpp"
 #include "Rellu/Model/Component.hpp"
 #include "Rellu/Model/Layout.hpp"
+#include "Rellu/Model/MaskLayers.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Style.hpp"
@@ -41,6 +42,9 @@ namespace Rellu {
 
     /** The layer's style, if it has one. */
     std::optional<Style> m_style;
+
+    /** The layers combined into the shape, if it is a boolean group. */
+    MaskLayers m_layers;
 
     bool operator ==(const MaskShape&) const = default;
   };

@@ -2331,10 +2331,11 @@ TEST_SUITE("Clipboard") {
     auto first = make_image(std::byte(1));
     auto second = make_image(std::byte(2));
     auto third = make_image(std::byte(3));
+    auto fourth = make_image(std::byte(4));
     auto masked = NodeId();
     {
       auto transaction = Transaction(document);
-      for(auto& image : {first, second, third}) {
+      for(auto& image : {first, second, third, fourth}) {
         transaction.add_image(image);
       }
       auto shape = *document.get(ids.m_loose).get_shape();
@@ -2351,6 +2352,13 @@ TEST_SUITE("Clipboard") {
       fill.m_image = third.m_id;
       style.m_fill = fill;
       mask.m_style = style;
+      auto layer = make_rectangle_shape(20, 20);
+      fill.m_image = fourth.m_id;
+      layer.m_style.m_fill = fill;
+      auto header = make_header("Layer");
+      header.m_id = generate_node_id();
+      mask.m_layers = MaskLayers(std::vector{Node(
+        std::move(header), layer, NodeId(), std::vector<NodeId>())});
       group.m_mask = Mask();
       group.m_mask->m_shapes.push_back(mask);
       masked = transaction.append(NodeId(), make_header("Masked"), group);
@@ -2367,6 +2375,7 @@ TEST_SUITE("Clipboard") {
     REQUIRE(images.contains(first.m_id));
     REQUIRE(images.contains(second.m_id));
     REQUIRE(images.contains(third.m_id));
+    REQUIRE(images.contains(fourth.m_id));
   }
 
   TEST_CASE("other_document_videos") {

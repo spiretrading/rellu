@@ -254,6 +254,15 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Copies the layers within a boolean group for its use as a mask.
+   * @param document The document holding the boolean group.
+   * @param id The boolean group's id.
+   * @return The layers, keeping the ids of those the boolean group holds
+   *         itself.
+   */
+  MaskLayers copy_mask_layers(const Document& document, const NodeId& id);
+
+  /**
    * Returns the node a node renders, which for a reference is its source.
    * @param document The document holding the node.
    * @param id The node's id.

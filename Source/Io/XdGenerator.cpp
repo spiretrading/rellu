@@ -916,6 +916,23 @@ namespace {
     return {};
   }
 
+  void add_overrides(
+      const Overrides* scope, const NodeId& id, XdValue& json) {
+    if(!scope || !scope->m_properties.contains(id)) {
+      return;
+    }
+    auto meta = json.find("meta");
+    if(!meta) {
+      meta = &json.set("meta", XdValue::make_object());
+    }
+    auto ux = meta->find("ux");
+    if(!ux) {
+      ux = &meta->set("ux", XdValue::make_object());
+    }
+    ux->set("symbolOverrides",
+      make_overrides(*scope, id, [] (const auto&) { return false; }));
+  }
+
   XdValue make_mask_shape(const MaskShape& shape, const Overrides* scope) {
     auto json = XdValue::make_object();
     json.set("type", "shape");
@@ -932,18 +949,7 @@ namespace {
         json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
       }
     }
-    if(scope && scope->m_properties.contains(shape.m_id)) {
-      auto meta = json.find("meta");
-      if(!meta) {
-        meta = &json.set("meta", XdValue::make_object());
-      }
-      auto ux = meta->find("ux");
-      if(!ux) {
-        ux = &meta->set("ux", XdValue::make_object());
-      }
-      ux->set("symbolOverrides", make_overrides(*scope, shape.m_id,
-        [] (const auto&) { return false; }));
-    }
+    add_overrides(scope, shape.m_id, json);
     if(!shape.m_id.is_nil()) {
       json.set("id", to_id(shape.m_id));
     }
@@ -1290,6 +1296,23 @@ XdValue XdGenerator::make_node(const Node& node) const {
       "children", make_placeholders(node.m_children.size()));
   }
   return json;
+}
+
+XdValue XdGenerator::make_layers(const MaskLayers& layers,
+    const NodeId& parent, const Overrides* scope) const {
+  auto array = XdValue::make_array();
+  for(auto& node : layers.get_nodes()) {
+    if(node.m_parent != parent) {
+      continue;
+    }
+    auto& json = array.append(make_node(node));
+    add_overrides(scope, node.get_id(), json);
+    if(!node.m_children.empty()) {
+      json.find(node.get_shape() ? "shape" : "group")->set(
+        "children", make_layers(layers, node.get_id(), scope));
+    }
+  }
+  return array;
 }
 
 std::vector<NodeId> XdGenerator::get_states(const Node& node) const {
@@ -1790,7 +1813,11 @@ XdValue XdGenerator::make_ux(const Node& node) const {
       auto scope = group->m_component_instance ?
         &group->m_component_instance->m_overrides : find_scope(node);
       for(auto& shape : group->m_mask->m_shapes) {
-        children.append(make_mask_shape(shape, scope));
+        auto& json = children.append(make_mask_shape(shape, scope));
+        if(!shape.m_layers.is_empty()) {
+          json.find("shape")->set(
+            "children", make_layers(shape.m_layers, NodeId(), scope));
+        }
       }
     }
     if(auto& grid = group->m_repeat_grid) {

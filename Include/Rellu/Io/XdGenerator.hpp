@@ -129,6 +129,8 @@ namespace Rellu {
       std::function<bool (const NodeId&)> make_root_recorder(
         const Overrides& overrides) const;
       XdValue make_ux(const Node& node) const;
+      XdValue make_layers(const MaskLayers& layers, const NodeId& parent,
+        const Overrides* scope) const;
       XdValue make_style(const Node& node, const Style* style) const;
       XdValue make_text(const Node& node, const Text& text) const;
       XdValue make_layout(const Text& text) const;

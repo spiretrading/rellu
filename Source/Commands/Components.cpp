@@ -1132,6 +1132,17 @@ namespace {
           (!previous_mask ||
             previous_mask->m_shapes[i].m_geometry != source_shape.m_geometry)) {
         shape.m_geometry = source_shape.m_geometry;
+        if(shape.m_layers != source_shape.m_layers) {
+          auto ids = get_ids(shape.m_layers);
+          auto source_ids = get_ids(source_shape.m_layers);
+          auto mapping = std::unordered_map<NodeId, NodeId>();
+          if(ids.size() == source_ids.size()) {
+            for(auto j = std::size_t(0); j != ids.size(); ++j) {
+              mapping.emplace(source_ids[j], ids[j]);
+            }
+          }
+          shape.m_layers = renew_ids(source_shape.m_layers, mapping);
+        }
         is_changed = true;
       }
     }
@@ -1299,6 +1310,7 @@ namespace {
       if(group && group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
           ids.insert(shape.m_id);
+          ids.insert_range(get_ids(shape.m_layers));
         }
       }
     }
@@ -1580,6 +1592,58 @@ std::vector<std::string> Rellu::find_differences(
     return {};
   }
   return compare(*resolved, *resolved_source, PROPERTY_CHANGES, false);
+}
+
+MaskLayers Rellu::copy_mask_layers(
+    const Document& document, const NodeId& id) {
+  auto nodes = std::vector<Node>();
+  auto copy = [&] (auto& copy, const NodeId& id, const NodeId& source,
+      const NodeId& parent) -> void {
+    auto node = resolve(document, source);
+    if(!node) {
+      return;
+    }
+    auto children = get_source_children(document, source);
+    auto mapping = std::unordered_map<NodeId, NodeId>();
+    if(children) {
+      for(auto& child : *children) {
+        mapping.emplace(child,
+          id == source && document.get(child).m_parent == source ? child :
+            generate_node_id());
+      }
+    }
+    node->m_header.m_id = id;
+    node->m_header.m_opaque = OpaqueData();
+    node->m_parent = parent;
+    node->m_children.clear();
+    if(auto group = std::get_if<Group>(&node->m_payload);
+        group && group->m_stack) {
+      remap_keys(group->m_stack->m_spacing, mapping);
+    }
+    auto index = nodes.size();
+    nodes.push_back(std::move(*node));
+    if(!children) {
+      return;
+    }
+    for(auto& child : *children) {
+      auto count = nodes.size();
+      copy(copy, mapping.at(child), child, id);
+      if(nodes.size() != count) {
+        nodes[index].m_children.push_back(mapping.at(child));
+      }
+    }
+  };
+  copy(copy, id, id, NodeId());
+  if(nodes.empty()) {
+    return MaskLayers();
+  }
+  nodes.erase(nodes.begin());
+  for(auto& node : nodes) {
+    if(node.m_parent == id) {
+      node.m_parent = NodeId();
+    }
+  }
+  return MaskLayers(std::move(nodes));
 }
 
 const Node* Rellu::find_rendered_node(
@@ -3592,6 +3656,9 @@ namespace {
             for(auto& shape : m_document->get(id).get_group()->m_mask->
                 m_shapes) {
               owners.emplace(shape.m_id, id);
+              for(auto& layer : get_ids(shape.m_layers)) {
+                owners.emplace(layer, id);
+              }
             }
           }
         }
@@ -3605,6 +3672,22 @@ namespace {
               shape.m_id = generate_node_id();
               owners.emplace(shape.m_id, id);
               renewed.emplace(previous, shape.m_id);
+            }
+            auto mapping = std::unordered_map<NodeId, NodeId>();
+            auto layers = get_ids(shape.m_layers);
+            for(auto& layer : layers) {
+              if(!layer.is_nil() && owners.emplace(layer, id).second) {
+                mapping.emplace(layer, layer);
+              }
+            }
+            if(mapping.size() != layers.size()) {
+              shape.m_layers = renew_ids(shape.m_layers, mapping);
+              for(auto& entry : mapping) {
+                if(entry.first != entry.second) {
+                  owners.emplace(entry.second, id);
+                  renewed.insert(entry);
+                }
+              }
             }
           }
           if(!renewed.empty()) {
@@ -3628,13 +3711,23 @@ namespace {
           return;
         }
         auto& source_shapes = group->m_mask->m_shapes;
+        auto pairs = std::vector<std::pair<NodeId, NodeId>>();
+        for(auto i = std::size_t(0); i != shapes.size(); ++i) {
+          pairs.emplace_back(shapes[i].m_id, source_shapes[i].m_id);
+          auto layers = get_ids(shapes[i].m_layers);
+          auto source_layers = get_ids(source_shapes[i].m_layers);
+          if(layers.size() == source_layers.size()) {
+            for(auto j = std::size_t(0); j != layers.size(); ++j) {
+              pairs.emplace_back(layers[j], source_layers[j]);
+            }
+          }
+        }
         auto sync_map = get_sync_map(*context);
-        auto is_mapped = sync_map && std::ranges::all_of(
-          std::views::iota(std::size_t(0), shapes.size()), [&] (auto i) {
-            auto entry = sync_map->find(shapes[i].m_id);
-            return source_shapes[i].m_id.is_nil() ||
-              entry != sync_map->end() &&
-                entry->second == source_shapes[i].m_id;
+        auto is_mapped =
+          sync_map && std::ranges::all_of(pairs, [&] (const auto& pair) {
+            auto entry = sync_map->find(pair.first);
+            return pair.second.is_nil() || entry != sync_map->end() &&
+              entry->second == pair.second;
           });
         if(!sync_map || is_mapped && renewed.empty()) {
           return;
@@ -3645,13 +3738,13 @@ namespace {
           }
           erase_if(sync_map, [&] (const auto& entry) {
             return !m_document->find(entry.first) && std::ranges::any_of(
-              source_shapes, [&] (const auto& shape) {
-                return shape.m_id == entry.second;
+              pairs, [&] (const auto& pair) {
+                return pair.second == entry.second;
               });
           });
-          for(auto i = std::size_t(0); i != shapes.size(); ++i) {
-            if(!source_shapes[i].m_id.is_nil()) {
-              sync_map.insert_or_assign(shapes[i].m_id, source_shapes[i].m_id);
+          for(auto& pair : pairs) {
+            if(!pair.second.is_nil()) {
+              sync_map.insert_or_assign(pair.first, pair.second);
             }
           }
         });
@@ -3916,6 +4009,10 @@ namespace {
         NodeId m_owner;
         NodeId m_source;
         Names m_overridden;
+      };
+      struct ReleasedMask {
+        Node m_node;
+        MaskLayers m_layers;
       };
       struct LocalInstance {
         NodeId m_root;
@@ -7049,16 +7146,58 @@ namespace {
           if(source && source->get_shape()) {
             shape.m_id = source->get_id();
           }
+          auto mapping = std::unordered_map<NodeId, NodeId>();
+          for(auto& layer : get_ids(shape.m_layers)) {
+            auto mapped = find_mapped_source(context, layer);
+            if(m_document->find(mapped)) {
+              mapping.emplace(layer, mapped);
+            }
+          }
+          shape.m_layers = renew_ids(shape.m_layers, mapping);
         }
+      }
+
+      bool push_boolean_mask(const Context& context, const NodeId& id,
+          const NodeId& source, const NodeId& parent, std::size_t index) {
+        auto nodes = std::vector<NodeId>();
+        collect_subtree(*m_document, id, nodes);
+        auto mapping = std::unordered_map<NodeId, NodeId>();
+        for(auto& node : nodes) {
+          auto& layer = m_document->get(node);
+          if(layer.get_reference() || get_instance_role(layer)) {
+            return false;
+          }
+          auto mapped = find_mapped_source(context, node);
+          if(mapped.is_nil() || m_document->find(mapped)) {
+            mapped = generate_node_id();
+          }
+          mapping.emplace(node, mapped);
+        }
+        for(auto& node : nodes) {
+          auto layer = m_document->get(node);
+          layer.m_header.m_id = mapping.at(node);
+          remap_copy(layer.m_payload, mapping);
+          if(node == id) {
+            m_transaction->insert(parent, index, std::move(layer.m_header),
+              std::move(layer.m_payload));
+          } else {
+            m_transaction->append(mapping.at(layer.m_parent),
+              std::move(layer.m_header), std::move(layer.m_payload));
+          }
+        }
+        map_copies(context,
+          std::map<NodeId, NodeId>(mapping.begin(), mapping.end()));
+        return true;
       }
 
       bool push_mask(const Context& context, const NodeId& id,
           const NodeId& parent, std::size_t index) {
         auto& node = m_document->get(id);
         auto source = find_mapped_source(context, id);
-        if(!node.get_shape() || !node.m_children.empty() || source.is_nil() ||
-            m_document->find(source)) {
+        if(!node.get_shape() || source.is_nil() || m_document->find(source)) {
           return false;
+        } else if(!node.m_children.empty()) {
+          return push_boolean_mask(context, id, source, parent, index);
         }
         auto header = node.m_header;
         header.m_id = source;
@@ -9830,6 +9969,10 @@ namespace {
             continue;
           }
           shape.m_id = copies.front();
+          if(!shape.m_layers.is_empty()) {
+            shape.m_geometry = own->get_shape()->m_geometry;
+            shape.m_layers = copy_mask_layers(*m_document, shape.m_id);
+          }
           auto overridden = get_overridden(context, shape.m_id);
           auto frame =
             Rellu::invert(get_world_transform(*m_document, id) * transform);
@@ -9846,7 +9989,7 @@ namespace {
         }
       }
 
-      std::optional<Node> find_released_mask(const Context& context,
+      std::optional<ReleasedMask> find_released_mask(const Context& context,
           const NodeId& id, const NodeId& source) const {
         for(auto& child : m_document->get(id).m_children) {
           auto& node = m_document->get(child);
@@ -9860,7 +10003,7 @@ namespace {
               auto released = make_node(shape);
               released.m_header.m_transform =
                 node.m_header.m_transform * shape.m_transform;
-              return released;
+              return ReleasedMask(std::move(released), shape.m_layers);
             }
           }
         }
@@ -9877,6 +10020,45 @@ namespace {
         auto target = m_document->get(id);
         assign(target, released, PROPERTY_CHANGES, false, overridden, true);
         write(*m_document, *m_transaction, id, target);
+      }
+
+      void keep_released_layers(const Context& context, const NodeId& id,
+          const MaskLayers& layers) {
+        for(auto& layer : layers.get_nodes()) {
+          auto overridden = get_overridden(context, layer.get_id());
+          if(overridden.empty()) {
+            continue;
+          }
+          auto source = find_mapped_source(context, layer.get_id());
+          auto path = std::vector<NodeId>();
+          for(auto node = m_document->find(source);
+              node && node->get_id() != get_source(context, id);
+              node = m_document->find(node->m_parent)) {
+            path.push_back(node->get_id());
+          }
+          auto holder = id;
+          while(!path.empty() && !holder.is_nil()) {
+            materialize_reference(*m_document, *m_transaction, holder);
+            invalidate(context);
+            auto& children = m_document->get(holder).m_children;
+            auto child = std::ranges::find_if(
+              children, [&] (const auto& child) {
+                auto reference = m_document->get(child).get_reference();
+                return reference && reference->m_source == path.back() ||
+                  get_source(context, child) == path.back();
+              });
+            holder = child == children.end() ? NodeId() : *child;
+            path.pop_back();
+          }
+          if(holder.is_nil() || holder == id) {
+            continue;
+          }
+          edit_overrides(context, [&] (auto& overrides) {
+            overrides.m_properties.erase(layer.get_id());
+            overrides.m_properties.insert_or_assign(holder, overridden);
+          });
+          keep_released(context, holder, layer);
+        }
       }
 
       NodeId relocate(const Context& context, const NodeId& id,
@@ -10873,12 +11055,13 @@ namespace {
               auto released = find_released_mask(context, id, child);
               auto header = NodeHeader();
               header.m_id =
-                released ? released->get_id() : generate_node_id();
+                released ? released->m_node.get_id() : generate_node_id();
               copy = m_transaction->insert(
                 id, index, std::move(header), Reference(child));
               add_copy(context, copy, child);
               if(released) {
-                keep_released(context, copy, *released);
+                keep_released(context, copy, released->m_node);
+                keep_released_layers(context, copy, released->m_layers);
               }
             } else {
               auto mapping = std::unordered_map<NodeId, NodeId>();
