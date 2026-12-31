@@ -1551,23 +1551,34 @@ namespace {
     return is_holder;
   }
 
-  bool is_nested_copy(const Document& document, const NodeId& id) {
-    auto copies = 0;
-    for(auto node = document.find(id); node;
-        node = document.find(node->m_parent)) {
-      auto group = node->get_group();
-      if(group && group->m_component_instance) {
-        if(group->m_component_instance->m_is_main) {
-          return copies != 0;
-        }
-        ++copies;
+  bool is_followed_in_main(
+      const Document& document, NodeId edited, NodeId copy) {
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      auto owner = find_instance(document, document.get(edited).m_parent);
+      if(owner.is_nil() || find_shown_source(document, edited) !=
+          find_shown_source(document, copy)) {
+        return false;
+      } else if(get_instance_role(document.get(owner))->m_is_main) {
+        return true;
       }
-      if(node->m_parent.is_nil()) {
-        return copies > 1 ||
-          copies != 0 && !document.is_on_canvas(node->get_id());
+      edited = owner;
+      copy = find_instance(document, document.get(copy).m_parent);
+      if(copy.is_nil()) {
+        return false;
       }
     }
     return false;
+  }
+
+  NodeId find_followed_in_main(const Document& document,
+      const LayoutOptions& options, const NodeId& id) {
+    for(auto& edited : options.m_edited) {
+      if(edited != id && document.find(edited) &&
+          is_followed_in_main(document, edited, id)) {
+        return document.get(edited).m_parent;
+      }
+    }
+    return NodeId();
   }
 
   NodeId find_followed_main(const Document& document,
@@ -1672,11 +1683,11 @@ namespace {
     if(transform.m_b == 0 && transform.m_c == 0) {
       return false;
     }
-    auto main = find_followed_main(document, options, background);
+    auto main = find_followed_in_main(document, options, background);
     if(main.is_nil()) {
       auto source = find_state_source(document, background);
       if(!source.is_nil()) {
-        main = find_followed_main(document, options, source);
+        main = find_followed_in_main(document, options, source);
       }
     }
     auto record =
@@ -1687,6 +1698,12 @@ namespace {
     auto group = record ? record->get_group() : nullptr;
     return group && group->m_padding &&
       group->m_padding->m_padding == node.get_group()->m_padding->m_padding;
+  }
+
+  bool has_arrival(const Analysis& analysis, const Node& node) {
+    return std::ranges::any_of(node.m_children, [&] (const auto& child) {
+      return analysis.m_arrived.contains(child);
+    });
   }
 
   bool is_background_edited(const Context& context,
@@ -1701,9 +1718,6 @@ namespace {
       return false;
     }
     auto& background = node.m_children.front();
-    if(is_nested_copy(document, id)) {
-      return false;
-    }
     auto record = find_original(context, originals, id);
     if(!record || record->m_children.empty() ||
         record->m_children.front() != background) {
@@ -2378,7 +2392,8 @@ namespace {
     }
     auto& source = document.get(source_id);
     auto& target = document.get(target_id);
-    if(source.get_kind() != target.get_kind()) {
+    auto is_converted = source.get_shape() && target.get_text();
+    if(source.get_kind() != target.get_kind() && !is_converted) {
       return;
     }
     auto header = target.m_header;
@@ -2426,7 +2441,9 @@ namespace {
     auto& current = document.get(target_id);
     auto& updated = document.get(source_id);
     auto payload = std::optional<Payload>();
-    if(auto shape = updated.get_shape()) {
+    if(is_converted) {
+      payload = updated.m_payload;
+    } else if(auto shape = updated.get_shape()) {
       auto copy = *current.get_shape();
       if(is_set(mask, ChangeMask::GEOMETRY)) {
         copy.m_geometry = shape->m_geometry;
@@ -3341,7 +3358,9 @@ namespace {
 
   ChangeMask find_content_changes(
       const Document& document, const Node& before, const Node& after) {
-    if(before.get_kind() != after.get_kind()) {
+    if(before.get_text() && after.get_shape()) {
+      return ChangeMask::GEOMETRY | ChangeMask::STYLE;
+    } else if(before.get_kind() != after.get_kind()) {
       return ChangeMask::REFERENCE;
     }
     auto mask = ChangeMask::NONE;
@@ -4716,9 +4735,11 @@ namespace {
                 plan.m_frozen.insert(holder->get_id());
               }
             }
-            for(auto& item : entry.m_translated) {
-              if(!entry.m_reshaped.contains(item)) {
-                plan.m_moved.insert(item);
+            if(!has_arrival(analysis, *node)) {
+              for(auto& item : entry.m_translated) {
+                if(!entry.m_reshaped.contains(item)) {
+                  plan.m_moved.insert(item);
+                }
               }
             }
             if(!followed.m_components.empty() &&

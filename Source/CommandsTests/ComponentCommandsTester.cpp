@@ -2227,6 +2227,68 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("reset_removes_own_fill_in_nested_copy") {
+    for(auto depth : {1, 2, 3}) {
+      CAPTURE(depth);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto root = NodeId();
+      for(auto i = 0; i != depth; ++i) {
+        auto instance =
+          add_instance(history, component, parts.m_artboard, 100 + 50 * i, 20);
+        run(instance,
+          std::make_unique<GroupCommand>(std::vector{instance}));
+        root = document.get(instance).m_parent;
+        component = make_component(history, root);
+      }
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 300);
+      auto find_shape = [&] (NodeId id) {
+        while(!document.get_children(id).empty()) {
+          id = document.get_children(id).front();
+        }
+        return id;
+      };
+      auto get_records = [&] {
+        auto records = std::vector<std::vector<std::string>>();
+        for(auto start : {root, copy}) {
+          auto shape = find_shape(start);
+          for(auto id = document.get(shape).m_parent; !id.is_nil();
+              id = document.get(id).m_parent) {
+            if(get_instance_role(document.get(id))) {
+              records.push_back(get_overridden(document, id, shape));
+            }
+          }
+        }
+        return records;
+      };
+      auto records = get_records();
+      auto shape = find_shape(root);
+      auto fill = get_fill(document, shape);
+      run(shape, make_fill(shape, make_color(0, 0, 255)));
+      auto changed_records = get_records();
+      REQUIRE(changed_records != records);
+      auto target = document.get(shape).m_parent;
+      while(!get_instance_role(document.get(target))) {
+        target = document.get(target).m_parent;
+      }
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      REQUIRE(get_fill(document, find_shape(root)) == fill);
+      REQUIRE(get_records() == records);
+      REQUIRE(history.undo());
+      REQUIRE(get_records() == changed_records);
+      REQUIRE(history.redo());
+      REQUIRE(get_records() == records);
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("partly_styled_text") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -2314,13 +2376,21 @@ TEST_SUITE("ComponentCommands") {
     require_length(5);
     history.seal();
     history.execute(rewrite(u"B"));
-    REQUIRE(get_runs().size() == 1);
+    REQUIRE(get_runs() == std::vector{runs[0]});
+    require_xd_form(document);
     history.merge(rewrite(u"Back"));
     require_length(3);
     REQUIRE(history.undo());
     require_length(5);
     REQUIRE(history.redo());
     require_length(3);
+    history.seal();
+    history.execute(rewrite(u"B"));
+    REQUIRE(get_runs() == std::vector{runs[0]});
+    REQUIRE(history.undo());
+    require_length(3);
+    REQUIRE(history.redo());
+    REQUIRE(get_runs() == std::vector{runs[0]});
   }
 
   TEST_CASE("partly_styled_text_in_repeat_grid") {
@@ -3199,10 +3269,9 @@ TEST_SUITE("ComponentCommands") {
       auto start = get_layers(row);
       run(start[0], std::make_unique<TranslateCommand>(
         std::vector{start[0]}, Point(70, 30), "Move"));
-      for(auto& id : {start[1], start[2]}) {
-        run(id, std::make_unique<TranslateCommand>(
-          std::vector{id}, Point(-70, -30), "Move"));
-      }
+      auto inside = std::vector{start[1], start[2]};
+      history.execute(make_instance_edit(document, inside,
+        std::make_unique<TranslateCommand>(inside, Point(-70, -30), "Move")));
       run(start[0], std::make_unique<SetBlendModeCommand>(
         std::vector{start[0]}, BlendMode::NORMAL, false));
       auto mark = std::vector{start[3]};
@@ -4585,6 +4654,60 @@ TEST_SUITE("ComponentCommands") {
         sync_map.at(copies[i]));
       REQUIRE(get_transform(document, copies[i]) ==
         get_transform(document, item));
+    }
+  }
+
+  TEST_CASE("resized_layer_moved_into_stack_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(parts.m_label);
+      transaction.remove(parts.m_rectangle);
+      transaction.append(parts.m_group, make_header("Plate"),
+        make_rectangle_shape(220, 20));
+      list = transaction.append(parts.m_group,
+        make_header("List", make_translation(-300, -18)), Group());
+      for(auto x : {480, 420, 360, 300}) {
+        transaction.append(list, make_header("Item", make_translation(x, 18)),
+          make_rectangle_shape(40, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    auto plate = document.get(parts.m_group).m_children.front();
+    list = document.get(parts.m_group).m_children.back();
+    auto instance = add_instance(history, component, parts.m_artboard, 0, 100);
+    auto copy_plate = document.get(instance).m_children.front();
+    auto copy_list = document.get(instance).m_children.back();
+    auto resize = [&] (const NodeId& id, double width) {
+      edit(history, id, make_bounds_command(
+        document, id, Rect(0, 0, width, 20), estimate_text_bounds));
+    };
+    resize(document.get(copy_list).m_children.back(), 25);
+    resize(copy_plate, 205);
+    REQUIRE(get_transform(document,
+      document.get(copy_list).m_children.front()) == make_translation(465, 18));
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{plate}, list, 1));
+    auto& children = document.get(list).m_children;
+    REQUIRE(children[1] == plate);
+    auto& copies = document.get(copy_list).m_children;
+    REQUIRE(copies.size() == children.size());
+    REQUIRE(copies[1] == copy_plate);
+    auto& sync_map = get_role(document, instance).m_sync_map;
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      REQUIRE(get_master_node(document, parts.m_group, children[i]) ==
+        sync_map.at(copies[i]));
+      auto place = get_transform(document, children[i]);
+      auto shift = i == 4 ? 0 : i == 0 ? -30 : -15;
+      REQUIRE(get_transform(document, copies[i]) ==
+        place * make_translation(shift, 0));
     }
   }
 
@@ -6747,14 +6870,14 @@ TEST_SUITE("ComponentCommands") {
     auto background = first(nested);
     edit(history, background,
       std::make_unique<TranslateCommand>(std::vector{background}, Point(5, 0)));
-    REQUIRE(get_transform(document, first(nested)) == Matrix());
-    REQUIRE(get_transform(document, first(copy)) == Matrix());
+    REQUIRE(get_transform(document, first(nested)) == make_translation(5, 0));
+    REQUIRE(get_transform(document, first(copy)) == make_translation(5, 0));
     auto padding = [&] (const NodeId& id) {
       return document.get(document.get(id).m_children.front()).get_group()->
         m_padding->m_padding;
     };
-    REQUIRE(padding(nested) == Margins(7, 8, 7, 8));
-    REQUIRE(padding(copy) == Margins(7, 8, 7, 8));
+    REQUIRE(padding(nested) == Margins(7, 13, 7, 3));
+    REQUIRE(padding(copy) == Margins(7, 13, 7, 3));
   }
 
   TEST_CASE("followed_background_in_other_stack") {

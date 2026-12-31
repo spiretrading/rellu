@@ -9,12 +9,14 @@
 #include <typeindex>
 #include <utility>
 #include <vector>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include "Rellu/Io/ImportReport.hpp"
 #include "Rellu/Io/XdObject.hpp"
 #include "Rellu/Io/XdPackage.hpp"
 #include "Rellu/Model/Document.hpp"
+#include "Rellu/Model/MaskLayers.hpp"
 #include "Rellu/Model/Node.hpp"
 #include "Rellu/Model/NodeHeader.hpp"
 #include "Rellu/Model/NodeId.hpp"
@@ -334,6 +336,14 @@ namespace Rellu {
        */
       std::vector<NodeId> import_nodes(const std::vector<QJsonObject>& nodes,
         XdNodeRole role, std::string_view path = {});
+
+      /**
+       * Imports the layers within a boolean group used as a mask, without
+       * adding them to the document.
+       * @param layers The layers' JSON.
+       * @return The layers, empty if one of them can't be within a mask.
+       */
+      MaskLayers import_layers(const QJsonArray& layers);
 
       /**
        * Finds a node imported so far.

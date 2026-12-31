@@ -79,31 +79,37 @@ namespace Rellu {
 
   /**
    * Tests whether Convert to Path changes a node: a shape that is not
-   * already a path.
+   * already a path, or text that isn't blank.
    * @param document The document holding the node.
    * @param id The node's id.
    */
   bool is_convertible_to_path(const Document& document, const NodeId& id);
 
   /**
-   * Converts shapes to paths drawing the same outline, labelled Convert to
-   * Path. A compound shape becomes a path holding its result, and its
-   * operands are removed. Nodes that are not convertible are left unchanged.
+   * Converts shapes and text to paths drawing the same outline, labelled
+   * Convert to Path. A compound shape becomes a path holding its result, and
+   * its operands are removed. Text becomes a single path of all its glyphs
+   * in the color of its last character. Nodes that are not convertible are
+   * left unchanged.
    */
   class ConvertToPathCommand : public Command {
     public:
 
       /**
        * Constructs a ConvertToPathCommand.
-       * @param nodes The shapes to convert.
+       * @param nodes The shapes and text to convert.
+       * @param outliner The function outlining the glyphs of text, or none
+       *        if text is left unchanged.
        */
-      explicit ConvertToPathCommand(std::vector<NodeId> nodes) noexcept;
+      explicit ConvertToPathCommand(std::vector<NodeId> nodes,
+        TextOutliner outliner = TextOutliner()) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
 
     private:
       std::vector<NodeId> m_nodes;
+      TextOutliner m_outliner;
   };
 
   /**

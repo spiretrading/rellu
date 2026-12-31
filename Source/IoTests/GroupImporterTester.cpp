@@ -1,4 +1,9 @@
+#include <string>
+#include <utility>
+#include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Io/XdPackage.hpp"
+#include "Rellu/Io/XdWriter.hpp"
 #include "XdTestPackage.hpp"
 
 using namespace Rellu;
@@ -60,6 +65,85 @@ TEST_SUITE("GroupImporter") {
     REQUIRE(shape.m_name == "Mask");
     REQUIRE(!shape.m_has_custom_name);
     REQUIRE(shape.m_style->m_fill == Fill(SolidFill(make_color(255, 0, 0))));
+  }
+
+  TEST_CASE("boolean_mask") {
+    auto make_group = [] (const std::string& id, const std::string& mask,
+        const std::string& children) {
+      return R"({"type": "group", "id": "00000000-0000-0000-0000-)" + id +
+        R"(", "meta": {"ux": {"clipPathResources": {"type": "clipPath",
+        "children": [{"type": "shape", "name": "Union 1",
+        "id": "00000000-0000-0000-0000-)" + mask +
+        R"(", "shape": {"type": "compound", "operation": "add",
+        "path": "M 0 0 L 20 0 L 20 10 L 0 10 Z", "children": [)" + children +
+        R"(]}}]}}}, "group": {"children": []}})";
+    };
+    auto nodes = "[" + make_group("0000000000a1", "0000000000a2",
+      R"({"type": "shape", "name": "Left",
+      "id": "00000000-0000-0000-0000-0000000000a3", "shape": {
+      "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10}},
+      {"type": "group", "name": "Rest",
+      "id": "00000000-0000-0000-0000-0000000000a4", "transform": {"a": 1,
+      "b": 0, "c": 0, "d": 1, "tx": 10, "ty": 0}, "group": {"children": [
+      {"type": "shape", "name": "Right",
+      "id": "00000000-0000-0000-0000-0000000000a5", "shape": {
+      "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10}}]}})") +
+      ", " + make_group("0000000000b1", "0000000000b2",
+      R"({"type": "syncRef", "guid": "00000000-0000-0000-0000-0000000000b3",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a3",
+      "transform": {"a": 1, "b": 0, "c": 0, "d": 1, "tx": 0, "ty": 4}},
+      {"type": "syncRef", "guid": "00000000-0000-0000-0000-0000000000b4",
+      "syncSourceGuid": "00000000-0000-0000-0000-0000000000a4"})") + "]";
+    auto document = Document();
+    auto report = import_nodes(nodes, document);
+    REQUIRE(report.m_unconsumed.empty());
+    REQUIRE(report.m_warnings.empty());
+    auto get_layers = [] (const Document& document, const std::string& id) {
+      return document.get(
+        *parse_node_id("00000000-0000-0000-0000-" + id)).get_group()->
+          m_mask->m_shapes.front().m_layers;
+    };
+    auto require_layers = [&] (const MaskLayers& layers) {
+      auto& nodes = layers.get_nodes();
+      REQUIRE(nodes.size() == 3);
+      REQUIRE(nodes[0].m_header.m_name == "Left");
+      REQUIRE(nodes[0].get_shape());
+      REQUIRE(nodes[0].m_parent.is_nil());
+      REQUIRE(nodes[1].m_header.m_name == "Rest");
+      REQUIRE(nodes[1].m_header.m_transform == make_translation(10, 0));
+      REQUIRE(nodes[1].m_parent.is_nil());
+      REQUIRE(nodes[1].m_children == std::vector{nodes[2].get_id()});
+      REQUIRE(nodes[2].m_header.m_name == "Right");
+      REQUIRE(nodes[2].m_parent == nodes[1].get_id());
+    };
+    auto layers = get_layers(document, "0000000000a1");
+    require_layers(layers);
+    auto copied = get_layers(document, "0000000000b1");
+    require_layers(copied);
+    REQUIRE(copied.get_nodes()[0].get_id() ==
+      *parse_node_id("00000000-0000-0000-0000-0000000000b3"));
+    REQUIRE(copied.get_nodes()[0].m_header.m_transform ==
+      make_translation(0, 4));
+    REQUIRE(copied.get_nodes()[2].get_id() != layers.get_nodes()[2].get_id());
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_layers(reopened, "0000000000a1") == layers);
+    REQUIRE(get_layers(reopened, "0000000000b1") == copied);
+    {
+      auto transaction = Transaction(document);
+      for(auto id : {"0000000000a1", "0000000000b1"}) {
+        auto group = *parse_node_id(
+          "00000000-0000-0000-0000-" + std::string(id));
+        auto payload = *document.get(group).get_group();
+        payload.m_mask->m_shapes.front().m_transform = make_translation(3, 0);
+        transaction.replace_payload(group, std::move(payload));
+      }
+      transaction.commit();
+    }
+    auto edited = Document();
+    import_xd(XdPackage(write_xd(document)), edited);
+    REQUIRE(get_layers(edited, "0000000000a1") == layers);
+    REQUIRE(get_layers(edited, "0000000000b1") == copied);
   }
 
   TEST_CASE("repeat_grid") {

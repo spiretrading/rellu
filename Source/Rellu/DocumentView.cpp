@@ -27,7 +27,6 @@
 #include "Rellu/Tools/CanvasBounds.hpp"
 #include "Rellu/Tools/CanvasCursors.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
-#include "Rellu/Tools/ViewFit.hpp"
 #include "Rellu/Tools/ZoomAnimation.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "DocumentView.hpp"
@@ -119,6 +118,7 @@ DocumentView::DocumentView(QWidget* parent)
       m_is_text_settled(false),
       m_is_changed(false),
       m_is_fitting(false),
+      m_maximum_fit(MAXIMUM_ZOOM),
       m_is_fit_held(false),
       m_is_space_pressed(false),
       m_is_panning(false),
@@ -211,7 +211,7 @@ void DocumentView::set_document(std::unique_ptr<Document> document) {
     });
   }
   attach_tools();
-  fit();
+  fit(MAXIMUM_OPENING_ZOOM);
 }
 
 void DocumentView::keep_until_drawn(std::unique_ptr<DiscardHold> hold) {
@@ -233,8 +233,9 @@ ToolManager* DocumentView::get_tools() const {
   return m_tools.get();
 }
 
-void DocumentView::fit() {
+void DocumentView::fit(double maximum) {
   m_is_fitting = true;
+  m_maximum_fit = maximum;
   auto bounds = Rect(0, 0, 0, 0);
   if(m_scene) {
     bounds = m_scene->get_drawing()->get_bounds();
@@ -244,7 +245,7 @@ void DocumentView::fit() {
     m_offset = Point(0, 0);
     update_view();
   } else {
-    frame(bounds);
+    frame(bounds, maximum);
   }
 }
 
@@ -294,7 +295,7 @@ void DocumentView::set_view_region(const std::optional<Rect>& region) {
   m_window_position = position;
   Canvas::set_view_region(region);
   if(m_is_fitting) {
-    fit();
+    fit(m_maximum_fit);
   } else {
     update_view();
   }
@@ -402,14 +403,14 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
   m_is_rendering = false;
 }
 
-void DocumentView::frame(const Rect& region) {
+void DocumentView::frame(const Rect& region, double maximum) {
   stop_zoom();
   auto view = get_view_region();
   auto size = view.get_size();
   if(size.m_width > 0 && size.m_height > 0) {
     auto corner = view.get_top_left();
     if(region.m_width > 0 || region.m_height > 0) {
-      auto fit = fit_view(region, size);
+      auto fit = fit_view(region, size, maximum);
       m_zoom = fit.m_zoom;
       m_offset = fit.m_offset + corner;
     } else {
@@ -634,7 +635,7 @@ void DocumentView::leaveEvent(QEvent* event) {
 void DocumentView::resizeEvent(QResizeEvent* event) {
   Canvas::resizeEvent(event);
   if(m_is_fitting) {
-    fit();
+    fit(m_maximum_fit);
   } else {
     update_view();
   }

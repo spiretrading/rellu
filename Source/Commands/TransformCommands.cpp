@@ -306,7 +306,8 @@ namespace {
   MaskShape mirror_mask_shape(
       const MaskShape& shape, const Matrix& reflection) {
     auto mirrored = shape;
-    if(auto inverse = invert(shape.m_transform)) {
+    if(auto inverse = invert(shape.m_transform);
+        inverse && shape.m_layers.is_empty()) {
       auto local = *inverse * reflection * shape.m_transform;
       if(get_axis_scale(local)) {
         mirrored.m_geometry = mirror_geometry(

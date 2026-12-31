@@ -111,11 +111,12 @@ namespace Rellu {
       void replace_header(NodeHeader header);
 
       /**
-       * Replaces a node's payload with one of the same kind. When the new
-       * payload keeps a text node's stored layout, the layout is discarded
-       * if the content, frame, paragraph style or the fonts, spacing, case or
-       * script of the character styles change, and the color it stores for a
-       * span is dropped if the span's color changes.
+       * Replaces a node's payload with one of the same kind, or text with a
+       * shape. When the new payload keeps a text node's stored layout, the
+       * layout is discarded if the content, frame, paragraph style or the
+       * fonts, spacing, case or script of the character styles change, and
+       * the color it stores for a span is dropped if the span's color
+       * changes.
        * @param id The node's id.
        * @param payload The new payload.
        */

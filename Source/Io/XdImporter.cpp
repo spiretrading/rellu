@@ -381,6 +381,33 @@ std::vector<NodeId> XdImport::import_nodes(
   return ids;
 }
 
+MaskLayers XdImport::import_layers(const QJsonArray& layers) {
+  auto batch = std::unique_ptr<XdImport>(new XdImport(*m_main));
+  for(auto layer : layers) {
+    if(layer.isObject()) {
+      auto json = batch->make_node_json(layer.toObject());
+      if(!batch->import_node(*json, nullptr, XdNodeRole::NODE).is_nil()) {
+        continue;
+      }
+    }
+    warn("Unsupported mask layer");
+    return MaskLayers();
+  }
+  auto nodes = std::vector<Node>();
+  for(auto& pending : batch->m_batch->m_pending) {
+    auto group = pending.m_node.get_group();
+    if(pending.m_role != XdNodeRole::NODE ||
+        group && group->m_component_instance) {
+      warn("Component within a mask");
+      return MaskLayers();
+    }
+    nodes.push_back(std::move(pending.m_node));
+  }
+  add_counts(batch->m_report->m_unconsumed, m_report->m_unconsumed);
+  add_counts(batch->m_report->m_warnings, m_report->m_warnings);
+  return MaskLayers(std::move(nodes));
+}
+
 const Node* XdImport::find_node(const NodeId& id) {
   if(!m_batch) {
     return m_document->find(id);

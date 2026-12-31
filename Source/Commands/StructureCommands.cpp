@@ -240,6 +240,8 @@ namespace {
       if(group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
           shape.m_id = NodeId();
+          auto ids = Mapping();
+          shape.m_layers = renew_ids(shape.m_layers, ids);
         }
       }
       if(auto& instance = group->m_component_instance) {
@@ -686,6 +688,9 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   shape.m_name = mask_node.m_header.m_name;
   shape.m_has_custom_name = mask_node.m_header.m_has_custom_name;
   shape.m_style = source.m_style;
+  if(std::holds_alternative<CompoundShape>(source.m_geometry)) {
+    shape.m_layers = copy_mask_layers(document, m_mask);
+  }
   transaction.remove(m_mask);
   auto payload = *document.get(m_group).get_group();
   auto mask = Mask();
@@ -725,9 +730,16 @@ std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,
   }
   auto node = find_rendered_node(document, mask);
   auto shape = node ? node->get_shape() : nullptr;
-  if(!shape || is_media(mask) ||
-      std::holds_alternative<LineShape>(shape->m_geometry) ||
-      std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+  if(!shape || std::holds_alternative<LineShape>(shape->m_geometry)) {
+    return nullptr;
+  } else if(std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+    if(std::ranges::any_of(copy_mask_layers(document, mask).get_nodes(),
+        [] (const auto& layer) {
+          return get_instance_role(layer) != nullptr;
+        })) {
+      return nullptr;
+    }
+  } else if(is_media(mask)) {
     return nullptr;
   }
   auto bounds = get_world_bounds(
@@ -978,8 +990,20 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       if(mask.m_style) {
         shape.m_style = *mask.m_style;
       }
-      m_selection.push_back(transaction.insert(
-        parent, index + children.size() + i, std::move(mask_header), shape));
+      auto mask_id = transaction.insert(
+        parent, index + children.size() + i, std::move(mask_header), shape);
+      m_selection.push_back(mask_id);
+      auto mapping = Mapping();
+      for(auto& layer : get_ids(mask.m_layers)) {
+        if(!is_reference && !document.find(layer)) {
+          mapping.emplace(layer, layer);
+        }
+      }
+      auto layers = renew_ids(mask.m_layers, mapping);
+      for(auto& layer : layers.get_nodes()) {
+        transaction.append(layer.m_parent.is_nil() ? mask_id : layer.m_parent,
+          layer.m_header, layer.m_payload);
+      }
     }
     transaction.remove(id);
   }

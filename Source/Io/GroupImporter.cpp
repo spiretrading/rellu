@@ -1,7 +1,12 @@
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdValues.hpp"
@@ -15,6 +20,143 @@ namespace {
       return nullptr;
     }
     return std::get_if<Group>(&*node.m_payload);
+  }
+
+  struct ReferencedMasks {
+    std::vector<NodeId> m_groups;
+
+    ReferencedMasks fork() const {
+      return ReferencedMasks();
+    }
+
+    void merge(ReferencedMasks fork) {
+      m_groups.insert(
+        m_groups.end(), fork.m_groups.begin(), fork.m_groups.end());
+    }
+  };
+
+  using LayerSources = std::unordered_map<NodeId, const Node*>;
+
+  NodeId derive_id(const NodeId& owner, const NodeId& source) {
+    auto bytes = owner.get_bytes();
+    auto& source_bytes = source.get_bytes();
+    for(auto i = std::size_t(0); i != bytes.size(); ++i) {
+      bytes[i] = static_cast<std::uint8_t>(31 * bytes[i] + source_bytes[i]);
+    }
+    return NodeId(bytes);
+  }
+
+  bool resolve_layer(const LayerSources& sources, const Document& document,
+      const NodeId& source, const NodeId& id, const NodeId& parent, int depth,
+      std::vector<Node>& nodes) {
+    auto find = [&] (const NodeId& id) {
+      auto entry = sources.find(id);
+      return entry == sources.end() ? document.find(id) : entry->second;
+    };
+    auto node = find(source);
+    auto holder = static_cast<const Node*>(nullptr);
+    auto transform = std::optional<Matrix>();
+    while(node && depth < 64 && node->get_reference()) {
+      auto& reference = *node->get_reference();
+      if(!transform) {
+        transform = reference.m_transform;
+      }
+      if(!holder && reference.m_has_children) {
+        holder = node;
+      }
+      node = find(reference.m_source);
+      ++depth;
+    }
+    if(!node || depth >= 64 ||
+        node->get_group() && node->get_group()->m_component_instance) {
+      return false;
+    }
+    if(!holder) {
+      holder = node;
+    }
+    auto resolved = *node;
+    resolved.m_header.m_id = id;
+    resolved.m_header.m_opaque = OpaqueData();
+    if(transform) {
+      resolved.m_header.m_transform = *transform;
+    }
+    resolved.m_parent = parent;
+    resolved.m_children.clear();
+    auto spacing = std::map<NodeId, double>();
+    auto group = std::get_if<Group>(&resolved.m_payload);
+    for(auto& child : holder->m_children) {
+      auto child_id = holder->get_id() == id ? child : derive_id(id, child);
+      resolved.m_children.push_back(child_id);
+      if(group && group->m_stack) {
+        if(auto entry = group->m_stack->m_spacing.find(child);
+            entry != group->m_stack->m_spacing.end()) {
+          spacing.emplace(child_id, entry->second);
+        }
+      }
+    }
+    if(group && group->m_stack) {
+      group->m_stack->m_spacing = std::move(spacing);
+    }
+    auto children = resolved.m_children;
+    nodes.push_back(std::move(resolved));
+    for(auto i = std::size_t(0); i != children.size(); ++i) {
+      if(!resolve_layer(sources, document, holder->m_children[i], children[i],
+          id, depth + 1, nodes)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool has_references(const MaskLayers& layers) {
+    return std::ranges::any_of(layers.get_nodes(), [] (const auto& node) {
+      return node.get_reference() != nullptr;
+    });
+  }
+
+  void resolve_masks(XdImport& import) {
+    auto masks = import.get_states().find<ReferencedMasks>();
+    if(!masks || masks->m_groups.empty()) {
+      return;
+    }
+    auto& document = import.get_document();
+    auto sources = LayerSources();
+    document.get_nodes().for_each([&] (const Node& node) {
+      if(auto group = node.get_group(); group && group->m_mask) {
+        for(auto& shape : group->m_mask->m_shapes) {
+          for(auto& layer : shape.m_layers.get_nodes()) {
+            sources.emplace(layer.get_id(), &layer);
+          }
+        }
+      }
+    });
+    auto resolved = std::vector<std::pair<NodeId, Group>>();
+    for(auto& id : masks->m_groups) {
+      auto node = document.find(id);
+      if(!node || !node->get_group() || !node->get_group()->m_mask) {
+        continue;
+      }
+      auto group = *node->get_group();
+      for(auto& shape : group.m_mask->m_shapes) {
+        if(!has_references(shape.m_layers)) {
+          continue;
+        }
+        auto nodes = std::vector<Node>();
+        for(auto& layer : shape.m_layers.get_nodes()) {
+          if(layer.m_parent.is_nil() && !resolve_layer(sources, document,
+              layer.get_id(), layer.get_id(), NodeId(), 0, nodes)) {
+            import.warn("Unresolved mask layer");
+            nodes.clear();
+            break;
+          }
+        }
+        shape.m_layers = MaskLayers(std::move(nodes));
+      }
+      resolved.emplace_back(id, std::move(group));
+    }
+    for(auto& entry : resolved) {
+      import.replace_payload(entry.first, std::move(entry.second));
+    }
   }
 
   std::optional<MaskShape> read_mask_shape(XdObject& json, XdImport& import) {
@@ -34,6 +176,11 @@ namespace {
     if(auto transform = json.get_object("transform"_L1)) {
       if(auto matrix = read_matrix(*transform)) {
         shape.m_transform = *matrix;
+      }
+    }
+    if(std::holds_alternative<CompoundShape>(shape.m_geometry)) {
+      if(auto children = shape_json->get_array("children"_L1)) {
+        shape.m_layers = import.import_layers(children->get_json());
       }
     }
     auto& object = json.get_json();
@@ -153,8 +300,15 @@ void Rellu::add_mask_importer(XdImporter& importer) {
         }
       }
     }
+    if(std::ranges::any_of(mask.m_shapes, [] (const auto& shape) {
+        return has_references(shape.m_layers);
+      })) {
+      import.get_states().get<ReferencedMasks>().m_groups.push_back(
+        node.m_header.m_id);
+    }
     group->m_mask = std::move(mask);
   });
+  importer.add_document_importer(XdPhase::LINKS, resolve_masks);
 }
 
 void Rellu::add_repeat_grid_importer(XdImporter& importer) {

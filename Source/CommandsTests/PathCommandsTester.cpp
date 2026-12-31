@@ -160,7 +160,7 @@ TEST_SUITE("PathCommands") {
     REQUIRE(is_convertible_to_path(document, board.m_bottom));
     REQUIRE(is_convertible_to_path(document, board.m_line));
     REQUIRE(!is_convertible_to_path(document, board.m_path));
-    REQUIRE(!is_convertible_to_path(document, board.m_text));
+    REQUIRE(is_convertible_to_path(document, board.m_text));
     REQUIRE(!is_convertible_to_path(document, NodeId()));
     REQUIRE(!registry.make("object.path.convert", document,
       std::vector{board.m_path, board.m_text}));
@@ -196,6 +196,69 @@ TEST_SUITE("PathCommands") {
       PathShape(Shared(make_line(Point(0, 0), Point(50, 20))))));
     REQUIRE(document.get(board.m_bottom).m_header.m_name == "Bottom");
     REQUIRE(document.get(board.m_line).m_header.m_name == "Path 3");
+  }
+
+  TEST_CASE("convert_text") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto set_text = [&] (const std::u16string& content) {
+      auto text = *document.get(board.m_text).get_text();
+      text.m_content = Shared(content);
+      text.m_runs.clear();
+      text.m_style.m_fill = SolidFill(make_color(1, 2, 3));
+      text.m_style.m_stroke = Stroke(make_color(255, 0, 0), 2);
+      if(content.size() == 2) {
+        text.m_runs.assign(2, TextRun(1, text.m_base_style));
+        text.m_runs.front().m_style.m_color = make_color(1, 2, 3);
+        text.m_runs.back().m_style.m_color = make_color(4, 5, 6);
+      }
+      auto transaction = Transaction(document);
+      transaction.replace_payload(board.m_text, text);
+      auto header = document.get(board.m_text).m_header;
+      header.m_has_custom_name = content.size() == 3;
+      header.m_name = "Hi";
+      header.m_opacity = 0.5;
+      header.m_transform = make_translation(20, 30);
+      header.m_stack_margin = 7;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+      document.clear_history();
+    };
+    auto outline = make_rectangle(Rect(0, -10, 20, 10));
+    auto registry = CommandRegistry();
+    add_path_commands(registry, [&] (const auto& text) {
+      return *text.m_content == u"---" ? Path() : outline;
+    });
+    auto targets = std::vector{board.m_text};
+    for(auto content : {u"", u" \n\u2028\t"}) {
+      set_text(content);
+      REQUIRE(!is_convertible_to_path(document, board.m_text));
+      REQUIRE(!registry.make("object.path.convert", document, targets));
+    }
+    set_text(u"---");
+    auto history = History(document);
+    history.execute(registry.make("object.path.convert", document, targets));
+    REQUIRE(document.get(board.m_text).get_text());
+    for(auto content : {u"Hi", u"Hi!"}) {
+      set_text(content);
+      REQUIRE(!make_registry().make("object.path.convert", document, targets));
+      auto expected = document.get(board.m_text).m_header;
+      auto history = History(document);
+      require_undoable(history,
+        registry.make("object.path.convert", document, targets));
+      if(!expected.m_has_custom_name) {
+        expected.m_name = "Path 1";
+      }
+      REQUIRE(document.get(board.m_text).m_header == expected);
+      REQUIRE(document.get(board.m_text).m_children.empty());
+      auto& shape = get_shape(document, board.m_text);
+      REQUIRE(shape.m_geometry == ShapeGeometry(PathShape(Shared(outline))));
+      REQUIRE(shape.m_style.m_fill == Fill(SolidFill(
+        expected.m_has_custom_name ? make_color(1, 2, 3) :
+          make_color(4, 5, 6))));
+      REQUIRE(shape.m_style.m_stroke == Stroke(make_color(255, 0, 0), 2));
+      REQUIRE(history.undo());
+    }
   }
 
   TEST_CASE("outline_stroke") {

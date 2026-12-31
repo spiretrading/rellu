@@ -13,6 +13,9 @@ namespace Rellu {
   /** The largest zoom of the canvas. */
   constexpr auto MAXIMUM_ZOOM = 64.0;
 
+  /** The largest zoom Adobe XD opens a document at. */
+  constexpr auto MAXIMUM_OPENING_ZOOM = 1.0;
+
   /**
    * The space in logical pixels Adobe XD leaves to the left and right of a
    * region it zooms to fit.
@@ -130,13 +133,15 @@ namespace Rellu {
 
   /**
    * Returns the view Adobe XD zooms to so that a region fits the canvas, as
-   * Zoom to Fit All, Zoom to Selection, the zoom tool's marquee and a new
-   * document show it: the largest zoom leaving FIT_PADDING_X to its sides
-   * and FIT_PADDING_Y above and below it, with the region centred.
+   * Zoom to Fit All, Zoom to Selection, the zoom tool's marquee and a
+   * document just opened show it: the largest zoom leaving FIT_PADDING_X to
+   * its sides and FIT_PADDING_Y above and below it, with the region centred.
    * @param region The region in document coordinates.
    * @param size The size of the canvas in logical pixels.
+   * @param maximum The largest zoom to use.
    */
-  ViewFit fit_view(const Rect& region, Size size);
+  ViewFit fit_view(
+    const Rect& region, Size size, double maximum = MAXIMUM_ZOOM);
 
   /**
    * Places a view's offset as Adobe XD places it, the distance in device

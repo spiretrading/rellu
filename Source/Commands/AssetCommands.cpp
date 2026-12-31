@@ -322,6 +322,30 @@ namespace {
     return true;
   }
 
+  bool edit_layers(MaskShape& mask, const auto& edit) {
+    auto nodes = mask.m_layers.get_nodes();
+    auto is_changed = false;
+    for(auto& node : nodes) {
+      if(auto shape = std::get_if<Box<Shape>>(&node.m_payload)) {
+        auto layer = **shape;
+        if(edit(layer)) {
+          node.m_payload = std::move(layer);
+          is_changed = true;
+        }
+      } else if(auto text = std::get_if<Box<Text>>(&node.m_payload)) {
+        auto layer = **text;
+        if(edit(layer)) {
+          node.m_payload = std::move(layer);
+          is_changed = true;
+        }
+      }
+    }
+    if(is_changed) {
+      mask.m_layers = MaskLayers(std::move(nodes));
+    }
+    return is_changed;
+  }
+
   void unlink_fills(
       const Document& document, Transaction& transaction, const SwatchId& id) {
     auto changes = std::vector<std::pair<NodeId, Payload>>();
@@ -346,6 +370,9 @@ namespace {
         auto is_changed = false;
         for(auto& shape : payload.m_mask->m_shapes) {
           is_changed |= shape.m_style && unlink(shape.m_style->m_fill, id);
+          is_changed |= edit_layers(shape, [&] (auto& layer) {
+            return unlink(layer.m_style.m_fill, id);
+          });
         }
         if(is_changed) {
           changes.emplace_back(node.get_id(), std::move(payload));
@@ -447,18 +474,22 @@ namespace {
     return is_changed;
   }
 
+  bool recolor(
+      Shape& shape, const ColorSwatch& previous, const ColorSwatch& swatch) {
+    auto is_changed = recolor(shape.m_style.m_stroke, previous, swatch);
+    if(!std::holds_alternative<LineShape>(shape.m_geometry)) {
+      is_changed |= recolor(shape.m_style.m_fill, previous, swatch, false);
+    }
+    return is_changed;
+  }
+
   void recolor_nodes(const Document& document, Transaction& transaction,
       const ColorSwatch& previous, const ColorSwatch& swatch) {
     auto changes = std::vector<std::pair<NodeId, Payload>>();
     document.get_nodes().for_each([&] (const Node& node) {
       if(auto shape = node.get_shape()) {
         auto payload = *shape;
-        auto is_changed = recolor(payload.m_style.m_stroke, previous, swatch);
-        if(!std::holds_alternative<LineShape>(payload.m_geometry)) {
-          is_changed |=
-            recolor(payload.m_style.m_fill, previous, swatch, false);
-        }
-        if(is_changed && payload != *shape) {
+        if(recolor(payload, previous, swatch) && payload != *shape) {
           changes.emplace_back(node.get_id(), std::move(payload));
         }
       } else if(auto text = node.get_text()) {
@@ -479,6 +510,9 @@ namespace {
             recolor(shape.m_style->m_stroke, previous, swatch);
             recolor(shape.m_style->m_fill, previous, swatch, false);
           }
+          edit_layers(shape, [&] (auto& layer) {
+            return recolor(layer, previous, swatch);
+          });
         }
         if(payload != *group) {
           changes.emplace_back(node.get_id(), std::move(payload));

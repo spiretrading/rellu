@@ -1971,6 +1971,11 @@ void ResetOverridesCommand::apply(
     if(is_stored) {
       restore_ids(document, transaction, id, ids);
     }
+    role.m_overrides.m_properties.erase(id);
+    edit_outer_overrides(document, transaction, id,
+      [&] (auto& overrides, auto) {
+        return drop_names(role.m_overrides, overrides);
+      });
     std::erase_if(names, [&] (const auto& name) {
       return name == "width" || name == "height" ||
         has_custom_name && is_name_property(name);

@@ -699,7 +699,8 @@ void Transaction::replace_payload(const NodeId& id, Payload payload) {
     throw make_error("Unknown node", id);
   }
   auto node = nodes.m_slots[slot].m_record.get();
-  if(get_kind(payload) != node->get_kind()) {
+  if(get_kind(payload) != node->get_kind() && !(node->get_text() &&
+      std::holds_alternative<Box<Shape>>(payload))) {
     throw make_error("Payload kind differs from the node's", id);
   }
   validate_payload(payload);
