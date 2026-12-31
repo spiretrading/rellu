@@ -1312,20 +1312,24 @@ namespace {
     }
   }
 
+  void collect_mask_ids(const Document& document, const NodeId& id,
+      std::unordered_set<NodeId>& ids) {
+    auto& node = document.get(id);
+    if(auto group = node.get_group(); group && group->m_mask) {
+      for(auto& shape : group->m_mask->m_shapes) {
+        ids.insert(shape.m_id);
+        ids.insert_range(get_ids(shape.m_layers));
+      }
+    }
+    for(auto& child : node.m_children) {
+      collect_mask_ids(document, child, ids);
+    }
+  }
+
   std::unordered_set<NodeId> find_mask_ids(
       const Document& document, const NodeId& root) {
     auto ids = std::unordered_set<NodeId>();
-    auto nodes = std::vector<NodeId>();
-    collect_subtree(document, root, nodes);
-    for(auto& id : nodes) {
-      auto group = document.get(id).get_group();
-      if(group && group->m_mask) {
-        for(auto& shape : group->m_mask->m_shapes) {
-          ids.insert(shape.m_id);
-          ids.insert_range(get_ids(shape.m_layers));
-        }
-      }
-    }
+    collect_mask_ids(document, root, ids);
     return ids;
   }
 
