@@ -138,6 +138,14 @@ TEST_SUITE("ViewFit") {
       MAXIMUM_ZOOM);
     REQUIRE(fit_view(Rect(0, 0, 1e9, 1e9), Size(1000, 800)).m_zoom ==
       MINIMUM_ZOOM);
+    auto small = Rect(100, 50, 200, 100);
+    auto fit = fit_view(small, WIDE, MAXIMUM_OPENING_ZOOM);
+    REQUIRE(fit.m_zoom == 1);
+    REQUIRE(fit.m_offset ==
+      Point(WIDE.m_width / 2 - 200, WIDE.m_height / 2 - 100));
+    auto large = Rect(0, 0, 5000, 3000);
+    REQUIRE(fit_view(large, WIDE, MAXIMUM_OPENING_ZOOM).m_zoom ==
+      fit_view(large, WIDE).m_zoom);
   }
   TEST_CASE("snap_view_offset") {
     REQUIRE(snap_view_offset(Point(10.5, -3.25), Point(0, 0), 1) ==

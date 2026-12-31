@@ -18,7 +18,7 @@ namespace {
   }
 }
 
-ViewFit Rellu::fit_view(const Rect& region, Size size) {
+ViewFit Rellu::fit_view(const Rect& region, Size size, double maximum) {
   auto fit = ViewFit();
   auto fitted = get_fitted_size(size);
   auto zoom = std::numeric_limits<double>::infinity();
@@ -29,7 +29,7 @@ ViewFit Rellu::fit_view(const Rect& region, Size size) {
     zoom = std::min(zoom, fitted.m_height / region.m_height);
   }
   if(std::isfinite(zoom)) {
-    fit.m_zoom = std::clamp(zoom, MINIMUM_ZOOM, MAXIMUM_ZOOM);
+    fit.m_zoom = std::clamp(zoom, MINIMUM_ZOOM, maximum);
   }
   auto center = region.get_center();
   fit.m_offset = Point(size.m_width / 2 - fit.m_zoom * center.m_x,

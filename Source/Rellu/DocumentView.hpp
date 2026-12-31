@@ -20,6 +20,7 @@
 #include "Rellu/Scene/Scene.hpp"
 #include "Rellu/Tools/TextTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
+#include "Rellu/Tools/ViewFit.hpp"
 #include "Rellu/Tools/ZoomAnimation.hpp"
 
 namespace Rellu {
@@ -90,8 +91,9 @@ namespace Rellu {
        * fit_view does, keeping it so as the view is resized until the view
        * is next drawn while its fit is not held. Resizing a drawn view keeps
        * its zoom and the point of the document at its top left corner.
+       * @param maximum The largest zoom to use.
        */
-      void fit();
+      void fit(double maximum = MAXIMUM_ZOOM);
 
       /**
        * Sets whether the view keeps fitting as it is resized when drawn, as
@@ -181,6 +183,7 @@ namespace Rellu {
       bool m_is_text_settled;
       bool m_is_changed;
       bool m_is_fitting;
+      double m_maximum_fit;
       bool m_is_fit_held;
       bool m_is_space_pressed;
       bool m_is_panning;
@@ -196,7 +199,7 @@ namespace Rellu {
       bool m_is_flow_renamed;
       std::unique_ptr<DiscardHold> m_discard_hold;
 
-      void frame(const Rect& region);
+      void frame(const Rect& region, double maximum = MAXIMUM_ZOOM);
       void zoom(double factor, QPointF center);
       void zoom_about(double zoom, QPointF center);
       void animate_zoom(double factor, QPointF center);
