@@ -340,9 +340,10 @@ namespace {
     if(frame) {
       auto [is_width_fixed, is_height_fixed] =
         get_fixed_dimensions(displayed);
-      add(section, "width", "W", frame->m_width).m_is_read_only =
+      auto size = get_shown_size(node, frame->get_size());
+      add(section, "width", "W", size.m_width).m_is_read_only =
         is_width_fixed;
-      add(section, "height", "H", frame->m_height).m_is_read_only =
+      add(section, "height", "H", size.m_height).m_is_read_only =
         is_height_fixed;
     }
     auto group = displayed.get_group();
@@ -1345,6 +1346,18 @@ std::optional<Rect> Rellu::get_frame(const Document& document,
     }
   }
   return bounds;
+}
+
+Size Rellu::get_shown_size(const Node& node, Size content) {
+  auto group = node.get_group();
+  if(!group || !group->m_component_instance) {
+    return content;
+  }
+  auto& size = group->m_component_instance->m_size;
+  if(size.m_width > 0 && size.m_height > 0) {
+    return size;
+  }
+  return content;
 }
 
 const PropertyDescriptor* Rellu::find_property(

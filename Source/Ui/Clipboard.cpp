@@ -1512,6 +1512,7 @@ class Clipboard::PasteCommand : public Command {
     struct Placement {
       NodeId m_artboard;
       NodeId m_target;
+      NodeId m_container;
       std::vector<Point> m_deltas;
       bool m_is_overflowing = false;
     };
@@ -1645,6 +1646,19 @@ class Clipboard::PasteCommand : public Command {
       return nullptr;
     }
 
+    static bool is_in_cell(const Document& document, const NodeId& id) {
+      auto node = document.find(id);
+      while(node) {
+        auto parent = find_rendered_node(document, node->m_parent);
+        auto group = parent ? parent->get_group() : nullptr;
+        if(group && group->m_repeat_grid) {
+          return true;
+        }
+        node = document.find(node->m_parent);
+      }
+      return false;
+    }
+
     std::vector<NodeId> find_targets(const Document& document) const {
       auto targets = std::vector<NodeId>();
       for(auto& id : m_target.m_selection) {
@@ -1669,11 +1683,21 @@ class Clipboard::PasteCommand : public Command {
       auto placement = Placement();
       placement.m_artboard = target;
       placement.m_target = target;
+      placement.m_container = m_target.m_container;
       placement.m_deltas.assign(trees.size(), Point(0, 0));
       auto container = target;
       auto region = std::optional<Rect>();
       if(auto frame = get_frame(document, container)) {
         region = *frame;
+      }
+      if((m_content->m_is_image || m_content->m_is_sequenced) &&
+          is_in_cell(document, m_target.m_container)) {
+        container = m_target.m_container;
+        region = get_world_bounds(
+          document, container, BoundsType::GEOMETRY, get_measurer());
+        if(!region || !overlaps_view(m_target.m_view, *region)) {
+          placement.m_container = NodeId();
+        }
       }
       auto is_offset = std::all_of(trees.begin(), trees.end(),
         [] (const auto& tree) { return static_cast<bool>(tree.m_offset); });
@@ -1798,8 +1822,8 @@ class Clipboard::PasteCommand : public Command {
           round_delta(placement.m_deltas[i].m_y));
         auto transform =
           make_translation(delta.m_x, delta.m_y) * tree.m_transform;
-        auto container = find_container(document, placement.m_artboard,
-          Content::get_bounds(tree), delta);
+        auto container = find_container(
+          document, placement, Content::get_bounds(tree), delta);
         if(!m_mains.empty() && is_in_instance_or_grid(document, container)) {
           for(auto& entry : tree.m_nodes) {
             m_mains.erase(entry.m_header.m_id);
@@ -1856,6 +1880,13 @@ class Clipboard::PasteCommand : public Command {
       m_copies.insert(m_copies.end(), copies.begin(), copies.end());
     }
 
+    TextMeasurer get_measurer() const {
+      if(m_content->m_measurer) {
+        return m_content->m_measurer;
+      }
+      return estimate_text_bounds;
+    }
+
     void arrange_cells(const Document& document, Transaction& transaction,
         const NodeId& stack, const std::vector<NodeId>& cells) const {
       if(cells.size() < 2) {
@@ -1868,8 +1899,7 @@ class Clipboard::PasteCommand : public Command {
       };
       auto is_vertical = find_rendered_node(document, stack)->get_group()->
         m_stack->m_orientation == Orientation::VERTICAL;
-      auto measurer = m_content->m_measurer ? m_content->m_measurer :
-        TextMeasurer(estimate_text_bounds);
+      auto measurer = get_measurer();
       auto spans = std::vector<Span>();
       for(auto& cell : cells) {
         auto bounds =
@@ -1936,13 +1966,13 @@ class Clipboard::PasteCommand : public Command {
       return index;
     }
 
-    NodeId find_container(const Document& document, const NodeId& artboard,
-        const Rect& bounds, Point delta) const {
-      if(!m_target.m_container.is_nil() &&
-          document.find(m_target.m_container)) {
-        return m_target.m_container;
-      } else if(!artboard.is_nil()) {
-        return artboard;
+    NodeId find_container(const Document& document,
+        const Placement& placement, const Rect& bounds, Point delta) const {
+      if(!placement.m_container.is_nil() &&
+          document.find(placement.m_container)) {
+        return placement.m_container;
+      } else if(!placement.m_artboard.is_nil()) {
+        return placement.m_artboard;
       }
       return find_artboard_at(document, Rect(bounds.m_x + delta.m_x,
         bounds.m_y + delta.m_y, bounds.m_width, bounds.m_height));
@@ -2904,6 +2934,7 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
         auto content = Content::make(scratch, canvas, measurer);
         content->m_is_sequenced = true;
         content->m_is_foreign = true;
+        content->m_measurer = measurer;
         content->m_anchored.insert(anchored.begin(), anchored.end());
         m_content = std::move(content);
         return true;
@@ -2940,6 +2971,7 @@ bool Clipboard::load(const QMimeData& data, const TextMeasurer& measurer) {
         std::string(localize("name", "Image")) + ' ');
       content->m_images.push_back(std::move(resource));
       content->m_is_image = true;
+      content->m_measurer = measurer;
       m_content = std::move(content);
       return true;
     }
@@ -2997,6 +3029,7 @@ std::vector<ImportFailure> Clipboard::load_files(
   }
   content->m_is_sequenced = true;
   content->m_is_foreign = true;
+  content->m_measurer = measurer;
   content->m_mark = QUuid::createUuid().toByteArray();
   m_content = std::move(content);
   return failures;

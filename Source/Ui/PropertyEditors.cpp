@@ -189,7 +189,20 @@ namespace {
     if(!local) {
       return nullptr;
     }
-    return make_bounds_command(document, id, resize(*local), measurer);
+    auto role = get_instance_role(document.get(id));
+    auto shown = local->get_size();
+    if(role && !role->m_is_main) {
+      shown = get_shown_size(document.get(id), shown);
+    }
+    auto resized = resize(
+      Rect(local->m_x, local->m_y, shown.m_width, shown.m_height));
+    auto width = resized.m_width - shown.m_width + local->m_width;
+    auto height = resized.m_height - shown.m_height + local->m_height;
+    if(width > 0 && height > 0) {
+      resized.m_width = width;
+      resized.m_height = height;
+    }
+    return make_bounds_command(document, id, resized, measurer);
   }
 
   PropertySetter make_size_setter(bool is_width, TextMeasurer measurer) {

@@ -873,6 +873,12 @@ TEST_SUITE("LayersModel") {
     REQUIRE(model.get_cell(outer.m_id) == outer.m_cells[1]);
     REQUIRE(!model.find(grids[1].m_layers[2]).isValid());
     REQUIRE(model.find(grids[1].m_layers[0]).isValid());
+    auto& layers = grids[1].m_layers;
+    REQUIRE(model.is_movable({layers[0]}, grids[1].m_cells[0]));
+    REQUIRE(!model.is_movable({layers[0]}, outer.m_cells[1]));
+    REQUIRE(!model.is_movable({outer.m_layers[2]}, grids[1].m_cells[0]));
+    REQUIRE(model.is_movable({outer.m_layers[2]}, outer.m_cells[1]));
+    REQUIRE(!model.is_movable({grids[1].m_id}, NodeId()));
   }
 
   TEST_CASE("repeat_grid_reference") {
@@ -928,15 +934,25 @@ TEST_SUITE("LayersModel") {
     REQUIRE(model.flags(index).testFlag(Qt::ItemIsDropEnabled));
     REQUIRE(!model.is_movable({ids.m_ellipse}, grid.m_id));
     REQUIRE(!model.is_movable({grid.m_cells[0]}, ids.m_card));
-    REQUIRE(model.is_movable({layers[2]}, ids.m_card));
+    REQUIRE(!model.is_movable({layers[2]}, ids.m_card));
+    REQUIRE(!model.is_movable({layers[2]}, NodeId()));
+    REQUIRE(!model.is_movable({layers[2]}, LayersModel::PASTEBOARD));
+    REQUIRE(!model.is_movable({layers[2]}, grid.m_cells[0]));
+    REQUIRE(!model.is_movable({layers[2], ids.m_ellipse}, grid.m_cells[1]));
+    REQUIRE(model.is_movable({layers[2]}, grid.m_cells[1]));
+    REQUIRE(model.is_movable({grid.m_id}, ids.m_card));
     auto data = std::unique_ptr<QMimeData>(
       model.mimeData({model.find(layers[2])}));
     REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 0, 0, index));
     REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 2, 0, index));
     data.reset(model.mimeData({model.find(ids.m_ellipse)}));
-    REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 1, 0, index));
+    for(auto row : {-1, 0, 1, 2}) {
+      REQUIRE(!model.canDropMimeData(
+        data.get(), Qt::MoveAction, row, 0, index));
+      REQUIRE(!model.dropMimeData(
+        data.get(), Qt::MoveAction, row, 0, index));
+    }
     REQUIRE(moves == std::vector<std::pair<NodeId, std::size_t>>({
-      std::pair(grid.m_cells[1], 1), std::pair(grid.m_cells[1], 0),
-      std::pair(grid.m_cells[1], 1)}));
+      std::pair(grid.m_cells[1], 1), std::pair(grid.m_cells[1], 0)}));
   }
 }

@@ -164,8 +164,8 @@ namespace Rellu {
       /**
        * Tests whether layers may be placed in a parent, as Adobe XD allows:
        * artboards only on the canvas, other layers on the canvas, the
-       * Pasteboard row, in artboards or in plain groups, and never in
-       * themselves.
+       * Pasteboard row, in artboards or in plain groups, never in
+       * themselves, and never into or out of a repeat grid's cell.
        * @param nodes The nodes moved.
        * @param parent The parent's id, nil for the canvas or PASTEBOARD.
        */
