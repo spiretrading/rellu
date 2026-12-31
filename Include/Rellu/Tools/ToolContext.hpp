@@ -17,6 +17,7 @@
 #include "Rellu/Model/Subscription.hpp"
 #include "Rellu/Tools/AnchorIndex.hpp"
 #include "Rellu/Tools/ArtboardTitles.hpp"
+#include "Rellu/Tools/FlowLabels.hpp"
 #include "Rellu/Tools/GridSettings.hpp"
 #include "Rellu/Tools/GuideSettings.hpp"
 #include "Rellu/Tools/HitTester.hpp"
@@ -68,6 +69,9 @@ namespace Rellu {
 
       /** Returns the artboard titles laid out in the current view. */
       ArtboardTitles& get_titles() const;
+
+      /** Returns the labels naming the document's flows. */
+      FlowLabels& get_flow_labels() const;
 
       /** Returns the snap service. */
       SnapService& get_snap_service() const;
@@ -348,6 +352,7 @@ namespace Rellu {
       Editor* m_editor;
       HitTester* m_hit_tester;
       ArtboardTitles* m_titles;
+      std::unique_ptr<FlowLabels> m_flow_labels;
       std::unique_ptr<SnapService> m_default_snap_service;
       SnapService* m_snap_service;
       TextMeasurer m_measurer;

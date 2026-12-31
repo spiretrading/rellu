@@ -173,6 +173,22 @@ namespace {
     return runs;
   }
 
+  void adopt_shared_attributes(
+      const std::vector<TextRun>& runs, TextStyle& base) {
+    auto adopt = [&] (auto member) {
+      auto& value = runs.front().m_style.*member;
+      if(std::ranges::all_of(runs, [&] (const auto& run) {
+          return run.m_style.*member == value;
+        })) {
+        base.*member = value;
+      }
+    };
+    adopt(&TextStyle::m_is_underlined);
+    adopt(&TextStyle::m_is_struck_through);
+    adopt(&TextStyle::m_transform);
+    adopt(&TextStyle::m_script);
+  }
+
   const TextStyle& find_style(const std::vector<TextRun>& runs,
       const TextStyle& base, std::size_t index) {
     auto start = std::size_t(0);
@@ -325,8 +341,12 @@ void Rellu::add_text_importer(XdImporter& importer) {
       if(auto ranges = ux->get_array("rangedStyles"_L1)) {
         if(length != 0) {
           text.m_runs = read_runs(*ranges, length, text.m_base_style);
-          if(!is_colored && !text.m_runs.empty()) {
-            text.m_base_style.m_color = text.m_runs.front().m_style.m_color;
+          if(!text.m_runs.empty()) {
+            adopt_shared_attributes(text.m_runs, text.m_base_style);
+            if(!is_colored) {
+              text.m_base_style.m_color =
+                text.m_runs.front().m_style.m_color;
+            }
           }
         } else {
           for(auto i = std::size_t(0); i != ranges->get_size(); ++i) {

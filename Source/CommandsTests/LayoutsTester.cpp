@@ -1410,11 +1410,15 @@ TEST_SUITE("Layouts") {
       }
     };
     require_stacks({90, 50, 0}, 110);
-    auto& item = document.get(document.get(stacks[1]).m_children[1]);
-    auto edited = document.get(item.m_children.front()).m_children.front();
+    auto item = document.get(stacks[1]).m_children[1];
+    auto cell = document.get(item).m_children.front();
     history.execute(std::make_unique<TranslateCommand>(
-      std::vector{edited}, Point(0, 3), "Move"));
-    require_stacks({87, 47, 0}, 107);
+      std::vector{document.get(cell).m_children.front()}, Point(0, 3),
+      "Move"));
+    require_stacks({90, 50, 0}, 110);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(item, Size(220, 33)));
+    require_stacks({93, 50, 0}, 113);
     REQUIRE(history.undo());
     require_stacks({90, 50, 0}, 110);
   }
@@ -1805,6 +1809,37 @@ TEST_SUITE("Layouts") {
     history.execute(std::make_unique<SetTextStyleCommand>(
       std::vector{texts.front()}, color));
     REQUIRE(get_transform(document, below) == make_translation(0, 111));
+  }
+
+  TEST_CASE("grid_ending_in_gap") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    group.m_stack->m_padding = Margins(5, 5, 5, 5);
+    group.m_stack->m_has_background = true;
+    auto stack = transaction.append(NodeId(), make_header("Stack"), group);
+    auto background = transaction.append(stack,
+      make_header("Background", make_translation(-5, -5)),
+      make_rectangle_shape(50, 68));
+    auto below = transaction.append(stack,
+      make_header("Below", make_translation(0, 48)),
+      make_rectangle_shape(40, 10));
+    auto grid = transaction.append(
+      stack, make_header("Grid"), make_rectangle_shape(40, 40));
+    auto payload = *document.get(stack).get_group();
+    payload.m_stack->m_spacing.emplace(grid, 8);
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{grid}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(100, 55)));
+    require_frame(document, grid, Rect(0, 0, 100, 55));
+    require_frame(document, below, Rect(0, 63, 40, 10));
+    require_frame(document, background, Rect(-5, -5, 110, 83));
   }
 
   TEST_CASE("cell_group") {

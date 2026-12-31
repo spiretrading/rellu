@@ -13492,6 +13492,19 @@ namespace {
         "\xD0\x92",
         "H"}),
     Translation("history",
+      "Heart Shape",
+      "app:EDIT_POLYGON_CONVERT_TO_HEARTSHAPE", {
+        "Herzform",
+        "Forma de coraz\xC3\xB3n",
+        "Forme de c\xC5\x93ur",
+        "Forma cuore",
+        "\xE3\x83\x8F\xE3\x83\xBC\xE3\x83\x88\xE5\xBD\xA2",
+        "\xED\x95\x98\xED\x8A\xB8 \xEB\xAA\xA8\xEC\x96\x91",
+        "Forma de cora\xC3\xA7\xC3\xA3o",
+        "\xD0\xA4\xD0\xBE\xD1\x80\xD0\xBC\xD0\xB0 \xD1\x81\xD0\xB5\xD1\x80\xD0"
+        "\xB4\xD1\x86\xD0\xB0",
+        "\xE5\xBF\x83\xE5\xBD\xA2"}),
+    Translation("history",
       "Import",
       "app:ACTION_IMPORT", {
         "Importieren",

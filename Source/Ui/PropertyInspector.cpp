@@ -1175,6 +1175,7 @@ namespace {
     auto maximum = editor ? editor->m_maximum : std::nullopt;
     auto decimals = display.m_decimals;
     auto is_whole = editor && editor->m_is_whole;
+    auto word = editor ? editor->m_word : QString();
     auto parse = [=] (const QString& text) -> std::optional<double> {
       auto value = evaluate_number(text, suffix);
       if(!value || (is_whole && *value != std::floor(*value))) {
@@ -1203,15 +1204,18 @@ namespace {
         cancel(path);
         line->setText(*shown);
       };
-      QObject::connect(line, &QLineEdit::editingFinished, line, [=] {
-        if(line->text() == *shown) {
-          cancel();
-        } else if(auto number = parse(line->text())) {
-          commit(*number);
-        } else {
-          cancel();
-        }
-      });
+      QObject::connect(line, &QLineEdit::editingFinished, line,
+        [=, commit_word = binding.m_commit] {
+          if(line->text() == *shown) {
+            cancel();
+          } else if(auto number = parse(line->text())) {
+            commit(*number);
+          } else if(!word.isEmpty() && line->text().trimmed() == word) {
+            commit_word(path, word);
+          } else {
+            cancel();
+          }
+        });
       if(editor->m_is_live) {
         QObject::connect(line, &QLineEdit::textEdited, line,
           [=, preview = binding.m_preview] (const QString& text) {

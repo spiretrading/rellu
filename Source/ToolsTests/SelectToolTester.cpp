@@ -10,6 +10,7 @@
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
+#include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
@@ -144,6 +145,42 @@ namespace {
 }
 
 TEST_SUITE("SelectTool") {
+  TEST_CASE("flow_label") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(800, 100, 300, 400);
+    auto next = transaction.append(NodeId(), make_header("Next"), artboard);
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1200, 800));
+    auto count = tools.draw().m_images.size();
+    editor.execute(std::make_unique<AddInteractionCommand>(Interaction(
+      NodeId(), board.m_rectangle, TapTrigger(),
+      ArtboardTransition(next, make_default_animation()))));
+    editor.execute(std::make_unique<AddFlowCommand>(board.m_artboard, "Tour"));
+    REQUIRE(tools.draw().m_images.size() == count + 1);
+    auto& context = tools.get_context();
+    auto& labels = context.get_flow_labels();
+    auto& selection = editor.get_selection();
+    auto label = labels.get_label(context, board.m_artboard)->get_center();
+    REQUIRE(!labels.is_focused(context, board.m_artboard));
+    click(tools, label);
+    REQUIRE(selection.get_nodes() == std::vector{next, board.m_artboard});
+    REQUIRE(labels.is_focused(context, board.m_artboard));
+    selection.select(board.m_rectangle);
+    REQUIRE(!labels.is_focused(context, board.m_artboard));
+    drag(tools, label, label + Point(0, 200));
+    REQUIRE(document.get(board.m_artboard).get_artboard()->m_frame ==
+      Rect(100, 300, 600, 400));
+    REQUIRE(document.get(next).get_artboard()->m_frame ==
+      Rect(800, 300, 300, 400));
+    tools.set_view(make_translation(0, 2000), 1, Size(1200, 800));
+    REQUIRE(tools.draw().m_images.empty());
+  }
+
   TEST_CASE("click") {
     auto document = Document();
     auto board = build_board(document);
@@ -1131,6 +1168,28 @@ TEST_SUITE("SelectTool") {
     REQUIRE(get_radii() == CornerRadii(50, 0, 0, 0));
     editor.get_selection().select(board.m_locked);
     REQUIRE(get_handle_centers(tools.draw()).empty());
+  }
+
+  TEST_CASE("corner_radius_overlap") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto small = add_rectangle(transaction, NodeId(), Rect(100, 100, 50, 20));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    editor.get_selection().select(small);
+    auto count = [&] (double zoom) {
+      tools.set_view(Matrix(zoom, 0, 0, zoom, 0, 0), 1, Size(1000, 800));
+      hover(tools, Point(125, 110) * zoom);
+      return std::ranges::count(
+        tools.draw().m_shapes, 1.5, &OverlayShape::m_radius);
+    };
+    REQUIRE(count(1) == 0);
+    for(auto zoom : {1.45, 1.55, 1.65, 1.675714, 1.69}) {
+      CAPTURE(zoom);
+      REQUIRE(count(zoom) == 2);
+    }
+    REQUIRE(count(2) == 4);
   }
 
   TEST_CASE("polygon_handles") {
@@ -2210,6 +2269,59 @@ TEST_SUITE("SelectTool") {
     type(tools, Qt::Key_Escape);
     REQUIRE(editor.get_context().get_container().is_nil());
     REQUIRE(editor.get_selection().get_nodes() == std::vector{grid});
+  }
+
+  TEST_CASE("edit_context_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    group.m_stack->m_padding = Margins(10, 20, 30, 40);
+    group.m_stack->m_has_background = true;
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(200, 200)), group);
+    add_rectangle(transaction, stack, Rect(-40, -10, 160, 140));
+    auto inner = transaction.append(stack, make_header("Inner"), Group());
+    add_rectangle(transaction, inner, Rect(0, 0, 100, 100));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto find_outline = [&] (Color color) {
+      auto outline = std::optional<Rect>();
+      for(auto& shape : tools.draw().m_shapes) {
+        if(shape.m_fill == color) {
+          auto dash =
+            Rect(shape.m_center.m_x - 0.5, shape.m_center.m_y - 0.5, 1, 1);
+          outline = outline ? unite(*outline, dash) : dash;
+        }
+      }
+      return outline;
+    };
+    auto require_outline = [&] (Color color) {
+      auto outline = find_outline(color);
+      REQUIRE(outline);
+      REQUIRE(outline->get_left() == doctest::Approx(200));
+      REQUIRE(outline->get_top() == doctest::Approx(200));
+      REQUIRE(outline->get_right() == doctest::Approx(300));
+      REQUIRE(outline->get_bottom() == doctest::Approx(300));
+    };
+    auto blue = make_color(38, 128, 235, 0.5);
+    auto green = make_color(30, 203, 64, 0.5);
+    REQUIRE(!find_outline(blue));
+    REQUIRE(editor.get_context().enter(stack));
+    require_outline(blue);
+    REQUIRE(editor.get_context().enter(inner));
+    REQUIRE(!find_outline(blue));
+    editor.get_context().exit();
+    editor.get_context().exit();
+    auto command =
+      std::make_unique<MakeComponentCommand>(std::vector{stack});
+    auto& maker = *command;
+    editor.execute(std::move(command));
+    REQUIRE(editor.get_context().enter(maker.get_main()));
+    require_outline(green);
+    REQUIRE(!find_outline(blue));
   }
 
   TEST_CASE("scroll_group_borders") {

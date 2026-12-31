@@ -13,6 +13,7 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
@@ -30,6 +31,8 @@ namespace {
   constexpr auto CONTEXT_COLOR = make_color(38, 128, 235, 0.2);
   constexpr auto GRID_CONTEXT_COLOR = make_color(30, 203, 64, 0.2);
   constexpr auto LOCKED_CONTEXT_COLOR = make_color(162, 162, 162, 0.3);
+  constexpr auto CONTENT_COLOR = make_color(38, 128, 235, 0.5);
+  constexpr auto COMPONENT_CONTENT_COLOR = make_color(30, 203, 64, 0.5);
   constexpr auto CONTEXT_WIDTH = 4.0;
   constexpr auto MINIMUM_NUDGED_SIZE = 0.5;
   constexpr auto INNER_HOVER_COLOR = make_color(38, 128, 235, 0.36);
@@ -145,6 +148,26 @@ namespace {
       }
     }
     return false;
+  }
+
+  std::optional<Margins> find_content_padding(
+      const Document& document, const NodeId& id) {
+    auto group = document.get(id).get_group();
+    if(group && group->m_stack) {
+      return get_padding(document, id).value_or(Margins());
+    } else if(group && group->m_padding &&
+        group->m_padding->m_is_content_aware) {
+      return group->m_padding->m_padding;
+    }
+    return std::nullopt;
+  }
+
+  Rect shrink(const Rect& rect, const Margins& margins) {
+    auto left = std::max(margins.m_left, 0.0);
+    auto top = std::max(margins.m_top, 0.0);
+    return Rect(rect.m_x + left, rect.m_y + top,
+      std::max(rect.m_width - left - std::max(margins.m_right, 0.0), 0.0),
+      std::max(rect.m_height - top - std::max(margins.m_bottom, 0.0), 0.0));
   }
 
   void add_context_outline(CanvasOverlay& overlay,
@@ -753,6 +776,12 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
       edit.exit();
     }
     select(title, title);
+    return;
+  }
+  auto& labels = context.get_flow_labels();
+  if(auto artboard = labels.find(context, m_press); !artboard.is_nil()) {
+    labels.focus(context, artboard);
+    m_gesture = Gesture::PENDING;
     return;
   }
   auto hit = find_hit(context, m_press_document);
@@ -1498,7 +1527,8 @@ void SelectTool::update_hover(
   auto measured = hover;
   m_inner_hover = NodeId();
   m_locked_hover = NodeId();
-  if(hover.is_nil()) {
+  if(hover.is_nil() &&
+      context.get_flow_labels().find(context, event.m_position).is_nil()) {
     auto point = context.to_document(event.m_position);
     auto hit = find_hit(context, point);
     if(is_artboard(context.get_document(), hit)) {
@@ -1618,6 +1648,20 @@ void SelectTool::draw_context(
   });
   if(!component.is_nil()) {
     outline(component, 2);
+  }
+  if(auto padding = find_content_padding(document, container)) {
+    auto is_component = component == container;
+    auto& box =
+      get_box(context, container, m_context_boxes[is_component ? 2 : 0]);
+    if(box) {
+      auto content = *box;
+      content.m_rect = shrink(content.m_rect, *padding);
+      auto size = context.get_size();
+      add_box_outline(overlay,
+        inset_outline(to_view(view, content.get_corners())),
+        is_component ? COMPONENT_CONTENT_COLOR : CONTENT_COLOR,
+        {true, true, true, true}, Rect(0, 0, size.m_width, size.m_height));
+    }
   }
   auto scroll = find([&] (const auto& id) {
     return is_scroll_group(document, id);

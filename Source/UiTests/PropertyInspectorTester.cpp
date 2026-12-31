@@ -1270,6 +1270,24 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(corners() == 100);
   }
 
+  TEST_CASE("corner_count_heart") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto polygon = add_shape(
+      document, ids.m_artboard, PolygonShape(5, Size(40, 40)));
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(polygon);
+    enter(inspector, "geometry.corners", "<4");
+    REQUIRE(editor.get_history().get_undo_count() == 0);
+    enter(inspector, "geometry.corners", " <3 ");
+    REQUIRE(std::holds_alternative<PathShape>(
+      document.get(polygon).get_shape()->m_geometry));
+    REQUIRE(editor.get_history().get_undo_label() == "Heart Shape");
+    REQUIRE(editor.get_selection().get_primary() == polygon);
+  }
+
   TEST_CASE("position_clamp") {
     auto document = Document();
     auto transaction = Transaction(document);

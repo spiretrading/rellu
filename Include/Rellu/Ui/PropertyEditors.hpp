@@ -48,6 +48,9 @@ namespace Rellu {
     /** Whether a numeric value that is not a whole number is rejected. */
     bool m_is_whole = false;
 
+    /** The text accepted as the value beside numbers, if any. */
+    QString m_word;
+
     /**
      * Whether the value shows as it is typed, before it is entered, which
      * requires the setter to change only the nodes it is given and their

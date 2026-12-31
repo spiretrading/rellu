@@ -1,5 +1,6 @@
 #ifndef RELLU_TOOLS_VIEW_FIT_HPP
 #define RELLU_TOOLS_VIEW_FIT_HPP
+#include <optional>
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
 #include "Rellu/Geometry/Size.hpp"
@@ -156,6 +157,17 @@ namespace Rellu {
    * @param size The size of the canvas in logical pixels.
    */
   Rect get_fitted_region(Point center, double zoom, Size size);
+
+  /**
+   * Returns the point Adobe XD centres the view on to bring a region into
+   * it, keeping the zoom.
+   * @param region The region in document coordinates.
+   * @param visible The part of the document in view.
+   * @return The point, or <code>std::nullopt</code> if the whole
+   *         <i>region</i> is in view.
+   */
+  std::optional<Point> find_scroll_center(
+    const Rect& region, const Rect& visible);
 
   /**
    * Returns <code>true</code> iff a window first shown has the state and

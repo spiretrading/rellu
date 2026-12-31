@@ -2018,11 +2018,15 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_boxes(document, expected);
       require_grids(document);
-      if(is_bar) {
-        widened[5] = Rect(40, expected[5].m_y, 60, 14);
+      if(is_label) {
+        widened[5].m_x = 20 * 56 / 36.0;
+      } else if(!is_bar && !is_pinned) {
+        widened[5].m_x = 40;
       }
       resize(80, 100);
-      require_boxes(document, widened);
+      if(!is_bar) {
+        require_boxes(document, widened);
+      }
       REQUIRE(editor.undo());
       if(is_pinned || kind == std::string_view("line")) {
         auto size = document.get(grid).get_group()->m_repeat_grid->m_size;

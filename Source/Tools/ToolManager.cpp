@@ -284,6 +284,7 @@ CanvasOverlay ToolManager::draw() {
     m_context.get_view(), m_context.get_size(), overlay);
   draw_artboard_guides(m_context, overlay);
   m_titles.draw(overlay, m_context.get_scale(), highlights);
+  m_context.get_flow_labels().draw(m_context, overlay);
   if(!m_drop_target.is_nil()) {
     add_drop_fill(m_context, m_drop_target, overlay);
   }

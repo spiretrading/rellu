@@ -43,6 +43,28 @@ namespace Rellu {
   };
 
   /**
+   * Turns polygons into paths drawing a heart as large as fits in the middle
+   * of each, on whole pixels unless the polygon is turned or scaled,
+   * labelled Heart Shape.
+   */
+  class MakeHeartCommand : public Command {
+    public:
+
+      /**
+       * Constructs a MakeHeartCommand.
+       * @param nodes The nodes to change; those that are not polygons are
+       *        left unchanged.
+       */
+      explicit MakeHeartCommand(std::vector<NodeId> nodes) noexcept;
+
+      std::string get_label() const override;
+      void apply(const Document& document, Transaction& transaction) override;
+
+    private:
+      std::vector<NodeId> m_nodes;
+  };
+
+  /**
    * Sets the star ratio of polygons, deriving their vertices anew, labelled
    * Star Ratio.
    */

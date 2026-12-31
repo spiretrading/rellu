@@ -228,6 +228,18 @@ TEST_SUITE("Bounds") {
       Rect(100, 100, 48, 40));
     REQUIRE(get_world_bounds(document, grid, BoundsType::DRAW) ==
       Rect(100, 100, 48, 40));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(grid).get_group();
+      group.m_repeat_grid->m_size = Size(70, 50);
+      transaction.replace_payload(grid, std::move(group));
+      transaction.commit();
+    }
+    REQUIRE(get_local_bounds(document, grid) == Rect(0, 0, 70, 50));
+    REQUIRE(get_world_bounds(document, grid, BoundsType::VISUAL) ==
+      Rect(100, 100, 70, 50));
+    REQUIRE(get_world_bounds(document, grid, BoundsType::DRAW) ==
+      Rect(100, 100, 55, 40));
   }
 
   TEST_CASE("text_measurer") {

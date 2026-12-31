@@ -1179,17 +1179,18 @@ std::optional<SelectionHandles::RadiusHandles>
     std::array<Point, 4>(), std::array<bool, 4>({true, true, true, true}));
   auto frame =
     get_frame(to_view(view, SelectionBox(rect, transform).get_corners()));
+  auto centers = std::array<Point, 4>();
   for(auto i = std::size_t(0); i != handles.m_points.size(); ++i) {
     auto inset = std::min(std::max(get_corner_radius(handles.m_radii, i),
       handles.m_minimum), handles.m_limit);
-    handles.m_points[i] = snap_radius_handle(frame, context.to_view(
-      transform.map(get_corner_point(rect, i) + get_inward(i) * inset)), i);
+    centers[i] = context.to_view(
+      transform.map(get_corner_point(rect, i) + get_inward(i) * inset));
+    handles.m_points[i] = snap_radius_handle(frame, centers[i], i);
   }
-  auto& points = handles.m_points;
   auto& shown = handles.m_is_shown;
   auto hide_overlap = [&] (std::size_t kept, std::size_t hidden) {
     if(shown[kept] && shown[hidden] &&
-        distance(points[kept], points[hidden]) < RADIUS_OVERLAP) {
+        distance(centers[kept], centers[hidden]) < RADIUS_OVERLAP) {
       shown[hidden] = false;
       handles.m_overlaps[kept].push_back(hidden);
     }

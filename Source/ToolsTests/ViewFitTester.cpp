@@ -243,6 +243,19 @@ TEST_SUITE("ViewFit") {
     REQUIRE(part(949, 1000) == FramePart::LEFT);
     REQUIRE(part(950, 1000) == FramePart::INTERIOR);
   }
+
+  TEST_CASE("find_scroll_center") {
+    auto visible = Rect(100, 100, 800, 600);
+    REQUIRE(!find_scroll_center(Rect(100, 100, 800, 600), visible));
+    REQUIRE(!find_scroll_center(Rect(300, 200, 50, 50), visible));
+    REQUIRE(find_scroll_center(Rect(880, 200, 60, 40), visible) ==
+      Point(910, 220));
+    REQUIRE(find_scroll_center(Rect(300, 50, 60, 80), visible) ==
+      Point(330, 90));
+    REQUIRE(find_scroll_center(Rect(0, 0, 2000, 1000), visible) ==
+      Point(1000, 500));
+  }
+
   TEST_CASE("fit_pane_width") {
     auto to_logical = [] (double device) {
       return device / 1.5;

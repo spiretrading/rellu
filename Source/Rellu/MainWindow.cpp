@@ -1340,7 +1340,10 @@ void MainWindow::add_component_actions() {
     return find_view_region();
   });
   m_component_actions->set_reveal_handler([this] (const auto& id) {
-    reveal(id);
+    if(auto bounds = get_world_bounds(m_session->get_document(), id,
+        BoundsType::GEOMETRY, m_measurer)) {
+      show_region(*bounds);
+    }
   });
   m_component_actions->set_component_handler([this] (const auto& ids) {
     show_panel("assets");
@@ -2098,10 +2101,9 @@ void MainWindow::show_region(const Rect& region) {
     return;
   }
   auto visible = inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
-  if(visible.contains(region)) {
-    return;
+  if(auto center = find_scroll_center(region, visible)) {
+    m_view->center_on(*center);
   }
-  m_view->center_on(region.get_center());
 }
 
 void MainWindow::update_presets() {

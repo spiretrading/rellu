@@ -84,7 +84,7 @@ namespace Rellu {
   /**
    * Measures a node's content, including its visible descendants, a scroll
    * group's geometry and visual bounds spanning its viewport along the axes
-   * it scrolls in.
+   * it scrolls in and a repeat grid's its whole width and height.
    * @param document The document holding the node.
    * @param id The node's id.
    * @param matrix The transform from the node's local space to the space
