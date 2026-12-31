@@ -5142,6 +5142,81 @@ TEST_SUITE("ComponentRoundTrip") {
     require_same_file(document, before);
   }
 
+  TEST_CASE("background_in_nested_copy_rotated_in_main_with_state") {
+    auto document = Document();
+    auto tag = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card, make_header("Mat"),
+        make_rectangle(300, 200, make_color(255, 255, 255)));
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      tag = transaction.append(
+        card, make_header("Tag", make_translation(50, 60)), payload);
+      transaction.append(tag, make_header("Plate"),
+        make_rectangle(60, 30, make_color(255, 0, 0)));
+      transaction.append(tag, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    editor.get_context().enclose(std::vector{tag});
+    editor.execute(std::make_unique<MakeComponentCommand>(std::vector{tag}));
+    auto nested = insert(editor, document.get_resources().m_components.begin()->
+      first, card);
+    editor.get_context().enclose({});
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto plain = insert(editor, component, NodeId());
+    auto switched = insert(editor, component, NodeId());
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{switched}, state));
+    auto find_tag = [&] (const Document& document, const NodeId& root) {
+      auto& layers = document.get(root).m_children;
+      auto index = std::ranges::find(document.get(main).m_children, nested) -
+        document.get(main).m_children.begin();
+      return layers[index];
+    };
+    for(auto& root : {plain, switched}) {
+      auto dot = find_layer(document, find_tag(document, root), "Dot");
+      execute(editor, dot, make_bounds_command(
+        document, dot, Rect(10, 5, 50, 20), estimate_text_bounds));
+    }
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    auto plate = find_layer(document, nested, "Plate");
+    execute(editor, plate,
+      make_rotate_command(std::vector{plate}, 0.4, Point(30, 15)));
+    auto require_rotated = [&] (const Document& document) {
+      for(auto& root : {main, plain, switched}) {
+        auto layer = find_layer(document, find_tag(document, root), "Plate");
+        REQUIRE(get_transform(document, layer).m_b ==
+          doctest::Approx(std::sin(0.4)));
+        auto bounds = get_local_bounds(
+          document, layer, BoundsType::GEOMETRY, estimate_text_bounds);
+        REQUIRE(bounds->m_width ==
+          doctest::Approx(root == main ? 60 : 70.7374));
+      }
+    };
+    require_rotated(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    require_rotated(reopened);
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+    REQUIRE(editor.redo());
+    require_rotated(document);
+  }
+
   TEST_CASE("text_in_copy_edited_with_double_clicks") {
     auto document = Document();
     auto board = NodeId();
