@@ -15470,6 +15470,56 @@ TEST_SUITE("ComponentCommands") {
     require_places(hidden, {9, 0});
   }
 
+  TEST_CASE("spacing_of_hidden_stack_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto controls = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      controls = transaction.append(card, make_header("Controls"), payload);
+      transaction.append(controls,
+        make_header("Button", make_translation(9, 0)),
+        make_rectangle_shape(16, 16));
+      auto indicator = transaction.append(
+        controls, make_header("Indicator"), make_rectangle_shape(5, 16));
+      payload.m_stack->m_spacing.emplace(indicator, 4);
+      transaction.replace_payload(controls, payload);
+      transaction.append(card, make_header("Label", make_translation(60, 0)),
+        make_rectangle_shape(30, 16));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{controls}, false));
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto changed = add_instance(history, component, parts.m_artboard, 400, 0);
+    auto find_button = [&] (const NodeId& root) {
+      return document.get(
+        document.get(root).m_children.front()).m_children.front();
+    };
+    edit(history, changed, std::make_unique<SetOpacityCommand>(
+      std::vector{find_button(changed)}, 0.5));
+    auto require_places = [&] (double x) {
+      for(auto& root : {card, copy, changed}) {
+        REQUIRE(get_transform(document, find_button(root)) ==
+          make_translation(x, 0));
+      }
+    };
+    require_places(9);
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      std::vector{controls}, 17, estimate_text_bounds));
+    require_places(22);
+    REQUIRE(history.undo());
+    require_places(9);
+  }
+
   TEST_CASE("item_moved_across_stack_beside_hidden_item") {
     auto document = Document();
     auto parts = build_parts(document);

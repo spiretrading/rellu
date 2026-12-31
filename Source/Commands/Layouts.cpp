@@ -1973,6 +1973,22 @@ namespace {
     });
   }
 
+  bool is_hidden_spacing_followed(const Context& context,
+      const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto source = find_shown_source(document, id);
+    if(source == id || is_shown(document, source)) {
+      return false;
+    }
+    auto node = document.find(source);
+    auto group = node ? node->get_group() : nullptr;
+    auto record = find_original(context, originals, source);
+    auto original = record ? record->get_group() : nullptr;
+    return group && group->m_stack && original && original->m_stack &&
+      record->m_children == node->m_children &&
+      group->m_stack->m_spacing != original->m_stack->m_spacing;
+  }
+
   void keep_places(Context& context, const Originals& originals,
       const LayoutOptions& options, const Entry& entry, const NodeId& id,
       const Baseline* baseline) {
@@ -5108,7 +5124,8 @@ namespace {
             follow_order(context, originals, id);
           auto is_hidden = false;
           if(!is_new_layout(context, originals, id, payload)) {
-            is_hidden = entry.m_is_changed && !is_shown(document, id);
+            is_hidden = entry.m_is_changed && !is_shown(document, id) &&
+              !is_hidden_spacing_followed(context, originals, id);
             if(baseline != baselines.end()) {
               plan.m_baseline = baseline->second;
             }
