@@ -174,6 +174,7 @@ void OverlayRenderer::initialize(QRhi& rhi) {
 
 void OverlayRenderer::release() {
   m_images.clear();
+  m_region_bindings.reset();
   m_image_pipeline.reset();
   m_shape_pipeline.reset();
   m_image_layout.reset();
@@ -358,6 +359,61 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
     }
   }
   draw_shapes(backdrop_count, vertices.size() / VERTEX_FLOATS);
+  buffer.endPass();
+}
+
+void OverlayRenderer::render(QRhiCommandBuffer& buffer,
+    QRhiRenderTarget& target, QRhiTexture& texture, const QRect& region) {
+  if(!m_rhi || region.isEmpty() || !prepare_target(target)) {
+    return;
+  }
+  auto batch = m_rhi->nextResourceUpdateBatch();
+  if(!m_is_corners_uploaded) {
+    batch->uploadStaticBuffer(m_corners.get(), CORNERS.data());
+    m_is_corners_uploaded = true;
+  }
+  auto width = static_cast<float>(m_size.width());
+  auto height = static_cast<float>(m_size.height());
+  auto projection = m_rhi->clipSpaceCorrMatrix();
+  projection.ortho(0, width, height, 0, -1, 1);
+  auto extent = texture.pixelSize();
+  auto right = static_cast<float>(region.width()) / extent.width();
+  auto top = 0.0f;
+  auto bottom = static_cast<float>(region.height()) / extent.height();
+  if(m_rhi->isYUpInFramebuffer()) {
+    top = 1;
+    bottom = 1 - bottom;
+  }
+  auto uniforms = std::array<float, 24>();
+  std::copy(projection.constData(), projection.constData() + 16,
+    uniforms.begin());
+  uniforms[16] = static_cast<float>(region.x());
+  uniforms[17] = static_cast<float>(region.y());
+  uniforms[18] = static_cast<float>(region.width());
+  uniforms[19] = static_cast<float>(region.height());
+  uniforms[20] = 0;
+  uniforms[21] = top;
+  uniforms[22] = right;
+  uniforms[23] = bottom;
+  batch->updateDynamicBuffer(
+    m_image_uniforms.get(), 0, IMAGE_UNIFORMS_SIZE, uniforms.data());
+  m_region_bindings.reset(m_rhi->newShaderResourceBindings());
+  m_region_bindings->setBindings({
+    QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(0,
+      QRhiShaderResourceBinding::VertexStage, m_image_uniforms.get(),
+      IMAGE_UNIFORMS_SIZE),
+    QRhiShaderResourceBinding::sampledTexture(1,
+      QRhiShaderResourceBinding::FragmentStage, &texture, m_sampler.get())});
+  create(*m_region_bindings);
+  buffer.beginPass(m_target.get(), QColor(0, 0, 0, 0),
+    QRhiDepthStencilClearValue(1, 0), batch);
+  buffer.setGraphicsPipeline(m_image_pipeline.get());
+  buffer.setViewport(QRhiViewport(0, 0, width, height));
+  auto offset = QRhiCommandBuffer::DynamicOffset(0, 0);
+  buffer.setShaderResources(m_region_bindings.get(), 1, &offset);
+  auto input = QRhiCommandBuffer::VertexInput(m_corners.get(), 0);
+  buffer.setVertexInput(0, 1, &input);
+  buffer.draw(4);
   buffer.endPass();
 }
 

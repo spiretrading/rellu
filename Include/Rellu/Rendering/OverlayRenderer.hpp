@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <QRect>
 #include <QSize>
 #include <rhi/qrhi.h>
 #include "Rellu/Rendering/CanvasOverlay.hpp"
@@ -10,8 +11,9 @@
 namespace Rellu {
 
   /**
-   * Draws a CanvasOverlay over what a render target already holds, in a
-   * render pass of its own at the target's full resolution.
+   * Draws the images and shapes of a CanvasOverlay over what a render target
+   * already holds, in a render pass of its own at the target's full
+   * resolution.
    */
   class OverlayRenderer {
     public:
@@ -42,6 +44,21 @@ namespace Rellu {
       void render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
         double scale, const CanvasOverlay& overlay);
 
+      /**
+       * Records the drawing of a texture's pixels, doing nothing unless the
+       * render target is a texture render target. A frame draws at most one
+       * texture, and no overlay besides it.
+       * @param buffer The command buffer, without an active render pass.
+       * @param target The render target, whose contents are kept beneath
+       *        the texture.
+       * @param texture The texture, whose colors are premultiplied, which
+       *        must outlive the frame.
+       * @param region The pixels of the target drawn over by the texture's
+       *        top left as rendered, at most as large as the texture.
+       */
+      void render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
+        QRhiTexture& texture, const QRect& region);
+
     private:
       struct ImageTexture {
         std::weak_ptr<const QImage> m_image;
@@ -70,6 +87,7 @@ namespace Rellu {
       std::unique_ptr<QRhiTexture> m_blank;
       std::unique_ptr<QRhiShaderResourceBindings> m_shape_bindings;
       std::unique_ptr<QRhiShaderResourceBindings> m_image_layout;
+      std::unique_ptr<QRhiShaderResourceBindings> m_region_bindings;
       std::unique_ptr<QRhiGraphicsPipeline> m_shape_pipeline;
       std::unique_ptr<QRhiGraphicsPipeline> m_image_pipeline;
       std::unordered_map<qint64, ImageTexture> m_images;

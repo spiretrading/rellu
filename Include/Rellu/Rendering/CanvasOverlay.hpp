@@ -8,6 +8,7 @@
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Size.hpp"
+#include "Rellu/Rendering/DrawList.hpp"
 
 namespace Rellu {
 
@@ -79,8 +80,17 @@ namespace Rellu {
     std::optional<Matrix> m_transform;
   };
 
-  /** What is drawn over the canvas in screen space, images below shapes. */
+  /**
+   * What is drawn over the canvas: a drawing in document coordinates beneath
+   * images and shapes in screen space, images below shapes.
+   */
   struct CanvasOverlay {
+
+    /**
+     * The commands drawn beneath everything else, in document coordinates
+     * and in the document's colors.
+     */
+    DrawList m_drawing;
 
     /** The shapes beneath the images in drawing order. */
     std::vector<OverlayShape> m_backdrop;
@@ -106,7 +116,8 @@ namespace Rellu {
     Point start, Point end, double width, Color color);
 
   inline bool CanvasOverlay::is_empty() const {
-    return m_backdrop.empty() && m_images.empty() && m_shapes.empty();
+    return m_drawing.empty() && m_backdrop.empty() && m_images.empty() &&
+      m_shapes.empty();
   }
 }
 

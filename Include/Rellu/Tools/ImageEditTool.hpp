@@ -3,7 +3,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <QImage>
 #include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
@@ -62,9 +61,6 @@ namespace Rellu {
       /** The opacity of the image shown behind the shape. */
       static constexpr auto GHOST_OPACITY = 0.5;
 
-      /** The largest side in pixels of the image shown behind the shape. */
-      static constexpr auto GHOST_SIZE = 2048;
-
       /** Constructs an ImageEditTool. */
       ImageEditTool();
 
@@ -121,13 +117,9 @@ namespace Rellu {
       bool m_is_applied;
       int m_nudge_count;
       std::shared_ptr<int> m_token;
-      mutable std::shared_ptr<const ImageSource> m_ghost_source;
-      mutable std::shared_ptr<const QImage> m_ghost;
 
       std::optional<Target> find_target(const ToolContext& context) const;
       std::optional<Placement> load(const ToolContext& context) const;
-      std::shared_ptr<const QImage> get_ghost(
-        const std::shared_ptr<const ImageSource>& image) const;
       void drag_image(ToolContext& context, const PointerEvent& event);
       void drag_handle(ToolContext& context, const PointerEvent& event);
       void nudge(ToolContext& context, int key, bool is_large);

@@ -145,13 +145,22 @@ TEST_SUITE("ImageEditTool") {
     require_near(corners[0], Point(150, 125));
     require_near(corners[2], Point(250, 225));
     auto overlay = tools.draw();
-    auto& ghost = overlay.m_images.back();
-    REQUIRE(ghost.m_transform);
-    REQUIRE(ghost.m_image->size() == QSize(4, 4));
-    REQUIRE(ghost.m_image->pixelColor(1, 1).alpha() == 128);
-    require_near(ghost.m_transform->map(Point(0, 0)), Point(150, 125));
-    require_near(ghost.m_transform->map(Point(4, 4)), Point(250, 225));
-    REQUIRE(tools.draw().m_images.back().m_image == ghost.m_image);
+    REQUIRE(overlay.m_drawing.size() == 2);
+    auto require_fill = [&] (std::size_t index, double opacity, Point start,
+        Point end) {
+      auto& fill = std::get<FillCommand>(overlay.m_drawing[index]);
+      auto bounds = get_bounds(transform(*fill.m_path, fill.m_transform));
+      require_near(Point(bounds.m_x, bounds.m_y), start);
+      require_near(Point(bounds.m_x + bounds.m_width,
+        bounds.m_y + bounds.m_height), end);
+      auto& paint = std::get<ImagePaint>(fill.m_paint);
+      REQUIRE(paint.m_opacity == opacity);
+      auto placement = fill.m_transform * paint.m_transform;
+      require_near(placement.map(Point(0, 0)), Point(150, 125));
+      require_near(placement.map(Point(4, 4)), Point(250, 225));
+    };
+    require_fill(0, 0.5, Point(150, 125), Point(250, 225));
+    require_fill(1, 1, Point(150, 150), Point(250, 200));
     auto handles = std::count_if(overlay.m_shapes.begin(),
       overlay.m_shapes.end(), [] (const auto& shape) {
         return shape.m_size == Size(9, 9);
