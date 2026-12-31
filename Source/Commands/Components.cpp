@@ -12191,14 +12191,60 @@ namespace {
     return sources;
   }
 
-  void move_origin(const Document& document, Transaction& transaction,
-      const NodeId& id, const Point& shift) {
-    set_transform(document, transaction, id,
-      get_transform(document, id) * make_translation(shift.m_x, shift.m_y));
-    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
-      set_transform(document, transaction, child,
-        make_translation(-shift.m_x, -shift.m_y) *
+  void move_origins(const Document& document, Transaction& transaction,
+      std::vector<std::pair<NodeId, Point>> shifts) {
+    auto shifted = std::unordered_set<NodeId>();
+    auto sources = std::unordered_map<NodeId, Point>();
+    for(auto& [id, shift] : shifts) {
+      shifted.insert(id);
+      if(!document.is_on_canvas(find_root(document, id))) {
+        sources.emplace(id, shift);
+      }
+    }
+    if(!sources.empty()) {
+      auto mirrored = std::unordered_map<NodeId, std::vector<NodeId>>();
+      for(auto& id : collect_instances(document)) {
+        if(auto source = find_mirrored_node(document, id); !source.is_nil()) {
+          mirrored[source].push_back(id);
+        }
+        for(auto& state : get_instance_role(document.get(id))->m_states) {
+          for(auto& entry : state.m_sync_map) {
+            auto node = document.find(entry.first);
+            if(node && get_instance_role(*node)) {
+              mirrored[entry.second].push_back(entry.first);
+            }
+          }
+        }
+      }
+      auto pending =
+        std::vector<std::pair<NodeId, Point>>(sources.begin(), sources.end());
+      while(!pending.empty()) {
+        auto [source, shift] = pending.back();
+        pending.pop_back();
+        for(auto& copy : mirrored[source]) {
+          if(shifted.insert(copy).second) {
+            shifts.emplace_back(copy, shift);
+            pending.emplace_back(copy, shift);
+          }
+        }
+      }
+      std::ranges::stable_partition(shifts, [&] (const auto& shift) {
+        return sources.contains(shift.first);
+      });
+    }
+    auto places = std::vector<std::pair<NodeId, Matrix>>();
+    for(auto& [id, shift] : shifts) {
+      places.emplace_back(id, get_transform(document, id) *
+        make_translation(shift.m_x, shift.m_y));
+      for(auto& child : document.get(id).m_children) {
+        places.emplace_back(child, make_translation(-shift.m_x, -shift.m_y) *
           get_transform(document, child));
+      }
+    }
+    for(auto& [id, place] : places) {
+      if(!is_near(get_transform(document, id), place)) {
+        set_transform(document, transaction, id, place);
+      }
     }
   }
 
@@ -12337,8 +12383,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     auto original = baseline.find(id);
     auto group = original ? original->get_group() : nullptr;
     if(!group || !group->m_padding || !node.get_group()->m_padding ||
-        !document.is_on_canvas(find_root(document, id)) ||
-        !find_instance(document, node.m_parent).is_nil() || visited.contains(
+        visited.contains(
           get_source_tree(document, *get_instance_role(node)))) {
       return false;
     }
@@ -12481,6 +12526,7 @@ bool Rellu::refresh_component_sizes(Document& document,
   }
   measured = measure_sizes(document, wanted, measurer);
   baseline.measure(wanted);
+  auto shifts = std::vector<std::pair<NodeId, Point>>();
   for(auto i = std::size_t(0); i != instances.size(); ++i) {
     auto& id = instances[i];
     auto& role = *get_instance_role(document.get(id));
@@ -12509,7 +12555,7 @@ bool Rellu::refresh_component_sizes(Document& document,
           add_overflow(overflow.m_right, shift.m_x);
           add_overflow(overflow.m_top, -shift.m_y);
           add_overflow(overflow.m_bottom, shift.m_y);
-          move_origin(document, transaction, id, shift);
+          shifts.emplace_back(id, shift);
           is_edited = true;
         }
       }
@@ -12524,6 +12570,7 @@ bool Rellu::refresh_component_sizes(Document& document,
       is_changed = true;
     }
   }
+  move_origins(document, transaction, std::move(shifts));
   for(auto& id : trees) {
     auto owner = owners.find(id);
     if(owner == owners.end()) {

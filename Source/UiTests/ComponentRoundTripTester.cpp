@@ -4161,7 +4161,23 @@ TEST_SUITE("ComponentRoundTrip") {
     auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
       std::make_unique<InsertInstanceCommand>(
         component, NodeId(), make_translation(0, 300)))).get_instance();
+    auto own = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, NodeId(), make_translation(0, 600)))).get_instance();
     auto index = get_index(document, instance);
+    auto own_instance = document.get_children(own)[index];
+    execute(editor, own_instance, std::make_unique<SetPaddingValueCommand>(
+      std::vector{own_instance}, PaddingSide::RIGHT, 20,
+      estimate_text_bounds));
+    auto get_places = [&] (const NodeId& id) {
+      auto places = std::vector<Point>();
+      for(auto& child : document.get_children(id)) {
+        places.push_back(get_world_transform(document, child).map(Point()));
+      }
+      return places;
+    };
+    auto own_places = get_places(own_instance);
+    auto dot = get_places(instance).back();
     execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
       std::vector{instance}, PaddingSide::LEFT, 16, estimate_text_bounds));
     execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
@@ -4172,6 +4188,9 @@ TEST_SUITE("ComponentRoundTrip") {
     for(auto& tree : {main, master, copy}) {
       auto layer = document.get_children(tree)[index];
       REQUIRE(get_transform(document, layer) == place);
+      auto& role = *get_instance_role(document.get(layer));
+      REQUIRE(role.m_size == Size(66, 34));
+      REQUIRE(role.m_overflow == Margins(4, 0, 0, 6));
       auto children = document.get_children(layer);
       auto expected = document.get_children(instance);
       REQUIRE(children.size() == expected.size());
@@ -4180,6 +4199,9 @@ TEST_SUITE("ComponentRoundTrip") {
           get_transform(document, expected[i]));
       }
     }
+    REQUIRE(get_places(instance).front() == dot - Point(16, 9));
+    REQUIRE(get_places(instance).back() == dot);
+    REQUIRE(get_places(own_instance) == own_places);
     require_round_trip(document);
   }
 
