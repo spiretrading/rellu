@@ -1250,14 +1250,13 @@ TEST_SUITE("ComponentRoundTrip") {
           REQUIRE(cells.size() == 3);
           auto expected = get_boxes(document);
           auto wrapper = NodeId();
+          editor.get_selection().select(cells[index]);
           if(is_grid) {
-            wrapper = static_cast<const RepeatGridCommand&>(*wrap(editor,
-              cells[index],
+            wrapper = static_cast<const RepeatGridCommand&>(*editor.merge(
               std::make_unique<RepeatGridCommand>(
                 std::vector{cells[index]}))).get_grid();
           } else {
-            wrapper = static_cast<const GroupCommand&>(*wrap(editor,
-              cells[index],
+            wrapper = static_cast<const GroupCommand&>(*editor.merge(
               std::make_unique<GroupCommand>(
                 std::vector{cells[index]}))).get_group();
           }

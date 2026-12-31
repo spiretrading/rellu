@@ -951,4 +951,34 @@ TEST_SUITE("TextTool") {
     REQUIRE(get_content(document, board.m_text).size() == 2020);
     REQUIRE(editor.get_history().get_undo_count() == 1);
   }
+
+  TEST_CASE("repeat_grid_text") {
+    auto document = Document();
+    auto cells = std::vector<NodeId>();
+    auto texts = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(200, 40), 20, 20, 1, 2, Size(200, 100));
+      auto grid = transaction.append(
+        NodeId(), make_header("Grid", make_translation(100, 100)), group);
+      for(auto i = 0; i != 2; ++i) {
+        cells.push_back(transaction.append(
+          grid, make_header("", make_translation(0, 60 * i)), Group()));
+        texts.push_back(transaction.append(
+          cells.back(), make_header("Text"), make_text(u"Hello")));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    tools.set_tool("text");
+    editor.get_context().enter(cells[0]);
+    click(tools, Point(110, 170));
+    REQUIRE(editor.get_text_selection().get_node() == texts[1]);
+    REQUIRE(editor.get_context().get_container() == cells[1]);
+  }
 }

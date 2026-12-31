@@ -1526,7 +1526,11 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
   }
   auto select = [&] (const NodeId& target) {
     if(is_shift(event.m_modifiers)) {
-      selection.toggle(target);
+      if(selection.contains(target)) {
+        selection.remove(target);
+      } else {
+        editor.add_to_selection(target);
+      }
     } else if(!selection.contains(target) || selection.get_size() > 1) {
       selection.select(target);
     }
@@ -1544,6 +1548,7 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
   if(!hit.is_nil() && !is_artboard(document, hit)) {
     auto target = edit.resolve(hit);
     if(!target.is_nil()) {
+      edit.enclose({target});
       select(target);
       return;
     }
@@ -1744,6 +1749,7 @@ void PrototypeTool::double_click(
     return;
   }
   if(auto inner = edit.resolve(hit); !inner.is_nil()) {
+    edit.enclose({inner});
     editor.get_selection().select(inner);
   }
 }

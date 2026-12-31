@@ -865,4 +865,40 @@ TEST_SUITE("PrototypeTool") {
     tools.set_view(make_scale(0.1, 0.1), 1, Size(1000, 800));
     REQUIRE(!tool.get_fixed_badge(context, button));
   }
+
+  TEST_CASE("repeat_grid_cells") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto& tools = *setup.m_tools;
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(40, 40), 20, 20, 2, 1, Size(100, 40));
+      grid = transaction.append(setup.m_boards.m_first,
+        make_header("Grid", make_translation(200, 100)), group);
+      for(auto i = 0; i != 2; ++i) {
+        cells.push_back(transaction.append(
+          grid, make_header("", make_translation(60 * i, 0)), Group()));
+        layers.push_back(transaction.append(cells.back(),
+          make_header("Layer"), make_rectangle_shape(40, 40)));
+      }
+      transaction.commit();
+    }
+    auto& selection = setup.m_editor->get_selection();
+    auto& context = setup.m_editor->get_context();
+    click(tools, Point(380, 220));
+    REQUIRE(selection.get_nodes() == std::vector{grid});
+    tools.double_click(
+      make_event(Point(380, 220), Qt::LeftButton, Qt::LeftButton));
+    tools.release(make_event(Point(380, 220), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(selection.get_nodes() == std::vector{layers[1]});
+    REQUIRE(context.get_container() == cells[1]);
+    click(tools, Point(320, 220));
+    REQUIRE(selection.get_nodes() == std::vector{layers[0]});
+    REQUIRE(context.get_container() == cells[0]);
+  }
 }

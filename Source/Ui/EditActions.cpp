@@ -15,6 +15,7 @@
 #include <QMimeData>
 #include <QStandardPaths>
 #include <QUrl>
+#include "Rellu/Commands/AssetCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
@@ -324,8 +325,7 @@ EditActions::EditActions(
       m_workspace(Workspace::DESIGN),
       m_measurer(estimate_text_bounds),
       m_clock([] { return std::chrono::steady_clock::now(); }),
-      m_last_digit(0),
-      m_is_stale(false) {
+      m_last_digit(0) {
   set_action("edit.undo", [this] {
     run([&] { m_editor->undo(); });
   });
@@ -412,7 +412,7 @@ EditActions::EditActions(
     }
     m_command_actions.push_back(name);
     if(is_deferred(name)) {
-      m_actions->set_validator(name, [this] { validate(); });
+      m_actions->set_validator(name, [this, name] { validate(name); });
     }
   }
   auto& remove = m_actions->get("edit.delete");
@@ -554,7 +554,7 @@ void EditActions::update() {
   m_actions->get("edit.color_profile.unmanaged").setChecked(!is_srgb);
   auto& undo = m_actions->get("edit.undo");
   auto& redo = m_actions->get("edit.redo");
-  m_is_stale = false;
+  m_stale.clear();
   auto& lock = m_actions->get("object.toggle_lock");
   auto& visibility = m_actions->get("object.toggle_visibility");
   auto& mark = m_actions->get("object.mark_for_export");
@@ -634,7 +634,7 @@ void EditActions::update() {
   m_actions->set_enabled("edit.blend_mode.previous", has_artwork);
   for(auto& name : m_command_actions) {
     if(is_deferred(name)) {
-      m_is_stale = true;
+      m_stale.push_back(name);
       continue;
     }
     auto command = std::unique_ptr<Command>();
@@ -764,23 +764,24 @@ bool EditActions::is_available(const std::string& name) const {
     !m_editor->get_text_selection().is_editing();
 }
 
-void EditActions::validate() {
-  if(!m_is_stale) {
+void EditActions::validate(const std::string& name) {
+  if(std::erase(m_stale, name) == 0) {
     return;
   }
-  m_is_stale = false;
   auto& document = m_editor->get_document();
   auto& nodes = m_editor->get_selection().get_nodes();
-  auto memo = BoundsMemo(document, m_bounds_cache);
-  for(auto& name : m_command_actions) {
-    if(is_deferred(name)) {
-      auto command = std::unique_ptr<Command>();
-      if(is_available(name)) {
-        command = m_commands->make(name, document, nodes);
-      }
-      m_actions->set_enabled(name, static_cast<bool>(command));
+  auto is_enabled = [&] {
+    if(!is_available(name)) {
+      return false;
+    } else if(name == "object.add_color") {
+      return has_new_colors(document, nodes);
+    } else if(name == "object.add_character_style") {
+      return has_new_character_styles(document, nodes);
     }
-  }
+    auto memo = BoundsMemo(document, m_bounds_cache);
+    return static_cast<bool>(m_commands->make(name, document, nodes));
+  }();
+  m_actions->set_enabled(name, is_enabled);
 }
 
 bool EditActions::copy_selection() {

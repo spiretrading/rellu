@@ -11,6 +11,7 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Tools/LayoutHandles.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 #include "Rellu/Tools/SmartGuides.hpp"
@@ -273,6 +274,66 @@ namespace {
     auto center = (start + end) / 2;
     return std::pair(center - reach / 2, center + reach / 2);
   }
+
+  double resize_side(double initial, double extent, bool is_centered) {
+    if(extent == initial) {
+      return initial;
+    }
+    if(is_centered) {
+      extent = initial + 2 * std::round((extent - initial) / 2);
+    } else {
+      extent = std::round(extent);
+    }
+    return std::max(extent, MINIMUM_SIZE);
+  }
+
+  class DragGridCommand : public Command {
+    public:
+      DragGridCommand(const NodeId& grid, Size size)
+        : m_grid(grid),
+          m_resize(grid, size),
+          m_initial(size),
+          m_anchor(0, 0) {}
+
+      void set_anchor(const Matrix& transform, Size initial, Point anchor) {
+        m_transform = transform;
+        m_initial = initial;
+        m_anchor = anchor;
+      }
+
+      std::string get_label() const override {
+        return "Resize Repeat Grid";
+      }
+
+      void apply(const Document& document, Transaction& transaction) override {
+        m_resize.apply(document, transaction);
+        if(!m_transform) {
+          return;
+        }
+        auto size = find_grid(document, m_grid)->m_size;
+        auto target = m_transform->map(
+          Point(m_anchor.m_x * (m_initial.m_width - size.m_width),
+            m_anchor.m_y * (m_initial.m_height - size.m_height)));
+        auto delta = target -
+          get_world_transform(document, m_grid).map(Point(0, 0));
+        if(delta != Point(0, 0)) {
+          TranslateCommand(std::vector{m_grid}, delta).apply(
+            document, transaction);
+        }
+      }
+
+      bool merge(const Command& command) override {
+        auto drag = dynamic_cast<const DragGridCommand*>(&command);
+        return drag && m_resize.merge(drag->m_resize);
+      }
+
+    private:
+      NodeId m_grid;
+      ResizeRepeatGridCommand m_resize;
+      std::optional<Matrix> m_transform;
+      Size m_initial;
+      Point m_anchor;
+  };
 }
 
 LayoutHandles::LayoutHandles()
@@ -282,6 +343,8 @@ LayoutHandles::LayoutHandles()
     m_press_view(0, 0),
     m_is_dragging(false),
     m_initial(0),
+    m_initial_size(0, 0),
+    m_anchor(0, 0),
     m_spacing(0),
     m_is_applied(false),
     m_is_all(false),
@@ -507,6 +570,8 @@ bool LayoutHandles::press(
     if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
       context.get_snap_service().begin(
         document.get(m_node).m_parent, std::vector{m_node});
+      m_initial_size = grid.m_size;
+      m_anchor = Point(0, 0);
     }
     if(m_target.m_part == Part::RIGHT) {
       m_initial = grid.m_size.m_width;
@@ -622,7 +687,7 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
-    auto size = grid->m_size;
+    auto size = m_initial_size;
     auto is_right = m_target.m_part == Part::RIGHT;
     auto edge = Point(m_press.m_x, m_initial + delta.m_y);
     if(is_right) {
@@ -637,20 +702,45 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
           event.m_modifiers));
       }
     }
-    if(is_right) {
-      size.m_width = std::max(std::round(edge.m_x), MINIMUM_SIZE);
+    auto extent = is_right ? edge.m_x : edge.m_y;
+    if(m_is_alt) {
+      extent = std::max(2 * extent - m_initial, 0.0);
+    }
+    if(m_is_shift && m_initial > 0) {
+      auto ratio = std::max(extent, 0.0) / m_initial;
+      size.m_width *= ratio;
+      size.m_height *= ratio;
+    } else if(is_right) {
+      size.m_width = extent;
     } else {
-      size.m_height = std::max(std::round(edge.m_y), MINIMUM_SIZE);
+      size.m_height = extent;
     }
+    auto anchor = Point(0, 0);
+    if(m_is_alt || (m_is_shift && !is_right)) {
+      anchor.m_x = 0.5;
+    }
+    if(m_is_alt || (m_is_shift && is_right)) {
+      anchor.m_y = 0.5;
+    }
+    size.m_width =
+      resize_side(m_initial_size.m_width, size.m_width, anchor.m_x != 0);
+    size.m_height =
+      resize_side(m_initial_size.m_height, size.m_height, anchor.m_y != 0);
+    auto origin = Point(anchor.m_x * (m_initial_size.m_width - size.m_width),
+      anchor.m_y * (m_initial_size.m_height - size.m_height));
     if(transform.m_b == 0 && transform.m_c == 0) {
-      snap.place(transform.map(Rect(0, 0, size.m_width, size.m_height)));
+      snap.place(transform.map(
+        Rect(origin.m_x, origin.m_y, size.m_width, size.m_height)));
     }
-    if(size == grid->m_size) {
+    if(size == grid->m_size && anchor == m_anchor) {
       return;
     }
-    m_is_applied = static_cast<bool>(editor.merge(
-      std::make_unique<LabeledCommand>("Resize Repeat Grid",
-        std::make_unique<ResizeRepeatGridCommand>(m_node, size))));
+    auto command = std::make_unique<DragGridCommand>(m_node, size);
+    if(anchor != Point(0, 0) || m_anchor != Point(0, 0)) {
+      command->set_anchor(transform, m_initial_size, anchor);
+    }
+    m_anchor = anchor;
+    m_is_applied = static_cast<bool>(editor.merge(std::move(command)));
     if(context.is_padding_hint_enabled()) {
       m_hint->m_target =
         Target(is_right ? Part::COLUMN_GAP : Part::ROW_GAP, 0, m_node);

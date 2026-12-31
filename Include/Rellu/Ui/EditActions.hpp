@@ -348,7 +348,7 @@ namespace Rellu {
       Subscription m_context_subscription;
       std::vector<std::string> m_names;
       std::vector<std::string> m_command_actions;
-      bool m_is_stale;
+      std::vector<std::string> m_stale;
 
       EditActions(const EditActions&) = delete;
       EditActions& operator =(const EditActions&) = delete;
@@ -359,7 +359,7 @@ namespace Rellu {
       void make_component();
       bool remove_interactions();
       bool is_available(const std::string& name) const;
-      void validate();
+      void validate(const std::string& name);
       bool copy_selection();
       void cut();
       void copy();

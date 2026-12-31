@@ -2,6 +2,7 @@
 #include <optional>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Editor/Editor.hpp"
 
 using namespace Rellu;
@@ -198,6 +199,19 @@ void Editor::select_all() {
     }
   }
   m_selection.select(nodes);
+}
+
+void Editor::add_to_selection(const NodeId& node) {
+  if(!m_selection.is_empty()) {
+    auto grid = find_spanned_grid(
+      *m_document, m_selection.get_nodes().front(), node);
+    if(!grid.is_nil()) {
+      m_context.enclose({grid});
+      m_selection.select(grid);
+      return;
+    }
+  }
+  m_selection.add(node);
 }
 
 std::vector<NodeId> Editor::get_settled_containers() const {

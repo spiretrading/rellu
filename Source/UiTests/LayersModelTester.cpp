@@ -68,6 +68,41 @@ namespace {
     require_rows(model, document, pasteboard, others);
   }
 
+  struct Grid {
+    NodeId m_id;
+    std::vector<NodeId> m_cells;
+    std::vector<NodeId> m_layers;
+  };
+
+  Grid build_grid(Document& document, const NodeId& parent, int count) {
+    auto grid = Grid();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_repeat_grid =
+      RepeatGrid(Size(20, 10), 5, 5, count, 1, Size(25 * count, 10));
+    grid.m_id = transaction.append(parent, make_header("Grid"), group);
+    for(auto i = 0; i != count; ++i) {
+      grid.m_cells.push_back(
+        transaction.append(grid.m_id, make_header(""), Group()));
+      for(auto j = 0; j != 2; ++j) {
+        grid.m_layers.push_back(transaction.append(grid.m_cells.back(),
+          make_header("Layer"), make_rectangle_shape(10, 10)));
+      }
+    }
+    transaction.commit();
+    return grid;
+  }
+
+  std::vector<NodeId> get_rows(
+      const LayersModel& model, const QModelIndex& parent) {
+    auto rows = std::vector<NodeId>();
+    for(auto row = 0; row != model.rowCount(parent); ++row) {
+      rows.push_back(
+        model.get_id(model.index(row, LayersModel::NAME, parent)));
+    }
+    return rows;
+  }
+
   double get_milliseconds(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - start).count();
@@ -751,5 +786,157 @@ TEST_SUITE("LayersModel") {
       model.mimeData({model.find(ids.m_artboard)}));
     REQUIRE(!model.canDropMimeData(
       artboard.get(), Qt::MoveAction, 0, 0, card));
+  }
+
+  TEST_CASE("repeat_grid") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto grid = build_grid(document, ids.m_card, 3);
+    auto& cells = grid.m_cells;
+    auto& layers = grid.m_layers;
+    auto model = LayersModel();
+    model.set_document(&document);
+    auto index = model.find(grid.m_id);
+    REQUIRE(model.hasChildren(index));
+    REQUIRE(get_rows(model, index) == std::vector{layers[1], layers[0]});
+    REQUIRE(model.get_cell(grid.m_id) == cells[0]);
+    REQUIRE(model.get_cell(ids.m_card).is_nil());
+    REQUIRE(model.find(layers[0]).parent() == index);
+    REQUIRE(!model.find(cells[0]).isValid());
+    REQUIRE(!model.find(cells[1]).isValid());
+    REQUIRE(!model.find(layers[3]).isValid());
+    auto recorder = Recorder(model);
+    REQUIRE(!model.show_cells(layers[1]));
+    REQUIRE(recorder.m_events.empty());
+    REQUIRE(model.show_cells(layers[3]));
+    REQUIRE(recorder.m_events ==
+      std::vector<std::string>({"remove Grid 0 1", "insert Grid 0 1"}));
+    recorder.m_events.clear();
+    REQUIRE(!model.show_cells(layers[2]));
+    REQUIRE(get_rows(model, index) == std::vector{layers[3], layers[2]});
+    REQUIRE(model.get_cell(grid.m_id) == cells[1]);
+    REQUIRE(model.find(layers[3]).row() == 0);
+    REQUIRE(!model.find(layers[0]).isValid());
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.append(
+        cells[0], make_header("Other"), make_rectangle_shape(1, 1));
+      added = transaction.append(
+        cells[1], make_header("Added"), make_rectangle_shape(1, 1));
+      transaction.commit();
+    }
+    REQUIRE(recorder.m_events ==
+      std::vector<std::string>({"insert Grid 0 0"}));
+    REQUIRE(get_rows(model, index) ==
+      std::vector{added, layers[3], layers[2]});
+    {
+      auto transaction = Transaction(document);
+      transaction.move(layers[2], cells[1], 1);
+      transaction.remove(added);
+      transaction.commit();
+    }
+    REQUIRE(get_rows(model, index) == std::vector{layers[2], layers[3]});
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(cells[1]);
+      transaction.commit();
+    }
+    REQUIRE(model.rowCount(index) == 3);
+    REQUIRE(model.find(layers[0]).row() == 2);
+    REQUIRE(document.undo());
+    REQUIRE(get_rows(model, index) == std::vector{layers[2], layers[3]});
+    REQUIRE(model.show_cells(NodeId()));
+    REQUIRE(model.find(layers[0]).row() == 2);
+  }
+
+  TEST_CASE("nested_repeat_grids") {
+    auto document = Document();
+    auto outer = build_grid(document, NodeId(), 2);
+    auto grids = std::vector<Grid>();
+    for(auto& cell : outer.m_cells) {
+      grids.push_back(build_grid(document, cell, 2));
+    }
+    auto model = LayersModel();
+    model.set_document(&document);
+    auto index = model.find(outer.m_id);
+    REQUIRE(get_rows(model, index).front() == grids[0].m_id);
+    REQUIRE(model.find(grids[0].m_layers[0]).isValid());
+    REQUIRE(!model.find(grids[0].m_layers[2]).isValid());
+    REQUIRE(model.show_cells(grids[1].m_layers[2]));
+    REQUIRE(get_rows(model, index).front() == grids[1].m_id);
+    auto layer = model.find(grids[1].m_layers[2]);
+    REQUIRE(layer.isValid());
+    REQUIRE(layer.parent() == model.find(grids[1].m_id));
+    REQUIRE(layer.parent().parent() == index);
+    REQUIRE(model.show_cells(grids[1].m_id));
+    REQUIRE(model.get_cell(outer.m_id) == outer.m_cells[1]);
+    REQUIRE(!model.find(grids[1].m_layers[2]).isValid());
+    REQUIRE(model.find(grids[1].m_layers[0]).isValid());
+  }
+
+  TEST_CASE("repeat_grid_reference") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto source = build_grid(document, ids.m_master, 2);
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto make_reference = [] (const NodeId& source) {
+        auto reference = Reference(source);
+        reference.m_has_children = true;
+        return reference;
+      };
+      grid = transaction.append(
+        ids.m_instance, make_header(""), make_reference(source.m_id));
+      for(auto i = 0; i != 2; ++i) {
+        cells.push_back(transaction.append(
+          grid, make_header(""), make_reference(source.m_cells[i])));
+        for(auto j = 0; j != 2; ++j) {
+          layers.push_back(transaction.append(cells.back(), make_header(""),
+            Reference(source.m_layers[2 * i + j])));
+        }
+      }
+      transaction.commit();
+    }
+    auto model = LayersModel();
+    model.set_document(&document);
+    auto index = model.find(grid);
+    REQUIRE(get_rows(model, index) == std::vector{layers[1], layers[0]});
+    REQUIRE(!model.find(cells[0]).isValid());
+    REQUIRE(model.show_cells(layers[2]));
+    REQUIRE(get_rows(model, index) == std::vector{layers[3], layers[2]});
+  }
+
+  TEST_CASE("repeat_grid_drag_and_drop") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto grid = build_grid(document, ids.m_artboard, 2);
+    auto& layers = grid.m_layers;
+    auto model = LayersModel();
+    model.set_document(&document);
+    model.show_cells(layers[2]);
+    auto moves = std::vector<std::pair<NodeId, std::size_t>>();
+    model.set_move_handler([&] (const auto& nodes, const auto& parent,
+        auto index) {
+      moves.emplace_back(parent, index);
+      return true;
+    });
+    auto index = model.find(grid.m_id);
+    REQUIRE(model.flags(index).testFlag(Qt::ItemIsDropEnabled));
+    REQUIRE(!model.is_movable({ids.m_ellipse}, grid.m_id));
+    REQUIRE(!model.is_movable({grid.m_cells[0]}, ids.m_card));
+    REQUIRE(model.is_movable({layers[2]}, ids.m_card));
+    auto data = std::unique_ptr<QMimeData>(
+      model.mimeData({model.find(layers[2])}));
+    REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 0, 0, index));
+    REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 2, 0, index));
+    data.reset(model.mimeData({model.find(ids.m_ellipse)}));
+    REQUIRE(model.dropMimeData(data.get(), Qt::MoveAction, 1, 0, index));
+    REQUIRE(moves == std::vector<std::pair<NodeId, std::size_t>>({
+      std::pair(grid.m_cells[1], 1), std::pair(grid.m_cells[1], 0),
+      std::pair(grid.m_cells[1], 1)}));
   }
 }

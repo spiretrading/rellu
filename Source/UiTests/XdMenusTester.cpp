@@ -241,6 +241,8 @@ TEST_SUITE("XdMenus") {
     REQUIRE(to_xd_shortcut_text(QKeySequence("Ctrl+Return")) ==
       "Ctrl+Enter");
     REQUIRE(to_xd_shortcut_text(QKeySequence("Ctrl++")) == "Ctrl++");
+    REQUIRE(to_xd_shortcut_text(QKeySequence("Ctrl+>")) == "Shift+Ctrl+>");
+    REQUIRE(to_xd_shortcut_text(QKeySequence("Ctrl+<")) == "Shift+Ctrl+<");
     REQUIRE(to_xd_shortcut_text(QKeySequence()).isEmpty());
   }
 

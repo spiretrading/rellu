@@ -101,9 +101,11 @@ namespace {
     };
   }
 
-  void add_padding(PropertyDescriptor& section, const Margins* padding) {
+  void add_padding(PropertyDescriptor& section, const Margins* padding,
+      bool is_stack = false, bool is_editable = true) {
     auto& property =
       add(section, "padding", "Padding", static_cast<bool>(padding));
+    property.m_is_read_only = is_stack;
     if(!padding) {
       return;
     }
@@ -115,6 +117,9 @@ namespace {
     add(property, "right", "Right", padding->m_right);
     add(property, "bottom", "Bottom", padding->m_bottom);
     add(property, "left", "Left", padding->m_left);
+    for(auto& child : property.m_children) {
+      child.m_is_read_only = !is_editable;
+    }
   }
 
   std::unique_ptr<Command> set_padding_mode(const Document& document,
@@ -267,16 +272,22 @@ void Rellu::add_layout_properties(
     add(property, "row_spacing", "Row Spacing", grid->m_row_spacing);
     return;
   }
+  if(auto& stack = group->m_stack) {
+    auto padding = Margins();
+    if(stack->m_has_background) {
+      padding = stack->m_padding;
+    }
+    add_padding(section, &padding, true, stack->m_has_background);
+    add_stack(section, &*stack);
+    return;
+  }
   auto padding = static_cast<const Margins*>(nullptr);
-  if(group->m_stack && group->m_stack->m_has_background) {
-    padding = &group->m_stack->m_padding;
-  } else if(!group->m_stack && group->m_padding &&
-      (group->m_padding->m_has_background ||
-        group->m_padding->m_is_content_aware)) {
+  if(group->m_padding && (group->m_padding->m_has_background ||
+      group->m_padding->m_is_content_aware)) {
     padding = &group->m_padding->m_padding;
   }
   add_padding(section, padding);
-  add_stack(section, group->m_stack ? &*group->m_stack : nullptr);
+  add_stack(section, nullptr);
 }
 
 void Rellu::add_item_spacing_properties(const Document& document,

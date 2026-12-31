@@ -220,7 +220,7 @@ namespace {
 
   bool is_structural(const std::string& path) {
     return path == "geometry.radii" || path == "layout.padding.mode" ||
-      path == "stroke.enabled" ||
+      path == "layout.stack.orientation" || path == "stroke.enabled" ||
       path == "grid.visible" || path == "grid.type" ||
       path == "grid.linked_margins" || path == "scrolling.type" ||
       path == "effects.inner_shadow" || path == "effects.drop_shadow" ||
@@ -1171,7 +1171,7 @@ namespace {
     line->setObjectName("number_field");
     line->setProperty("inspector", true);
     line->setAccessibleName(translate("inspector", property->m_label));
-    line->setEnabled(binding.m_is_enabled);
+    line->setEnabled(binding.m_is_enabled && !property->m_is_read_only);
     line->setReadOnly(!editor);
     if(width > 0) {
       line->setFixedWidth(width);
@@ -2584,27 +2584,30 @@ namespace {
         set_segment_edges(buttons);
         layout->addWidget(disabled);
       }
+      auto choice_property = binding.m_find(choice_path);
+      auto choice = choice_property ?
+        std::get_if<Choice>(&choice_property->m_value) : nullptr;
+      auto is_first_choice =
+        choice && choice->m_index == 0 && !choice_property->m_is_mixed;
       if(is_stack && binding.m_find("layout.stack.spacing")) {
-        layout->addWidget(
-          make_number(binding, "layout.stack.spacing", "Spacing"), 1);
-      } else {
-        layout->addStretch(1);
+        layout->addWidget(make_number(binding, "layout.stack.spacing",
+          QString(), is_first_choice ? Glyph::STACK_SPACING_HORIZONTAL :
+            Glyph::STACK_SPACING_VERTICAL, TRANSFORM_FIELD_WIDTH));
+      } else if(!is_stack && is_first_choice) {
+        layout->addWidget(make_number(binding, "layout.padding.all", QString(),
+          std::nullopt, TRANSFORM_FIELD_WIDTH));
       }
+      layout->addStretch(1);
       block_layout->addWidget(toggle_row);
       frame.m_layout->addWidget(block);
-      if(!is_stack && binding.m_find("layout.padding.top")) {
+      if(!is_stack && !is_first_choice &&
+          binding.m_find("layout.padding.top")) {
         auto sides = make_row(layout, 10);
-        auto mode = binding.m_find("layout.padding.mode");
-        auto choice = mode ? std::get_if<Choice>(&mode->m_value) : nullptr;
-        if(choice && choice->m_index == 0 && !mode->m_is_mixed) {
-          layout->addWidget(make_number(binding, "layout.padding.all"), 1);
-        } else {
-          for(auto [side, letter] : {std::pair("layout.padding.top", "T"),
-              std::pair("layout.padding.right", "R"),
-              std::pair("layout.padding.bottom", "B"),
-              std::pair("layout.padding.left", "L")}) {
-            layout->addWidget(make_number(binding, side, letter), 1);
-          }
+        for(auto [side, letter] : {std::pair("layout.padding.top", "T"),
+            std::pair("layout.padding.right", "R"),
+            std::pair("layout.padding.bottom", "B"),
+            std::pair("layout.padding.left", "L")}) {
+          layout->addWidget(make_number(binding, side, letter), 1);
         }
         frame.m_layout->addWidget(sides);
       }

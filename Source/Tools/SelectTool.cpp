@@ -719,8 +719,8 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
     m_gesture = Gesture::BADGE;
     return;
   }
-  if(!is_control(modifiers)) {
-    auto is_grid = !m_layout_handles.get_grid(context).is_nil();
+  if(auto is_grid = !m_layout_handles.get_grid(context).is_nil();
+      is_grid || !is_control(modifiers)) {
     if(is_grid && m_handles.press(context, event)) {
       m_gesture = Gesture::HANDLE;
       return;
@@ -756,7 +756,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
       } else {
         m_removed = find_selected_ancestor(document, selection, target);
         if(m_removed.is_nil()) {
-          selection.add(target);
+          editor.add_to_selection(target);
           edit.enclose(selection.get_nodes());
         }
       }
@@ -953,12 +953,8 @@ void SelectTool::double_click(
   if(!edit.enter(target)) {
     return;
   }
-  auto inner = edit.resolve(hit);
-  if(is_shown_as_repeat_grid(document, target) && inner != hit &&
-      edit.enter(inner)) {
-    inner = edit.resolve(hit);
-  }
-  if(!inner.is_nil()) {
+  if(auto inner = edit.resolve(hit); !inner.is_nil()) {
+    edit.enclose({inner});
     editor.get_selection().select(inner);
   }
 }
@@ -1299,13 +1295,11 @@ NodeId SelectTool::resolve_target(ToolContext& context, const NodeId& hit,
     }
     return hit;
   }
-  if(is_entering) {
-    while(!edit.get_container().is_nil() &&
-        !is_ancestor(document, edit.get_container(), hit)) {
-      edit.exit();
-    }
+  auto target = edit.resolve(hit);
+  if(is_entering && !target.is_nil()) {
+    edit.enclose({target});
   }
-  return edit.resolve(hit);
+  return target;
 }
 
 void SelectTool::begin_drag(ToolContext& context, const PointerEvent& event) {

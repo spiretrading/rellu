@@ -143,6 +143,12 @@ namespace Rellu {
       void validate() const;
 
       /**
+       * Brings the enabled state of an action up to date.
+       * @param name The action's name.
+       */
+      void validate(std::string_view name) const;
+
+      /**
        * Triggers an action if it is enabled.
        * @param name The action's name.
        * @return <code>true</code> iff the action was enabled.

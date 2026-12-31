@@ -413,6 +413,27 @@ void Rellu::continue_series(const Document& document,
   }
 }
 
+NodeId Rellu::find_spanned_grid(
+    const Document& document, const NodeId& first, const NodeId& second) {
+  auto ancestor = first;
+  auto cell = NodeId();
+  while(ancestor != second && !is_ancestor(document, ancestor, second)) {
+    auto node = document.find(ancestor);
+    if(!node || node->m_parent.is_nil()) {
+      return NodeId();
+    }
+    cell = ancestor;
+    ancestor = node->m_parent;
+  }
+  if(cell.is_nil() || ancestor == second) {
+    return NodeId();
+  }
+  if(!is_shown_as_repeat_grid(document, ancestor)) {
+    return NodeId();
+  }
+  return ancestor;
+}
+
 RepeatGridCommand::RepeatGridCommand(
   std::vector<NodeId> nodes, TextMeasurer measurer) noexcept
   : m_nodes(std::move(nodes)),

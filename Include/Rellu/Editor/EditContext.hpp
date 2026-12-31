@@ -33,8 +33,10 @@ namespace Rellu {
   /**
    * Where the user is working in a document: the container entered for
    * editing, the active artboard, the node under the pointer and the
-   * interactions being edited. A removed container gives way to its nearest
-   * remaining ancestor, and a removed artboard or hovered node to none.
+   * interactions being edited. A repeat grid is worked in through one of its
+   * cells, so it is never the container itself. A removed container gives way
+   * to its nearest remaining ancestor, and a removed artboard or hovered node
+   * to none.
    */
   class EditContext {
     public:
@@ -109,13 +111,16 @@ namespace Rellu {
 
       /**
        * Enters a group or compound shape to edit its children, making its
-       * artboard active.
+       * artboard active. A repeat grid is entered through its first cell.
        * @param container The container to enter.
        * @return <code>true</code> iff the <i>container</i> was entered.
        */
       bool enter(const NodeId& container);
 
-      /** Leaves the container entered for its nearest enterable ancestor. */
+      /**
+       * Leaves the container entered for its nearest enterable ancestor, a
+       * repeat grid being left along with its cell.
+       */
       void exit();
 
       /**
@@ -191,8 +196,10 @@ namespace Rellu {
 
       /**
        * Finds the node that clicking on a node selects: its ancestor within
-       * the container entered, or at the top level its ancestor directly
-       * within an artboard or on the canvas. A locked node is selected like
+       * the container entered or the nearest container around that one
+       * holding the node, or at the top level its ancestor directly within an
+       * artboard or on the canvas. In another cell of the repeat grid entered
+       * it is the ancestor within that cell. A locked node is selected like
        * any other, as Adobe XD selects it by a click.
        * @param hit The deepest node under the pointer.
        * @return The node to select, or nil if it is unknown.

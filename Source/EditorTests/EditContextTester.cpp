@@ -16,6 +16,29 @@ namespace {
     return command.get_group();
   }
 
+  struct Grid {
+    NodeId m_id;
+    std::vector<NodeId> m_cells;
+    std::vector<NodeId> m_layers;
+  };
+
+  Grid build_grid(Document& document, const NodeId& parent, int count) {
+    auto grid = Grid();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_repeat_grid =
+      RepeatGrid(Size(10, 10), 5, 5, count, 1, Size(15 * count, 10));
+    grid.m_id = transaction.append(parent, make_header("Grid"), group);
+    for(auto i = 0; i != count; ++i) {
+      grid.m_cells.push_back(transaction.append(
+        grid.m_id, make_header("", make_translation(15 * i, 0)), Group()));
+      grid.m_layers.push_back(transaction.append(grid.m_cells.back(),
+        make_header("Layer"), make_rectangle_shape(10, 10)));
+    }
+    transaction.commit();
+    return grid;
+  }
+
   void remove(Document& document, const NodeId& id) {
     auto transaction = Transaction(document);
     transaction.remove(id);
@@ -247,5 +270,53 @@ TEST_SUITE("EditContext") {
     REQUIRE(context.get_artboard() == scene.m_artboard);
     remove(document, scene.m_artboard);
     REQUIRE(context.get_artboard().is_nil());
+  }
+
+  TEST_CASE("repeat_grid") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto grid = build_grid(document, scene.m_group, 3);
+    auto& cells = grid.m_cells;
+    auto& layers = grid.m_layers;
+    auto context = EditContext(document);
+    REQUIRE(context.resolve(layers[1]) == scene.m_group);
+    REQUIRE(context.enter(grid.m_id));
+    REQUIRE(context.get_container() == cells[0]);
+    REQUIRE(context.resolve(layers[0]) == layers[0]);
+    REQUIRE(context.resolve(layers[1]) == layers[1]);
+    REQUIRE(context.resolve(scene.m_ellipse) == scene.m_ellipse);
+    REQUIRE(context.resolve(scene.m_rectangle) == scene.m_rectangle);
+    context.exit();
+    REQUIRE(context.get_container() == scene.m_group);
+    REQUIRE(context.resolve(layers[1]) == grid.m_id);
+    context.enclose({layers[1]});
+    REQUIRE(context.get_container() == cells[1]);
+    context.enclose({layers[1], layers[2]});
+    REQUIRE(context.get_container() == scene.m_group);
+    context.enclose({cells[1]});
+    REQUIRE(context.get_container() == scene.m_group);
+    context.enter(cells[2]);
+    remove(document, cells[2]);
+    REQUIRE(context.get_container() == scene.m_group);
+    context.exit();
+    REQUIRE(context.get_container().is_nil());
+  }
+
+  TEST_CASE("nested_repeat_grid") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto outer = build_grid(document, scene.m_artboard, 2);
+    auto inner = build_grid(document, outer.m_cells[1], 2);
+    auto context = EditContext(document);
+    REQUIRE(context.resolve(inner.m_layers[1]) == outer.m_id);
+    context.enter(outer.m_cells[0]);
+    REQUIRE(context.resolve(inner.m_layers[1]) == inner.m_id);
+    context.enter(inner.m_cells[0]);
+    REQUIRE(context.resolve(inner.m_layers[1]) == inner.m_layers[1]);
+    REQUIRE(context.resolve(outer.m_layers[0]) == outer.m_layers[0]);
+    context.exit();
+    REQUIRE(context.get_container() == outer.m_cells[1]);
+    context.exit();
+    REQUIRE(context.get_container().is_nil());
   }
 }

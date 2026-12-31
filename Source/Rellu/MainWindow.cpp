@@ -789,11 +789,8 @@ bool MainWindow::select_for_context_menu(QPoint position) {
       background = hit;
     } else if(!hit.is_nil()) {
       auto& context = editor.get_context();
-      while(!context.get_container().is_nil() &&
-          !is_ancestor(document, context.get_container(), hit)) {
-        context.exit();
-      }
       target = context.resolve(hit);
+      context.enclose({target});
     }
   }
   if(!target.is_nil()) {
