@@ -1950,10 +1950,12 @@ std::vector<NodeId> Rellu::materialize_reference(
   }
   if(auto group = std::get_if<Group>(&payload);
       group && group->m_stack && reference.m_has_children) {
-    auto scope = find_instance(document, parent);
-    auto role =
-      scope.is_nil() ? nullptr : get_instance_role(document.get(scope));
-    auto is_in_main = role && role->m_is_main;
+    auto is_in_main = false;
+    for(auto scope = find_instance(document, parent);
+        !scope.is_nil() && !is_in_main;
+        scope = find_instance(document, document.get(scope).m_parent)) {
+      is_in_main = get_instance_role(document.get(scope))->m_is_main;
+    }
     auto& spacing = group->m_stack->m_spacing;
     spacing.clear();
     for(auto& child : own) {
