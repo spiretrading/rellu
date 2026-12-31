@@ -713,7 +713,7 @@ bool History::refresh(bool is_merged) {
   });
   m_layout.m_recloned.clear();
   m_layout.m_kept.clear();
-  if(is_laid_out) {
+  if(is_laid_out || !stacks.empty()) {
     auto laid_out = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;

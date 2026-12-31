@@ -2246,6 +2246,64 @@ TEST_SUITE("ComponentCommands") {
       u"OK");
   }
 
+  TEST_CASE("referenced_background_covers_own_text") {
+    for(auto is_hidden : {false, true}) {
+      auto document = Document();
+      auto view = NodeId();
+      auto label = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        transaction.append(view, make_header("Base",
+          make_translation(0, 200)), make_rectangle_shape(300, 20));
+        auto group = Group();
+        group.m_padding = Padding(Margins(9, 8, 9, 8), true, true);
+        label = transaction.append(
+          view, make_header("Label", make_translation(30, 40)), group);
+        transaction.append(label, make_header("Container"),
+          make_rectangle_shape(116, 58));
+        transaction.append(label, make_header("Text", make_translation(8, 9)),
+          make_text(u"10"));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      make_component(history, label);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy)[1];
+      auto own = document.get_children(nested)[1];
+      auto text = *resolve_node(document, own).get_text();
+      edit(history, copy, make_bounds_command(document, copy,
+        Rect(0, 300, 400, 220), estimate_text_bounds));
+      for(auto width : {90, 100}) {
+        text.m_frame = AreaFrame(Size(width, 40));
+        edit(history, own, std::make_unique<EditTextCommand>(own, text));
+      }
+      if(is_hidden) {
+        edit(history, nested, std::make_unique<SetVisibilityCommand>(
+          std::vector{nested}, false));
+      }
+      refer(document, document.get_children(nested).front());
+      auto measure = [&] {
+        auto bounds = std::vector<Rect>();
+        for(auto& layer : document.get_children(nested)) {
+          bounds.push_back(*get_world_bounds(document, layer));
+        }
+        return bounds;
+      };
+      auto before = measure();
+      auto layers = document.get_children(label);
+      edit(history, layers.front(),
+        std::make_unique<TranslateCommand>(layers, Point(-60, -90)));
+      REQUIRE(measure() == before);
+      history.undo();
+      REQUIRE(measure() == before);
+      history.redo();
+      REQUIRE(measure() == before);
+    }
+  }
+
   TEST_CASE("main_structure") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -2571,6 +2629,178 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.find(instance));
     REQUIRE(document.get_resources().m_components.at(component).
       m_states.empty());
+  }
+
+  TEST_CASE("background_moved_out_of_group_with_references") {
+    for(auto [is_stack, is_referenced] : {std::pair(false, false),
+        std::pair(false, true), std::pair(true, false),
+        std::pair(true, true)}) {
+      auto before = std::vector{Rect(0, 0, 88, 32), Rect(8, 10, 72, 11),
+        Rect(11, 9, 3, 3), Rect(37, 20, 3, 3)};
+      auto after = std::vector{
+        Rect(0, 1, 72, 11), Rect(3, 0, 3, 3), Rect(29, 11, 3, 3)};
+      if(is_stack) {
+        before = std::vector{Rect(0, 0, 88, 35), Rect(8, 15, 72, 11),
+          Rect(11, 12, 3, 3), Rect(37, 9, 3, 3)};
+        after = std::vector{
+          Rect(0, 6, 72, 11), Rect(3, 3, 3, 3), Rect(29, 0, 3, 3)};
+      }
+      auto document = Document();
+      auto view = NodeId();
+      auto chart = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        auto group = Group();
+        if(is_stack) {
+          group.m_stack = Stack(Orientation::VERTICAL);
+          group.m_stack->m_padding = Margins(9, 8, 9, 8);
+          group.m_stack->m_has_background = true;
+        } else {
+          group.m_padding = Padding(Margins(9, 8, 9, 8), true, true);
+        }
+        chart = transaction.append(
+          view, make_header("Chart", make_translation(30, 40)), group);
+        for(auto& box : before) {
+          transaction.append(chart,
+            make_header("Layer", make_translation(box.m_x, box.m_y)),
+            make_rectangle_shape(box.m_width, box.m_height));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy).front();
+      auto line = document.get_children(nested)[1];
+      auto stroke = StrokeEdit();
+      stroke.m_width = 1;
+      edit(history, line, std::make_unique<SetStrokeCommand>(
+        std::vector{line}, stroke));
+      if(is_referenced) {
+        for(auto& layer : std::vector(document.get_children(chart))) {
+          refer(document, layer);
+        }
+        refer_with_layers(document, chart);
+      }
+      auto measure = [&] (const NodeId& id) {
+        auto bounds = std::vector<Rect>();
+        auto frame = *get_world_bounds(document, id);
+        for(auto& layer : document.get_children(id)) {
+          auto box = *get_world_bounds(document, layer);
+          bounds.push_back(Rect(box.m_x - frame.m_x, box.m_y - frame.m_y,
+            box.m_width, box.m_height));
+        }
+        return bounds;
+      };
+      REQUIRE(measure(chart) == before);
+      REQUIRE(measure(nested) == before);
+      auto background = document.get_children(chart).front();
+      edit(history, background, std::make_unique<ReparentCommand>(
+        std::vector{background}, view, 0));
+      REQUIRE(measure(chart) == after);
+      REQUIRE(measure(document.get_children(copy).back()) == after);
+      history.undo();
+      REQUIRE(measure(chart) == before);
+      REQUIRE(measure(nested) == before);
+      history.redo();
+      REQUIRE(measure(chart) == after);
+      REQUIRE(measure(document.get_children(copy).back()) == after);
+    }
+  }
+
+  TEST_CASE("own_padding_kept_when_main_background_and_content_move") {
+    for(auto [is_placed, is_overflowing] : {std::pair(false, false),
+        std::pair(true, false), std::pair(true, true)}) {
+      auto document = Document();
+      auto view = NodeId();
+      auto button = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        transaction.append(view, make_header("Panel",
+          make_translation(0, 70)), make_rectangle_shape(280, 148));
+        auto group = Group();
+        group.m_padding = Padding(Margins(8, 70, 14, 70), true, true);
+        button = transaction.append(view, make_header("Button"), group);
+        transaction.append(button, make_header("Box"),
+          make_rectangle_shape(280, 70));
+        auto content = transaction.append(
+          button, make_header("Content", make_translation(70, 8)), Group());
+        transaction.append(
+          content, make_header("Icon"), make_rectangle_shape(120, 48));
+        transaction.append(content, make_header("Arrow",
+          make_translation(129, 23)), make_rectangle_shape(11, 7));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy).back();
+      auto content = document.get_children(nested).back();
+      auto arrow = document.get_children(content).back();
+      edit(history, arrow, std::make_unique<SetVisibilityCommand>(
+        std::vector{arrow}, false));
+      for(auto side : {PaddingSide::LEFT, PaddingSide::RIGHT}) {
+        edit(history, nested, std::make_unique<SetPaddingValueCommand>(
+          std::vector{nested}, side, 80, estimate_text_bounds));
+      }
+      if(is_overflowing) {
+        auto panel = document.get_children(copy).front();
+        edit(history, panel, std::make_unique<SetVisibilityCommand>(
+          std::vector{panel}, false));
+        edit(history, panel, std::make_unique<TranslateCommand>(
+          std::vector{panel}, Point(10, 0)));
+        auto role = get_role(document, copy);
+        role.m_overflow = Margins(0, -10, -148, 10);
+        role.m_size = Size(280, 70);
+        auto group = *document.get(copy).get_group();
+        group.m_component_instance = role;
+        auto transaction = Transaction(document);
+        transaction.replace_payload(copy, group);
+        transaction.commit();
+      }
+      if(is_placed) {
+        refer_with_layers(document, content);
+        auto transaction = Transaction(document);
+        auto reference = *document.get(content).get_reference();
+        reference.m_transform = make_translation(80, 8);
+        transaction.replace_payload(content, reference);
+        auto header =
+          document.get(document.get_children(nested).front()).m_header;
+        header.m_transform = Matrix();
+        transaction.replace_header(header);
+        transaction.commit();
+      }
+      auto measure = [&] {
+        auto bounds = std::vector<Rect>();
+        for(auto& layer : document.get_children(nested)) {
+          bounds.push_back(*get_world_bounds(document, layer));
+        }
+        return bounds;
+      };
+      auto left = is_placed ? 0 : -10;
+      auto before = std::vector{
+        Rect(left, 300, 280, 70), Rect(left + 80, 308, 120, 48)};
+      auto after = std::vector{
+        Rect(left + 7, 303, 280, 70), Rect(left + 87, 311, 120, 48)};
+      REQUIRE(measure() == before);
+      if(is_overflowing) {
+        after = before;
+      }
+      auto layers = document.get_children(button);
+      edit(history, layers.front(),
+        std::make_unique<TranslateCommand>(layers, Point(7, 3)));
+      REQUIRE(measure() == after);
+      auto& padding = resolve_node(document, nested).get_group()->m_padding;
+      REQUIRE(padding->m_padding == Margins(8, 80, 14, 80));
+      history.undo();
+      REQUIRE(measure() == before);
+      history.redo();
+      REQUIRE(measure() == after);
+    }
   }
 
   TEST_CASE("nested_background_moved_out") {
@@ -13741,6 +13971,89 @@ TEST_SUITE("ComponentCommands") {
           REQUIRE(followed[i].second ==
             doctest::Approx(spans[i].second + offset));
         }
+      }
+    }
+  }
+
+  TEST_CASE("own_layer_after_last_item_grown_in_main") {
+    enum class Growth { SPACING, HANDLE, HEIGHT };
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      for(auto growth : {Growth::SPACING, Growth::HANDLE, Growth::HEIGHT}) {
+        auto is_vertical = orientation == Orientation::VERTICAL;
+        CAPTURE(is_vertical);
+        CAPTURE(static_cast<int>(growth));
+        auto place = [&] (double value) {
+          return is_vertical ?
+            make_translation(0, value) : make_translation(value, 0);
+        };
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto card = NodeId();
+        auto list = NodeId();
+        auto last = NodeId();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(parts.m_artboard,
+            make_header("Card", make_translation(20, 20)), Group());
+          list = transaction.append(card, make_header("List"), Group());
+          last = transaction.append(list, make_header("Last", place(30)),
+            make_rectangle_shape(26, 22));
+          transaction.append(
+            list, make_header("First"), make_rectangle_shape(26, 22));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        history.execute(std::make_unique<SetStackCommand>(
+          std::vector{list}, orientation, estimate_text_bounds));
+        if(growth != Growth::HEIGHT) {
+          last = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+            std::make_unique<RepeatGridCommand>(
+              std::vector{last}))).get_grid();
+          history.execute(std::make_unique<ResizeRepeatGridCommand>(
+            last, is_vertical ? Size(26, 110) : Size(120, 22)));
+        }
+        auto component = make_component(history, card);
+        auto instance =
+          add_instance(history, component, parts.m_artboard, 400, 20);
+        auto copy = find_copy(
+          document, instance, get_master_node(document, card, last));
+        auto parent = document.get(copy).m_parent;
+        edit(history, parent, std::make_unique<InsertNodeCommand>("Insert",
+          parent, make_header("Own"), make_rectangle_shape(6, 6)));
+        auto own = document.get(parent).m_children.back();
+        edit(history, own, std::make_unique<ArrangeCommand>(
+          std::vector{own}, Arrangement::SEND_TO_BACK));
+        refer(document, copy);
+        refer_with_layers(document, parent);
+        document.clear_history();
+        auto editing = History(document);
+        auto get_gap = [&] {
+          auto item = *get_world_bounds(document, copy);
+          auto after = *get_world_bounds(document, own);
+          return is_vertical ? after.get_top() - item.get_bottom() :
+            after.get_left() - item.get_right();
+        };
+        auto gap = get_gap();
+        auto place_before = *get_world_bounds(document, own);
+        if(growth == Growth::SPACING) {
+          auto& repetition =
+            *find_rendered_node(document, last)->get_group()->m_repeat_grid;
+          auto spacing = is_vertical ?
+            repetition.m_row_spacing : repetition.m_column_spacing;
+          require_undoable(
+            editing, std::make_unique<SetRepeatGridSpacingCommand>(
+              std::vector{last}, orientation, spacing + 8));
+        } else if(growth == Growth::HANDLE) {
+          require_undoable(editing, std::make_unique<ResizeRepeatGridCommand>(
+            last, is_vertical ? Size(26, 190) : Size(200, 22)));
+        } else {
+          require_undoable(editing, make_bounds_command(document, last,
+            is_vertical ? Rect(0, 0, 26, 52) : Rect(0, 0, 56, 22),
+            estimate_text_bounds));
+        }
+        REQUIRE(get_gap() == doctest::Approx(gap));
+        REQUIRE(*get_world_bounds(document, own) != place_before);
       }
     }
   }

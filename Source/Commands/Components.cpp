@@ -3381,6 +3381,57 @@ namespace {
         }
       }
 
+      std::unordered_set<NodeId> find_extended(
+          const std::unordered_set<NodeId>& stacks) {
+        struct Job {
+          Context m_context;
+          std::vector<NodeId> m_extended;
+        };
+        auto trees = std::unordered_set<NodeId>();
+        for(auto& stack : stacks) {
+          auto node = m_document->find(stack);
+          auto group = node ? node->get_group() : nullptr;
+          if(group && group->m_stack) {
+            if(auto tree = find_tree(stack); is_definition(tree)) {
+              trees.insert(tree);
+            }
+          }
+        }
+        auto jobs = std::vector<Job>();
+        for(auto& tree : trees) {
+          for(auto& dependent : get_dependents(tree)) {
+            if(dependent.m_kind != ContextKind::MAIN) {
+              jobs.push_back(Job(dependent, std::vector<NodeId>()));
+            }
+          }
+        }
+        std::for_each(std::execution::par, jobs.begin(), jobs.end(),
+          [&] (auto& job) {
+            auto nodes = std::vector<NodeId>();
+            collect_synced(*m_document, job.m_context.m_root, nodes);
+            std::ranges::copy_if(nodes, std::back_inserter(job.m_extended),
+              [&] (const auto& id) {
+                return !stacks.contains(id) &&
+                  holds_own_item(job.m_context, id) &&
+                  stacks.contains(get_source(job.m_context, id));
+              });
+          });
+        auto extended = std::unordered_set<NodeId>();
+        for(auto& job : jobs) {
+          extended.insert(job.m_extended.begin(), job.m_extended.end());
+        }
+        return extended;
+      }
+
+      bool holds_own_item(const Context& context, const NodeId& stack) const {
+        auto& children = m_document->get(stack).m_children;
+        return !children.empty() && std::any_of(
+          children.begin(), children.end() - 1, [&] (const auto& child) {
+            return !m_document->get(child).get_reference() &&
+              get_source(context, child).is_nil();
+          });
+      }
+
       bool is_moved_along_stack(
           const NodeId& id, const NodeId& source) const {
         auto axis = find_stack_axis(id);
@@ -8038,8 +8089,10 @@ namespace {
             follow_plain(context, id, source, values->m_header.m_transform);
         }
         if(!followed) {
-          followed = is_in_other_frame(context, id, source) &&
-              is_in_padding(id) ?
+          followed = is_in_padding(id) &&
+              (is_in_other_frame(context, id, source) ||
+                contains(get_overridden(context, node.m_parent),
+                  "contentPadding")) ?
             follow_framed(id, source, values->m_header.m_transform) :
             follow_stacked(id, source, values->m_header.m_transform);
         }
@@ -8600,6 +8653,9 @@ namespace {
             is_changed = true;
           }
         }
+        if(!is_changed && is_set(mask, ChangeMask::TRANSFORM)) {
+          note_kept(id, source);
+        }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
@@ -8618,6 +8674,26 @@ namespace {
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
+        }
+      }
+
+      void note_kept(const NodeId& id, const NodeId& source) {
+        auto& parent = m_document->get(id).m_parent;
+        if(!m_document->find(parent) || !is_padded(parent)) {
+          return;
+        }
+        auto& background = m_document->get(parent).m_children.front();
+        auto reference = m_document->get(background).get_reference();
+        if(id == background || !reference || reference->m_transform) {
+          return;
+        }
+        index_unchanged();
+        auto is_moved = [&] (const NodeId& id) {
+          return m_document->find(id) && !is_near(
+            find_former_transform(id), get_transform(*m_document, id));
+        };
+        if(is_moved(source) && is_moved(reference->m_source)) {
+          m_reshaped.insert(id);
         }
       }
 
@@ -9202,6 +9278,26 @@ namespace {
           group->m_padding->m_is_content_aware;
       }
 
+      Matrix find_padding_offset(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto& parent = m_document->get(id).m_parent;
+        if(!is_in_padding(id) || is_background(id) ||
+            !contains(get_overridden(context, parent), "contentPadding")) {
+          return Matrix();
+        }
+        auto original =
+          resolve(*m_document, m_document->get(source).m_parent);
+        auto group = original ? original->get_group() : nullptr;
+        if(!group || !group->m_padding) {
+          return Matrix();
+        }
+        auto resolved = resolve(*m_document, parent);
+        auto& own = resolved->get_group()->m_padding->m_padding;
+        auto& padding = group->m_padding->m_padding;
+        return make_translation(
+          own.m_left - padding.m_left, own.m_top - padding.m_top);
+      }
+
       std::optional<Matrix> follow_framed(const NodeId& id,
           const NodeId& source, const Matrix& transform) const {
         auto previous = lookup_unchanged(source);
@@ -9326,7 +9422,9 @@ namespace {
             placed.m_header.m_transform *
             make_translation(-shift.m_x, -shift.m_y));
         auto current = get_transform(*m_document, id);
-        if(is_near(transform, current)) {
+        if(is_near(transform, current) ||
+            is_near(find_padding_offset(context, id, source) * transform,
+              current)) {
           transform = current;
         }
         auto target = m_document->get(id);
@@ -12082,6 +12180,12 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
       refresh.follow_placements(placements, stacks);
       fitted = refresh.get_fitted();
     }));
+  if(std::ranges::any_of(stacks, [&] (const auto& id) {
+        return document.find(id) &&
+          is_definition(document, find_root(document, id));
+      })) {
+    fitted.merge(Refresh(document, nullptr).find_extended(stacks));
+  }
   if(!backgrounds.empty()) {
     fitted.merge(
       Refresh(document, nullptr).find_fitted(std::move(backgrounds)));

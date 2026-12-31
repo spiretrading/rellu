@@ -19,6 +19,7 @@
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -194,6 +195,13 @@ namespace {
       std::abs(left.m_height - right.m_height) <= tolerance;
   }
 
+  bool is_near(const Margins& left, const Margins& right) {
+    return is_near(left.m_top, right.m_top) &&
+      is_near(left.m_right, right.m_right) &&
+      is_near(left.m_bottom, right.m_bottom) &&
+      is_near(left.m_left, right.m_left);
+  }
+
   bool is_near(const Matrix& left, const Matrix& right) {
     return is_near(left.m_a, right.m_a) && is_near(left.m_b, right.m_b) &&
       is_near(left.m_c, right.m_c) && is_near(left.m_d, right.m_d) &&
@@ -330,6 +338,14 @@ namespace {
       node = resolution ? document.find(resolution->m_source) : nullptr;
     }
     return node && can_be_background(*node);
+  }
+
+  bool is_scrolled_background(const Document& document, const NodeId& id) {
+    auto& node = document.get(id);
+    auto group = node.get_group();
+    return group && group->m_stack && group->m_stack->m_has_background &&
+      node.m_children.size() > 1 &&
+      is_scroll_group(document, node.m_children.front());
   }
 
   bool is_overlapping(const Rect& left, const Rect& right) {
@@ -1313,6 +1329,10 @@ namespace {
         if(baseline.m_background_record) {
           baseline.m_background_transform =
             get_original_transform(context, originals, *entry->second);
+          if(auto group = baseline.m_background_record->get_group();
+              group && group->m_scroll_group) {
+            baseline.m_background = std::nullopt;
+          }
         }
       }
     }
@@ -1586,8 +1606,8 @@ namespace {
     return main;
   }
 
-  bool follow_main_padding(
-      Context& context, const LayoutOptions& options, const NodeId& id) {
+  bool follow_main_padding(Context& context, const Originals& originals,
+      const LayoutOptions& options, const NodeId& id) {
     if(options.m_padded.contains(id)) {
       return false;
     }
@@ -1603,6 +1623,12 @@ namespace {
       }
       drop_background(context, id, document.get(id).m_children.front());
       return true;
+    }
+    auto original = find_original_group(
+      context, originals, find_original(context, originals, main));
+    if(original && original->m_padding && is_near(
+        original->m_padding->m_padding, *padding)) {
+      return false;
     }
     auto payload = *document.get(id).get_group();
     if(payload.m_padding->m_padding != *padding) {
@@ -1717,6 +1743,7 @@ namespace {
     auto& children = node->m_children;
     auto front = children.front();
     auto background = front;
+    auto is_held = true;
     auto record = find_original(context, originals, id);
     auto original = find_original_group(context, originals, record);
     if(original && has_background(*original) && !record->m_children.empty()) {
@@ -1730,7 +1757,11 @@ namespace {
         return false;
       }
       auto front_record = find_original(context, originals, front);
-      if(!analysis.m_arrived.contains(front) &&
+      auto is_kept = front_record &&
+        std::ranges::contains(record->m_children, front) &&
+        (!group->m_stack || is_near(get_transform(document, front),
+          get_original_transform(context, originals, *front_record)));
+      if(is_kept || !analysis.m_arrived.contains(front) &&
           (!front_record || front_record->m_parent == id)) {
         drop_background(context, id, background);
         return true;
@@ -1740,7 +1771,8 @@ namespace {
           depth != MAXIMUM_DEPTH; ++depth) {
         holder = document.find(holder->m_parent);
       }
-      if(!group->m_stack && holder && holder->get_id() == front) {
+      is_held = holder && holder->get_id() == front;
+      if(!group->m_stack && is_held) {
         if(auto padding = measure_padding(context, id, true)) {
           auto& current = group->m_padding->m_padding;
           if(!is_near(padding->m_top, current.m_top) ||
@@ -1756,7 +1788,8 @@ namespace {
         }
       }
     }
-    if(is_changed && !is_valid_background(document, front)) {
+    if(is_changed && !is_valid_background(document, front) &&
+        !(is_held && is_scrolled_background(document, id))) {
       drop_background(context, id, background);
       return true;
     }
@@ -4351,7 +4384,7 @@ bool Rellu::refresh_backgrounds(Document& document,
       continue;
     }
     if(has_background(*group)) {
-      if(!node->m_children.empty() &&
+      if(!node->m_children.empty() && !is_scrolled_background(document, id) &&
           !measure_padding(context, id, !group->m_stack)) {
         auto background = node->m_children.front();
         drop_background(context, id, background);
@@ -4716,7 +4749,7 @@ namespace {
         } else if(payload.m_padding && entry.m_is_changed) {
           if(is_background_edited(context, originals, options, id)) {
             derive_padding(context, id);
-          } else if(!follow_main_padding(context, options, id) &&
+          } else if(!follow_main_padding(context, originals, options, id) &&
               !is_rotation_followed(context, originals, options, id)) {
             arrange_padding(context, id,
               baseline != baselines.end() ? &baseline->second : nullptr);
