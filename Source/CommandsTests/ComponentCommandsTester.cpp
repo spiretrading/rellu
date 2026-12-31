@@ -4496,7 +4496,7 @@ TEST_SUITE("ComponentCommands") {
       loose));
   }
 
-  TEST_CASE("state_override_carry") {
+  TEST_CASE("own_text_left_in_other_state") {
     auto document = Document();
     auto parts = build_parts(document);
     auto history = History(document);
@@ -4517,8 +4517,8 @@ TEST_SUITE("ComponentCommands") {
       front();
     auto state_label = document.get(tree.m_tree).m_children.back();
     auto label = find_copy(document, instance, state_label);
-    REQUIRE(*document.get(label).get_text()->m_content == u"Cancel");
-    REQUIRE(role.m_overrides.m_properties.contains(label));
+    REQUIRE(*resolve_node(document, label).get_text()->m_content == u"OK");
+    REQUIRE(role.m_overrides.m_properties.empty());
     history.execute(std::make_unique<SetInstanceStateCommand>(
       std::vector{instance}, StateId()));
     REQUIRE(find_copy(document, instance, master_label) == copy);
@@ -4623,6 +4623,23 @@ TEST_SUITE("ComponentCommands") {
         REQUIRE(get_fill(document, layers[2]) == dot);
       }
     };
+    auto require_state = [&] (const Color& fill, const Size& size,
+        const std::u16string& content, const Matrix& place) {
+      for(auto& copy : get_copies()) {
+        auto layers = get_layers(copy);
+        REQUIRE(get_fill(document, layers[0]) == fill);
+        REQUIRE(
+          get_bounds(document, layers[0], Matrix())->get_size() == size);
+        auto& label = resolve_node(document, layers[1]);
+        REQUIRE(*label.get_text()->m_content == content);
+        REQUIRE(label.m_header.m_is_visible);
+        REQUIRE(get_transform(document, layers[1]) == place);
+        REQUIRE(get_fill(document, layers[2]) == make_color(1, 2, 3));
+      }
+      for(auto& entry : get_names()) {
+        REQUIRE(entry.empty());
+      }
+    };
     auto names = get_names();
     for(auto& entry : names) {
       REQUIRE(entry.size() == 2);
@@ -4631,8 +4648,8 @@ TEST_SUITE("ComponentCommands") {
     require_own_changes(black);
     require_undoable(history, std::make_unique<SetInstanceStateCommand>(
       std::vector{get_copies()[1]}, state));
-    REQUIRE(get_names() == names);
-    require_own_changes(make_color(1, 2, 3));
+    require_state(
+      make_color(255, 0, 0), Size(80, 30), u"OK", make_translation(10, 5));
     auto main_layers = document.get(parts.m_group).m_children;
     history.execute(make_fill(main_layers[0], make_color(0, 0, 255)));
     history.execute(make_bounds_command(
@@ -4641,8 +4658,8 @@ TEST_SUITE("ComponentCommands") {
       main_layers[1], make_text(u"Apply")));
     history.execute(std::make_unique<TranslateCommand>(
       std::vector{main_layers[1]}, Point(1, 1), "Move"));
-    require_own_changes(make_color(1, 2, 3));
-    REQUIRE(get_names() == names);
+    require_state(make_color(0, 0, 255), Size(70, 35), u"Apply",
+      make_translation(11, 6));
     require_undoable(history, std::make_unique<SetInstanceStateCommand>(
       std::vector{get_copies()[0]}, StateId()));
     REQUIRE(get_names() == names);
@@ -4744,6 +4761,18 @@ TEST_SUITE("ComponentCommands") {
         REQUIRE(get_content(copy, 2) == u"Cancel");
       }
     };
+    auto require_state = [&] (double first, double second,
+        const std::u16string& content) {
+      for(auto& copy : copies) {
+        auto buttons = get_buttons(copy);
+        REQUIRE(get_item_margin(document, buttons[2]) == first);
+        REQUIRE(get_item_margin(document, buttons[1]) == second);
+        REQUIRE(get_content(copy, 2) == content);
+      }
+      for(auto& entry : get_names()) {
+        REQUIRE(entry.empty());
+      }
+    };
     auto names = get_names();
     REQUIRE(names[0].empty());
     REQUIRE(names[1].empty());
@@ -4753,15 +4782,14 @@ TEST_SUITE("ComponentCommands") {
     require_margins(10, 10);
     require_undoable(
       history, std::make_unique<SetInstanceStateCommand>(copies, state));
-    REQUIRE(get_names() == names);
-    require_margins(10, 25);
+    require_state(10, 25, u"OK");
     history.execute(std::make_unique<SetInstanceStateCommand>(
       std::vector{panel}, state));
     write(panel, 0, u"Later");
     write(panel, 2, u"Other");
     space(panel, 2, 12);
     space(panel, 1, 30);
-    require_margins(12, 30);
+    require_state(12, 30, u"Other");
     auto label = document.get(parts.m_group).m_children.back();
     history.execute(
       std::make_unique<EditTextCommand>(label, make_text(u"Base")));
@@ -4770,6 +4798,10 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(get_content(copy, 0) == u"Later");
       REQUIRE(get_content(copy, 1) == u"Own");
     }
+    history.execute(
+      std::make_unique<SetInstanceStateCommand>(copies, StateId()));
+    REQUIRE(get_names() == names);
+    require_margins(10, 10);
     history.execute(std::make_unique<ResetOverridesCommand>(copies));
     for(auto& entry : get_names()) {
       REQUIRE(entry.empty());
@@ -4871,13 +4903,10 @@ TEST_SUITE("ComponentCommands") {
     require_undoable(history, std::make_unique<SetInstanceStateCommand>(
       std::vector{instance}, state));
     auto shown = document.get(instance).m_children;
-    REQUIRE(shown.size() == 2);
-    REQUIRE(document.get(shown[1]).m_header.m_name == "Extra");
+    REQUIRE(shown.size() == 1);
     auto& interactions = document.get_prototype().m_interactions;
     REQUIRE(
-      std::ranges::count(interactions, shown[0], &Interaction::m_owner) == 2);
-    REQUIRE(
-      std::ranges::count(interactions, shown[1], &Interaction::m_owner) == 1);
+      std::ranges::count(interactions, shown[0], &Interaction::m_owner) == 0);
     require_undoable(history, std::make_unique<SetInstanceStateCommand>(
       std::vector{instance}, StateId()));
     REQUIRE(document.get(instance).m_children == children);
@@ -5001,6 +5030,9 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_overridden_states(document, instance) ==
       std::vector{component});
     show(state);
+    REQUIRE(get_overridden_states(document, instance) ==
+      std::vector{component});
+    change();
     REQUIRE(get_overridden_states(document, instance) ==
       std::vector{state, component});
     history.execute(
@@ -14152,6 +14184,66 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("own_spacing_kept_by_nested_instance_switched_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto host = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      for(auto i = 2; i >= 0; --i) {
+        transaction.append(row, make_header("Item",
+          make_translation(25 * i, 0)), make_rectangle_shape(20, 20));
+      }
+      host = transaction.append(parts.m_artboard,
+        make_header("Host", make_translation(20, 300)), Group());
+      transaction.append(host, make_header("Foot", make_translation(0, 30)),
+        make_rectangle_shape(100, 5));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto inner = make_component(history, row);
+    auto state = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        inner, "Hover State", StateKind::HOVER))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{row}, inner));
+    auto nested = add_instance(history, inner, host, 0, 0);
+    auto outer = make_component(history, host);
+    auto plain = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto copy = add_instance(history, outer, parts.m_artboard, 200, 100);
+    auto find_items = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.back()).m_children;
+    };
+    auto get_places = [&] (const NodeId& root) {
+      auto places = std::vector<double>();
+      for(auto& item : find_items(root)) {
+        places.push_back(get_transform(document, item).m_tx);
+      }
+      return places;
+    };
+    auto item = find_items(copy).back();
+    edit(history, item, std::make_unique<SetStackSpacingCommand>(
+      document.get(item).m_parent, item, 15, estimate_text_bounds));
+    REQUIRE(get_places(plain) == std::vector<double>({50, 25, 0}));
+    REQUIRE(get_places(copy) == std::vector<double>({60, 35, 0}));
+    for(auto i = 0; i != 2; ++i) {
+      for(auto& shown : {state, StateId(inner)}) {
+        edit(history, nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{nested}, shown));
+      }
+      REQUIRE(get_places(plain) == std::vector<double>({50, 25, 0}));
+      REQUIRE(get_places(copy) == std::vector<double>({60, 35, 0}));
+      REQUIRE(get_item_margin(document, find_items(copy).back()) == 15.0);
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
@@ -14488,7 +14580,7 @@ TEST_SUITE("ComponentCommands") {
       for(auto& id : {main, master, tree, plain}) {
         require_state(id, hover, make_color(0, 255, 255), 2);
       }
-      require_state(own, hover, make_color(0, 255, 0), 2);
+      require_state(own, hover, make_color(0, 255, 255), 2);
       require_state(other, pressed, make_color(0, 255, 255), 2);
       require_xd_form(document);
     };
@@ -14502,7 +14594,7 @@ TEST_SUITE("ComponentCommands") {
     for(auto& id : {main, master, tree, plain}) {
       require_state(id, hover, make_color(0, 0, 255), 2);
     }
-    require_state(own, hover, make_color(0, 255, 0), 2);
+    require_state(own, hover, make_color(0, 0, 255), 2);
     auto extra = document.get(get_nested(main)).m_children.back();
     edit(history, extra, make_fill(extra, make_color(10, 20, 30)));
     for(auto& id : {main, master, tree, own}) {
@@ -14511,7 +14603,7 @@ TEST_SUITE("ComponentCommands") {
     }
     show(get_nested(main), inner);
     for(auto& id : {main, master, tree, plain}) {
-      require_state(id, StateId(), make_color(0, 0, 255), 1);
+      require_state(id, StateId(), make_color(255, 0, 0), 1);
     }
     require_state(own, StateId(), make_color(0, 255, 0), 1);
     require_state(other, pressed, make_color(0, 255, 255), 2);
@@ -15664,12 +15756,13 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(get_fill(document, find(document, copy, "Tool 2")) ==
         make_color(1, 2, 3));
       if(i == 0 || i == count) {
-        REQUIRE(find(document, copy, "Tool 1").is_nil());
-        auto& overrides = get_role(document, copy).m_overrides;
-        REQUIRE(overrides.m_removed.size() == 1);
-        REQUIRE(overrides.m_owners.at(overrides.m_removed.front()) ==
-          document.get(find(document, copy, "Tool 2")).m_parent);
+        REQUIRE(!find(document, copy, "Tool 1").is_nil());
       }
+      auto& overrides = get_role(document, copy).m_overrides;
+      REQUIRE(overrides.m_properties.empty());
+      REQUIRE(overrides.m_added.empty());
+      REQUIRE(overrides.m_removed.empty());
+      REQUIRE(overrides.m_owners.empty());
       require_xd_form(document);
       show(StateId());
       if(i <= count) {
@@ -15992,8 +16085,8 @@ TEST_SUITE("ComponentCommands") {
         REQUIRE(children.size() == 3);
         REQUIRE(get_fill(document, children[0]) == base);
         REQUIRE(get_fill(document, children[1]) == dot);
-        REQUIRE(get_fill(document, children[2]) ==
-          (copy == own ? make_color(9, 9, 9) : make_color(255, 0, 0)));
+        REQUIRE(get_fill(document, children[2]) == (copy == own &&
+          state.is_nil() ? make_color(9, 9, 9) : make_color(255, 0, 0)));
       }
       require_xd_form(document);
     };
@@ -16002,9 +16095,9 @@ TEST_SUITE("ComponentCommands") {
     fill(own, 2, make_color(9, 9, 9));
     require_fills(StateId(), make_color(1, 1, 1), red);
     show(hover);
-    require_fills(hover, make_color(1, 1, 1), red);
+    require_fills(hover, red, red);
     fill(main, 1, make_color(2, 2, 2));
-    require_fills(hover, make_color(1, 1, 1), make_color(2, 2, 2));
+    require_fills(hover, red, make_color(2, 2, 2));
     fill(main, 0, make_color(3, 3, 3));
     require_fills(hover, make_color(3, 3, 3), make_color(2, 2, 2));
     show(StateId());
@@ -16024,7 +16117,7 @@ TEST_SUITE("ComponentCommands") {
     fill(main, 2, red);
     auto layers = document.get(get_nested(own)).m_children;
     REQUIRE(get_fill(document, layers[0]) == make_color(5, 5, 5));
-    REQUIRE(get_fill(document, layers[2]) == make_color(9, 9, 9));
+    REQUIRE(get_fill(document, layers[2]) == red);
     show_in(own, StateId());
     require_fills(StateId(), make_color(6, 6, 6), make_color(7, 7, 7));
   }
@@ -16083,13 +16176,16 @@ TEST_SUITE("ComponentCommands") {
         auto& role = get_role(document, cell);
         REQUIRE(role.m_state == shown);
         REQUIRE(role.m_states.size() == count);
-        REQUIRE(owners[document.get(cell).m_children.front()] == 1);
+        auto is_own = shown.is_nil();
+        REQUIRE(owners[document.get(cell).m_children.front()] ==
+          (is_own ? 1 : 0));
         for(auto& kept : role.m_states) {
-          REQUIRE(owners[document.get(kept.m_tree).m_children.front()] == 1);
+          REQUIRE(owners[document.get(kept.m_tree).m_children.front()] ==
+            (is_own ? 0 : 1));
         }
       }
-      REQUIRE(document.get_prototype().m_interactions.size() ==
-        cells.size() * (count + 1));
+      REQUIRE(
+        document.get_prototype().m_interactions.size() == cells.size());
     };
     require_undoable(history, std::make_unique<SetInstanceStateCommand>(
       std::vector{get_card(0)}, state));

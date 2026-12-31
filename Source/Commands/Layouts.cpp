@@ -1785,6 +1785,17 @@ namespace {
     return NodeId();
   }
 
+  bool is_swapped(
+      const Document& document, const NodeId& left, const NodeId& right) {
+    auto has_state = [&] (const NodeId& id, const NodeId& tree) {
+      auto node = document.find(id);
+      auto role = node ? get_instance_role(*node) : nullptr;
+      return role && std::ranges::contains(
+        role->m_states, tree, &ComponentState::m_tree);
+    };
+    return has_state(left, right) || has_state(right, left);
+  }
+
   std::optional<MarginPlan> make_margin_plan(
       const Context& context, const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
@@ -1809,7 +1820,8 @@ namespace {
       if(auto original = find_original(context, originals, child)) {
         if(auto parent = find_original(context, originals, original->m_parent);
             parent && parent->get_group() &&
-            context.m_document->find(original->m_parent)) {
+            context.m_document->find(original->m_parent) &&
+            !is_swapped(*context.m_document, id, original->m_parent)) {
           is_stacked = static_cast<bool>(parent->get_group()->m_stack);
         }
       }
