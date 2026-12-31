@@ -13763,6 +13763,95 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("layer_moved_in_nested_instance_of_resized_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tag = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(parts.m_artboard,
+        make_header("Tag", make_translation(20, 100)), Group());
+      auto plate = make_header("Plate");
+      plate.m_constraints.m_is_custom = true;
+      plate.m_constraints.m_left = true;
+      plate.m_constraints.m_right = true;
+      transaction.append(tag, plate, make_rectangle_shape(80, 20));
+      auto dot = make_header("Dot", make_translation(10, 5));
+      dot.m_constraints.m_is_custom = true;
+      dot.m_constraints.m_left = true;
+      dot.m_constraints.m_width = true;
+      transaction.append(tag, dot, make_rectangle_shape(10, 10));
+      auto label = make_header("Label", make_translation(50, 6));
+      label.m_constraints.m_is_custom = true;
+      label.m_constraints.m_right = true;
+      label.m_constraints.m_width = true;
+      transaction.append(tag, label, make_rectangle_shape(20, 8));
+      bar = transaction.append(parts.m_artboard,
+        make_header("Bar", make_translation(20, 200)), Group());
+      transaction.append(
+        bar, make_header("Base"), make_rectangle_shape(300, 100));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, tag);
+    auto items = std::vector<NodeId>();
+    for(auto is_wide : {false, true}) {
+      auto item = add_instance(
+        history, component, bar, 20, is_wide ? 40 : 10);
+      auto header = document.get(item).m_header;
+      header.m_constraints.m_is_custom = true;
+      header.m_constraints.m_left = true;
+      header.m_constraints.m_right = is_wide;
+      header.m_constraints.m_width = !is_wide;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      transaction.commit();
+      items.push_back(item);
+    }
+    auto outer = make_component(history, bar);
+    auto copy =
+      add_instance(history, outer, parts.m_artboard, 20, 400);
+    edit(history, copy, make_bounds_command(
+      document, copy, Rect(20, 400, 360, 100), estimate_text_bounds));
+    auto get_place = [&] (const NodeId& root, int item, int layer) {
+      auto& parent = document.get(document.get(root).m_children[item + 1]);
+      return get_transform(document, parent.m_children[layer]).m_tx;
+    };
+    REQUIRE(get_place(copy, 0, 2) == doctest::Approx(50));
+    REQUIRE(get_place(copy, 1, 2) == doctest::Approx(110));
+    auto dot = document.get(document.get(copy).m_children[1]).m_children[1];
+    {
+      auto transaction = Transaction(document);
+      if(auto reference = document.get(dot).get_reference()) {
+        auto target = *reference;
+        target.m_transform = make_translation(12, 5);
+        transaction.replace_payload(dot, target);
+      } else {
+        auto header = document.get(dot).m_header;
+        header.m_transform = make_translation(12, 5);
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+    }
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{document.get(items[0]).m_children[1]}, Point(7, 0)));
+    REQUIRE(get_place(bar, 0, 1) == doctest::Approx(17));
+    REQUIRE(get_place(copy, 0, 1) == doctest::Approx(17));
+    for(auto change : {-7, -5}) {
+      auto previous = get_place(copy, 1, 2);
+      require_undoable(history, std::make_unique<TranslateCommand>(
+        std::vector{document.get(items[1]).m_children[2]}, Point(change, 0)));
+      REQUIRE(get_place(copy, 1, 2) == doctest::Approx(previous + change));
+    }
+    auto place = get_place(copy, 1, 1);
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{document.get(tag).m_children[1]}, Point(4, 0)));
+    REQUIRE(get_place(copy, 1, 1) == doctest::Approx(place + 4));
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;

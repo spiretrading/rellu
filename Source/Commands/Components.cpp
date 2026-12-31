@@ -7256,12 +7256,20 @@ namespace {
           target.m_payload = reference;
           return target;
         }
-        if(is_resized(context, id) || has_own_bounds(context) &&
+        auto followed = std::optional<Matrix>();
+        if(is_resized(context, id)) {
+          followed =
+            follow_nested(context, id, source, values->m_header.m_transform);
+          if(!followed) {
+            return std::nullopt;
+          }
+        } else if(has_own_bounds(context) &&
             has_own_layout(context, id, *values)) {
           return std::nullopt;
+        } else {
+          followed =
+            follow_plain(context, id, source, values->m_header.m_transform);
         }
-        auto followed =
-          follow_plain(context, id, source, values->m_header.m_transform);
         if(!followed) {
           followed = is_in_other_frame(context, id, source) &&
               is_in_padding(id) ?
@@ -7347,6 +7355,15 @@ namespace {
           auto own = find_own_layout(id, source, mask);
           is_moved = !contains(kept, "transform") &&
             contains(own, "transform") && follow_parent(target, source);
+          if(!is_moved && values && contains(own, "transform") &&
+              !contains(kept, "transform")) {
+            index_unchanged();
+            if(auto place = follow_nested(
+                context, id, source, values->m_header.m_transform)) {
+              target.m_header.m_transform = *place;
+              is_moved = true;
+            }
+          }
           for(auto& name : own) {
             add_name(kept, name);
           }
@@ -8407,6 +8424,54 @@ namespace {
           return std::nullopt;
         }
         return *reference->m_transform * *inverse * transform;
+      }
+
+      std::optional<Matrix> follow_nested(const Context& context,
+          const NodeId& id, const NodeId& source,
+          const Matrix& transform) const {
+        if(m_baseline || m_is_following_layouts || m_is_placing) {
+          return std::nullopt;
+        }
+        auto is_nested = false;
+        auto is_same = true;
+        auto copy = id;
+        auto layer = source;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          copy = m_document->get(copy).m_parent;
+          layer = m_document->get(layer).m_parent;
+          if(copy.is_nil() || copy == context.m_root || layer.is_nil() ||
+              get_source(context, copy) != layer) {
+            break;
+          }
+          auto role = get_instance_role(m_document->get(copy));
+          auto layer_role = get_instance_role(m_document->get(layer));
+          if(!role && !layer_role) {
+            continue;
+          }
+          auto former = find_former(layer);
+          auto former_role =
+            former ? get_instance_role(*former) : layer_role;
+          if(!role || !layer_role || !former_role ||
+              !has_same_layout(
+                Extent(layer_role->m_size, layer_role->m_overflow),
+                Extent(former_role->m_size, former_role->m_overflow))) {
+            return std::nullopt;
+          }
+          is_nested = true;
+          is_same = is_same && has_same_layout(
+            Extent(role->m_size, role->m_overflow),
+            Extent(layer_role->m_size, layer_role->m_overflow));
+        }
+        if(!is_nested) {
+          return std::nullopt;
+        } else if(is_same) {
+          return follow_stacked(id, source, transform);
+        }
+        auto inverse = Rellu::invert(find_former_transform(source));
+        if(!inverse) {
+          return std::nullopt;
+        }
+        return find_former_transform(id) * *inverse * transform;
       }
 
       std::optional<Matrix> follow_framed_copy(const NodeId& id,
