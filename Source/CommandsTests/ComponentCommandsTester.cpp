@@ -3950,20 +3950,22 @@ TEST_SUITE("ComponentCommands") {
       get_master_node(document, parts.m_group, items.front()));
     edit(history, shifted, std::make_unique<TranslateCommand>(
       std::vector{shifted}, Point(0, 3)));
+    auto own_place = get_transform(document, shifted);
     history.execute(std::make_unique<UngroupCommand>(std::vector{rows}));
-    REQUIRE(get_transform(document, shifted) ==
-      get_transform(document, items.front()));
+    REQUIRE(get_transform(document, shifted) == own_place);
     copy = find_copy(document, instance,
       get_master_node(document, parts.m_group, row));
     REQUIRE(document.get(extra).m_parent == copy);
     REQUIRE(get_transform(document, extra) == place);
     auto expected = std::vector<double>();
     for(auto& item : items) {
-      expected.push_back(get_transform(document, item).m_tx);
+      if(item != items.front()) {
+        expected.push_back(get_transform(document, item).m_tx);
+      }
     }
     auto placed = std::vector<double>();
     for(auto& child : document.get(copy).m_children) {
-      if(child != extra) {
+      if(child != extra && child != shifted) {
         placed.push_back(get_transform(document, child).m_tx);
       }
     }
@@ -3998,6 +4000,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(!document.get(state_rows).m_children.empty());
     auto state_row = document.get(state_rows).m_children.front();
     auto kept = NodeId();
+    auto item = NodeId();
     {
       auto transaction = Transaction(document);
       auto own = transaction.insert_root(make_header("Button"), Group());
@@ -4018,8 +4021,12 @@ TEST_SUITE("ComponentCommands") {
       kept = transaction.append(own_rows, make_header("Row"), Group());
       record.m_sync_map.emplace(kept, state_row);
       for(auto& child : document.get(state_row).m_children) {
-        record.m_sync_map.emplace(
-          transaction.append(kept, make_header(""), Reference(child)), child);
+        auto reference = Reference(child);
+        reference.m_transform = make_translation(0, 3);
+        item = transaction.append(kept, make_header(""), reference);
+        record.m_sync_map.emplace(item, child);
+        record.m_overrides.m_properties.emplace(
+          item, std::vector<std::string>{"transform"});
       }
       record.m_overrides.m_properties.emplace(
         kept, std::vector<std::string>{"constraintTop"});
@@ -4032,6 +4039,7 @@ TEST_SUITE("ComponentCommands") {
     auto& record = get_role(document, instance).m_states.front();
     REQUIRE(document.get(kept).m_parent == record.m_tree);
     REQUIRE(get_transform(document, kept) == Matrix());
+    REQUIRE(get_transform(document, item) == Matrix());
   }
 
   TEST_CASE("duplicate_beside_main_placed_apart") {
