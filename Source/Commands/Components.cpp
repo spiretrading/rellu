@@ -3642,6 +3642,16 @@ namespace {
         return content == children.end() ? NodeId() : *content;
       }
 
+      bool has_own_background(const Context& context, const NodeId& id,
+          const NodeId& background) const {
+        auto& children = m_document->get(id).m_children;
+        return children.size() > 1 &&
+          get_source(context, children.front()) == background &&
+          !m_document->get(children.front()).get_reference() &&
+          contains(get_overridden(context, id), "contentPadding") &&
+          contains(get_overridden(context, children.front()), "transform");
+      }
+
       std::unordered_set<NodeId> find_fitted(
           std::vector<NodeId> backgrounds) {
         index_unchanged();
@@ -8371,6 +8381,9 @@ namespace {
           auto& id = parent->get_id();
           auto& background = parent->m_children.front();
           if(is_padded(id) && item != background) {
+            index_unchanged();
+            auto is_moved = !is_near(find_former_transform(background),
+              get_transform(*m_document, background));
             for(auto& dependent : dependents) {
               if(dependent.m_kind == ContextKind::MAIN) {
                 continue;
@@ -8382,6 +8395,9 @@ namespace {
                 auto content = find_own_content(dependent, copy, background);
                 if(!content.is_nil()) {
                   m_reshaped.insert(content);
+                } else if(is_moved &&
+                    has_own_background(dependent, copy, background)) {
+                  m_reshaped.insert(m_document->get(copy).m_children[1]);
                 }
               }
             }
@@ -8513,7 +8529,8 @@ namespace {
                 contains(get_overridden(context, node.m_parent),
                   "contentPadding")) ?
             follow_framed(id, source, values->m_header.m_transform) :
-            follow_stacked(id, source, values->m_header.m_transform);
+            follow_stacked(id, source, keep_frame(
+              context, id, source, values->m_header.m_transform));
         }
         if(!followed) {
           return std::nullopt;
@@ -9326,9 +9343,18 @@ namespace {
         }
       }
 
+      bool has_mirrored_layer(const NodeId& id) const {
+        return std::ranges::any_of(m_document->get(id).m_children,
+          [&] (const auto& child) {
+            auto reference = m_document->get(child).get_reference();
+            return reference && !reference->m_transform;
+          });
+      }
+
       Point find_shift(const NodeId& id, Point corner,
           const TextMeasurer& measurer) const {
-        if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0)) {
+        if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
+            is_padded(id) && has_mirrored_layer(id)) {
           return Point(0, 0);
         }
         auto bounds =
@@ -9541,6 +9567,18 @@ namespace {
           return std::nullopt;
         }
         return group->m_stack->m_orientation;
+      }
+
+      Matrix keep_frame(const Context& context, const NodeId& id,
+          const NodeId& source, const Matrix& transform) const {
+        if(!find_stack_axis(id) || is_inserted(id) || is_inserted(source)) {
+          return transform;
+        }
+        auto offset = find_content_offset(context, id);
+        if(is_near(offset.m_x, 0) && is_near(offset.m_y, 0)) {
+          return transform;
+        }
+        return transform * make_translation(-offset.m_x, -offset.m_y);
       }
 
       Matrix follow_stacked(
