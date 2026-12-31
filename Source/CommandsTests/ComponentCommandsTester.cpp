@@ -1251,6 +1251,51 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("grouped_background_in_nested_copy_stretched_once") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(4, 6, 8, 6), true, true);
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 100)), payload);
+      transaction.append(
+        panel, make_header("Plate"), make_rectangle_shape(72, 32));
+      auto rows = transaction.append(
+        panel, make_header("Rows", make_translation(6, 4)), Group());
+      transaction.append(
+        rows, make_header("Row"), make_rectangle_shape(60, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, panel);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto list = static_cast<const GroupCommand&>(*history.execute(
+      std::make_unique<GroupCommand>(std::vector{copy}))).get_group();
+    make_component(history, list);
+    auto layers = document.get(copy).m_children;
+    REQUIRE(layers.size() == 2);
+    auto grouped = static_cast<const GroupCommand&>(*history.execute(
+      make_instance_edit(document, layers,
+        std::make_unique<GroupCommand>(layers)))).get_group();
+    require_undoable(history, make_instance_edit(document,
+      std::vector{grouped},
+      std::make_unique<DuplicateCommand>(std::vector{grouped})));
+    auto& children = document.get(copy).m_children;
+    REQUIRE(children.size() == 2);
+    REQUIRE(children.front() == grouped);
+    auto background = *get_world_bounds(document, grouped);
+    auto content = *get_world_bounds(document, children.back());
+    REQUIRE(content.get_size() == Size(72, 32));
+    REQUIRE(background.m_width == doctest::Approx(84));
+    REQUIRE(background.m_height == doctest::Approx(44));
+    REQUIRE(background.m_x == doctest::Approx(content.m_x - 6));
+    REQUIRE(background.m_y == doctest::Approx(content.m_y - 4));
+  }
+
   TEST_CASE("make_component") {
     auto document = Document();
     auto parts = build_parts(document);
