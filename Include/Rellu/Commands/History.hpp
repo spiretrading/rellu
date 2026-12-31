@@ -315,7 +315,7 @@ namespace Rellu {
       std::size_t get_depth() const;
       void push(Step step);
       void synchronize();
-      bool refresh();
+      bool refresh(bool is_merged);
       Rect measure(const Text& text);
       void forget_measurements();
       void follow_component_layouts(

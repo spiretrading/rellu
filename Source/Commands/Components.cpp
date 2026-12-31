@@ -3495,7 +3495,7 @@ namespace {
       }
 
       void lay_out(const ChangeSet& changes, const TextMeasurer& measurer,
-          std::unordered_set<NodeId> edited) {
+          std::unordered_set<NodeId> edited, bool is_merged) {
         m_baseline.emplace(*m_document, *m_transaction, measurer);
         for(auto& id : std::vector<NodeId>(edited.begin(), edited.end())) {
           auto current = id;
@@ -3529,7 +3529,9 @@ namespace {
           auto placing_changes = is_definition(change.m_id) ?
             ROOT_PLACEMENT_CHANGES : PLACEMENT_CHANGES;
           if(is_set(change.m_mask, placing_changes) &&
-              !is_fitted_background(change.m_id, edited)) {
+              !is_fitted_background(change.m_id, edited) &&
+              (is_merged || !is_layout_kept(
+                change.m_id, change.m_mask & placing_changes))) {
             note_placement(change.m_id);
           }
         }
@@ -3542,6 +3544,24 @@ namespace {
           propagate_sources();
         }
         write_sync_maps();
+      }
+
+      bool is_layout_kept(const NodeId& id, ChangeMask changes) {
+        auto node = m_document->find(id);
+        if(changes != ChangeMask::ROLES || !node || node->m_parent.is_nil()) {
+          return false;
+        }
+        auto role = get_instance_role(*node);
+        auto original = role ? find_original(id) : nullptr;
+        auto original_role = original ? get_instance_role(*original) : nullptr;
+        if(!original_role) {
+          return false;
+        }
+        auto group = *node->get_group();
+        auto& target = *group.m_component_instance;
+        target.m_sync_map = original_role->m_sync_map;
+        target.m_overrides = original_role->m_overrides;
+        return group == *original->get_group();
       }
 
       bool is_edited(
@@ -8596,6 +8616,9 @@ namespace {
           if(node->m_parent.is_nil()) {
             break;
           }
+          if(current != id && get_instance_role(*node)) {
+            return;
+          }
           child = current;
           current = node->m_parent;
         }
@@ -12045,14 +12068,16 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
 }
 
 bool Rellu::refresh_resized_instances(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited) {
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
+    bool is_merged) {
   auto& components = document.get_resources().m_components;
   if(components.empty() || changes.m_inserted.empty() &&
       changes.m_moved.empty() && changes.m_modified.empty()) {
     return false;
   }
   return append(changes, amend(document, [&] (auto& transaction) {
-    Refresh(document, &transaction).lay_out(changes, measurer, edited);
+    Refresh(document, &transaction).lay_out(
+      changes, measurer, edited, is_merged);
   }));
 }
 

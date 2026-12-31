@@ -341,7 +341,7 @@ const Command* History::execute(std::unique_ptr<Command> command) {
   m_placed = command->get_placed();
   auto edited = command->get_edited();
   m_layout.m_edited.insert(edited.begin(), edited.end());
-  auto is_settled = refresh();
+  auto is_settled = refresh(false);
   m_layout.m_edited.clear();
   if(m_document->get_undo_count() <= get_depth()) {
     synchronize();
@@ -379,7 +379,7 @@ const Command* History::merge(std::unique_ptr<Command> command) {
   if(is_recorded) {
     auto edited = command->get_edited();
     m_layout.m_edited.insert(edited.begin(), edited.end());
-    is_settled = refresh();
+    is_settled = refresh(true);
     m_layout.m_edited.clear();
     is_recorded = m_document->get_undo_count() == get_depth();
   } else {
@@ -650,7 +650,7 @@ void History::follow_component_layouts(
   }
 }
 
-bool History::refresh() {
+bool History::refresh(bool is_merged) {
   auto changes = std::exchange(m_changes, ChangeSet());
   auto count = m_document->get_undo_count();
   auto is_reverted = [&] {
@@ -722,7 +722,8 @@ bool History::refresh() {
     return false;
   }
   if(refresh_resized_instances(
-      *m_document, changes, m_layout.m_measurer, m_layout.m_edited)) {
+      *m_document, changes, m_layout.m_measurer, m_layout.m_edited,
+      is_merged)) {
     auto placed = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;

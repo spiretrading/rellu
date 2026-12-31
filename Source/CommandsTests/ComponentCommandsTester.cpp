@@ -3685,6 +3685,51 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("strayed_layer_in_resized_copy_kept_as_nested_instance_changes") {
+    auto document = Document();
+    auto tag = NodeId();
+    auto card = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(NodeId(), make_header("Tag"), Group());
+      transaction.append(
+        tag, make_header("Plate"), make_rectangle_shape(40, 20));
+      transaction.append(tag, make_header("Dot", make_translation(10, 5)),
+        make_rectangle_shape(10, 10));
+      card = transaction.append(
+        NodeId(), make_header("Card", make_translation(0, 100)), Group());
+      transaction.append(
+        card, make_header("Base"), make_rectangle_shape(200, 40));
+      row = transaction.append(
+        card, make_header("Row", make_translation(20, 10)), Group());
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, tag);
+    auto item = add_instance(history, component, row, 0, 0);
+    auto outer = make_component(history, card);
+    auto copy = add_instance(history, outer, NodeId(), 300, 100);
+    edit(history, copy, make_bounds_command(
+      document, copy, Rect(300, 100, 260, 40), estimate_text_bounds));
+    auto strayed = document.get(copy).m_children[1];
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, strayed);
+      auto header = document.get(strayed).m_header;
+      header.m_transform = make_translation(90, 10);
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    }
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{document.get(item).m_children[1]}, Point(5, 0)));
+    REQUIRE(get_transform(document, strayed).m_tx == 90);
+    auto& layers =
+      document.get(document.get(strayed).m_children[0]).m_children;
+    REQUIRE(get_transform(document, layers[1]).m_tx == 15);
+    require_xd_form(document);
+  }
+
   TEST_CASE("resized_mask") {
     auto document = Document();
     auto parts = build_parts(document);

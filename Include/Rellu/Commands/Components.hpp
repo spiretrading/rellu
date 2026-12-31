@@ -429,10 +429,13 @@ namespace Rellu {
    * @param measurer The function measuring text.
    * @param edited The layers the edit set, of which the backgrounds of
    *        padded groups leave the copies to fit theirs to their content.
+   * @param is_merged Whether the most recent revision combines several
+   *        edits, of which the changes are those of the last.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_resized_instances(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited);
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
+    bool is_merged);
 
   /**
    * Gives the shapes of the masks that the most recent revision added or
