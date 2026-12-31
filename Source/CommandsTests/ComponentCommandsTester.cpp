@@ -14947,6 +14947,71 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("growing_stack_around_changed_group_in_resized_copy") {
+    for(auto width : {80, 250}) {
+      CAPTURE(width);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto panel = NodeId();
+      auto shape = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto payload = Group();
+        payload.m_padding = Padding(Margins(), true, true);
+        panel = transaction.append(parts.m_artboard,
+          make_header("Panel", make_translation(20, 100)), payload);
+        transaction.append(
+          panel, make_header("Backdrop"), make_rectangle_shape(98, 58));
+        payload = Group();
+        payload.m_stack = Stack(Orientation::VERTICAL);
+        payload.m_stack->m_has_background = true;
+        payload.m_stack->m_padding = Margins(4, 4, 4, 4);
+        auto body = transaction.append(
+          panel, make_header("Body", make_translation(0, 30)), payload);
+        transaction.append(
+          body, make_header("Plate"), make_rectangle_shape(98, 28));
+        payload = Group();
+        payload.m_stack = Stack(Orientation::HORIZONTAL);
+        auto row = transaction.append(
+          body, make_header("Row", make_translation(4, 4)), payload);
+        transaction.append(row, make_header("Last", make_translation(70, 0)),
+          make_rectangle_shape(20, 20));
+        shape = transaction.append(
+          row, make_header("Shape"), make_rectangle_shape(60, 20));
+        payload.m_stack->m_spacing.emplace(shape, 10);
+        transaction.replace_payload(row, payload);
+        transaction.append(
+          panel, make_header("Title"), make_rectangle_shape(40, 20));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, panel);
+      auto copy =
+        add_instance(history, component, parts.m_artboard, 300, 100);
+      auto body = document.get(copy).m_children[1];
+      auto row = document.get(body).m_children.back();
+      edit(history, body,
+        std::make_unique<SetOpacityCommand>(std::vector{row}, 0.5));
+      auto get_bounds = [&] (const NodeId& id) {
+        return *get_world_bounds(document, id);
+      };
+      history.execute(make_bounds_command(document, copy,
+        Rect(get_bounds(copy).m_x, 200, width, 58), estimate_text_bounds));
+      for(auto extent : {60, 90, 120}) {
+        history.execute(make_bounds_command(document, shape,
+          Rect(24, 134, extent, 20), estimate_text_bounds));
+        auto bounds = get_bounds(row);
+        REQUIRE(bounds.m_width == doctest::Approx(extent + 30));
+        auto plate = get_bounds(document.get(body).m_children.front());
+        REQUIRE(plate.m_x == doctest::Approx(bounds.m_x - 4));
+        REQUIRE(plate.get_right() == doctest::Approx(bounds.get_right() + 4));
+        auto backdrop = get_bounds(document.get(copy).m_children.front());
+        REQUIRE(backdrop.get_right() == doctest::Approx(plate.get_right()));
+      }
+    }
+  }
+
   TEST_CASE("background_moved_off_content_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

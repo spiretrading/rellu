@@ -1413,6 +1413,14 @@ namespace {
       }
       return bounds;
     };
+    if(!is_fitted && !background.is_nil() &&
+        !find_mirrored_node(*context.m_document, background).is_nil()) {
+      auto before = get_original_child_bounds(context, originals, id,
+        background, BoundsType::GEOMETRY, Following::DEEP);
+      auto now =
+        measure_child(*context.m_document, background, *context.m_measurer);
+      is_fitted = before && now && !is_near(*before, *now);
+    }
     auto followed = std::unordered_map<NodeId, Rect>();
     auto order = std::vector<NodeId>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
