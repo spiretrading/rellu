@@ -7431,6 +7431,58 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(next_of().m_x == doctest::Approx(next.m_x + 20));
   }
 
+  TEST_CASE("moved_content_of_padded_copies_in_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    auto keys = NodeId();
+    {
+      auto transaction = Transaction(document);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(40, 40)), Group());
+      transaction.append(key, make_header("Background"),
+        make_rectangle_shape(80, 40));
+      transaction.append(key, make_header("Label",
+        make_translation(10, 10)), make_rectangle_shape(60, 20));
+      keys = transaction.append(parts.m_artboard,
+        make_header("Keys", make_translation(40, 140)), Group());
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto component = make_component(history, key);
+    add_instance(history, component, keys, 0, 0);
+    {
+      auto transaction = Transaction(document);
+      transaction.append(keys, make_header("Plus", make_translation(90, 10)),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    add_instance(history, component, keys, 120, 0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{keys}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto keys_component = make_component(history, keys);
+    auto lists = std::vector{keys};
+    for(auto i = 1; i != 7; ++i) {
+      lists.push_back(add_instance(history, keys_component, parts.m_artboard,
+        40, 140 + 100 * i));
+    }
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{document.get(key).m_children.back()}, Point(30, 0)));
+    for(auto& list : lists) {
+      auto& children = document.get(list).m_children;
+      REQUIRE(get_world_bounds(document, list)->m_width ==
+        doctest::Approx(200));
+      auto places = std::vector<double>();
+      for(auto& child : children) {
+        places.push_back(get_world_bounds(document, child)->m_x);
+      }
+      REQUIRE(places == std::vector<double>({190, 160, 70}));
+    }
+  }
+
   TEST_CASE("nested_copy_keeps_padding") {
     auto document = Document();
     auto parts = build_parts(document);

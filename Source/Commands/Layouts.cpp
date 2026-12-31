@@ -112,6 +112,7 @@ namespace {
     double m_shift = 0;
     NodeId m_kept;
     std::unordered_set<NodeId> m_frozen;
+    std::unordered_set<NodeId> m_followed;
   };
 
   struct Entry {
@@ -717,6 +718,13 @@ namespace {
         }
         if(start) {
           *start -= plan.m_shift;
+          auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
+            return plan.m_followed.contains(item);
+          });
+          if(anchor != items.end()) {
+            *start += get_start(bounds.at(*anchor)) -
+              get_start(baseline->m_bounds.at(*anchor));
+          }
         }
         if(!plan.m_kept.is_nil() && items.front() == plan.m_kept) {
           start = get_start(bounds.at(plan.m_kept));
@@ -1493,14 +1501,7 @@ namespace {
     return std::nullopt;
   }
 
-  FollowedComponents find_followed_components(const Document& document,
-      const Originals& originals, const LayoutOptions& options) {
-    auto followed = FollowedComponents();
-    for(auto& edited : options.m_edited) {
-      if(auto component = find_padding_main(document, originals, edited)) {
-        followed.m_components.insert(*component);
-      }
-    }
+  void add_trees(const Document& document, FollowedComponents& followed) {
     for(auto& component : followed.m_components) {
       auto entry = document.get_resources().m_components.find(component);
       if(entry == document.get_resources().m_components.end()) {
@@ -1511,6 +1512,17 @@ namespace {
         followed.m_trees.insert(state.m_tree);
       }
     }
+  }
+
+  FollowedComponents find_followed_components(const Document& document,
+      const Originals& originals, const LayoutOptions& options) {
+    auto followed = FollowedComponents();
+    for(auto& edited : options.m_edited) {
+      if(auto component = find_padding_main(document, originals, edited)) {
+        followed.m_components.insert(*component);
+      }
+    }
+    add_trees(document, followed);
     return followed;
   }
 
@@ -1549,6 +1561,25 @@ namespace {
     }
     followed.m_holders.emplace(id, is_holder);
     return is_holder;
+  }
+
+  std::unordered_set<NodeId> find_followed_items(const Context& context,
+      FollowedComponents& followed, const NodeId& id,
+      const Baseline& baseline) {
+    auto& document = *context.m_document;
+    auto items = std::unordered_set<NodeId>();
+    for(auto& child : document.get(id).m_children) {
+      auto before = baseline.m_bounds.find(child);
+      if(before == baseline.m_bounds.end()) {
+        continue;
+      }
+      auto bounds = measure_child(document, child, *context.m_measurer);
+      if(bounds && !is_near(*bounds, before->second) &&
+          holds_followed_copy(document, followed, child, 0)) {
+        items.insert(child);
+      }
+    }
+    return items;
   }
 
   bool is_followed_in_main(
@@ -3990,6 +4021,10 @@ namespace {
               !source.is_nil()) {
             m_followed[entry.second].push_back(source);
           }
+          if(auto source = find_mirrored_stack(entry.second);
+              !source.is_nil()) {
+            m_followed[entry.second].push_back(source);
+          }
         }
         analysis.m_containing.for_each([&] (const auto& id) {
           auto node = document.find(id);
@@ -4049,8 +4084,22 @@ namespace {
         }
         return has_source || std::ranges::any_of(
           m_analysis->m_entries, [&] (const auto& entry) {
-            return !find_grouped_source(entry.first).is_nil();
+            return !find_grouped_source(entry.first).is_nil() ||
+              !find_mirrored_stack(entry.first).is_nil();
           });
+      }
+
+      NodeId find_mirrored_stack(const NodeId& id) const {
+        auto& node = m_document->get(id);
+        auto group = node.get_group();
+        if(!group || !group->m_stack) {
+          return NodeId();
+        }
+        auto role = get_instance_role(node);
+        auto source = role ? get_source_tree(*m_document, *role) :
+          find_mirror(*m_document, id);
+        return source != id && m_analysis->m_entries.contains(source) ?
+          source : NodeId();
       }
 
       NodeId find_holder(const Node& node) const {
@@ -4664,6 +4713,8 @@ namespace {
     auto floating = std::unordered_set<NodeId>(
       options.m_floating.begin(), options.m_floating.end());
     auto followed = find_followed_components(document, originals, options);
+    auto edited = FollowedComponents(options.m_components);
+    add_trees(document, edited);
     auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
@@ -4792,6 +4843,11 @@ namespace {
                   plan.m_frozen.insert(child);
                 }
               }
+            }
+            if(plan.m_baseline && !edited.m_components.empty() &&
+                !is_followed_stack(document, edited, id)) {
+              plan.m_followed =
+                find_followed_items(context, edited, id, *plan.m_baseline);
             }
             for(auto& child : node->m_children) {
               if(!floating.contains(child)) {
