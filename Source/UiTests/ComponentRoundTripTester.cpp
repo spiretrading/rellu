@@ -3637,6 +3637,91 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("background_fits_own_content_of_copy") {
+    auto document = Document();
+    auto panel = NodeId();
+    auto parent = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 900, 900);
+      parent = transaction.append(NodeId(), make_header("Board"), artboard);
+      panel = transaction.append(parent, make_header("Panel"), Group());
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(64, 14, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Title", make_translation(2, 2)),
+        make_rectangle(60, 10, make_color(0, 255, 0)));
+      transaction.append(panel, make_header("Mark", make_translation(40, 2)),
+        make_rectangle(10, 10, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    execute(editor, panel, std::make_unique<SetPaddingCommand>(
+      std::vector{panel}, true, estimate_text_bounds));
+    auto& made = static_cast<const MakeComponentCommand&>(*wrap(editor, panel,
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    panel = made.get_main();
+    editor.get_context().enclose({});
+    auto plain = insert(editor, component, parent);
+    auto hidden = insert(editor, component, parent);
+    auto resized = insert(editor, component, parent);
+    auto hidden_mark = find_layer(document, hidden, "Mark");
+    execute(editor, hidden_mark, std::make_unique<SetVisibilityCommand>(
+      std::vector{hidden_mark}, false));
+    auto resized_mark = find_layer(document, resized, "Mark");
+    execute(editor, resized_mark, make_bounds_command(document, resized_mark,
+      Rect(0, 0, 12, 10), estimate_text_bounds));
+    auto opened = Document();
+    import_xd(XdPackage(write_xd(document)), opened);
+    for(auto target : {&document, &opened}) {
+      auto& document = *target;
+      auto get_width = [&] (const Document& document, const NodeId& root) {
+        return get_local_bounds(document, find_layer(document, root, "Plate"),
+          BoundsType::GEOMETRY, estimate_text_bounds)->m_width;
+      };
+      auto require_widths = [&] (
+          double main, double hidden_width, double resized_width) {
+        auto reopened = Document();
+        import_xd(XdPackage(write_xd(document)), reopened);
+        for(auto document : {target, &reopened}) {
+          REQUIRE(get_width(*document, panel) == doctest::Approx(main));
+          REQUIRE(get_width(*document, plain) == doctest::Approx(main));
+          REQUIRE(
+            get_width(*document, hidden) == doctest::Approx(hidden_width));
+          REQUIRE(
+            get_width(*document, resized) == doctest::Approx(resized_width));
+        }
+      };
+      require_widths(64, 64, 64);
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto editor = Editor(document);
+      auto mark = find_layer(document, panel, "Mark");
+      auto title = find_layer(document, panel, "Title");
+      execute(editor, mark, make_bounds_command(
+        document, mark, Rect(0, 0, 40, 10), estimate_text_bounds));
+      require_widths(82, 64, 64);
+      execute(editor, mark, make_bounds_command(
+        document, mark, Rect(0, 0, 50, 10), estimate_text_bounds));
+      require_widths(92, 64, 64);
+      execute(editor, title, make_bounds_command(
+        document, title, Rect(0, 0, 70, 10), estimate_text_bounds));
+      require_widths(92, 74, 74);
+      execute(editor, mark, make_bounds_command(
+        document, mark, Rect(0, 0, 10, 10), estimate_text_bounds));
+      require_widths(74, 74, 74);
+      for(auto i = 0; i != 4; ++i) {
+        REQUIRE(editor.undo());
+      }
+      require_same_file(document, before);
+      for(auto i = 0; i != 4; ++i) {
+        REQUIRE(editor.redo());
+      }
+      require_widths(74, 74, 74);
+    }
+  }
+
   TEST_CASE("background_edited_in_nested_copy") {
     auto is_main = false;
     auto is_grouped = false;

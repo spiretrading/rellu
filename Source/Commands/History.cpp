@@ -117,11 +117,17 @@ namespace {
     });
   }
 
-  void add_stacks(const Document& document, NodeId id,
-      std::unordered_set<NodeId>& stacks) {
+  void add_arranged(const Document& document, NodeId id,
+      std::unordered_set<NodeId>& groups) {
+    auto parent = document.get(id).m_parent;
+    auto rendered = find_rendered_node(document, parent);
+    if(auto group = rendered ? rendered->get_group() : nullptr;
+        group && group->m_padding && group->m_padding->m_has_background) {
+      groups.insert(parent);
+    }
     while(auto node = document.find(id)) {
       if(auto group = node->get_group(); group && group->m_stack) {
-        stacks.insert(id);
+        groups.insert(id);
       }
       id = node->m_parent;
     }
@@ -699,7 +705,7 @@ bool History::refresh() {
     auto arranged = changes;
     for(auto& id : reshaped) {
       arranged.m_modified.push_back(NodeChange(id, ChangeMask::GEOMETRY));
-      add_stacks(*m_document, id, m_layout.m_padded);
+      add_arranged(*m_document, id, m_layout.m_padded);
     }
     auto is_arranged =
       refresh_layouts(*m_document, arranged, m_layout, stacks);

@@ -3473,6 +3473,29 @@ namespace {
         return !is_inserted(id) && (!node || !node->get_reference());
       }
 
+      NodeId find_own_content(const Context& context, const NodeId& id,
+          const NodeId& background) const {
+        auto& children = m_document->get(id).m_children;
+        if(children.empty() ||
+            get_source(context, children.front()) != background) {
+          return NodeId();
+        }
+        auto content = std::find_if(
+          children.begin() + 1, children.end(), [&] (const auto& child) {
+            auto& node = m_document->get(child);
+            if(node.get_reference()) {
+              return false;
+            }
+            auto source = get_source(context, child);
+            auto values =
+              source.is_nil() ? std::nullopt : resolve(*m_document, source);
+            return !values || node.m_header.m_is_visible !=
+              values->m_header.m_is_visible ||
+              has_own_layout(context, child, *values);
+          });
+        return content == children.end() ? NodeId() : *content;
+      }
+
       std::unordered_set<NodeId> find_fitted(
           std::vector<NodeId> backgrounds) {
         index_unchanged();
@@ -3503,6 +3526,18 @@ namespace {
                   is_fitted(node->m_parent) &&
                   !has_own_layout(dependent, copy, source) &&
                   fitted.insert(node->m_parent).second) {
+                backgrounds.push_back(copy);
+              }
+            }
+            for(auto& group :
+                get_materialized_copies(dependent, source.m_parent)) {
+              if(find_own_content(dependent, group, background).is_nil() ||
+                  !is_fitted(group)) {
+                continue;
+              }
+              auto& copy = m_document->get(group).m_children.front();
+              if(!has_own_layout(dependent, copy, source) &&
+                  fitted.insert(group).second) {
                 backgrounds.push_back(copy);
               }
             }
@@ -7960,6 +7995,10 @@ namespace {
           m_changed_trees.insert(tree);
           note_reshaped(dependents, event.m_id, event.m_mask);
         }
+        if(is_set(event.m_mask, RESHAPING_CHANGES | ChangeMask::TRANSFORM |
+            ChangeMask::VISIBILITY)) {
+          note_own_content(dependents, event.m_id);
+        }
         if(!is_structural && !dependents.empty()) {
           if(auto hosts = find_hosts(event.m_id); !hosts.empty()) {
             for(auto& dependent : dependents) {
@@ -8028,6 +8067,37 @@ namespace {
               }
               for(auto& copy : get_materialized_copies(dependent, id)) {
                 note_reshaped(dependent, copy, id, item);
+              }
+            }
+          }
+          item = id;
+        }
+      }
+
+      void note_own_content(
+          const std::vector<Context>& dependents, const NodeId& source) {
+        auto item = source;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto node = m_document->find(item);
+          auto parent = node ? m_document->find(node->m_parent) : nullptr;
+          if(!parent) {
+            return;
+          }
+          auto& id = parent->get_id();
+          auto& background = parent->m_children.front();
+          if(is_padded(id) && item != background) {
+            for(auto& dependent : dependents) {
+              if(dependent.m_kind == ContextKind::MAIN) {
+                continue;
+              }
+              auto copies = parent->m_parent.is_nil() ?
+                std::vector{dependent.m_root} :
+                get_materialized_copies(dependent, id);
+              for(auto& copy : copies) {
+                auto content = find_own_content(dependent, copy, background);
+                if(!content.is_nil()) {
+                  m_reshaped.insert(content);
+                }
               }
             }
           }
