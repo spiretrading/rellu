@@ -2060,6 +2060,68 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("reset_removes_own_fill_in_nested_copy") {
+    for(auto depth : {1, 2, 3}) {
+      CAPTURE(depth);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto root = NodeId();
+      for(auto i = 0; i != depth; ++i) {
+        auto instance =
+          add_instance(history, component, parts.m_artboard, 100 + 50 * i, 20);
+        run(instance,
+          std::make_unique<GroupCommand>(std::vector{instance}));
+        root = document.get(instance).m_parent;
+        component = make_component(history, root);
+      }
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 300);
+      auto find_shape = [&] (NodeId id) {
+        while(!document.get_children(id).empty()) {
+          id = document.get_children(id).front();
+        }
+        return id;
+      };
+      auto get_records = [&] {
+        auto records = std::vector<std::vector<std::string>>();
+        for(auto start : {root, copy}) {
+          auto shape = find_shape(start);
+          for(auto id = document.get(shape).m_parent; !id.is_nil();
+              id = document.get(id).m_parent) {
+            if(get_instance_role(document.get(id))) {
+              records.push_back(get_overridden(document, id, shape));
+            }
+          }
+        }
+        return records;
+      };
+      auto records = get_records();
+      auto shape = find_shape(root);
+      auto fill = get_fill(document, shape);
+      run(shape, make_fill(shape, make_color(0, 0, 255)));
+      auto changed_records = get_records();
+      REQUIRE(changed_records != records);
+      auto target = document.get(shape).m_parent;
+      while(!get_instance_role(document.get(target))) {
+        target = document.get(target).m_parent;
+      }
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      REQUIRE(get_fill(document, find_shape(root)) == fill);
+      REQUIRE(get_records() == records);
+      REQUIRE(history.undo());
+      REQUIRE(get_records() == changed_records);
+      REQUIRE(history.redo());
+      REQUIRE(get_records() == records);
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("partly_styled_text") {
     auto document = Document();
     auto parts = build_parts(document);
