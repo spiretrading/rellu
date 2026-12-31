@@ -1072,6 +1072,40 @@ TEST_SUITE("Clipboard") {
     REQUIRE(get_union(other, main) == stored);
   }
 
+  TEST_CASE("kept_resized_instance_from_another_document") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto component = document.get_resources().m_components.at(
+        ids.m_component);
+      component.m_size = Size(80, 30);
+      transaction.replace_component(component);
+      auto instance = *document.get(ids.m_instance).get_group();
+      instance.m_component_instance->m_size = Size(160, 30);
+      transaction.replace_payload(ids.m_instance, instance);
+      transaction.commit();
+    }
+    auto widths = get_widths(document, ids.m_instance);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {ids.m_instance}, {}, {},
+      XdClipboardSource("A", "C:\\Designs\\A.xd")));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto editor = Editor(other);
+    auto target = PasteTarget();
+    target.m_document = "B";
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_role(other, copy).m_size == Size(160, 30));
+    REQUIRE(get_widths(other, copy) == widths);
+    auto pasted = take_snapshot(other);
+    REQUIRE(editor.undo());
+    REQUIRE(!other.find(copy));
+    REQUIRE(editor.redo());
+    REQUIRE(take_snapshot(other) == pasted);
+  }
+
   TEST_CASE("kept_interior_margins") {
     auto document = Document();
     auto ids = build_test_document(document);

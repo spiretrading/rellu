@@ -732,9 +732,17 @@ bool History::refresh(bool is_merged) {
   if(is_reverted()) {
     return false;
   }
-  if(refresh_resized_instances(
-      *m_document, changes, m_layout.m_measurer, m_layout.m_edited,
-      is_merged)) {
+  auto trees = roots;
+  std::erase_if(trees, [&] (const auto& id) {
+    auto node = m_document->find(id);
+    return node && !node->m_parent.is_nil();
+  });
+  auto is_resized = false;
+  without_roots(changes, trees, [&] (auto& changes) {
+    is_resized = refresh_resized_instances(
+      *m_document, changes, m_layout.m_measurer, m_layout.m_edited, is_merged);
+  });
+  if(is_resized) {
     auto placed = std::exchange(m_changes, ChangeSet());
     if(is_reverted()) {
       return false;
