@@ -26,6 +26,7 @@
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
@@ -14778,6 +14779,114 @@ TEST_SUITE("ComponentCommands") {
         (target == outer_main ? 1 : 0));
       require_xd_form(document);
       REQUIRE(history.undo());
+    }
+  }
+
+  TEST_CASE("nested_component_moved_out_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    auto other = NodeId();
+    auto frame = NodeId();
+    auto tile = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      transaction.append(icon, make_header("Base"), make_rectangle_shape(9, 9));
+      auto dots = transaction.append(icon, make_header("Dots"), Group());
+      transaction.append(dots, make_header("Dot"), make_rectangle_shape(4, 4));
+      other = transaction.append(parts.m_artboard,
+        make_header("Other", make_translation(90, 90)),
+        make_rectangle_shape(60, 60));
+      frame = transaction.append(parts.m_artboard,
+        make_header("Frame", make_translation(200, 90)), Group());
+      transaction.append(frame, make_header("Edge"),
+        make_rectangle_shape(9, 9));
+      tile = transaction.append(parts.m_artboard,
+        make_header("Tile", make_translation(300, 90)), Group());
+      transaction.append(tile, make_header("Plate"),
+        make_rectangle_shape(9, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    history.execute(std::make_unique<MakeEditableCommand>(
+      std::vector{nested}, "Edit"));
+    auto base = document.get(nested).m_children.front();
+    edit(history, base, make_fill(base, Color(255, 0, 0)));
+    auto outer = make_component(history, parts.m_group);
+    auto copy = add_instance(history, outer, parts.m_artboard, 200, 0);
+    for(auto& id : std::vector(document.get(nested).m_children)) {
+      if(!document.get(id).get_reference() &&
+          document.get(id).m_children.empty()) {
+        refer(document, id);
+      }
+    }
+    auto tile_component = make_component(history, tile);
+    auto tile_copy =
+      add_instance(history, tile_component, parts.m_artboard, 300, 0);
+    auto nodes = std::vector{nested, other};
+    auto count = document.get(parts.m_group).m_children.size();
+    auto bounds = get_world_bounds(document, nested);
+    auto commands = std::vector<std::function<std::unique_ptr<Command> ()>>();
+    commands.push_back([&] {
+      return std::make_unique<GroupCommand>(nodes);
+    });
+    commands.push_back([&] {
+      return std::make_unique<RepeatGridCommand>(nodes);
+    });
+    commands.push_back([&] {
+      return std::make_unique<MaskCommand>(nodes, other);
+    });
+    commands.push_back([&] {
+      return std::make_unique<ScrollGroupCommand>(
+        nodes, ScrollDirection::VERTICAL);
+    });
+    commands.push_back([&] {
+      return std::make_unique<MakeComponentCommand>(nodes);
+    });
+    commands.push_back([&] {
+      return std::make_unique<ReparentCommand>(
+        std::vector{nested}, parts.m_artboard, 0);
+    });
+    commands.push_back([&] {
+      return std::make_unique<ReparentCommand>(std::vector{nested}, frame, 0);
+    });
+    commands.push_back([&] {
+      return std::make_unique<ReparentCommand>(std::vector{nested}, tile, 0);
+    });
+    for(auto i = std::size_t(0); i != commands.size(); ++i) {
+      CAPTURE(i);
+      auto command = commands[i]();
+      command->set_container(NodeId());
+      auto before = take_snapshot(document);
+      history.execute(make_instance_edit(document, nodes, std::move(command)));
+      REQUIRE(document.find(nested));
+      REQUIRE(find_artboard(document, nested) == parts.m_artboard);
+      REQUIRE(!is_ancestor(document, parts.m_group, nested));
+      REQUIRE(document.get(nested).m_children.size() == 2);
+      REQUIRE(get_fill(document, base) == Color(255, 0, 0));
+      REQUIRE(get_world_bounds(document, nested) == bounds);
+      REQUIRE(document.get(parts.m_group).m_children.size() == count - 1);
+      REQUIRE(document.get(copy).m_children.size() == count - 1);
+      require_xd_form(document);
+      auto dots = document.get(icon).m_children.back();
+      history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+        dots, make_header("Added"), make_rectangle_shape(4, 4)));
+      auto shown = document.get(nested).m_children.back();
+      REQUIRE(document.get(shown).m_children.size() == 2);
+      if(is_ancestor(document, tile, nested)) {
+        auto copied = find_nested(document, tile_copy, inner);
+        REQUIRE(document.find(copied));
+        REQUIRE(get_fill(document,
+          document.get(copied).m_children.front()) == Color(255, 0, 0));
+        REQUIRE(document.get(
+          document.get(copied).m_children.back()).m_children.size() == 2);
+      }
+      REQUIRE(history.undo());
+      REQUIRE(history.undo());
+      REQUIRE(take_snapshot(document) == before);
     }
   }
 

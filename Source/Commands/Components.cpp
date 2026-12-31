@@ -5087,8 +5087,12 @@ namespace {
         for(auto& id : changes.m_moved) {
           auto node = m_document->find(id);
           auto original = find_original(id);
-          if(!node || !original || original->m_parent == node->m_parent ||
-              is_followed(id) || is_moved_with_source(id)) {
+          if(!node || !original || original->m_parent == node->m_parent) {
+            continue;
+          } else if(is_moved_out(id)) {
+            release(id);
+            continue;
+          } else if(is_followed(id) || is_moved_with_source(id)) {
             continue;
           }
           auto instance = find_original_instance(id);
@@ -5130,6 +5134,49 @@ namespace {
           parents.push_back(m_document->get(id).m_parent);
         }
         return parents;
+      }
+
+      bool is_moved_out(const NodeId& id) {
+        if((find_scope(id) || !m_document->is_on_canvas(find_tree(id))) &&
+            !is_followed(id)) {
+          return false;
+        }
+        auto instance = find_original_instance(id);
+        if(!instance) {
+          return false;
+        }
+        auto outermost = instance->get_id();
+        while(auto outer = find_original_instance(outermost)) {
+          outermost = outer->get_id();
+        }
+        return !is_ancestor(*m_document, outermost, id);
+      }
+
+      void release(const NodeId& id) {
+        auto sources =
+          get_instance_role(*find_original_instance(id))->m_sync_map;
+        detach(id);
+        make_local(id, sources);
+        auto scope = find_scope(id);
+        auto copy = scope ? get_source(*scope, id) : NodeId();
+        if(!m_document->find(copy)) {
+          return;
+        }
+        auto copied = SyncMap();
+        for(auto& entry : get_sources(*scope, id)) {
+          if(auto source = sources.find(entry.first);
+              source != sources.end()) {
+            copied.emplace(entry.second, source->second);
+          }
+        }
+        make_local(copy, copied);
+      }
+
+      void make_local(const NodeId& id, const SyncMap& sources) {
+        for(auto& instance : collect_local_instances(id, sources)) {
+          make_local(instance);
+        }
+        clear_inverses();
       }
 
       void unlink(const NodeId& id, const SyncMap& sources) {
@@ -5201,6 +5248,10 @@ namespace {
           auto overridden = get_overridden(context, layer);
           if(layer == id && m_document->find(source)) {
             inherit_overridden_from(source, get_tree(context), 0, overridden);
+          } else if(layer != id && !is_nested(context)) {
+            auto found = DirectSources();
+            inherit_overridden(
+              layer, get_tree(context), 0, overridden, found);
           }
           auto local_source = get_source(context, layer);
           if(m_document->find(local_source) &&
