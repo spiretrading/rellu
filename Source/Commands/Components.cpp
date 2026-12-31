@@ -2700,6 +2700,18 @@ namespace {
             accumulate(bounds, matrix.map(
               get_scroll_frame(*group->m_scroll_group, *content)));
           }
+        } else if(auto group = source.get_group();
+            group && group->m_repeat_grid) {
+          auto content = std::optional<Rect>();
+          for(auto i = children.begin(); !content && i != children.end();
+              ++i) {
+            add_child(content, *i, matrix, depth, measurement);
+          }
+          if(content) {
+            auto& size = group->m_repeat_grid->m_size;
+            accumulate(
+              bounds, matrix.map(Rect(0, 0, size.m_width, size.m_height)));
+          }
         } else {
           for(auto& child : children) {
             add_child(bounds, child, matrix, depth, measurement);
