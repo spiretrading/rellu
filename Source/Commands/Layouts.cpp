@@ -783,7 +783,7 @@ namespace {
             break;
           }
           offset += get_extent(bounds.at(item)) +
-            get_stack_margin(document, stack, item);
+            std::max(get_stack_margin(document, stack, item), 0.0);
         }
       } else if(baseline) {
         for(auto& item : baseline->m_order) {
@@ -820,7 +820,11 @@ namespace {
       }
       auto get_gap = [&] (const NodeId& previous, const NodeId& item) {
         auto margin = get_stack_margin(document, stack, previous);
-        if(!baseline || plan.m_released.contains(previous) ||
+        if(!baseline) {
+          return margin;
+        }
+        margin = std::max(margin, 0.0);
+        if(plan.m_released.contains(previous) ||
             plan.m_released.contains(item) ||
             baseline->m_blanks.contains(previous) &&
               !blanks.contains(previous)) {

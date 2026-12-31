@@ -894,7 +894,8 @@ namespace {
     for(auto& item : items) {
       auto span = get_stack_span(document, stack, item,
         group.m_header.m_transform * get_transform(document, item), measurer);
-      if(!span || !spans.empty() && span->second > spans.back().first) {
+      if(!span || !spans.empty() && spans.back().first != 0 &&
+          span->second > spans.back().first) {
         return margins;
       }
       spans.push_back(*span);
