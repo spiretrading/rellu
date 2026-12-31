@@ -79,7 +79,8 @@ namespace Rellu {
     void add_content(const Node& source, const std::vector<NodeId>& children,
       const Matrix& matrix, int depth, bool is_traced);
     std::optional<Rect> measure_inner(const std::vector<NodeId>& children,
-      const Matrix& matrix, int depth, bool is_traced);
+      const Matrix& matrix, int depth, bool is_traced,
+      bool is_first_only = false);
     bool replay(const NodeId& id, const BoundsCache::MatrixBits& matrix,
       int depth);
     void record(const NodeId& id, const BoundsCache::MatrixBits& matrix,
@@ -389,7 +390,7 @@ void BoundsMeasurement::add_content(const Node& source,
     }
   } else if(auto group = source.get_group(); group &&
       group->m_repeat_grid && m_type != BoundsType::DRAW) {
-    if(measure_inner(children, matrix, depth, is_traced)) {
+    if(measure_inner(children, matrix, depth, is_traced, true)) {
       auto& size = group->m_repeat_grid->m_size;
       m_accumulator.add(matrix.map(Rect(0, 0, size.m_width, size.m_height)));
     }
@@ -414,12 +415,15 @@ void BoundsMeasurement::add_content(const Node& source,
 
 std::optional<Rect> BoundsMeasurement::measure_inner(
     const std::vector<NodeId>& children, const Matrix& matrix, int depth,
-    bool is_traced) {
+    bool is_traced, bool is_first_only) {
   auto inner = BoundsMeasurement(*m_document, m_type, *m_measurer, m_cache);
   inner.m_depth = m_depth;
   inner.m_is_probing = m_is_probing;
   for(auto& child : children) {
     inner.add_child(child, matrix, depth, is_traced);
+    if(is_first_only && inner.m_accumulator.m_bounds) {
+      break;
+    }
   }
   m_depth = std::max(m_depth, inner.m_depth);
   m_has_reference = m_has_reference || inner.m_has_reference;
