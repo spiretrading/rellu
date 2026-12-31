@@ -7560,66 +7560,102 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
-  TEST_CASE("changed_copy_after_first_stack_item") {
+  TEST_CASE("changed_copies_in_stack") {
     auto document = Document();
     auto parts = build_parts(document);
-    auto key = NodeId();
-    auto keys = NodeId();
-    auto add_mark = [&] (const NodeId& parent, double x) {
+    auto add_mark = [&] (const NodeId& parent, const Rect& bounds) {
       auto transaction = Transaction(document);
-      transaction.append(parent, make_header("Mark", make_translation(x, 10)),
-        make_rectangle_shape(20, 20));
+      auto mark = transaction.append(parent,
+        make_header("Mark", make_translation(bounds.m_x, bounds.m_y)),
+        make_rectangle_shape(bounds.m_width, bounds.m_height));
       transaction.commit();
+      return mark;
     };
-    {
+    auto add_group = [&] (const char* name, double x, double y) {
       auto transaction = Transaction(document);
-      key = transaction.append(parts.m_artboard,
-        make_header("Key", make_translation(40, 40)), Group());
-      transaction.append(key, make_header("Background"),
-        make_rectangle_shape(80, 40));
-      transaction.append(key, make_header("Label",
-        make_translation(10, 10)), make_rectangle_shape(60, 20));
-      keys = transaction.append(parts.m_artboard,
-        make_header("Keys", make_translation(40, 140)), Group());
+      auto group = transaction.append(
+        parts.m_artboard, make_header(name, make_translation(x, y)), Group());
       transaction.commit();
-      document.clear_history();
-    }
+      return group;
+    };
     auto history = History(document);
+    auto key = add_group("Key", 40, 40);
+    add_mark(key, Rect(0, 0, 80, 40));
+    auto label = add_mark(key, Rect(10, 10, 60, 20));
+    auto tag = add_group("Tag", 40, 260);
+    auto top = add_mark(tag, Rect(0, 0, 40, 30));
+    add_mark(tag, Rect(0, 50, 40, 30));
     history.execute(std::make_unique<SetPaddingCommand>(
       std::vector{key}, true, estimate_text_bounds));
-    auto component = make_component(history, key);
-    add_mark(keys, 0);
-    add_instance(history, component, keys, 30, 0);
-    add_mark(keys, 120);
-    history.execute(std::make_unique<SetStackCommand>(
-      std::vector{keys}, Orientation::HORIZONTAL, estimate_text_bounds));
-    auto keys_component = make_component(history, keys);
-    auto lists = std::vector{keys};
-    for(auto i = 1; i != 4; ++i) {
-      lists.push_back(add_instance(history, keys_component, parts.m_artboard,
-        40, 140 + 100 * i));
-    }
-    auto require_places = [&] (const std::vector<double>& expected) {
-      for(auto& list : lists) {
+    auto key_component = make_component(history, key);
+    auto tag_component = make_component(history, tag);
+    auto make_stacks = [&] (NodeId group, Orientation orientation) {
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{group}, orientation, estimate_text_bounds));
+      auto component = make_component(history, group);
+      auto origin = get_transform(document, group);
+      auto is_vertical = orientation == Orientation::VERTICAL;
+      auto stacks = std::vector{group};
+      for(auto offset : {300, 600}) {
+        stacks.push_back(add_instance(history, component, parts.m_artboard,
+          origin.m_tx + (is_vertical ? offset : 0),
+          origin.m_ty + (is_vertical ? 0 : offset)));
+      }
+      return stacks;
+    };
+    auto row = add_group("Row", 40, 140);
+    add_mark(row, Rect(0, 10, 20, 20));
+    add_instance(history, key_component, row, 30, 0);
+    add_mark(row, Rect(120, 10, 20, 20));
+    auto rows = make_stacks(row, Orientation::HORIZONTAL);
+    auto column = add_group("Column", 1040, 440);
+    add_mark(column, Rect(0, 0, 40, 20));
+    add_instance(history, tag_component, column, 0, 30);
+    add_mark(column, Rect(0, 130, 40, 20));
+    auto columns = make_stacks(column, Orientation::VERTICAL);
+    auto list = add_group("List", 1040, 680);
+    add_instance(history, tag_component, list, 0, 0);
+    add_mark(list, Rect(0, 100, 40, 20));
+    auto lists = make_stacks(list, Orientation::VERTICAL);
+    auto pair = add_group("Pair", 1040, 900);
+    add_mark(pair, Rect(0, 0, 40, 20));
+    add_instance(history, tag_component, pair, 0, 30);
+    add_instance(history, tag_component, pair, 0, 120);
+    add_mark(pair, Rect(0, 210, 40, 20));
+    auto pairs = make_stacks(pair, Orientation::VERTICAL);
+    auto require_places = [&] (const std::vector<NodeId>& stacks,
+        const std::vector<double>& expected) {
+      auto& stack = *document.get(stacks.front()).get_group()->m_stack;
+      for(auto& id : stacks) {
         auto places = std::vector<double>();
-        for(auto& child : document.get(list).m_children) {
-          places.push_back(get_world_bounds(document, child)->m_x);
+        for(auto& child : document.get(id).m_children) {
+          auto bounds = *get_world_bounds(document, child);
+          places.push_back(stack.m_orientation == Orientation::VERTICAL ?
+            bounds.m_y : bounds.m_x);
         }
+        std::ranges::sort(places);
         REQUIRE(places == expected);
       }
     };
-    auto label = document.get(key).m_children.back();
-    require_places({160, 70, 40});
+    auto require_initial_places = [&] {
+      require_places(rows, {40, 70, 160});
+      require_places(columns, {440, 470, 570});
+      require_places(lists, {680, 780});
+      require_places(pairs, {900, 930, 1020, 1110});
+    };
+    require_initial_places();
     history.execute(std::make_unique<TranslateCommand>(
       std::vector{label}, Point(30, 0)));
-    require_places({160, 70, 40});
-    history.execute(make_bounds_command(
-      document, label, Rect(0, 0, 80, 20), estimate_text_bounds));
-    require_places({180, 70, 40});
+    require_places(rows, {70, 100, 190});
     REQUIRE(history.undo());
-    require_places({160, 70, 40});
+    require_initial_places();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{top}, Point(0, -20)));
+    require_places(columns, {420, 450, 570});
+    require_places(lists, {660, 780});
+    require_places(pairs, {880, 910, 1020, 1130});
     REQUIRE(history.undo());
-    require_places({160, 70, 40});
+    require_initial_places();
   }
 
   TEST_CASE("nested_copy_keeps_padding") {

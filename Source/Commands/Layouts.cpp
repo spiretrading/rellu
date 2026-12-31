@@ -792,9 +792,12 @@ namespace {
         }
         if(start) {
           *start -= plan.m_shift;
-          if(auto& first = items.front(); plan.m_followed.contains(first)) {
-            *start += get_start(bounds.at(first)) -
-              get_start(baseline->m_bounds.at(first));
+          auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
+            return plan.m_followed.contains(item);
+          });
+          if(anchor != items.end()) {
+            *start += get_start(bounds.at(*anchor)) -
+              get_start(baseline->m_bounds.at(*anchor));
           }
         }
         if(!plan.m_kept.is_nil() && items.front() == plan.m_kept) {
