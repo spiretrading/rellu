@@ -12323,6 +12323,63 @@ TEST_SUITE("ComponentCommands") {
     require_cells({size, wide, size, size}, {5, 11, 5, 5}, StateId());
   }
 
+  TEST_CASE("own_stack_margin_through_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto list = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      list = transaction.append(parts.m_artboard,
+        make_header("List", make_translation(20, 20)), Group());
+      transaction.append(list, make_header("C", make_translation(0, 60)),
+        make_rectangle_shape(80, 20));
+      item = transaction.append(list,
+        make_header("B", make_translation(0, 30)),
+        make_rectangle_shape(80, 20));
+      transaction.append(
+        list, make_header("A"), make_rectangle_shape(80, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    auto component = make_component(history, list);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto other = add_instance(history, component, parts.m_artboard, 400, 20);
+    auto own = document.get(copy).m_children[1];
+    edit(history, own, std::make_unique<SetStackSpacingCommand>(
+      copy, own, 45, estimate_text_bounds));
+    auto get_last = [&] (const NodeId& list) {
+      return get_world_bounds(
+        document, document.get(list).m_children.front())->m_y;
+    };
+    auto require_lasts = [&] (double shift) {
+      REQUIRE(get_last(list) == 80);
+      REQUIRE(get_last(copy) == 80 + shift);
+      REQUIRE(get_last(other) == 80);
+    };
+    require_lasts(35);
+    history.execute(std::make_unique<GroupCommand>(std::vector{item}));
+    REQUIRE(document.get(own).m_parent != copy);
+    REQUIRE(document.get(own).m_header.m_stack_margin == 45);
+    REQUIRE(!document.get(item).m_header.m_stack_margin);
+    require_xd_form(document);
+    history.execute(std::make_unique<UngroupCommand>(
+      std::vector{document.get(item).m_parent}));
+    REQUIRE(document.get(own).m_parent == copy);
+    REQUIRE(get_item_margin(document, own) == 45);
+    REQUIRE(get_item_margin(document, item) == 10);
+    require_lasts(35);
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    REQUIRE(document.get(own).m_header.m_stack_margin == 45);
+    REQUIRE(history.undo());
+    REQUIRE(!document.get(own).m_header.m_stack_margin);
+    require_lasts(35);
+  }
+
   TEST_CASE("reset_wide_instance_in_cell") {
     auto document = Document();
     auto parts = build_parts(document);

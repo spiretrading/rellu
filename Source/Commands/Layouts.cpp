@@ -2104,6 +2104,11 @@ namespace {
       plan->m_had_background != group->m_stack->m_has_background;
   }
 
+  bool has_own_margin(const Document& document, const NodeId& id) {
+    return !find_mirrored_node(document, id).is_nil() &&
+      is_property_overridden(document, id, MARGIN_PROPERTY);
+  }
+
   std::vector<NodeId> find_cleared_margins(const Document& document,
       const ChangeSet& changes, const std::unordered_set<NodeId>& kept) {
     auto inserted =
@@ -2131,7 +2136,7 @@ namespace {
           continue;
         }
       }
-      if(node->m_header.m_stack_margin) {
+      if(node->m_header.m_stack_margin || has_own_margin(document, id)) {
         cleared.push_back(id);
       }
       auto group = node->get_group();
@@ -4867,9 +4872,11 @@ namespace {
     context.m_grids = &grids;
     try {
       for(auto& id : cleared) {
+        auto margin = has_own_margin(document, id) ?
+          get_original_margin(context, originals, id) : std::nullopt;
         auto header = document.get(id).m_header;
-        if(header.m_stack_margin) {
-          header.m_stack_margin = std::nullopt;
+        if(header.m_stack_margin != margin) {
+          header.m_stack_margin = margin;
           transaction.replace_header(std::move(header));
           context.m_is_changed = true;
         }
