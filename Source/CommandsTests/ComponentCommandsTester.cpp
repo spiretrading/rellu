@@ -17076,7 +17076,8 @@ TEST_SUITE("ComponentCommands") {
     }
     SUBCASE("boolean") {
       require_wrapped([&] {
-        return std::make_unique<BooleanCommand>(nodes, CompoundOperation::UNION);
+        return std::make_unique<BooleanCommand>(
+          nodes, CompoundOperation::UNION);
       });
     }
     SUBCASE("scroll_group") {
@@ -17189,7 +17190,8 @@ TEST_SUITE("ComponentCommands") {
     }
     SUBCASE("boolean") {
       require_wrapped([] (const auto& nodes) {
-        return std::make_unique<BooleanCommand>(nodes, CompoundOperation::UNION);
+        return std::make_unique<BooleanCommand>(
+          nodes, CompoundOperation::UNION);
       });
     }
     SUBCASE("scroll_group") {
