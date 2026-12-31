@@ -723,8 +723,15 @@ TEST_SUITE("Layouts") {
       }
       REQUIRE(get_local_bounds(document, copy) == before);
       auto& spacing = document.get(copy).get_group()->m_stack->m_spacing;
-      REQUIRE(spacing.size() == 2);
-      REQUIRE(!spacing.contains(copies[has_background ? 1 : 0]));
+      auto& kept =
+        document.get(scene.m_stack).get_group()->m_stack->m_spacing;
+      REQUIRE(spacing.size() == 3);
+      for(auto i = std::size_t(0); i != items.size(); ++i) {
+        auto margin = kept.find(items[i]);
+        auto copied = spacing.find(copies[i]);
+        REQUIRE((margin == kept.end()) == (copied == spacing.end()));
+        REQUIRE((margin == kept.end() || margin->second == copied->second));
+      }
       auto tops = std::vector<double>();
       for(auto& id : {scene.m_stack, copy}) {
         tops.push_back(get_bounds(document, id,

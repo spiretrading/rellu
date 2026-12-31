@@ -86,6 +86,10 @@ namespace {
         return m_duplicate.get_selection();
       }
 
+      std::vector<NodeId> get_kept_interiors() const override {
+        return m_duplicate.get_kept_interiors();
+      }
+
       bool is_selection_edit() const override {
         return false;
       }

@@ -570,6 +570,50 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(document.get_prototype().m_interactions.size() == 2);
   }
 
+  TEST_CASE("duplicate_kept_interior") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto outline = make_rectangle(Rect(0, 0, 1, 1));
+    auto badge = NodeId();
+    {
+      auto transaction = Transaction(document);
+      badge = transaction.append(
+        scene.m_artboard, make_header("Badge"), Group());
+      auto compound = Shape();
+      compound.m_geometry =
+        CompoundShape(CompoundOperation::UNION, Shared(outline));
+      auto shape =
+        transaction.append(badge, make_header("Union"), compound);
+      transaction.append(
+        shape, make_header("Left"), make_rectangle_shape(20, 20));
+      transaction.append(shape, make_header("Right", make_translation(10, 0)),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto get_outline = [&] (const NodeId& id) {
+      auto& shape = document.get(document.get(id).m_children.front());
+      return *std::get<CompoundShape>(shape.get_shape()->m_geometry).m_path;
+    };
+    auto history = History(document);
+    auto command = require_undoable(
+      history, std::make_unique<DuplicateCommand>(std::vector{badge}));
+    auto copies =
+      static_cast<const DuplicateCommand&>(*command).get_copies();
+    REQUIRE(copies.size() == 1);
+    REQUIRE(command->get_kept_interiors() == copies);
+    REQUIRE(get_outline(copies.front()) == outline);
+    command = history.execute(std::make_unique<RepeatGridCommand>(
+      std::vector{badge}));
+    auto grid = command->get_selection()->front();
+    auto cell = document.get(document.get(grid).m_children.front()).
+      m_children.front();
+    command = history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{cell}));
+    REQUIRE(command);
+    REQUIRE(command->get_kept_interiors().empty());
+  }
+
   TEST_CASE("duplicate_names") {
     auto document = Document();
     auto scene = build_scene(document);
