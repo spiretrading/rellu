@@ -401,10 +401,13 @@ namespace Rellu {
        * @param edit The properties to set.
        * @param layouter Computes the layout stored after the edit, or empty
        *        to discard the stored layout.
+       * @param measurer The function measuring text, used to keep where text
+       *        appears when its alignment changes, or empty to keep where its
+       *        origin is.
        */
       SetParagraphStyleCommand(std::vector<NodeId> nodes,
-        ParagraphStyleEdit edit,
-        TextLayouter layouter = TextLayouter()) noexcept;
+        ParagraphStyleEdit edit, TextLayouter layouter = TextLayouter(),
+        TextMeasurer measurer = TextMeasurer()) noexcept;
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
@@ -419,6 +422,7 @@ namespace Rellu {
       std::vector<NodeId> m_nodes;
       ParagraphStyleEdit m_edit;
       TextLayouter m_layouter;
+      TextMeasurer m_measurer;
   };
 
   /**
