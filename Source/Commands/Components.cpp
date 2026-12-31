@@ -4464,12 +4464,16 @@ namespace {
           }
           return;
         }
-        auto found = std::vector<std::vector<NodeId>>(children.size());
-        std::transform(std::execution::par, children.begin(), children.end(),
-          found.begin(), [&] (const auto& child) {
-            auto ids = std::vector<NodeId>();
-            find_unexpanded(child, ids);
-            return ids;
+        auto found = std::vector<std::vector<NodeId>>(
+          (children.size() + CONFORMED_CHUNK - 1) / CONFORMED_CHUNK);
+        std::for_each(std::execution::par, found.begin(), found.end(),
+          [&] (auto& ids) {
+            auto start =
+              static_cast<std::size_t>(&ids - found.data()) * CONFORMED_CHUNK;
+            for(auto& child : std::span(children).subspan(start,
+                std::min(CONFORMED_CHUNK, children.size() - start))) {
+              find_unexpanded(child, ids);
+            }
           });
         for(auto& ids : found) {
           unexpanded.insert(unexpanded.end(), ids.begin(), ids.end());

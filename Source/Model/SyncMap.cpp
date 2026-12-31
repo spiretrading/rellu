@@ -5,6 +5,10 @@
 
 using namespace Rellu;
 
+namespace {
+  constexpr auto SPARE_CAPACITY = std::size_t(4);
+}
+
 SyncMap::SyncMap(const std::map<NodeId, NodeId>& entries) {
   for(auto& entry : entries) {
     emplace(entry.first, entry.second);
@@ -160,9 +164,15 @@ std::pair<SyncMap::Iterator, bool> SyncMap::insert(
     }
     return std::pair(get_iterator(part, index), false);
   }
+  auto& parts = edit().m_parts;
+  if(auto& shared = parts[part].m_chunk; shared.use_count() != 1) {
+    auto copy = std::make_shared<Chunk>();
+    copy->reserve(shared->size() + SPARE_CAPACITY);
+    copy->assign(shared->begin(), shared->end());
+    shared = std::move(copy);
+  }
   auto& chunk = edit(part);
   chunk.insert(chunk.begin() + index, Entry(id, source));
-  auto& parts = m_data->m_parts;
   parts[part].m_first = chunk.front().first;
   ++m_data->m_size;
   if(chunk.size() > CAPACITY) {
