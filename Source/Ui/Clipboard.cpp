@@ -134,8 +134,13 @@ namespace {
       }
       if(group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
-          shape.m_id = NodeId();
+          remap(shape.m_id, mapping);
           auto ids = Mapping();
+          for(auto& id : get_ids(shape.m_layers)) {
+            auto renewed = id;
+            remap(renewed, mapping);
+            ids.emplace(id, renewed);
+          }
           shape.m_layers = renew_ids(shape.m_layers, ids);
         }
       }
@@ -147,6 +152,24 @@ namespace {
           remap(state.m_tree, mapping);
           remap(state.m_sync_map, mapping);
           remap(state.m_overrides, mapping);
+        }
+      }
+    }
+  }
+
+  void add_new_ids(
+      const NodeId& id, const Payload& payload, Mapping& mapping) {
+    mapping.emplace(id, generate_node_id());
+    auto group = std::get_if<Group>(&payload);
+    if(!group || !group->m_mask) {
+      return;
+    }
+    for(auto& shape : group->m_mask->m_shapes) {
+      auto ids = get_ids(shape.m_layers);
+      ids.push_back(shape.m_id);
+      for(auto& id : ids) {
+        if(!id.is_nil()) {
+          mapping.emplace(id, generate_node_id());
         }
       }
     }
@@ -1658,7 +1681,8 @@ class Clipboard::PasteCommand : public Command {
         }
         for(auto& tree : m_content->m_masters) {
           for(auto& entry : tree) {
-            m_localization.emplace(entry.m_header.m_id, generate_node_id());
+            add_new_ids(
+              entry.m_header.m_id, entry.m_payload, m_localization);
           }
         }
       }
@@ -2315,12 +2339,12 @@ class Clipboard::PasteCommand : public Command {
       auto mapping = m_localization;
       for(auto& tree : m_content->m_trees) {
         for(auto& entry : tree.m_nodes) {
-          mapping.emplace(entry.m_header.m_id, generate_node_id());
+          add_new_ids(entry.m_header.m_id, entry.m_payload, mapping);
         }
       }
       for(auto& tree : m_content->m_states) {
         for(auto& entry : tree) {
-          mapping.emplace(entry.m_header.m_id, generate_node_id());
+          add_new_ids(entry.m_header.m_id, entry.m_payload, mapping);
         }
       }
       return mapping;

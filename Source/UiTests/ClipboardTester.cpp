@@ -1106,6 +1106,94 @@ TEST_SUITE("Clipboard") {
     REQUIRE(take_snapshot(other) == pasted);
   }
 
+  TEST_CASE("resized_mask_of_instance") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(board, make_header("Card"), Group());
+      auto shape = MaskShape(Matrix(), RectangleShape(Rect(0, 0, 20, 20)));
+      shape.m_id = generate_node_id();
+      auto group = Group();
+      group.m_mask = Mask(std::vector{shape});
+      auto clip = transaction.append(card, make_header("Clip"), group);
+      transaction.append(
+        clip, make_header("Icon"), make_rectangle_shape(30, 30));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto main = editor.get_selection().get_primary();
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      get_role(document, main).m_component, board, make_translation(0, 100))));
+    auto instance = editor.get_selection().get_primary();
+    auto resize = [&] (const NodeId& id, const Rect& bounds) {
+      auto clip = document.get(id).m_children.front();
+      REQUIRE(editor.execute(make_instance_edit(document, {clip},
+        make_bounds_command(document, clip, bounds, estimate_text_bounds))));
+    };
+    resize(instance, Rect(0, 100, 40, 40));
+    auto get_mask = [] (const Document& document, const NodeId& id) {
+      return find_rendered_node(document, document.get(id).m_children.front())->
+        get_group()->m_mask->m_shapes.front();
+    };
+    auto get_names = [&] (const Document& document, const NodeId& id) {
+      auto& properties = get_role(document, id).m_overrides.m_properties;
+      auto names = properties.find(get_mask(document, id).m_id);
+      return names == properties.end() ? std::vector<std::string>() :
+        names->second;
+    };
+    auto mask = get_mask(document, instance);
+    auto names = std::vector<std::string>{"height", "width"};
+    {
+      auto payload = *document.get(instance).get_group();
+      auto& properties = payload.m_component_instance->m_overrides.m_properties;
+      properties.insert_or_assign(mask.m_id, names);
+      auto transaction = Transaction(document);
+      transaction.replace_payload(instance, payload);
+      transaction.commit();
+    }
+    auto require_kept = [&] (const Document& document, const NodeId& id) {
+      auto copy = get_mask(document, id);
+      REQUIRE(copy.m_transform == mask.m_transform);
+      REQUIRE(copy.m_geometry == mask.m_geometry);
+      REQUIRE(get_names(document, id) == names);
+      auto& role = get_role(document, id);
+      auto& master =
+        document.get_resources().m_components.at(role.m_component).m_master;
+      auto source = role.m_sync_map.find(copy.m_id);
+      REQUIRE(source != role.m_sync_map.end());
+      REQUIRE(source->second == get_mask(document, master).m_id);
+    };
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {instance}, {}, {},
+      XdClipboardSource("A", "C:\\Designs\\A.xd")));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_mask(document, copy).m_id != mask.m_id);
+    require_kept(document, copy);
+    resize(main, Rect(0, 0, 10, 10));
+    require_kept(document, instance);
+    require_kept(document, copy);
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto other_editor = Editor(other);
+    auto target = PasteTarget();
+    target.m_document = "B";
+    REQUIRE(other_editor.execute(clipboard.make_paste_command(target)));
+    copy = other_editor.get_selection().get_primary();
+    require_kept(other, copy);
+    auto pasted = take_snapshot(other);
+    REQUIRE(other_editor.undo());
+    REQUIRE(other_editor.redo());
+    REQUIRE(take_snapshot(other) == pasted);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(other)), reopened);
+    require_kept(reopened, copy);
+  }
+
   TEST_CASE("kept_interior_margins") {
     auto document = Document();
     auto ids = build_test_document(document);
