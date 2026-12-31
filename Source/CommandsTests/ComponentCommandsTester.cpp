@@ -15132,6 +15132,56 @@ TEST_SUITE("ComponentCommands") {
     require_places(hidden, {9, 0});
   }
 
+  TEST_CASE("stack_item_with_own_frame_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto stack = NodeId();
+    auto first = NodeId();
+    {
+      auto transaction = Transaction(document);
+      stack = transaction.append(parts.m_artboard,
+        make_header("Stack", make_translation(20, 100)), Group());
+      auto item = transaction.append(stack,
+        make_header("Item", make_translation(30, 10)), Group());
+      transaction.append(item, make_header("Content", make_translation(25, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.append(item, make_header("Frame"),
+        make_rectangle_shape(40, 20));
+      first = transaction.append(stack, make_header("First"),
+        make_rectangle_shape(20, 30));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{stack}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, stack);
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+    auto item = document.get(copy).m_children.front();
+    auto layers = document.get(item).m_children;
+    {
+      auto transaction = Transaction(document);
+      auto offset = [&] (const NodeId& id, double delta) {
+        auto reference = *document.get(id).get_reference();
+        reference.m_transform =
+          make_translation(0, delta) * get_transform(document, id);
+        transaction.replace_payload(id, reference);
+      };
+      offset(item, -20);
+      for(auto& layer : layers) {
+        offset(layer, 20);
+      }
+      transaction.commit();
+    }
+    auto content = *get_world_bounds(document, layers.front());
+    auto bounds = *get_world_bounds(document, first);
+    history.execute(make_bounds_command(document, first,
+      Rect(bounds.m_x, bounds.m_y, 14, 30), estimate_text_bounds));
+    auto moved = *get_world_bounds(document, layers.front());
+    REQUIRE(moved.m_x == doctest::Approx(content.m_x - 6));
+    REQUIRE(moved.m_y == doctest::Approx(content.m_y));
+  }
+
   TEST_CASE("background_moved_off_content_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

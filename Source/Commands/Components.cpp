@@ -8424,7 +8424,8 @@ namespace {
                 contains(get_overridden(context, node.m_parent),
                   "contentPadding")) ?
             follow_framed(id, source, values->m_header.m_transform) :
-            follow_stacked(id, source, values->m_header.m_transform);
+            follow_stacked(id, source, keep_frame(
+              context, id, source, values->m_header.m_transform));
         }
         if(!followed) {
           return std::nullopt;
@@ -9452,6 +9453,18 @@ namespace {
           return std::nullopt;
         }
         return group->m_stack->m_orientation;
+      }
+
+      Matrix keep_frame(const Context& context, const NodeId& id,
+          const NodeId& source, const Matrix& transform) const {
+        if(!find_stack_axis(id) || is_inserted(id) || is_inserted(source)) {
+          return transform;
+        }
+        auto offset = find_content_offset(context, id);
+        if(is_near(offset.m_x, 0) && is_near(offset.m_y, 0)) {
+          return transform;
+        }
+        return transform * make_translation(-offset.m_x, -offset.m_y);
       }
 
       Matrix follow_stacked(
