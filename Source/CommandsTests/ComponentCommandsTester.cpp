@@ -12323,6 +12323,49 @@ TEST_SUITE("ComponentCommands") {
     require_cells({size, wide, size, size}, {5, 11, 5, 5}, StateId());
   }
 
+  TEST_CASE("reset_wide_instance_in_cell") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      transaction.append(
+        card, make_header("Background"), make_rectangle_shape(60, 30));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto instance = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{instance})));
+    auto grid = made.get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(220, 30)));
+    auto edited = document.get(grid).m_children[1];
+    while(!document.get(edited).get_group()->m_component_instance) {
+      edited = document.get(edited).m_children.front();
+    }
+    history.execute(std::make_unique<RenameCommand>(edited, "Other"));
+    auto settings = *document.get(grid).get_group()->m_repeat_grid;
+    history.execute(make_bounds_command(
+      document, edited, Rect(0, 0, 90, 30), estimate_text_bounds));
+    REQUIRE(get_bounds(document, edited, Matrix())->m_width == 90);
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{edited}));
+    REQUIRE(get_bounds(document, edited, Matrix())->m_width == 60);
+    REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
+    require_xd_form(document);
+    REQUIRE(history.undo());
+    REQUIRE(get_bounds(document, edited, Matrix())->m_width == 90);
+    REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
+    REQUIRE(history.redo());
+    REQUIRE(get_bounds(document, edited, Matrix())->m_width == 60);
+    REQUIRE(*document.get(grid).get_group()->m_repeat_grid == settings);
+  }
+
   TEST_CASE("repeat_grid_instance_background") {
     auto document = Document();
     auto parts = build_parts(document);

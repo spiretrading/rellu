@@ -990,10 +990,17 @@ namespace {
       return false;
     }
     auto grid = *node.get_group()->m_repeat_grid;
+    auto resize = [] (double cell, double before, double after) {
+      if(before > cell && is_near(cell, after)) {
+        return cell;
+      }
+      return cell + after - before;
+    };
     auto& cell_size = original.m_grid.m_cell_size;
     size = Size(
-      cell_size.m_width + size->m_width - original.m_extent.m_width,
-      cell_size.m_height + size->m_height - original.m_extent.m_height);
+      resize(cell_size.m_width, original.m_extent.m_width, size->m_width),
+      resize(
+        cell_size.m_height, original.m_extent.m_height, size->m_height));
     if(is_near(size->m_width, grid.m_cell_size.m_width) &&
         is_near(size->m_height, grid.m_cell_size.m_height)) {
       return false;
