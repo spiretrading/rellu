@@ -23,6 +23,17 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Sets the fill of a single shape other than a line or of a text, unless
+   * it is a gradient, or the background of an artboard.
+   * @param document The document holding the layer.
+   * @param transaction The transaction changing the document.
+   * @param id The layer.
+   * @param fill The fill to set.
+   */
+  void replace_fill(const Document& document, Transaction& transaction,
+    const NodeId& id, const Fill& fill);
+
+  /**
    * Sets the fill of shapes other than lines and of text, and the background
    * of artboards, labelled Change Fill unless given another label. A group's
    * fill is set on the shapes and text within it. A boolean group and its

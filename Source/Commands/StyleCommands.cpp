@@ -98,6 +98,40 @@ std::vector<NodeId> Rellu::extend_to_compounds(const Document& document,
   return targets;
 }
 
+void Rellu::replace_fill(const Document& document, Transaction& transaction,
+    const NodeId& id, const Fill& fill) {
+  auto& node = document.get(id);
+  if(auto shape = node.get_shape()) {
+    if(std::holds_alternative<LineShape>(shape->m_geometry)) {
+      return;
+    }
+    if(shape->m_style.m_fill != fill) {
+      auto payload = *shape;
+      payload.m_style.m_fill = fill;
+      transaction.replace_payload(id, std::move(payload));
+    }
+  } else if(auto text = node.get_text();
+      text && !std::holds_alternative<GradientFill>(fill)) {
+    auto payload = *text;
+    payload.m_style.m_fill = fill;
+    if(auto solid = std::get_if<SolidFill>(&fill)) {
+      payload.m_base_style.m_color = solid->m_color;
+      for(auto& run : payload.m_runs) {
+        run.m_style.m_color = solid->m_color;
+      }
+    }
+    if(payload != *text) {
+      transaction.replace_payload(id, std::move(payload));
+    }
+  } else if(auto artboard = node.get_artboard()) {
+    if(artboard->m_background != fill) {
+      auto payload = *artboard;
+      payload.m_background = fill;
+      transaction.replace_payload(id, std::move(payload));
+    }
+  }
+}
+
 SetFillCommand::SetFillCommand(std::vector<NodeId> nodes, Fill fill) noexcept
   : SetFillCommand(std::move(nodes), std::move(fill), "Change Fill") {}
 
@@ -113,36 +147,7 @@ std::string SetFillCommand::get_label() const {
 
 void SetFillCommand::apply(const Document& document, Transaction& transaction) {
   for(auto& id : get_styled(document, transaction, m_nodes)) {
-    auto& node = document.get(id);
-    if(auto shape = node.get_shape()) {
-      if(std::holds_alternative<LineShape>(shape->m_geometry)) {
-        continue;
-      }
-      if(shape->m_style.m_fill != m_fill) {
-        auto payload = *shape;
-        payload.m_style.m_fill = m_fill;
-        transaction.replace_payload(id, std::move(payload));
-      }
-    } else if(auto text = node.get_text();
-        text && !std::holds_alternative<GradientFill>(m_fill)) {
-      auto payload = *text;
-      payload.m_style.m_fill = m_fill;
-      if(auto solid = std::get_if<SolidFill>(&m_fill)) {
-        payload.m_base_style.m_color = solid->m_color;
-        for(auto& run : payload.m_runs) {
-          run.m_style.m_color = solid->m_color;
-        }
-      }
-      if(payload != *text) {
-        transaction.replace_payload(id, std::move(payload));
-      }
-    } else if(auto artboard = node.get_artboard()) {
-      if(artboard->m_background != m_fill) {
-        auto payload = *artboard;
-        payload.m_background = m_fill;
-        transaction.replace_payload(id, std::move(payload));
-      }
-    }
+    replace_fill(document, transaction, id, m_fill);
   }
 }
 

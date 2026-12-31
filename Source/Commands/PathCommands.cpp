@@ -278,8 +278,7 @@ namespace {
     if(!find_own_style(document.get(id))) {
       return;
     }
-    SetFillCommand(std::vector{id}, style.m_fill).apply(
-      document, transaction);
+    replace_fill(document, transaction, id, style.m_fill);
     auto& node = document.get(id);
     auto payload = node.m_payload;
     if(auto shape = std::get_if<Box<Shape>>(&payload)) {
@@ -600,6 +599,44 @@ void ConvertToPathCommand::apply(
       }
     }
   }
+}
+
+void Rellu::adopt_compound_look(
+    const Document& document, Transaction& transaction, const NodeId& id) {
+  auto compound = static_cast<const Node*>(nullptr);
+  for(auto parent = document.find(document.get(id).m_parent); parent;
+      parent = document.find(parent->m_parent)) {
+    auto rendered = find_rendered_node(document, parent->get_id());
+    if(rendered && get_compound(*rendered)) {
+      compound = rendered;
+      break;
+    }
+  }
+  if(!compound) {
+    return;
+  }
+  auto header = compound->m_header;
+  auto style = compound->get_shape()->m_style;
+  auto adopt = [&] (this auto& self, const NodeId& id) -> void {
+    auto& node = document.get(id);
+    if(!node.get_group()) {
+      apply_look(document, transaction, id, header, style);
+      return;
+    }
+    auto is_instance = get_instance_role(node) != nullptr;
+    auto adopted = node.m_header;
+    adopted.m_opacity = header.m_opacity;
+    adopted.m_blend_mode = header.m_blend_mode;
+    if(adopted != node.m_header) {
+      transaction.replace_header(std::move(adopted));
+    }
+    if(!is_instance) {
+      for(auto& child : std::vector(document.get(id).m_children)) {
+        self(child);
+      }
+    }
+  };
+  adopt(id);
 }
 
 BooleanCommand::BooleanCommand(std::vector<NodeId> nodes,
