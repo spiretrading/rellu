@@ -11023,6 +11023,28 @@ namespace {
           std::max(grid.m_row_count, 1);
       }
 
+      bool refill_grid(const NodeId& id,
+          const std::vector<std::size_t>& vacated, std::size_t capacity) {
+        if(capacity == std::numeric_limits<std::size_t>::max()) {
+          return false;
+        }
+        auto is_refilled = false;
+        for(auto& index : vacated) {
+          auto& cells = m_document->get(id).m_children;
+          if(cells.empty() || cells.size() >= capacity) {
+            break;
+          }
+          auto place = std::min(index, cells.size());
+          auto cell = cells[std::min(place, cells.size() - 1)];
+          auto layers = std::unordered_map<NodeId, NodeId>();
+          auto copy = clone_subtree(
+            *m_document, *m_transaction, cell, id, place, layers);
+          unlink(copy, SyncMap());
+          is_refilled = true;
+        }
+        return is_refilled;
+      }
+
       std::size_t hash_shown(const NodeId& id) const {
         auto hash = std::size_t(0);
         auto add = [&] (std::size_t value) {
@@ -11480,6 +11502,7 @@ namespace {
         }
         auto count = m_document->get_modification_count();
         auto is_adopted = false;
+        auto vacated = std::vector<std::size_t>();
         for(auto i = std::size_t(0); i != layers.size(); ++i) {
           auto& child = layers[i];
           if(is_adopted || !mirrored[i].m_is_known &&
@@ -11509,8 +11532,13 @@ namespace {
             invalidate(context);
           } else {
             remove_copy(context, child);
+            vacated.push_back(i);
           }
           is_changed = true;
+        }
+        if(!vacated.empty() && refill_grid(id, vacated, capacity ?
+            *capacity : find_own_capacity(context, id, source))) {
+          is_filled = true;
         }
         if(!inserted.empty() || is_changed) {
           update_sync_map(context, inserted, false);

@@ -1296,6 +1296,83 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(background.m_y == doctest::Approx(content.m_y - 4));
   }
 
+  TEST_CASE("wider_repeat_grid_of_copy_when_main_grid_narrows") {
+    for(auto width : {5, 3}) {
+      CAPTURE(width);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto board = NodeId();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        board = transaction.append(parts.m_artboard,
+          make_header("Board", make_translation(20, 100)), Group());
+        card = transaction.append(board, make_header("Card"), Group());
+        transaction.append(
+          card, make_header("Box"), make_rectangle_shape(50, 30));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{card})));
+      auto grid = made.get_grid();
+      auto resize = [&] (const NodeId& grid, int columns) {
+        auto& repeat =
+          *resolve_node(document, grid).get_group()->m_repeat_grid;
+        return std::make_unique<ResizeRepeatGridCommand>(grid, Size(
+          columns * (repeat.m_cell_size.m_width + repeat.m_column_spacing) -
+            repeat.m_column_spacing, repeat.m_cell_size.m_height));
+      };
+      history.execute(resize(grid, 4));
+      auto component = make_component(history, board);
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 300);
+      auto wide = document.get(copy).m_children.front();
+      edit(history, wide, resize(wide, width));
+      wide = document.get(copy).m_children.front();
+      auto require_kept = [&] {
+        auto& repeat =
+          *resolve_node(document, wide).get_group()->m_repeat_grid;
+        REQUIRE(repeat.m_column_count == width);
+        REQUIRE(repeat.m_row_count == 1);
+        auto& cells = document.get(wide).m_children;
+        REQUIRE(static_cast<int>(cells.size()) == width);
+        auto pitch = repeat.m_cell_size.m_width + repeat.m_column_spacing;
+        auto left = get_world_transform(document, cells.front()).m_tx;
+        for(auto i = std::size_t(0); i != cells.size(); ++i) {
+          auto place = get_world_transform(document, cells[i]);
+          REQUIRE(place.m_tx == doctest::Approx(left + i * pitch));
+          auto& children = document.get(cells[i]).m_children;
+          REQUIRE(children.size() == 1);
+          REQUIRE(get_bounds(document, children.front(), Matrix())->
+            get_size() == Size(50, 30));
+        }
+      };
+      auto cells = document.get(wide).m_children;
+      require_kept();
+      history.execute(resize(grid, 1));
+      REQUIRE(document.get(grid).m_children.size() == 1);
+      require_kept();
+      auto narrowed = document.get(wide).m_children;
+      REQUIRE(narrowed.front() == cells.front());
+      REQUIRE(history.undo());
+      REQUIRE(document.get(grid).m_children.size() == 4);
+      REQUIRE(document.get(wide).m_children == cells);
+      require_kept();
+      REQUIRE(history.redo());
+      REQUIRE(document.get(wide).m_children == narrowed);
+      require_kept();
+      history.execute(resize(grid, 2));
+      REQUIRE(document.get(grid).m_children.size() == 2);
+      require_kept();
+      history.execute(std::make_unique<ResetOverridesCommand>(
+        std::vector{copy}));
+      auto shown = document.get(copy).m_children.front();
+      auto reset = resolve_node(document, shown).get_group()->m_repeat_grid;
+      REQUIRE(reset->m_column_count == 2);
+    }
+  }
+
   TEST_CASE("make_component") {
     auto document = Document();
     auto parts = build_parts(document);
