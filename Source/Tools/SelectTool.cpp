@@ -715,8 +715,8 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
     m_gesture = Gesture::BADGE;
     return;
   }
-  if(!is_control(modifiers)) {
-    auto is_grid = !m_layout_handles.get_grid(context).is_nil();
+  if(auto is_grid = !m_layout_handles.get_grid(context).is_nil();
+      is_grid || !is_control(modifiers)) {
     if(is_grid && m_handles.press(context, event)) {
       m_gesture = Gesture::HANDLE;
       return;
