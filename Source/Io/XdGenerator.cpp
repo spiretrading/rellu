@@ -1125,6 +1125,14 @@ XdGenerator::XdGenerator(const Document& document, XdTextLayout layout)
     m_flows.emplace(flow.m_artboard, &flow);
   }
   find_inherited();
+  if(!m_inherited.empty()) {
+    for(auto& entry : m_interactions) {
+      std::ranges::stable_partition(
+        entry.second, [&] (const auto& interaction) {
+          return !m_inherited.contains(interaction->m_id);
+        });
+    }
+  }
 }
 
 const Document& XdGenerator::get_document() const {
