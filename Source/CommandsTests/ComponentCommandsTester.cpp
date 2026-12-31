@@ -15012,6 +15012,71 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("aligned_items_of_stack_with_changed_copy") {
+    for(auto is_nested : {false, true}) {
+      CAPTURE(is_nested);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      auto items = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::VERTICAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 7; i >= 0; --i) {
+          items.push_back(transaction.append(
+            list, make_header("Item", make_translation(0, 14 * i)),
+            make_rectangle_shape(30, 13)));
+          if(i != 7) {
+            payload.m_stack->m_spacing.emplace(items.back(), 1);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      if(is_nested) {
+        auto outer = make_component(history, copy);
+        auto outer_copy =
+          add_instance(history, outer, parts.m_artboard, 0, 500);
+        copy = document.get(outer_copy).m_children.front();
+      }
+      auto copy_list = document.get(copy).m_children.front();
+      for(auto i = 3; i != 7; ++i) {
+        edit(history, copy_list, std::make_unique<SetOpacityCommand>(
+          std::vector{document.get(copy_list).m_children[i]}, 0.5));
+      }
+      auto copies = document.get(copy_list).m_children;
+      auto require_order = [&] (const std::vector<int>& order) {
+        for(auto i = 0; i != 8; ++i) {
+          auto place = make_translation(0, 14 * (7 - i));
+          auto item = document.get(list).m_children[i];
+          REQUIRE(item == items[order[i]]);
+          REQUIRE(get_transform(document, item) == place);
+          item = document.get(copy_list).m_children[i];
+          REQUIRE(item == copies[order[i]]);
+          REQUIRE(get_transform(document, item) == place);
+        }
+      };
+      require_order({0, 1, 2, 3, 4, 5, 6, 7});
+      history.execute(std::make_unique<AlignCommand>(
+        std::vector{items[0], items[6]}, ObjectAlignment::MIDDLE,
+        estimate_text_bounds));
+      require_order({1, 2, 0, 6, 3, 4, 5, 7});
+      REQUIRE(history.undo());
+      require_order({0, 1, 2, 3, 4, 5, 6, 7});
+    }
+  }
+
   TEST_CASE("background_moved_off_content_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

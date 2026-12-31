@@ -1581,6 +1581,44 @@ namespace {
     return NodeId();
   }
 
+  NodeId find_mirrored_layout(const Document& document, const NodeId& id) {
+    auto role = get_instance_role(document.get(id));
+    return role ? get_source_tree(document, *role) :
+      find_mirror(document, id);
+  }
+
+  bool follow_order(
+      Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto source = find_mirrored_layout(document, id);
+    auto node = source == id ? nullptr : document.find(source);
+    auto record = node ? find_original(context, originals, source) : nullptr;
+    if(!record || record->m_children == node->m_children) {
+      return false;
+    }
+    auto children = document.get(id).m_children;
+    auto copies = std::unordered_map<NodeId, NodeId>();
+    auto previous = std::vector<NodeId>();
+    for(auto& child : children) {
+      previous.push_back(find_mirror(document, child));
+      copies.emplace(previous.back(), child);
+    }
+    if(previous != record->m_children ||
+        previous.size() != node->m_children.size()) {
+      return false;
+    }
+    auto order = std::vector<NodeId>();
+    for(auto& child : node->m_children) {
+      auto copy = copies.find(child);
+      if(copy == copies.end()) {
+        return false;
+      }
+      order.push_back(copy->second);
+    }
+    reorder(context, id, order);
+    return true;
+  }
+
   NodeId find_shown_source(const Document& document, const NodeId& id) {
     auto source = id;
     for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
@@ -4294,14 +4332,11 @@ namespace {
       }
 
       NodeId find_mirrored_stack(const NodeId& id) const {
-        auto& node = m_document->get(id);
-        auto group = node.get_group();
+        auto group = m_document->get(id).get_group();
         if(!group || !group->m_stack) {
           return NodeId();
         }
-        auto role = get_instance_role(node);
-        auto source = role ? get_source_tree(*m_document, *role) :
-          find_mirror(*m_document, id);
+        auto source = find_mirrored_layout(*m_document, id);
         return source != id && m_analysis->m_entries.contains(source) ?
           source : NodeId();
       }
@@ -5017,6 +5052,8 @@ namespace {
           }
           auto plan = StackPlan();
           plan.m_is_copied = !entry.m_is_changed;
+          auto is_reordered = entry.m_is_changed &&
+            follow_order(context, originals, id);
           auto is_hidden = false;
           if(!is_new_layout(context, originals, id, payload)) {
             is_hidden = entry.m_is_changed && !is_shown(document, id);
@@ -5037,7 +5074,7 @@ namespace {
                 plan.m_frozen.insert(holder->get_id());
               }
             }
-            if(!has_arrival(analysis, *node)) {
+            if(!is_reordered && !has_arrival(analysis, *node)) {
               for(auto& item : entry.m_translated) {
                 if(!entry.m_reshaped.contains(item)) {
                   plan.m_moved.insert(item);
