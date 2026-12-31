@@ -1650,7 +1650,8 @@ class Clipboard::PasteCommand : public Command {
         PasteTarget target, bool is_import) noexcept
       : m_content(std::move(content)),
         m_target(std::move(target)),
-        m_is_import(is_import) {}
+        m_is_import(is_import),
+        m_is_detached(false) {}
 
     std::string get_label() const override {
       if(m_is_import) {
@@ -1666,14 +1667,14 @@ class Clipboard::PasteCommand : public Command {
       m_roots.clear();
       m_kept.clear();
       m_mains.clear();
-      if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
-          m_content->m_sources.end(), [&] (const auto& source) {
-            return !document.find(source);
-          })) {
+      if(m_content->m_detached) {
         m_content = m_content->m_detached;
+        m_is_detached = true;
       }
       auto is_intact = m_content->m_anchored.empty() &&
-        (!is_same_document() || is_unchanged_since_copy(document));
+        (!is_same_document() || (m_is_detached ?
+          are_components_unchanged(document) :
+          is_unchanged_since_copy(document)));
       if(!m_content->m_source.empty() && !m_target.m_document.empty() &&
           m_content->m_source != m_target.m_document) {
         for(auto& component : m_content->m_components) {
@@ -1850,6 +1851,7 @@ class Clipboard::PasteCommand : public Command {
     std::shared_ptr<const Content> m_content;
     PasteTarget m_target;
     bool m_is_import;
+    bool m_is_detached;
     std::vector<NodeId> m_copies;
     std::vector<NodeId> m_pasted_masters;
     Mapping m_localization;
