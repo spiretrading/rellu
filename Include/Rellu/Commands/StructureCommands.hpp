@@ -409,6 +409,7 @@ namespace Rellu {
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
+      std::vector<NodeId> get_kept_interiors() const override;
 
     private:
       std::vector<NodeId> m_nodes;
@@ -417,6 +418,7 @@ namespace Rellu {
       std::optional<Rect> m_view;
       std::vector<NodeId> m_copies;
       std::unordered_map<NodeId, NodeId> m_mapping;
+      std::vector<NodeId> m_kept;
   };
 }
 

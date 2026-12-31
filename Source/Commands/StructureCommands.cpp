@@ -1054,6 +1054,7 @@ void DuplicateCommand::apply(
     const Document& document, Transaction& transaction) {
   m_copies.clear();
   m_mapping.clear();
+  m_kept.clear();
   auto roots = get_top_level(document, m_nodes);
   std::erase_if(roots, [&] (const auto& id) {
     return is_tree_root(document, id);
@@ -1127,6 +1128,7 @@ void DuplicateCommand::apply(
   if(m_mode == DuplicateMode::CLONE) {
     return;
   }
+  m_kept = find_kept_interiors(document, m_copies);
   for(auto& copy : m_copies) {
     if(!is_placed) {
       name_copy(document, transaction, copy, false);
@@ -1148,4 +1150,8 @@ void DuplicateCommand::apply(
 
 std::optional<std::vector<NodeId>> DuplicateCommand::get_selection() const {
   return m_copies;
+}
+
+std::vector<NodeId> DuplicateCommand::get_kept_interiors() const {
+  return m_kept;
 }

@@ -1680,12 +1680,8 @@ class Clipboard::PasteCommand : public Command {
           }
         }
       }
-      if(is_intact && m_localization.empty() && m_pasted_masters.empty() &&
-          std::ranges::none_of(m_roots, [&] (const auto& root) {
-            return has_dangling(document, root) ||
-              is_in_instance_or_grid(document, document.get(root).m_parent);
-          })) {
-        m_kept = find_kept_interiors(document);
+      if(is_intact && m_localization.empty() && m_pasted_masters.empty()) {
+        m_kept = find_kept_interiors(document, m_roots);
       }
       resync_dangling(document, transaction);
       for(auto& copy : m_copies) {
@@ -1700,34 +1696,17 @@ class Clipboard::PasteCommand : public Command {
       return m_kept;
     }
 
-    static bool has_dangling(const Document& document, const NodeId& id) {
-      auto& node = document.get(id);
-      if(auto reference = node.get_reference();
-          reference && !document.find(reference->m_source)) {
-        return true;
-      }
-      if(auto role = get_instance_role(node);
-          role && std::ranges::any_of(role->m_states, [&] (const auto& state) {
-            return is_dangling_state(document, state);
-          })) {
-        return true;
-      }
-      return std::ranges::any_of(node.m_children, [&] (const auto& child) {
-        return has_dangling(document, child);
-      });
-    }
-
     static bool is_dangling_state(
         const Document& document, const ComponentState& state) {
       return document.find(state.m_tree) &&
-        has_dangling(document, state.m_tree);
+        has_dangling_reference(document, state.m_tree);
     }
 
     static bool has_dangling_children(
         const Document& document, const NodeId& id) {
       return std::ranges::any_of(document.get(id).m_children,
         [&] (const auto& child) {
-          return has_dangling(document, child);
+          return has_dangling_reference(document, child);
         });
     }
 
@@ -1740,7 +1719,7 @@ class Clipboard::PasteCommand : public Command {
         auto id = pending.back();
         pending.pop_back();
         auto node = document.find(id);
-        if(!node || !has_dangling(document, id)) {
+        if(!node || !has_dangling_reference(document, id)) {
           continue;
         }
         if(node->get_reference() &&
@@ -1946,29 +1925,6 @@ class Clipboard::PasteCommand : public Command {
         }
       }
       return false;
-    }
-
-    std::vector<NodeId> find_kept_interiors(const Document& document) const {
-      auto kept = m_roots;
-      auto pending = m_roots;
-      auto visited = std::unordered_set<NodeId>();
-      while(!pending.empty()) {
-        auto id = pending.back();
-        pending.pop_back();
-        auto& node = document.get(id);
-        if(auto role = get_instance_role(node)) {
-          for(auto& state : role->m_states) {
-            if(document.find(state.m_tree) &&
-                visited.insert(state.m_tree).second) {
-              kept.push_back(state.m_tree);
-              pending.push_back(state.m_tree);
-            }
-          }
-        }
-        pending.insert(
-          pending.end(), node.m_children.begin(), node.m_children.end());
-      }
-      return kept;
     }
 
     static bool is_mapped(const Mapping& mapping, const NodeId& id) {

@@ -351,6 +351,26 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns whether a node, one of its descendants or a state tree of the
+   * component instances among them refers to a node that is missing.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool has_dangling_reference(const Document& document, const NodeId& id);
+
+  /**
+   * Returns the nodes whose contents stay as copied when nodes are copied
+   * within their document, as Adobe XD leaves the inside of a copy.
+   * @param document The document holding the copies.
+   * @param copies The copies.
+   * @return The copies and the state trees of the component instances among
+   *         them and their descendants, or none if a copy lies in a
+   *         component instance or a repeat grid or refers to a missing node.
+   */
+  std::vector<NodeId> find_kept_interiors(
+    const Document& document, const std::vector<NodeId>& copies);
+
+  /**
    * Returns the name Adobe XD gives a new instance of a component: the
    * name of a main component named by the user, otherwise the component's
    * name followed by an en dash and one more than the largest such number

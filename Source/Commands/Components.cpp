@@ -2155,6 +2155,64 @@ std::unique_ptr<Command> Rellu::make_instance_edit(const Document& document,
   return std::make_unique<InstanceEditCommand>(targets, std::move(command));
 }
 
+bool Rellu::has_dangling_reference(
+    const Document& document, const NodeId& id) {
+  auto& node = document.get(id);
+  if(auto reference = node.get_reference();
+      reference && !document.find(reference->m_source)) {
+    return true;
+  }
+  if(auto role = get_instance_role(node);
+      role && std::ranges::any_of(role->m_states, [&] (const auto& state) {
+        return document.find(state.m_tree) &&
+          has_dangling_reference(document, state.m_tree);
+      })) {
+    return true;
+  }
+  return std::ranges::any_of(node.m_children, [&] (const auto& child) {
+    return has_dangling_reference(document, child);
+  });
+}
+
+std::vector<NodeId> Rellu::find_kept_interiors(
+    const Document& document, const std::vector<NodeId>& copies) {
+  auto is_nested = [&] (const auto& copy) {
+    for(auto node = document.find(document.get(copy).m_parent); node;
+        node = document.find(node->m_parent)) {
+      if(auto group = node->get_group(); group &&
+          (group->m_component_instance || group->m_repeat_grid)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if(std::ranges::any_of(copies, [&] (const auto& copy) {
+        return is_nested(copy) || has_dangling_reference(document, copy);
+      })) {
+    return {};
+  }
+  auto kept = copies;
+  auto pending = copies;
+  auto visited = std::unordered_set<NodeId>();
+  while(!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    auto& node = document.get(id);
+    if(auto role = get_instance_role(node)) {
+      for(auto& state : role->m_states) {
+        if(document.find(state.m_tree) &&
+            visited.insert(state.m_tree).second) {
+          kept.push_back(state.m_tree);
+          pending.push_back(state.m_tree);
+        }
+      }
+    }
+    pending.insert(
+      pending.end(), node.m_children.begin(), node.m_children.end());
+  }
+  return kept;
+}
+
 std::string Rellu::make_instance_name(
     const Document& document, const ComponentId& component) {
   auto& components = document.get_resources().m_components;
