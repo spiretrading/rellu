@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <variant>
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -20,6 +21,11 @@ namespace {
 
   Point round_point(Point point) {
     return Point(std::round(point.m_x), std::round(point.m_y));
+  }
+
+  bool is_compound(const Node* node) {
+    auto shape = node ? node->get_shape() : nullptr;
+    return shape && std::holds_alternative<CompoundShape>(shape->m_geometry);
   }
 
   struct StackPlace {
@@ -511,7 +517,7 @@ NodeId Rellu::find_drawing_parent(const ToolContext& context, Point point) {
       if(group->m_repeat_grid && current == container) {
         return find_drawing_parent(document, point);
       }
-    } else if(!node->get_artboard()) {
+    } else if(!node->get_artboard() && !is_compound(rendered)) {
       return find_drawing_parent(document, point);
     }
     current = node->m_parent;
