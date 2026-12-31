@@ -14294,6 +14294,63 @@ TEST_SUITE("ComponentCommands") {
     require_moved();
   }
 
+  TEST_CASE("stack_and_padding_changed_within_state") {
+    for(auto is_stacked : {true, false}) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      auto stack = [&] (bool is_on) {
+        history.execute(std::make_unique<SetStackCommand>(
+          std::vector{parts.m_group}, is_on ?
+            std::optional(Orientation::VERTICAL) : std::nullopt,
+          estimate_text_bounds));
+        history.execute(std::make_unique<SetPaddingCommand>(
+          std::vector{parts.m_group}, is_on, estimate_text_bounds));
+      };
+      stack(is_stacked);
+      auto component = make_component(history, parts.m_group);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 20);
+      auto& stored = document.get_resources().m_components.at(component);
+      auto roots = std::vector{parts.m_group, copy, stored.m_master};
+      auto layouts = std::vector<Group>();
+      for(auto& root : roots) {
+        layouts.push_back(*document.get(root).get_group());
+      }
+      auto state = static_cast<const AddStateCommand&>(*history.execute(
+        std::make_unique<AddStateCommand>(
+          component, "On", StateKind::NEW))).get_state();
+      stack(!is_stacked);
+      auto tree = stored.m_states.front().m_tree;
+      auto changed = *document.get(tree).get_group();
+      REQUIRE(static_cast<bool>(changed.m_stack) == !is_stacked);
+      auto require_layout = [&] (const Group& group, const Group& expected) {
+        REQUIRE(group.m_padding == expected.m_padding);
+        REQUIRE(static_cast<bool>(group.m_stack) ==
+          static_cast<bool>(expected.m_stack));
+        if(group.m_stack) {
+          REQUIRE(
+            group.m_stack->m_orientation == expected.m_stack->m_orientation);
+          REQUIRE(group.m_stack->m_padding == expected.m_stack->m_padding);
+          REQUIRE(group.m_stack->m_spacing.size() ==
+            expected.m_stack->m_spacing.size());
+        }
+      };
+      require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+        std::vector{parts.m_group}, StateId()));
+      for(auto i = std::size_t(0); i != roots.size(); ++i) {
+        require_layout(*document.get(roots[i]).get_group(), layouts[i]);
+      }
+      require_layout(*document.get(tree).get_group(), changed);
+      require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+        std::vector{parts.m_group}, state));
+      require_layout(*document.get(parts.m_group).get_group(), changed);
+      require_layout(*document.get(stored.m_master).get_group(), layouts[2]);
+      require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+      require_layout(*document.get(copy).get_group(), changed);
+    }
+  }
+
   TEST_CASE("layer_moved_between_instances") {
     auto document = Document();
     auto parts = build_parts(document);

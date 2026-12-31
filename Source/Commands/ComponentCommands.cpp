@@ -804,6 +804,7 @@ namespace {
             m_role.m_overrides.m_properties.emplace(m_instance, root_names);
           }
         }
+        auto group = *m_document->get(m_instance).get_group();
         if(auto values = resolve_node(*m_document, tree)) {
           auto root = m_document->get(m_instance);
           if(is_switched) {
@@ -815,18 +816,9 @@ namespace {
               root.m_header != m_document->get(m_instance).m_header) {
             m_transaction->replace_header(root.m_header);
           }
+          take_layout(group, *root.get_group(), *values);
         }
-        auto group = *m_document->get(m_instance).get_group();
         group.m_component_instance = m_role;
-        if(m_is_kept && group.m_stack) {
-          auto& spacing = group.m_stack->m_spacing;
-          for(auto& [layer, copy] : m_renamed) {
-            if(auto margin = spacing.extract(layer)) {
-              margin.key() = copy;
-              spacing.insert(std::move(margin));
-            }
-          }
-        }
         keep_margins(m_instance, group);
         m_transaction->replace_payload(m_instance, std::move(group));
         for(auto& interaction : m_interactions) {
@@ -1003,6 +995,32 @@ namespace {
             return;
           }
         }
+      }
+
+      void take_layout(
+          Group& group, const Group& root, const Node& source) const {
+        auto spacing = std::map<NodeId, double>();
+        if(group.m_stack) {
+          for(auto& [layer, margin] : group.m_stack->m_spacing) {
+            auto copy = m_renamed.find(layer);
+            auto& id = copy == m_renamed.end() ? layer : copy->second;
+            if(std::ranges::contains(m_role.m_overrides.m_added, id)) {
+              spacing.emplace(id, margin);
+            }
+          }
+        }
+        group.m_stack = root.m_stack;
+        group.m_padding = root.m_padding;
+        auto source_group = source.get_group();
+        if(!group.m_stack || !source_group || !source_group->m_stack) {
+          return;
+        }
+        for(auto& [layer, margin] : source_group->m_stack->m_spacing) {
+          if(auto built = m_built.find(layer); built != m_built.end()) {
+            spacing.emplace(built->second, margin);
+          }
+        }
+        group.m_stack->m_spacing = std::move(spacing);
       }
 
       void keep_margins(const NodeId& id, Group& group) const {
