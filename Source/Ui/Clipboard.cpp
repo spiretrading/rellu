@@ -2084,7 +2084,7 @@ class Clipboard::PasteCommand : public Command {
       auto placement = place(document, target);
       auto mapping = make_mapping();
       auto& trees = m_content->m_trees;
-      auto namer = std::optional<std::string>();
+      auto namer = CopyNamer();
       auto copies = std::vector<NodeId>();
       auto stacked = std::unordered_map<NodeId, std::size_t>();
       auto cells = std::unordered_map<NodeId, std::vector<NodeId>>();
@@ -2137,7 +2137,7 @@ class Clipboard::PasteCommand : public Command {
           insert_descendants(
             transaction, anchor(tree.m_nodes, transform), mapping);
         }
-        name_copy(document, transaction, id, is_kept);
+        namer.name(document, transaction, id, is_kept);
         copies.push_back(id);
         m_roots.push_back(id);
       }
@@ -2273,6 +2273,7 @@ class Clipboard::PasteCommand : public Command {
           document, m_target.m_selection, *m_target.m_view, *bounds);
         offset = Point(placed.m_x - bounds->m_x, placed.m_y - bounds->m_y);
       }
+      auto namer = CopyNamer();
       auto mapping = make_mapping();
       for(auto& tree : trees) {
         if(!Content::is_artboard(tree)) {
@@ -2292,7 +2293,7 @@ class Clipboard::PasteCommand : public Command {
         auto id = transaction.insert(NodeId(), get_artboard_index(document),
           std::move(copy.first), std::move(copy.second));
         insert_descendants(transaction, tree.m_nodes, mapping);
-        name_copy(document, transaction, id, false);
+        namer.name(document, transaction, id, false);
         m_copies.push_back(id);
         m_roots.push_back(id);
       }

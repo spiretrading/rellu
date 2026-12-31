@@ -1142,6 +1142,40 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("duplicated_instance_names") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instances = std::vector<NodeId>();
+    auto numbers = std::vector<int>({4, 9, 2});
+    for(auto& number : numbers) {
+      instances.push_back(add_instance(
+        history, component, parts.m_artboard, 200 + 10 * number, 20));
+    }
+    auto base =
+      document.get_resources().m_components.at(component).m_name +
+      " \xE2\x80\x93 ";
+    {
+      auto transaction = Transaction(document);
+      for(auto i = std::size_t(0); i != instances.size(); ++i) {
+        auto header = document.get(instances[i]).m_header;
+        header.m_name = base + std::to_string(numbers[i]);
+        header.m_has_custom_name = false;
+        transaction.replace_header(std::move(header));
+      }
+      transaction.commit();
+    }
+    auto command =
+      history.execute(std::make_unique<DuplicateCommand>(instances));
+    auto copies = static_cast<const DuplicateCommand&>(*command).get_copies();
+    REQUIRE(copies.size() == 3);
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      REQUIRE(document.get(copies[i]).m_header.m_name ==
+        base + std::to_string(10 + i));
+    }
+  }
+
   TEST_CASE("make_component") {
     auto document = Document();
     auto parts = build_parts(document);

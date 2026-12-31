@@ -1129,9 +1129,10 @@ void DuplicateCommand::apply(
     return;
   }
   m_kept = find_kept_interiors(document, m_copies);
+  auto namer = CopyNamer();
   for(auto& copy : m_copies) {
     if(!is_placed) {
-      name_copy(document, transaction, copy, false);
+      namer.name(document, transaction, copy, false);
     }
     auto& node = document.get(copy);
     if(auto artboard = node.get_artboard()) {

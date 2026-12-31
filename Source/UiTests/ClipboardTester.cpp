@@ -961,6 +961,37 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get_children(ids.m_artboard).size() == 4);
   }
 
+  TEST_CASE("pasted_instance_names") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& component =
+      document.get_resources().m_components.at(ids.m_component);
+    auto base = component.m_name + " \xE2\x80\x93 ";
+    auto rename = [&] (const NodeId& id, int number) {
+      auto transaction = Transaction(document);
+      auto header = document.get(id).m_header;
+      header.m_name = base + std::to_string(number);
+      header.m_has_custom_name = false;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    };
+    rename(ids.m_instance, 3);
+    auto higher = static_cast<const DuplicateCommand&>(*editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{ids.m_instance}))).
+        get_copies().front();
+    rename(higher, 9);
+    auto clipboard = Clipboard();
+    auto instances = std::vector{ids.m_instance, higher};
+    REQUIRE(clipboard.copy(document, instances));
+    REQUIRE(editor.execute(std::make_unique<DeleteCommand>(instances)));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_nodes();
+    REQUIRE(pasted.size() == 2);
+    REQUIRE(document.get(pasted[0]).m_header.m_name == base + "4");
+    REQUIRE(document.get(pasted[1]).m_header.m_name == base + "10");
+  }
+
   TEST_CASE("kept_interior") {
     auto document = Document();
     auto ids = build_test_document(document);
