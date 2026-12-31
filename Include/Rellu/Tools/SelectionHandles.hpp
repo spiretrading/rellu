@@ -34,7 +34,8 @@ namespace Rellu {
    * RADIUS_HANDLE_SIDE also shows a corner radius handle inside each
    * corner, as far from both sides as the corner's radius, at least
    * RADIUS_HANDLE_INSET, hiding one of two handles within RADIUS_OVERLAP of
-   * each other. Dragging one rounds every corner alike, or only its own
+   * each other and a handle reaching a resize handle or the opposite side.
+   * Dragging one rounds every corner alike, or only its own
    * corner while Alt is held, to the radius it showed plus the larger of
    * the drag's inward components, showing only that handle once it moves.
    * A single polygon shows a corner radius handle on its first corner's

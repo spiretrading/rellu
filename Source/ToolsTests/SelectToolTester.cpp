@@ -1166,6 +1166,14 @@ TEST_SUITE("SelectTool") {
       std::vector{board.m_rectangle}, 0)));
     drag(tools, Point(414, 164), Point(460, 210), Qt::AltModifier);
     REQUIRE(get_radii() == CornerRadii(50, 0, 0, 0));
+    auto count_dots = [&] {
+      return std::ranges::count(
+        tools.draw().m_shapes, 1.5, &OverlayShape::m_radius);
+    };
+    REQUIRE(count_dots() == 3);
+    REQUIRE(editor.execute(std::make_unique<SetCornerRadiusCommand>(
+      std::vector{board.m_rectangle}, CornerRadii(40, 0, 0, 0))));
+    REQUIRE(count_dots() == 4);
     editor.get_selection().select(board.m_locked);
     REQUIRE(get_handle_centers(tools.draw()).empty());
   }
