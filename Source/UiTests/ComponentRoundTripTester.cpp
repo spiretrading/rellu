@@ -4114,6 +4114,16 @@ TEST_SUITE("ComponentRoundTrip") {
     auto fill = find_layer(document, filled, "Plate");
     execute(editor, fill, std::make_unique<SetFillCommand>(
       std::vector{fill}, SolidFill(make_color(0, 255, 0))));
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    auto shown = find_layer(document, main, "Plate");
+    execute(editor, shown, std::make_unique<SetFillCommand>(
+      std::vector{shown}, SolidFill(make_color(0, 0, 255))));
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
     auto before = Document();
     import_xd(XdPackage(write_xd(document)), before);
     auto plate = find_layer(document, main, "Plate");
@@ -4123,13 +4133,18 @@ TEST_SUITE("ComponentRoundTrip") {
       find_rendered_node(document, main)->get_group()->m_padding->m_padding;
     REQUIRE(padding.m_top == doctest::Approx(
       30 * std::sin(0.4) + 15 * std::cos(0.4) - 10));
-    for(auto& copy : {plain, filled}) {
+    for(auto& copy : {plain, filled, tree}) {
       REQUIRE(get_transform(document, find_layer(document, copy, "Plate")) ==
         get_transform(document, plate));
       REQUIRE(find_rendered_node(document, copy)->get_group()->m_padding->
         m_padding == padding);
     }
     require_round_trip(document);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{plain}, state));
+    REQUIRE(get_transform(document, find_layer(document, plain, "Plate")) ==
+      get_transform(document, plate));
+    REQUIRE(editor.undo());
     REQUIRE(editor.undo());
     require_same_file(document, before);
   }

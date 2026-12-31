@@ -1593,6 +1593,55 @@ namespace {
     return true;
   }
 
+  NodeId find_state_source(const Document& document, const NodeId& id) {
+    auto root = id;
+    while(!document.get(root).m_parent.is_nil()) {
+      root = document.get(root).m_parent;
+    }
+    if(document.is_on_canvas(root)) {
+      return NodeId();
+    }
+    for(auto& entry : document.get_resources().m_components) {
+      for(auto& state : entry.second.m_states) {
+        if(state.m_tree == root) {
+          auto source = state.m_sync_map.find(id);
+          return source == state.m_sync_map.end() ? NodeId() : source->second;
+        }
+      }
+    }
+    return NodeId();
+  }
+
+  bool is_rotation_followed(const Context& context,
+      const Originals& originals, const LayoutOptions& options,
+      const NodeId& id) {
+    auto& document = *context.m_document;
+    auto& node = document.get(id);
+    if(options.m_padded.contains(id) || node.m_children.size() < 2) {
+      return false;
+    }
+    auto& background = node.m_children.front();
+    auto transform = get_transform(document, background);
+    if(transform.m_b == 0 && transform.m_c == 0) {
+      return false;
+    }
+    auto main = find_followed_main(document, options, background);
+    if(main.is_nil()) {
+      auto source = find_state_source(document, background);
+      if(!source.is_nil()) {
+        main = find_followed_main(document, options, source);
+      }
+    }
+    auto record =
+      main.is_nil() ? nullptr : find_original(context, originals, main);
+    if(record) {
+      record = find_original_source(context, originals, record);
+    }
+    auto group = record ? record->get_group() : nullptr;
+    return group && group->m_padding &&
+      group->m_padding->m_padding == node.get_group()->m_padding->m_padding;
+  }
+
   bool is_background_edited(const Context& context,
       const Originals& originals, const LayoutOptions& options,
       const NodeId& id) {
@@ -4371,7 +4420,8 @@ namespace {
         } else if(payload.m_padding && entry.m_is_changed) {
           if(is_background_edited(context, originals, options, id)) {
             derive_padding(context, id);
-          } else if(!follow_main_padding(context, options, id)) {
+          } else if(!follow_main_padding(context, options, id) &&
+              !is_rotation_followed(context, originals, options, id)) {
             arrange_padding(context, id,
               baseline != baselines.end() ? &baseline->second : nullptr);
           }
