@@ -6760,9 +6760,11 @@ namespace {
           mask = mask & CONTENT_CHANGES | *changes;
         }
         auto recorded = mask;
+        auto copies = std::vector<Context>();
         while(context && (context->m_kind == ContextKind::INSTANCE ||
             context->m_kind == ContextKind::COPY)) {
           record_override(*context, id, recorded);
+          copies.push_back(*context);
           recorded = mask & PROPERTY_CHANGES;
           context = find_outer_context(*context);
         }
@@ -6771,6 +6773,9 @@ namespace {
         }
         if(context->m_kind == ContextKind::MAIN) {
           if(unedited.contains(context->m_root)) {
+            for(auto& copy : copies) {
+              unlink_outside(copy);
+            }
             unlink_outside(*context);
             return;
           }

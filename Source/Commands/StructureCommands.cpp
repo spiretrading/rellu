@@ -589,12 +589,13 @@ std::vector<NodeId> Rellu::find_left_mains(const Document& document,
   auto mains = std::vector<NodeId>();
   for(auto& id : nodes) {
     auto instance = find_instance(document, document.get(id).m_parent);
-    if(!instance.is_nil() &&
-        get_instance_role(document.get(instance))->m_is_main &&
-        instance != destination &&
-        !is_ancestor(document, instance, destination) &&
-        std::ranges::find(mains, instance) == mains.end()) {
-      mains.push_back(instance);
+    while(!instance.is_nil() && instance != destination &&
+        !is_ancestor(document, instance, destination)) {
+      if(get_instance_role(document.get(instance))->m_is_main &&
+          std::ranges::find(mains, instance) == mains.end()) {
+        mains.push_back(instance);
+      }
+      instance = find_instance(document, document.get(instance).m_parent);
     }
   }
   return mains;
