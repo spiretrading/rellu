@@ -2203,6 +2203,59 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_selection().get_nodes() == std::vector{grid});
   }
 
+  TEST_CASE("edit_context_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    group.m_stack->m_padding = Margins(10, 20, 30, 40);
+    group.m_stack->m_has_background = true;
+    auto stack = transaction.append(
+      NodeId(), make_header("Stack", make_translation(200, 200)), group);
+    add_rectangle(transaction, stack, Rect(-40, -10, 160, 140));
+    auto inner = transaction.append(stack, make_header("Inner"), Group());
+    add_rectangle(transaction, inner, Rect(0, 0, 100, 100));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto find_outline = [&] (Color color) {
+      auto outline = std::optional<Rect>();
+      for(auto& shape : tools.draw().m_shapes) {
+        if(shape.m_fill == color) {
+          auto dash =
+            Rect(shape.m_center.m_x - 0.5, shape.m_center.m_y - 0.5, 1, 1);
+          outline = outline ? unite(*outline, dash) : dash;
+        }
+      }
+      return outline;
+    };
+    auto require_outline = [&] (Color color) {
+      auto outline = find_outline(color);
+      REQUIRE(outline);
+      REQUIRE(outline->get_left() == doctest::Approx(200));
+      REQUIRE(outline->get_top() == doctest::Approx(200));
+      REQUIRE(outline->get_right() == doctest::Approx(300));
+      REQUIRE(outline->get_bottom() == doctest::Approx(300));
+    };
+    auto blue = make_color(38, 128, 235, 0.5);
+    auto green = make_color(30, 203, 64, 0.5);
+    REQUIRE(!find_outline(blue));
+    REQUIRE(editor.get_context().enter(stack));
+    require_outline(blue);
+    REQUIRE(editor.get_context().enter(inner));
+    REQUIRE(!find_outline(blue));
+    editor.get_context().exit();
+    editor.get_context().exit();
+    auto command =
+      std::make_unique<MakeComponentCommand>(std::vector{stack});
+    auto& maker = *command;
+    editor.execute(std::move(command));
+    REQUIRE(editor.get_context().enter(maker.get_main()));
+    require_outline(green);
+    REQUIRE(!find_outline(blue));
+  }
+
   TEST_CASE("scroll_group_borders") {
     auto document = Document();
     auto transaction = Transaction(document);
