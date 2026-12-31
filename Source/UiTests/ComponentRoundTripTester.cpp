@@ -4,10 +4,12 @@
 #include <numbers>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -3482,6 +3484,156 @@ TEST_SUITE("ComponentRoundTrip") {
       execute(editor, first, std::make_unique<TransformCommand>(
         std::vector{first}, make_translation(-5, -5), "Move"));
       require_marks(*target);
+    }
+  }
+
+  TEST_CASE("text_converted_to_path") {
+    auto is_nested = false;
+    auto is_repeated = false;
+    auto is_main = false;
+    auto is_opened = false;
+    SUBCASE("copy") {}
+    SUBCASE("copy_in_opened_file") {
+      is_opened = true;
+    }
+    SUBCASE("nested_copy") {
+      is_nested = true;
+    }
+    SUBCASE("repeat_grid_in_copy") {
+      is_repeated = true;
+    }
+    SUBCASE("main") {
+      is_main = true;
+    }
+    SUBCASE("main_in_opened_file") {
+      is_main = true;
+      is_opened = true;
+    }
+    SUBCASE("main_of_nested_copy") {
+      is_main = true;
+      is_nested = true;
+    }
+    SUBCASE("repeat_grid_in_main") {
+      is_main = true;
+      is_repeated = true;
+    }
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 900, 900);
+    auto board =
+      transaction.append(NodeId(), make_header("Board"), artboard);
+    auto card = transaction.append(
+      board, make_header("Card", make_translation(20, 20)), Group());
+    transaction.append(card, make_header("Fill"),
+      make_rectangle(300, 200, make_color(10, 20, 30)));
+    auto title = transaction.append(card,
+      make_header("Title", make_translation(20, 40)), make_label(u"Open"));
+    transaction.commit();
+    auto editor = Editor(document);
+    if(is_repeated) {
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, title,
+        std::make_unique<RepeatGridCommand>(std::vector{title}))).get_grid();
+      editor.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(140, 50)));
+      REQUIRE(document.get_children(grid).size() > 1);
+    }
+    auto make = [&] (const NodeId& node) {
+      return static_cast<const MakeComponentCommand&>(*wrap(editor, node,
+        std::make_unique<MakeComponentCommand>(
+          std::vector{node}))).get_component();
+    };
+    auto insert = [&] (const ComponentId& component, Point position) {
+      editor.get_context().enclose({});
+      return static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(component, board,
+          make_translation(position.m_x, position.m_y)))).get_instance();
+    };
+    auto component = make(card);
+    if(is_nested) {
+      component = make(insert(component, Point(450, 20)));
+    }
+    auto instance = insert(component, Point(20, 300));
+    auto sibling = insert(component, Point(20, 600));
+    auto collect = [&] (const Document& document, const NodeId& root) {
+      auto titles = std::vector<NodeId>();
+      auto nodes = std::vector{root};
+      while(!nodes.empty()) {
+        auto node = nodes.back();
+        nodes.pop_back();
+        if(find_rendered_header(document, node)->m_name == "Title") {
+          titles.push_back(node);
+        }
+        auto& children = document.get_children(node);
+        nodes.insert(nodes.end(), children.begin(), children.end());
+      }
+      return titles;
+    };
+    auto opened = Document();
+    import_xd(XdPackage(write_xd(document)), opened);
+    auto& target = is_opened ? opened : document;
+    auto count = collect(target, instance).size();
+    REQUIRE(count != 0);
+    auto places = std::unordered_map<NodeId, Matrix>();
+    for(auto& root : {instance, sibling}) {
+      for(auto& id : collect(target, root)) {
+        places.emplace(id, get_transform(target, id));
+      }
+    }
+    auto outline = Path();
+    outline.move_to(Point(1, -10));
+    outline.line_to(Point(30, -10));
+    outline.line_to(Point(30, 0));
+    outline.close();
+    auto registry = CommandRegistry();
+    add_path_commands(registry, [&] (const auto&) {
+      return outline;
+    });
+    auto converter = Editor(target);
+    auto converted = is_main ? title : collect(target, instance).front();
+    converter.get_context().enclose(std::vector{converted});
+    converter.get_selection().select(converted);
+    auto before = Document();
+    import_xd(XdPackage(write_xd(target)), before);
+    converter.execute(registry.make(
+      "object.path.convert", target, std::vector{converted}));
+    REQUIRE(converter.get_selection().get_nodes() == std::vector{converted});
+    auto after = Document();
+    import_xd(XdPackage(write_xd(target)), after);
+    REQUIRE(converter.undo());
+    require_same_file(target, before);
+    REQUIRE(converter.redo());
+    require_same_file(target, after);
+    auto require_titles = [&] (const Document& document) {
+      for(auto& root : {instance, sibling}) {
+        auto titles = collect(document, root);
+        REQUIRE(titles.size() == count);
+        for(auto& id : titles) {
+          auto shape = find_rendered_node(document, id)->get_shape();
+          REQUIRE(static_cast<bool>(shape) == (is_main || root == instance));
+          if(shape) {
+            REQUIRE(shape->m_geometry ==
+              ShapeGeometry(PathShape(Shared(outline))));
+            REQUIRE(get_transform(document, id) == places.at(id));
+          }
+        }
+      }
+    };
+    require_titles(target);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(target)), reopened);
+    REQUIRE(join(filter(find_differences(target, reopened))) == "");
+    for(auto document : {&target, &reopened}) {
+      auto editor = Editor(*document);
+      execute(editor, title, std::make_unique<SetOpacityCommand>(
+        std::vector{title}, 0.5));
+      for(auto& root : {instance, sibling}) {
+        for(auto& id : collect(*document, root)) {
+          REQUIRE(find_rendered_header(*document, id)->m_opacity ==
+            (is_main || root == sibling ? 0.5 : 1));
+        }
+      }
+      require_titles(*document);
     }
   }
 

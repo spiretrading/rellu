@@ -2371,7 +2371,8 @@ namespace {
     }
     auto& source = document.get(source_id);
     auto& target = document.get(target_id);
-    if(source.get_kind() != target.get_kind()) {
+    auto is_converted = source.get_shape() && target.get_text();
+    if(source.get_kind() != target.get_kind() && !is_converted) {
       return;
     }
     auto header = target.m_header;
@@ -2419,7 +2420,9 @@ namespace {
     auto& current = document.get(target_id);
     auto& updated = document.get(source_id);
     auto payload = std::optional<Payload>();
-    if(auto shape = updated.get_shape()) {
+    if(is_converted) {
+      payload = updated.m_payload;
+    } else if(auto shape = updated.get_shape()) {
       auto copy = *current.get_shape();
       if(is_set(mask, ChangeMask::GEOMETRY)) {
         copy.m_geometry = shape->m_geometry;
@@ -3213,7 +3216,9 @@ namespace {
 
   ChangeMask find_content_changes(
       const Document& document, const Node& before, const Node& after) {
-    if(before.get_kind() != after.get_kind()) {
+    if(before.get_text() && after.get_shape()) {
+      return ChangeMask::GEOMETRY | ChangeMask::STYLE;
+    } else if(before.get_kind() != after.get_kind()) {
       return ChangeMask::REFERENCE;
     }
     auto mask = ChangeMask::NONE;

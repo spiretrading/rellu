@@ -1024,6 +1024,16 @@ namespace {
       const Names& overridden, bool is_override_copy) {
     auto header = node.m_header;
     auto payload = node.m_payload;
+    if(!is_override_copy && node.get_text() && source.get_shape() &&
+        is_set(mask, ChangeMask::GEOMETRY)) {
+      auto own = node;
+      node.m_payload = source.m_payload;
+      for(auto& field : get_fields()) {
+        if(is_overridden(field, overridden)) {
+          field.m_assign(node, own, overridden);
+        }
+      }
+    }
     for(auto& field : get_fields()) {
       if(!is_synced(field, mask, is_root)) {
         continue;
@@ -5214,8 +5224,11 @@ namespace {
         auto scope = find_scope(id);
         auto source = scope ? find_rendered_node(
           *m_document, get_source(*scope, id)) : nullptr;
-        auto source_shape = source ? source->get_shape() : nullptr;
-        return source_shape &&
+        if(!source) {
+          return false;
+        }
+        auto source_shape = source->get_shape();
+        return source->get_text() || source_shape &&
           !std::holds_alternative<PathShape>(source_shape->m_geometry);
       }
 
