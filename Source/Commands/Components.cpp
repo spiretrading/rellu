@@ -12168,6 +12168,29 @@ namespace {
     return Size(bounds->m_width, bounds->m_height);
   }
 
+  std::vector<NodeId> find_mirroring_instances(
+      const Document& document, std::vector<NodeId> sources) {
+    if(sources.empty()) {
+      return {};
+    }
+    auto copies = std::unordered_map<NodeId, std::vector<NodeId>>();
+    for(auto& id : collect_instances(document)) {
+      if(auto source = find_mirrored_node(document, id); !source.is_nil()) {
+        copies[source].push_back(id);
+      }
+    }
+    auto count = sources.size();
+    for(auto i = std::size_t(0); i != sources.size(); ++i) {
+      if(auto entry = copies.find(sources[i]); entry != copies.end()) {
+        sources.insert(
+          sources.end(), entry->second.begin(), entry->second.end());
+        copies.erase(entry);
+      }
+    }
+    sources.erase(sources.begin(), sources.begin() + count);
+    return sources;
+  }
+
   void move_origin(const Document& document, Transaction& transaction,
       const NodeId& id, const Point& shift) {
     set_transform(document, transaction, id,
@@ -12400,6 +12423,28 @@ bool Rellu::refresh_component_sizes(Document& document,
       });
     return true;
   });
+  auto resized = std::vector<NodeId>();
+  for(auto& id : instances) {
+    auto& role = *get_instance_role(document.get(id));
+    if(role.m_is_main || !is_known(role.m_size) ||
+        document.is_on_canvas(find_root(document, id))) {
+      continue;
+    }
+    auto growth = get_growth(get_source_tree(document, role)).m_size;
+    auto size = Size(role.m_size.m_width + growth.m_width,
+      role.m_size.m_height + growth.m_height);
+    auto overflow = Margins();
+    if(fit(size, overflow,
+        baseline.follow(id, measure(id), baseline.get_role_size(id)),
+        Growth(Size(0, 0), Size(0, 0)))) {
+      resized.push_back(id);
+    }
+  }
+  for(auto& id : find_mirroring_instances(document, std::move(resized))) {
+    if(visited.insert(id).second) {
+      instances.push_back(id);
+    }
+  }
   auto touched_count = instances.size();
   auto owners = std::unordered_map<NodeId, NodeId>();
   if(!growths.empty() || !trees.empty()) {

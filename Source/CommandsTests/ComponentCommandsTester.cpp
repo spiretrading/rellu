@@ -1231,6 +1231,63 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_sizes() == sizes);
   }
 
+  TEST_CASE("nested_sizes_of_copies") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      for(auto& size : {Size(50, 9), Size(20, 9)}) {
+        transaction.append(icon, make_header("Bar"),
+          make_rectangle_shape(size.m_width, size.m_height));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+    auto outer = make_component(history, parts.m_group);
+    auto plain = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto own = add_instance(history, outer, parts.m_artboard, 200, 60);
+    auto wide = add_instance(history, outer, parts.m_artboard, 200, 120);
+    auto get_nested = [&] (const NodeId& root) {
+      return document.get(root).m_children.back();
+    };
+    auto make_editable = [&] (const NodeId& root) {
+      history.execute(std::make_unique<MakeEditableCommand>(
+        std::vector{get_nested(root)}, "Edit"));
+      return document.get(get_nested(root)).m_children;
+    };
+    auto resize = [&] (const NodeId& id, double width) {
+      auto bounds = *get_world_bounds(document, id);
+      edit(history, id, std::make_unique<TransformCommand>(std::vector{id},
+        make_rect_mapping(bounds,
+          Rect(bounds.m_x, bounds.m_y, width, bounds.m_height)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    };
+    auto dot = make_editable(own).back();
+    edit(history, dot, make_fill(dot, make_color(1, 2, 3)));
+    resize(make_editable(wide).back(), 80);
+    auto master = document.get_resources().m_components.at(outer).m_master;
+    auto bar = make_editable(parts.m_group).front();
+    auto before = take_snapshot(document);
+    for(auto width : {66.0, 30.0}) {
+      resize(bar, width);
+      for(auto& root : {parts.m_group, master, plain, own, wide}) {
+        auto id = get_nested(root);
+        auto& role = get_role(document, id);
+        auto expected = root == wide ? 80 : width;
+        REQUIRE(role.m_size == Size(expected, 9));
+        REQUIRE(role.m_overflow == Margins(0, expected - 50, 0, 0));
+        REQUIRE(get_local_bounds(document, id,
+          BoundsType::GEOMETRY, estimate_text_bounds)->m_width == expected);
+      }
+      REQUIRE(history.undo());
+      REQUIRE(take_snapshot(document) == before);
+    }
+  }
+
   TEST_CASE("undone_gesture_sizes") {
     auto document = Document();
     auto parts = build_parts(document);
