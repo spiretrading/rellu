@@ -8564,6 +8564,9 @@ namespace {
             is_changed = true;
           }
         }
+        if(!is_changed && is_set(mask, ChangeMask::TRANSFORM)) {
+          note_kept(id, source);
+        }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
@@ -8582,6 +8585,26 @@ namespace {
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
+        }
+      }
+
+      void note_kept(const NodeId& id, const NodeId& source) {
+        auto& parent = m_document->get(id).m_parent;
+        if(!m_document->find(parent) || !is_padded(parent)) {
+          return;
+        }
+        auto& background = m_document->get(parent).m_children.front();
+        auto reference = m_document->get(background).get_reference();
+        if(id == background || !reference || reference->m_transform) {
+          return;
+        }
+        index_unchanged();
+        auto is_moved = [&] (const NodeId& id) {
+          return m_document->find(id) && !is_near(
+            find_former_transform(id), get_transform(*m_document, id));
+        };
+        if(is_moved(source) && is_moved(reference->m_source)) {
+          m_reshaped.insert(id);
         }
       }
 

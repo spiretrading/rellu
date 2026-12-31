@@ -2246,6 +2246,64 @@ TEST_SUITE("ComponentCommands") {
       u"OK");
   }
 
+  TEST_CASE("referenced_background_covers_own_text") {
+    for(auto is_hidden : {false, true}) {
+      auto document = Document();
+      auto view = NodeId();
+      auto label = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        transaction.append(view, make_header("Base",
+          make_translation(0, 200)), make_rectangle_shape(300, 20));
+        auto group = Group();
+        group.m_padding = Padding(Margins(9, 8, 9, 8), true, true);
+        label = transaction.append(
+          view, make_header("Label", make_translation(30, 40)), group);
+        transaction.append(label, make_header("Container"),
+          make_rectangle_shape(116, 58));
+        transaction.append(label, make_header("Text", make_translation(8, 9)),
+          make_text(u"10"));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      make_component(history, label);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy)[1];
+      auto own = document.get_children(nested)[1];
+      auto text = *resolve_node(document, own).get_text();
+      edit(history, copy, make_bounds_command(document, copy,
+        Rect(0, 300, 400, 220), estimate_text_bounds));
+      for(auto width : {90, 100}) {
+        text.m_frame = AreaFrame(Size(width, 40));
+        edit(history, own, std::make_unique<EditTextCommand>(own, text));
+      }
+      if(is_hidden) {
+        edit(history, nested, std::make_unique<SetVisibilityCommand>(
+          std::vector{nested}, false));
+      }
+      refer(document, document.get_children(nested).front());
+      auto measure = [&] {
+        auto bounds = std::vector<Rect>();
+        for(auto& layer : document.get_children(nested)) {
+          bounds.push_back(*get_world_bounds(document, layer));
+        }
+        return bounds;
+      };
+      auto before = measure();
+      auto layers = document.get_children(label);
+      edit(history, layers.front(),
+        std::make_unique<TranslateCommand>(layers, Point(-60, -90)));
+      REQUIRE(measure() == before);
+      history.undo();
+      REQUIRE(measure() == before);
+      history.redo();
+      REQUIRE(measure() == before);
+    }
+  }
+
   TEST_CASE("main_structure") {
     auto document = Document();
     auto parts = build_parts(document);
