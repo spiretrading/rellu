@@ -15247,4 +15247,55 @@ TEST_SUITE("ComponentCommands") {
     require_cells(StateId(), 1);
     require_xd_form(document);
   }
+
+  TEST_CASE("own_stack_background_follows_items_changed_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::VERTICAL);
+      payload.m_stack->m_has_background = true;
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), payload);
+      transaction.append(
+        menu, make_header("Plate"), make_rectangle_shape(60, 30));
+      transaction.append(menu, make_header("Second", make_translation(0, 20)),
+        make_rectangle_shape(60, 10));
+      auto first = transaction.append(
+        menu, make_header("First"), make_rectangle_shape(60, 10));
+      payload.m_stack->m_spacing = {{first, 10}};
+      transaction.replace_payload(menu, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto filled = add_instance(history, component, parts.m_artboard, 300, 100);
+    auto own = document.get(copy).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, own);
+      transaction.commit();
+    }
+    edit(history, own, make_fill(own, make_color(255, 0, 0)));
+    auto fill = document.get(filled).m_children.front();
+    edit(history, fill, make_fill(fill, make_color(0, 255, 0)));
+    auto require_plates = [&] (double width, double height) {
+      for(auto& root : {menu, copy, filled}) {
+        auto bounds = *get_world_bounds(
+          document, document.get(root).m_children.front());
+        REQUIRE(bounds.m_width == doctest::Approx(width));
+        REQUIRE(bounds.m_height == doctest::Approx(height));
+      }
+    };
+    require_plates(60, 30);
+    auto item = document.get(menu).m_children.back();
+    require_undoable(history, make_bounds_command(
+      document, item, Rect(0, 0, 75, 14), estimate_text_bounds));
+    require_plates(75, 34);
+    require_xd_form(document);
+  }
 }

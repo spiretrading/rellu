@@ -186,6 +186,14 @@ namespace {
     Size m_overflow;
   };
 
+  bool has_fitted_background(const Group& group) {
+    if(group.m_stack) {
+      return group.m_stack->m_has_background;
+    }
+    return group.m_padding && group.m_padding->m_has_background &&
+      group.m_padding->m_is_content_aware;
+  }
+
   Size subtract(Size left, Size right) {
     return Size(left.m_width - right.m_width, left.m_height - right.m_height);
   }
@@ -3105,7 +3113,7 @@ namespace {
             for(auto& copy : get_materialized_copies(dependent, background)) {
               auto node = m_document->find(copy);
               if(node && !node->get_reference() && was_own(copy) &&
-                  is_padded(node->m_parent) &&
+                  is_fitted(node->m_parent) &&
                   !has_own_layout(dependent, copy, source) &&
                   fitted.insert(node->m_parent).second) {
                 backgrounds.push_back(copy);
@@ -7308,6 +7316,14 @@ namespace {
           group->m_padding->m_is_content_aware;
       }
 
+      bool is_fitted(const NodeId& id) const {
+        auto resolution = resolve_reference(m_document->get_nodes(), id);
+        auto source =
+          m_document->find(resolution ? resolution->m_source : id);
+        auto group = source ? source->get_group() : nullptr;
+        return group && has_fitted_background(*group);
+      }
+
       template<typename F>
       void for_each_padded(const NodeId& id, F&& f) const {
         auto current = id;
@@ -10494,9 +10510,7 @@ namespace {
     auto node = document.find(change.m_id);
     auto parent = node ? document.find(node->m_parent) : nullptr;
     auto group = parent ? parent->get_group() : nullptr;
-    return group && !group->m_stack && group->m_padding &&
-      group->m_padding->m_has_background &&
-      group->m_padding->m_is_content_aware &&
+    return group && has_fitted_background(*group) &&
       parent->m_children.front() == change.m_id &&
       is_definition(document, find_root(document, change.m_id));
   }
