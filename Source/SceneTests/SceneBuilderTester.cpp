@@ -906,6 +906,24 @@ TEST_SUITE("SceneBuilder") {
       }
     }
     REQUIRE(changed == 1);
+    transaction.emplace(document);
+    for(auto i : {10, 20, 10, 590}) {
+      transaction->replace_payload(children[i],
+        make_shape(Rect(0, 0, 8, 8), make_color(0, 0, 255)));
+    }
+    transaction->commit();
+    for(auto i : {10, 20, 10, 590}) {
+      builder.invalidate(children[i]);
+    }
+    edited = builder.build_lists(group, dependencies);
+    REQUIRE(is_same(edited, builder.build(group)));
+    transaction.emplace(document);
+    auto added = transaction->append(group, make_header(),
+      make_shape(Rect(0, 0, 8, 8), make_color(255, 255, 0)));
+    transaction->commit();
+    builder.invalidate(added);
+    edited = builder.build_lists(group, dependencies);
+    REQUIRE(is_same(edited, builder.build(group)));
   }
 
   TEST_CASE("invalidate_transform") {
