@@ -17,6 +17,7 @@
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -385,6 +386,14 @@ namespace {
       node = resolution ? document.find(resolution->m_source) : nullptr;
     }
     return node && can_be_background(*node);
+  }
+
+  bool is_scrolled_background(const Document& document, const NodeId& id) {
+    auto& node = document.get(id);
+    auto group = node.get_group();
+    return group && group->m_stack && group->m_stack->m_has_background &&
+      node.m_children.size() > 1 &&
+      is_scroll_group(document, node.m_children.front());
   }
 
   bool is_overlapping(const Rect& left, const Rect& right) {
@@ -1311,6 +1320,10 @@ namespace {
         if(baseline.m_background_record) {
           baseline.m_background_transform =
             get_original_transform(context, originals, *entry->second);
+          if(auto group = baseline.m_background_record->get_group();
+              group && group->m_scroll_group) {
+            baseline.m_background = std::nullopt;
+          }
         }
       }
     }
@@ -1715,6 +1728,7 @@ namespace {
     auto& children = node->m_children;
     auto front = children.front();
     auto background = front;
+    auto is_held = true;
     auto record = find_original(context, originals, id);
     auto original = find_original_group(context, originals, record);
     if(original && has_background(*original) && !record->m_children.empty()) {
@@ -1738,7 +1752,8 @@ namespace {
           depth != MAXIMUM_DEPTH; ++depth) {
         holder = document.find(holder->m_parent);
       }
-      if(!group->m_stack && holder && holder->get_id() == front) {
+      is_held = holder && holder->get_id() == front;
+      if(!group->m_stack && is_held) {
         if(auto padding = measure_padding(context, id, true)) {
           auto& current = group->m_padding->m_padding;
           if(!is_near(padding->m_top, current.m_top) ||
@@ -1754,7 +1769,8 @@ namespace {
         }
       }
     }
-    if(is_changed && !is_valid_background(document, front)) {
+    if(is_changed && !is_valid_background(document, front) &&
+        !(is_held && is_scrolled_background(document, id))) {
       drop_background(context, id, background);
       return true;
     }
@@ -4193,7 +4209,7 @@ bool Rellu::refresh_backgrounds(Document& document,
       continue;
     }
     if(has_background(*group)) {
-      if(!node->m_children.empty() &&
+      if(!node->m_children.empty() && !is_scrolled_background(document, id) &&
           !measure_padding(context, id, !group->m_stack)) {
         auto background = node->m_children.front();
         drop_background(context, id, background);
