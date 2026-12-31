@@ -3986,6 +3986,10 @@ namespace {
           for(auto& child : node.m_children) {
             follow(document.get(child), entry.second);
           }
+          if(auto source = find_grouped_source(entry.second);
+              !source.is_nil()) {
+            m_followed[entry.second].push_back(source);
+          }
         }
         analysis.m_containing.for_each([&] (const auto& id) {
           auto node = document.find(id);
@@ -4043,7 +4047,10 @@ namespace {
             has_source = has_source || node && is_following(*node);
           });
         }
-        return has_source;
+        return has_source || std::ranges::any_of(
+          m_analysis->m_entries, [&] (const auto& entry) {
+            return !find_grouped_source(entry.first).is_nil();
+          });
       }
 
       NodeId find_holder(const Node& node) const {
@@ -4078,6 +4085,42 @@ namespace {
         if(!source.is_nil() && source != holder) {
           m_followed[holder].push_back(source);
         }
+      }
+
+      NodeId find_grouped_source(const NodeId& holder) const {
+        auto& node = m_document->get(holder);
+        auto group = node.get_group();
+        if(!group || !has_background(*group) || node.m_children.empty()) {
+          return NodeId();
+        }
+        auto layer = m_document->find(node.m_children.front());
+        if(!layer || layer->get_reference()) {
+          return NodeId();
+        }
+        for(auto depth = 0; layer && !layer->get_reference(); ++depth) {
+          if(depth == MAXIMUM_DEPTH || layer->m_children.empty()) {
+            return NodeId();
+          }
+          layer = m_document->find(layer->m_children.front());
+        }
+        auto resolution = layer ? resolve_reference(
+          m_document->get_nodes(), layer->get_id()) : std::nullopt;
+        if(!resolution) {
+          return NodeId();
+        }
+        auto background = resolution->m_source;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto source = m_document->find(background);
+          if(!source || source->m_parent.is_nil()) {
+            return NodeId();
+          }
+          if(m_analysis->m_entries.contains(source->m_parent)) {
+            auto fitted = find_fitted_group(background);
+            return fitted == holder ? NodeId() : fitted;
+          }
+          background = source->m_parent;
+        }
+        return NodeId();
       }
 
       NodeId find_fitted_group(const NodeId& background) const {
