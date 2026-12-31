@@ -423,10 +423,12 @@ TEST_SUITE("EditActions") {
     REQUIRE(messages.size() == 1);
     REQUIRE(editor.undo());
     listen();
+    enter(card);
     make({document.get(card).m_children.front()});
     REQUIRE(messages == std::vector{
       make_conversion_message(MainConversion::CREATED, 1)});
     REQUIRE(editor.undo());
+    editor.get_context().enclose({});
     listen();
     auto ellipse = make({ids.m_ellipse});
     auto loose = make({ids.m_loose});
