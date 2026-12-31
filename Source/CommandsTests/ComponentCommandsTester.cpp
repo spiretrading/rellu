@@ -15193,6 +15193,57 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_places() == places);
   }
 
+  TEST_CASE("layers_of_group_stay_aligned_in_resized_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto mark = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      transaction.append(
+        card, make_header("Plate"), make_rectangle_shape(120, 40));
+      auto rows = transaction.append(card, make_header("Rows"), Group());
+      auto header = make_header("Row", make_translation(0, 1));
+      header.m_constraints.m_is_custom = true;
+      header.m_constraints.m_width = true;
+      auto row = transaction.append(rows, header, Group());
+      transaction.append(
+        row, make_header("Fill"), make_rectangle_shape(120, 14));
+      mark = transaction.append(row,
+        make_header("Mark", make_translation(34, 2)),
+        make_rectangle_shape(6, 6));
+      transaction.append(
+        rows, make_header("Separator"), make_rectangle_shape(120, 1));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+    history.execute(make_bounds_command(document, copy,
+      Rect(300, 0, 112, 40), estimate_text_bounds));
+    auto layers = document.get_children(document.get_children(copy).back());
+    edit(history, layers.back(), make_bounds_command(document, layers.back(),
+      Rect(0, 0, 110, 1), estimate_text_bounds));
+    {
+      auto transaction = Transaction(document);
+      auto reference = *document.get(layers.front()).get_reference();
+      reference.m_transform = std::nullopt;
+      transaction.replace_payload(layers.front(), reference);
+      transaction.commit();
+    }
+    auto get_left = [&] (const NodeId& id) {
+      return get_world_bounds(document, id)->m_x;
+    };
+    REQUIRE(get_left(layers.front()) == get_left(layers.back()));
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{mark}, Point(0, 1)));
+    REQUIRE(get_left(layers.front()) ==
+      doctest::Approx(get_left(layers.back())));
+  }
+
   TEST_CASE("stack_item_with_own_frame_in_copy") {
     auto document = Document();
     auto parts = build_parts(document);
