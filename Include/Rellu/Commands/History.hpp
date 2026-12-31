@@ -290,6 +290,7 @@ namespace Rellu {
         m_measured;
       LayoutOptions m_layout;
       std::vector<NodeId> m_kept;
+      std::unordered_map<NodeId, bool> m_grids;
       std::vector<NodeId> m_placed;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
@@ -315,7 +316,7 @@ namespace Rellu {
       std::size_t get_depth() const;
       void push(Step step);
       void synchronize();
-      bool refresh();
+      bool refresh(bool is_merged);
       Rect measure(const Text& text);
       void forget_measurements();
       void follow_component_layouts(
@@ -324,6 +325,7 @@ namespace Rellu {
       void release_sizes();
       bool settle(std::vector<NodeId> nodes);
       void finish(const std::vector<NodeId>& layouts);
+      void measure_grids();
       void on_change(const ChangeSet& changes);
   };
 }

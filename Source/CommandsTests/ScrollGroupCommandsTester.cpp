@@ -4,6 +4,7 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Fixture.hpp"
 
 using namespace Rellu;
@@ -189,6 +190,67 @@ TEST_SUITE("ScrollGroupCommands") {
     REQUIRE(get_local_bounds(document, scroll) == Rect(2, 0, 26, 30));
     REQUIRE(get_world_bounds(document, board.m_face) ==
       Rect(300, 150, 30, 30));
+  }
+
+  TEST_CASE("stack_background") {
+    for(auto direction : {ScrollDirection::HORIZONTAL,
+        ScrollDirection::VERTICAL, ScrollDirection::PANNING}) {
+      auto document = Document();
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_stack = Stack(Orientation::VERTICAL);
+      group.m_stack->m_padding = Margins(10, 10, 10, 10);
+      group.m_stack->m_has_background = true;
+      auto stack = transaction.append(
+        NodeId(), make_header("Stack", make_translation(100, 100)), group);
+      auto background = transaction.append(stack,
+        make_header("Background", make_translation(-10, -10)),
+        make_rectangle_shape(120, 110));
+      auto lower = transaction.append(stack,
+        make_header("Lower", make_translation(0, 50)),
+        make_rectangle_shape(100, 40));
+      auto upper = transaction.append(
+        stack, make_header("Upper"), make_rectangle_shape(100, 40));
+      auto payload = *document.get(stack).get_group();
+      payload.m_stack->m_spacing.emplace(upper, 10);
+      transaction.replace_payload(stack, payload);
+      transaction.commit();
+      document.clear_history();
+      auto history = History(document);
+      auto places = std::vector<Matrix>();
+      for(auto& id : {background, lower, upper}) {
+        places.push_back(get_world_transform(document, id));
+      }
+      auto require_kept = [&] {
+        REQUIRE(get_world_transform(document, background) == places[0]);
+        REQUIRE(get_world_transform(document, lower) == places[1]);
+        REQUIRE(get_world_transform(document, upper) == places[2]);
+        auto& layout = *document.get(stack).get_group()->m_stack;
+        REQUIRE(layout.m_has_background);
+        REQUIRE(layout.m_padding == Margins(10, 10, 10, 10));
+      };
+      auto scroll = make_scroll(history, std::vector{background}, direction);
+      REQUIRE(document.get(stack).m_children ==
+        std::vector({scroll, lower, upper}));
+      require_kept();
+      history.undo();
+      require_kept();
+      history.redo();
+      require_kept();
+      history.execute(
+        make_bounds_command(document, upper, Rect(0, 0, 100, 60)));
+      REQUIRE(document.get(stack).m_children.front() == scroll);
+      REQUIRE(document.get(stack).get_group()->m_stack->m_has_background);
+      REQUIRE(get_world_transform(document, background) == places[0]);
+      REQUIRE(get_world_transform(document, upper) == places[2]);
+      REQUIRE(get_world_transform(document, lower) ==
+        make_translation(100, 170));
+      history.undo();
+      history.execute(std::make_unique<UngroupCommand>(std::vector{scroll}));
+      REQUIRE(document.get(stack).m_children ==
+        std::vector({background, lower, upper}));
+      require_kept();
+    }
   }
 
   TEST_CASE("ungroup") {

@@ -126,29 +126,6 @@ namespace {
       document, std::string(localize("name", *kind)) + ' ');
   }
 
-  std::string make_instance_copy_name(
-      const Document& document, const std::string& component) {
-    auto base = std::string_view(component);
-    if(base.find(SEPARATOR) != std::string_view::npos) {
-      if(auto split = split_number(base)) {
-        base = split->first;
-      }
-    }
-    auto highest = 0LL;
-    document.get_nodes().for_each([&] (const Node& node) {
-      auto group = node.get_group();
-      if(!group || !group->m_component_instance) {
-        return;
-      }
-      if(auto split = split_number(node.m_header.m_name);
-          split && split->first == base) {
-        highest = std::max(highest, split->second);
-      }
-    });
-    return std::string(base) + std::string(SEPARATOR) +
-      std::to_string(highest + 1);
-  }
-
   void rename(const Document& document, Transaction& transaction,
       const NodeId& id, std::string name) {
     auto& node = document.get(id);
@@ -159,42 +136,13 @@ namespace {
     header.m_name = std::move(name);
     transaction.replace_header(std::move(header));
   }
-
-  void name_instance(const Document& document, Transaction& transaction,
-      const Node& node, const ComponentInstance& instance) {
-    auto& components = document.get_resources().m_components;
-    auto component = components.find(instance.m_component);
-    if(component == components.end() || node.m_header.m_has_custom_name) {
-      return;
-    }
-    rename(document, transaction, node.get_id(),
-      make_instance_copy_name(document, component->second.m_name));
-  }
-
-  bool name_subtree(const Document& document, Transaction& transaction,
-      const NodeId& id, bool is_kept) {
-    auto& node = document.get(id);
-    if(auto group = node.get_group(); group && group->m_component_instance) {
-      name_instance(document, transaction, node, *group->m_component_instance);
-      return true;
-    }
-    auto children = node.m_children;
-    for(auto& child : children) {
-      name_subtree(document, transaction, child, is_kept);
-    }
-    auto& current = document.get(id);
-    if(has_custom_name(current) || current.m_header.m_is_naming_disabled ||
-        (is_kept && !current.m_header.m_name.empty() &&
-          !is_unnumbered_group(current))) {
-      return false;
-    }
-    rename(document, transaction, id, make_name(document, current));
-    return true;
-  }
 }
 
-void Rellu::name_copy(const Document& document, Transaction& transaction,
+void CopyNamer::name(const Document& document, Transaction& transaction,
     const NodeId& id, bool is_kept) {
+  if(!m_highest.empty()) {
+    count(document, id);
+  }
   auto& node = document.get(id);
   auto group = node.get_group();
   auto is_subtree_kept = is_kept || node.get_artboard() ||
@@ -204,4 +152,83 @@ void Rellu::name_copy(const Document& document, Transaction& transaction,
       !document.get(id).m_header.m_is_naming_disabled) {
     rename(document, transaction, id, make_name(document, document.get(id)));
   }
+}
+
+void CopyNamer::count(const Document& document, const NodeId& id) {
+  auto& node = document.get(id);
+  if(auto group = node.get_group(); group && group->m_component_instance) {
+    if(auto split = split_number(node.m_header.m_name)) {
+      auto highest = m_highest.find(std::string(split->first));
+      if(highest != m_highest.end()) {
+        highest->second = std::max(highest->second, split->second);
+      }
+    }
+  }
+  for(auto& child : node.m_children) {
+    count(document, child);
+  }
+}
+
+std::string CopyNamer::make_instance_name(
+    const Document& document, const Node& node, std::string_view name) {
+  auto base = name;
+  if(base.find(SEPARATOR) != std::string_view::npos) {
+    if(auto split = split_number(base)) {
+      base = split->first;
+    }
+  }
+  auto [highest, is_new] = m_highest.emplace(base, 0);
+  if(is_new) {
+    document.get_nodes().for_each([&] (const Node& node) {
+      auto group = node.get_group();
+      if(!group || !group->m_component_instance) {
+        return;
+      }
+      if(auto split = split_number(node.m_header.m_name);
+          split && split->first == base) {
+        highest->second = std::max(highest->second, split->second);
+      }
+    });
+  }
+  ++highest->second;
+  auto result = std::string(base) + std::string(SEPARATOR) +
+    std::to_string(highest->second);
+  if(auto split = split_number(node.m_header.m_name);
+      split && split->first != base) {
+    m_highest.erase(std::string(split->first));
+  }
+  return result;
+}
+
+void CopyNamer::name_instance(const Document& document,
+    Transaction& transaction, const Node& node,
+    const ComponentInstance& instance) {
+  auto& components = document.get_resources().m_components;
+  auto component = components.find(instance.m_component);
+  if(component == components.end() || node.m_header.m_has_custom_name) {
+    return;
+  }
+  rename(document, transaction, node.get_id(),
+    make_instance_name(document, node, component->second.m_name));
+}
+
+bool CopyNamer::name_subtree(const Document& document,
+    Transaction& transaction, const NodeId& id, bool is_kept) {
+  auto& node = document.get(id);
+  if(auto group = node.get_group(); group && group->m_component_instance) {
+    name_instance(document, transaction, node, *group->m_component_instance);
+    return true;
+  }
+  auto children = node.m_children;
+  for(auto& child : children) {
+    name_subtree(document, transaction, child, is_kept);
+  }
+  auto& current = document.get(id);
+  if(has_custom_name(current) || current.m_header.m_is_naming_disabled ||
+      (is_kept && !current.m_header.m_name.empty() &&
+        !is_unnumbered_group(current))) {
+    return false;
+  }
+  rename(document, transaction, id, make_name(document, current));
+  return true;
 }

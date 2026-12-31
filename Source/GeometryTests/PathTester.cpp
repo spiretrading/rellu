@@ -245,6 +245,25 @@ TEST_SUITE("Path") {
     REQUIRE(get_bounds(path, make_scale(3, 0.5)) == Rect(0, 0, 6, 1));
   }
 
+  TEST_CASE("transformed_bounds_of_every_segment_type") {
+    auto path = Path();
+    path.move_to(Point(0.1, 0.2));
+    path.line_to(Point(10.3, -4.7));
+    path.quadratic_to(Point(21.9, 13.1), Point(3.3, 17.7));
+    path.cubic_to(Point(-31.7, 22.3), Point(40.1, 35.9), Point(-2.9, 41.3));
+    path.arc_to(Point(-19.3, 41.3), Point(-19.3, 27.1));
+    path.close();
+    path.arc_to(Point(-7.7, 0.2), Point(-7.7, -9.1));
+    path.move_to(Point(300, 300));
+    auto matrix = make_rotation(0.7, Point(3.1, 8.9)) * make_scale(1.7, 0.3);
+    REQUIRE(get_bounds(path, matrix) == get_bounds(transform(path, matrix)));
+    REQUIRE(get_bounds(path, Matrix()) == get_bounds(path));
+    auto point = Path();
+    point.move_to(Point(5.3, 7.1));
+    REQUIRE(get_bounds(point, matrix) == get_bounds(transform(point, matrix)));
+    REQUIRE(get_bounds(Path(), matrix) == Rect());
+  }
+
   TEST_CASE("contains_polygon") {
     auto path = make_square(Point(0, 0), 10);
     REQUIRE(contains(path, Point(5, 5)));

@@ -500,6 +500,20 @@ TEST_SUITE("Transaction") {
       REQUIRE(transaction.find_interactions(owners) == find_expected(owners));
     }
     REQUIRE(transaction.find_interactions({NodeId()}).empty());
+    REQUIRE(transaction.take_interactions({NodeId()}).empty());
+    auto owners = std::unordered_set({layers[1], layers[8]});
+    auto taken = find_expected(owners);
+    REQUIRE(transaction.take_interactions(owners) == taken);
+    std::erase_if(expected, [&] (const auto& interaction) {
+      return owners.contains(interaction.m_owner);
+    });
+    REQUIRE(interactions == expected);
+    REQUIRE(transaction.find_interactions(owners).empty());
+    for(auto& interaction : taken) {
+      transaction.add_interaction(interaction);
+      expected.push_back(interaction);
+    }
+    REQUIRE(interactions == expected);
     transaction.remove(layers[3]);
     auto removed = find_expected({layers[3]});
     std::erase_if(expected, [&] (const auto& interaction) {

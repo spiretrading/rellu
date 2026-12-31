@@ -961,6 +961,37 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get_children(ids.m_artboard).size() == 4);
   }
 
+  TEST_CASE("pasted_instance_names") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& component =
+      document.get_resources().m_components.at(ids.m_component);
+    auto base = component.m_name + " \xE2\x80\x93 ";
+    auto rename = [&] (const NodeId& id, int number) {
+      auto transaction = Transaction(document);
+      auto header = document.get(id).m_header;
+      header.m_name = base + std::to_string(number);
+      header.m_has_custom_name = false;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    };
+    rename(ids.m_instance, 3);
+    auto higher = static_cast<const DuplicateCommand&>(*editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{ids.m_instance}))).
+        get_copies().front();
+    rename(higher, 9);
+    auto clipboard = Clipboard();
+    auto instances = std::vector{ids.m_instance, higher};
+    REQUIRE(clipboard.copy(document, instances));
+    REQUIRE(editor.execute(std::make_unique<DeleteCommand>(instances)));
+    REQUIRE(editor.execute(clipboard.make_paste_command()));
+    auto pasted = editor.get_selection().get_nodes();
+    REQUIRE(pasted.size() == 2);
+    REQUIRE(document.get(pasted[0]).m_header.m_name == base + "4");
+    REQUIRE(document.get(pasted[1]).m_header.m_name == base + "10");
+  }
+
   TEST_CASE("kept_interior") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -995,6 +1026,50 @@ TEST_SUITE("Clipboard") {
     REQUIRE(foreign->get_kept_interiors().empty());
     REQUIRE(
       get_union(other, target.get_selection().get_primary()) != stored);
+  }
+
+  TEST_CASE("kept_interior_from_another_document") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto stored = get_union(document, badge);
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    auto source = XdClipboardSource("A", "C:\\Designs\\A.xd");
+    REQUIRE(clipboard.copy(document, {badge}, {}, {}, source));
+    auto other = Document();
+    add_artboard(other, "Board", Rect(0, 0, 400, 400));
+    auto other_editor = Editor(other);
+    auto target = PasteTarget();
+    target.m_document = "B";
+    auto paste = other_editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(paste);
+    auto copy = other_editor.get_selection().get_primary();
+    REQUIRE(paste->get_kept_interiors() == std::vector{copy});
+    REQUIRE(get_union(other, copy) == stored);
+    REQUIRE(other_editor.undo());
+    REQUIRE(!other.find(copy));
+    REQUIRE(other_editor.redo());
+    REQUIRE(get_union(other, copy) == stored);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{badge})));
+    REQUIRE(editor.execute(std::make_unique<DuplicateCommand>(
+      editor.get_selection().get_nodes())));
+    auto instance = editor.get_selection().get_primary();
+    stored = get_union(document, document.get_resources().m_components.at(
+      document.get(instance).get_group()->m_component_instance->m_component).
+        m_master);
+    REQUIRE(clipboard.copy(document, {instance}, {}, {}, source));
+    paste = other_editor.execute(clipboard.make_paste_command(target));
+    REQUIRE(paste);
+    copy = other_editor.get_selection().get_primary();
+    auto component =
+      other.get(copy).get_group()->m_component_instance->m_component;
+    auto main = other.get_resources().m_components.at(component).m_master;
+    auto kept = paste->get_kept_interiors();
+    REQUIRE(std::ranges::contains(kept, copy));
+    REQUIRE(std::ranges::contains(kept, main));
+    REQUIRE(get_union(other, main) == stored);
   }
 
   TEST_CASE("kept_interior_margins") {
@@ -2331,10 +2406,11 @@ TEST_SUITE("Clipboard") {
     auto first = make_image(std::byte(1));
     auto second = make_image(std::byte(2));
     auto third = make_image(std::byte(3));
+    auto fourth = make_image(std::byte(4));
     auto masked = NodeId();
     {
       auto transaction = Transaction(document);
-      for(auto& image : {first, second, third}) {
+      for(auto& image : {first, second, third, fourth}) {
         transaction.add_image(image);
       }
       auto shape = *document.get(ids.m_loose).get_shape();
@@ -2351,6 +2427,13 @@ TEST_SUITE("Clipboard") {
       fill.m_image = third.m_id;
       style.m_fill = fill;
       mask.m_style = style;
+      auto layer = make_rectangle_shape(20, 20);
+      fill.m_image = fourth.m_id;
+      layer.m_style.m_fill = fill;
+      auto header = make_header("Layer");
+      header.m_id = generate_node_id();
+      mask.m_layers = MaskLayers(std::vector{Node(
+        std::move(header), layer, NodeId(), std::vector<NodeId>())});
       group.m_mask = Mask();
       group.m_mask->m_shapes.push_back(mask);
       masked = transaction.append(NodeId(), make_header("Masked"), group);
@@ -2367,6 +2450,7 @@ TEST_SUITE("Clipboard") {
     REQUIRE(images.contains(first.m_id));
     REQUIRE(images.contains(second.m_id));
     REQUIRE(images.contains(third.m_id));
+    REQUIRE(images.contains(fourth.m_id));
   }
 
   TEST_CASE("other_document_videos") {

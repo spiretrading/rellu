@@ -135,6 +135,8 @@ namespace {
       if(group->m_mask) {
         for(auto& shape : group->m_mask->m_shapes) {
           shape.m_id = NodeId();
+          auto ids = Mapping();
+          shape.m_layers = renew_ids(shape.m_layers, ids);
         }
       }
       if(auto& instance = group->m_component_instance) {
@@ -434,6 +436,10 @@ namespace {
       for(auto& shape : group->m_mask->m_shapes) {
         if(shape.m_style) {
           add(shape.m_style->m_fill);
+        }
+        for(auto& layer : shape.m_layers.get_nodes()) {
+          auto nested = get_images(layer.m_payload);
+          images.insert(images.end(), nested.begin(), nested.end());
         }
       }
     }
@@ -1643,8 +1649,8 @@ class Clipboard::PasteCommand : public Command {
           })) {
         m_content = m_content->m_detached;
       }
-      auto is_intact = is_same_document() && m_content->m_anchored.empty() &&
-        is_unchanged_since_copy(document);
+      auto is_intact = m_content->m_anchored.empty() &&
+        (!is_same_document() || is_unchanged_since_copy(document));
       if(!m_content->m_source.empty() && !m_target.m_document.empty() &&
           m_content->m_source != m_target.m_document) {
         for(auto& component : m_content->m_components) {
@@ -1680,12 +1686,12 @@ class Clipboard::PasteCommand : public Command {
           }
         }
       }
-      if(is_intact && m_localization.empty() && m_pasted_masters.empty() &&
-          std::ranges::none_of(m_roots, [&] (const auto& root) {
-            return has_dangling(document, root) ||
-              is_in_instance_or_grid(document, document.get(root).m_parent);
-          })) {
-        m_kept = find_kept_interiors(document);
+      if(is_intact && (is_same_document() ? m_pasted_masters.empty() :
+          m_content->m_components.empty() || !m_localization.empty())) {
+        auto pasted = m_roots;
+        pasted.insert(
+          pasted.end(), m_pasted_masters.begin(), m_pasted_masters.end());
+        m_kept = find_kept_interiors(document, pasted);
       }
       resync_dangling(document, transaction);
       for(auto& copy : m_copies) {
@@ -1700,34 +1706,17 @@ class Clipboard::PasteCommand : public Command {
       return m_kept;
     }
 
-    static bool has_dangling(const Document& document, const NodeId& id) {
-      auto& node = document.get(id);
-      if(auto reference = node.get_reference();
-          reference && !document.find(reference->m_source)) {
-        return true;
-      }
-      if(auto role = get_instance_role(node);
-          role && std::ranges::any_of(role->m_states, [&] (const auto& state) {
-            return is_dangling_state(document, state);
-          })) {
-        return true;
-      }
-      return std::ranges::any_of(node.m_children, [&] (const auto& child) {
-        return has_dangling(document, child);
-      });
-    }
-
     static bool is_dangling_state(
         const Document& document, const ComponentState& state) {
       return document.find(state.m_tree) &&
-        has_dangling(document, state.m_tree);
+        has_dangling_reference(document, state.m_tree);
     }
 
     static bool has_dangling_children(
         const Document& document, const NodeId& id) {
       return std::ranges::any_of(document.get(id).m_children,
         [&] (const auto& child) {
-          return has_dangling(document, child);
+          return has_dangling_reference(document, child);
         });
     }
 
@@ -1740,7 +1729,7 @@ class Clipboard::PasteCommand : public Command {
         auto id = pending.back();
         pending.pop_back();
         auto node = document.find(id);
-        if(!node || !has_dangling(document, id)) {
+        if(!node || !has_dangling_reference(document, id)) {
           continue;
         }
         if(node->get_reference() &&
@@ -1948,29 +1937,6 @@ class Clipboard::PasteCommand : public Command {
       return false;
     }
 
-    std::vector<NodeId> find_kept_interiors(const Document& document) const {
-      auto kept = m_roots;
-      auto pending = m_roots;
-      auto visited = std::unordered_set<NodeId>();
-      while(!pending.empty()) {
-        auto id = pending.back();
-        pending.pop_back();
-        auto& node = document.get(id);
-        if(auto role = get_instance_role(node)) {
-          for(auto& state : role->m_states) {
-            if(document.find(state.m_tree) &&
-                visited.insert(state.m_tree).second) {
-              kept.push_back(state.m_tree);
-              pending.push_back(state.m_tree);
-            }
-          }
-        }
-        pending.insert(
-          pending.end(), node.m_children.begin(), node.m_children.end());
-      }
-      return kept;
-    }
-
     static bool is_mapped(const Mapping& mapping, const NodeId& id) {
       return std::any_of(mapping.begin(), mapping.end(),
         [&] (const auto& entry) { return entry.second == id; });
@@ -2128,7 +2094,7 @@ class Clipboard::PasteCommand : public Command {
       auto placement = place(document, target);
       auto mapping = make_mapping();
       auto& trees = m_content->m_trees;
-      auto namer = std::optional<std::string>();
+      auto namer = CopyNamer();
       auto copies = std::vector<NodeId>();
       auto stacked = std::unordered_map<NodeId, std::size_t>();
       auto cells = std::unordered_map<NodeId, std::vector<NodeId>>();
@@ -2181,7 +2147,7 @@ class Clipboard::PasteCommand : public Command {
           insert_descendants(
             transaction, anchor(tree.m_nodes, transform), mapping);
         }
-        name_copy(document, transaction, id, is_kept);
+        namer.name(document, transaction, id, is_kept);
         copies.push_back(id);
         m_roots.push_back(id);
       }
@@ -2317,6 +2283,7 @@ class Clipboard::PasteCommand : public Command {
           document, m_target.m_selection, *m_target.m_view, *bounds);
         offset = Point(placed.m_x - bounds->m_x, placed.m_y - bounds->m_y);
       }
+      auto namer = CopyNamer();
       auto mapping = make_mapping();
       for(auto& tree : trees) {
         if(!Content::is_artboard(tree)) {
@@ -2336,7 +2303,7 @@ class Clipboard::PasteCommand : public Command {
         auto id = transaction.insert(NodeId(), get_artboard_index(document),
           std::move(copy.first), std::move(copy.second));
         insert_descendants(transaction, tree.m_nodes, mapping);
-        name_copy(document, transaction, id, false);
+        namer.name(document, transaction, id, false);
         m_copies.push_back(id);
         m_roots.push_back(id);
       }

@@ -5,6 +5,7 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -363,16 +364,38 @@ namespace {
     }
   }
 
-  std::unique_ptr<Command> make_convert(
-      const Document& document, const std::vector<NodeId>& targets) {
-    auto nodes = get_operands(document, targets);
-    std::erase_if(nodes, [&] (const auto& id) {
-      return !is_convertible_to_path(document, id);
-    });
-    if(nodes.empty()) {
-      return nullptr;
+  CommandFactory make_convert(TextOutliner outliner) {
+    return [=] (const Document& document,
+        const std::vector<NodeId>& targets) -> std::unique_ptr<Command> {
+      auto nodes = get_operands(document, targets);
+      std::erase_if(nodes, [&] (const auto& id) {
+        return !is_convertible_to_path(document, id) ||
+          !outliner && find_rendered_node(document, id)->get_text();
+      });
+      if(nodes.empty()) {
+        return nullptr;
+      }
+      return std::make_unique<ConvertToPathCommand>(
+        std::move(nodes), outliner);
+    };
+  }
+
+  bool is_blank(const std::u16string& content) {
+    return content.find_first_not_of(u" \t\n\r\u00A0\u2028\u2029") ==
+      std::u16string::npos;
+  }
+
+  Shape make_text_shape(const Text& text, Path outline) {
+    auto shape = Shape(
+      PathShape(Shared(std::move(outline)), FillRule::NON_ZERO), text.m_style);
+    auto solid = std::get_if<SolidFill>(&shape.m_style.m_fill);
+    if(solid && !text.m_runs.empty()) {
+      auto& color = text.m_runs.back().m_style.m_color;
+      if(!(solid->m_color == color)) {
+        *solid = SolidFill(color);
+      }
     }
-    return std::make_unique<ConvertToPathCommand>(std::move(nodes));
+    return shape;
   }
 }
 
@@ -466,16 +489,21 @@ Path Rellu::to_editable_path(const ShapeGeometry& geometry) {
 }
 
 bool Rellu::is_convertible_to_path(const Document& document, const NodeId& id) {
-  auto node = document.find(id);
+  auto node = find_rendered_node(document, id);
   if(!node) {
     return false;
+  }
+  if(auto text = node->get_text()) {
+    return !is_blank(*text->m_content);
   }
   auto shape = node->get_shape();
   return shape && !std::holds_alternative<PathShape>(shape->m_geometry);
 }
 
-ConvertToPathCommand::ConvertToPathCommand(std::vector<NodeId> nodes) noexcept
-  : m_nodes(std::move(nodes)) {}
+ConvertToPathCommand::ConvertToPathCommand(
+  std::vector<NodeId> nodes, TextOutliner outliner) noexcept
+  : m_nodes(std::move(nodes)),
+    m_outliner(std::move(outliner)) {}
 
 std::string ConvertToPathCommand::get_label() const {
   return "Convert to Path";
@@ -487,10 +515,28 @@ void ConvertToPathCommand::apply(
     if(!is_convertible_to_path(document, id)) {
       continue;
     }
+    materialize_references(document, transaction, std::vector{id});
     auto& node = document.get(id);
+    if(node.get_reference()) {
+      continue;
+    }
+    auto header = node.m_header;
+    if(auto text = node.get_text()) {
+      auto outline = m_outliner ? m_outliner(*text) : Path();
+      if(outline.is_empty()) {
+        continue;
+      }
+      auto shape = make_text_shape(*text, std::move(outline));
+      transaction.replace_payload(id, std::move(shape));
+      if(!header.m_has_custom_name) {
+        header.m_name = make_node_name(
+          document, std::string(localize("name", "Path")) + ' ');
+        transaction.replace_header(std::move(header));
+      }
+      continue;
+    }
     auto shape = *node.get_shape();
     auto children = node.m_children;
-    auto header = node.m_header;
     shape.m_geometry =
       PathShape(Shared(to_editable_path(shape.m_geometry)), FillRule::NON_ZERO);
     for(auto& child : children) {
@@ -774,7 +820,7 @@ void Rellu::add_path_commands(
     make_boolean_factory(CompoundOperation::INTERSECT, outliner));
   registry.add("object.path.exclude",
     make_boolean_factory(CompoundOperation::EXCLUDE, outliner));
-  registry.add("object.path.convert", make_convert);
+  registry.add("object.path.convert", make_convert(outliner));
   registry.add("object.path.outline_stroke",
     make_outline_stroke(std::move(outliner)));
 }

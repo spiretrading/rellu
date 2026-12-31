@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include "Rellu/Model/ChangeSet.hpp"
+#include "Rellu/Model/IdMap.hpp"
 #include "Rellu/Model/Node.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/NodeStore.hpp"
@@ -148,8 +149,7 @@ namespace Rellu {
        * ids of their nodes, valid until the document is next modified. It
        * must not be called by several threads at once.
        */
-      const std::unordered_map<NodeId, const Node*>&
-        index_original_records() const;
+      const IdMap<const Node*>& index_original_records() const;
 
       /**
        * Returns the components the most recent change that can be undone
@@ -206,10 +206,10 @@ namespace Rellu {
         std::optional<std::vector<Flow>> m_flows;
         ChangeSet m_changes;
         std::optional<std::vector<NodeId>> m_deferred_moves;
-        mutable std::unordered_map<NodeId, const Node*> m_index;
+        mutable IdMap<const Node*> m_index;
         mutable std::size_t m_indexed_count = 0;
 
-        const std::unordered_map<NodeId, const Node*>& index() const;
+        const IdMap<const Node*>& index() const;
         void clear_index();
       };
       struct Observers;

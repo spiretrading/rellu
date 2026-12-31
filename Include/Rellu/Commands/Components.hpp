@@ -254,6 +254,15 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Copies the layers within a boolean group for its use as a mask.
+   * @param document The document holding the boolean group.
+   * @param id The boolean group's id.
+   * @return The layers, keeping the ids of those the boolean group holds
+   *         itself.
+   */
+  MaskLayers copy_mask_layers(const Document& document, const NodeId& id);
+
+  /**
    * Returns the node a node renders, which for a reference is its source.
    * @param document The document holding the node.
    * @param id The node's id.
@@ -351,6 +360,26 @@ namespace Rellu {
     const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns whether a node, one of its descendants or a state tree of the
+   * component instances among them refers to a node that is missing.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool has_dangling_reference(const Document& document, const NodeId& id);
+
+  /**
+   * Returns the nodes whose contents stay as copied when nodes are copied
+   * within their document, as Adobe XD leaves the inside of a copy.
+   * @param document The document holding the copies.
+   * @param copies The copies.
+   * @return The copies and the state trees of the component instances among
+   *         them and their descendants, or none if a copy lies in a
+   *         component instance or a repeat grid or refers to a missing node.
+   */
+  std::vector<NodeId> find_kept_interiors(
+    const Document& document, const std::vector<NodeId>& copies);
+
+  /**
    * Returns the name Adobe XD gives a new instance of a component: the
    * name of a main component named by the user, otherwise the component's
    * name followed by an en dash and one more than the largest such number
@@ -409,8 +438,8 @@ namespace Rellu {
    *        whose sources the layout changed are added to this set.
    * @param fitted Set to the padded groups of instances and states holding
    *        a background of their own whose source the layout changed, and to
-   *        their stacks holding items that can't take the places the layout
-   *        gave their sources.
+   *        their stacks holding items of their own or items that can't take
+   *        the places the layout gave their sources.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_component_layouts(Document& document, ChangeSet& changes,
@@ -429,10 +458,13 @@ namespace Rellu {
    * @param measurer The function measuring text.
    * @param edited The layers the edit set, of which the backgrounds of
    *        padded groups leave the copies to fit theirs to their content.
+   * @param is_merged Whether the most recent revision combines several
+   *        edits, of which the changes are those of the last.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_resized_instances(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited);
+    const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
+    bool is_merged);
 
   /**
    * Gives the shapes of the masks that the most recent revision added or

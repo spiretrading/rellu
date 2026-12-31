@@ -1350,6 +1350,40 @@ TEST_SUITE("SelectTool") {
     REQUIRE(editor.get_history().get_undo_count() == 1);
   }
 
+  TEST_CASE("copy_drag_kept_interior") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto outline = make_rectangle(Rect(0, 0, 100, 50));
+    auto badge = NodeId();
+    {
+      auto transaction = Transaction(document);
+      badge = transaction.append(board.m_artboard,
+        make_header("Badge", make_translation(50, 300)), Group());
+      auto compound = Shape();
+      compound.m_geometry =
+        CompoundShape(CompoundOperation::UNION, Shared(outline));
+      compound.m_style.m_fill = SolidFill(Color(255, 0, 0));
+      auto shape =
+        transaction.append(badge, make_header("Union"), compound);
+      transaction.append(
+        shape, make_header("Left"), make_rectangle_shape(50, 50));
+      transaction.append(shape, make_header("Right", make_translation(40, 0)),
+        make_rectangle_shape(50, 50));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(badge);
+    drag(tools, Point(160, 410), Point(180, 420), Qt::AltModifier);
+    auto copy = editor.get_selection().get_nodes().front();
+    REQUIRE(copy != badge);
+    auto& shape = document.get(document.get(copy).m_children.front());
+    REQUIRE(*std::get<CompoundShape>(
+      shape.get_shape()->m_geometry).m_path == outline);
+  }
+
   TEST_CASE("copy_drag_instance") {
     auto document = Document();
     auto board = build_board(document);
