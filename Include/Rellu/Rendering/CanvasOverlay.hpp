@@ -5,6 +5,7 @@
 #include <vector>
 #include <QImage>
 #include "Rellu/Geometry/Color.hpp"
+#include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Size.hpp"
 
@@ -69,15 +70,25 @@ namespace Rellu {
      * whole pixels, or none to draw it one of its pixels per pixel.
      */
     std::optional<Size> m_size;
+
+    /**
+     * The transform from the image's pixels to logical units, drawing the
+     * image smoothly wherever it leads in place of the position and size,
+     * or none.
+     */
+    std::optional<Matrix> m_transform;
   };
 
   /** What is drawn over the canvas in screen space, images below shapes. */
   struct CanvasOverlay {
 
+    /** The shapes beneath the images in drawing order. */
+    std::vector<OverlayShape> m_backdrop;
+
     /** The images in drawing order. */
     std::vector<OverlayImage> m_images;
 
-    /** The shapes in drawing order. */
+    /** The shapes above the images in drawing order. */
     std::vector<OverlayShape> m_shapes;
 
     /** Returns <code>true</code> iff there is nothing to draw. */
@@ -95,7 +106,7 @@ namespace Rellu {
     Point start, Point end, double width, Color color);
 
   inline bool CanvasOverlay::is_empty() const {
-    return m_images.empty() && m_shapes.empty();
+    return m_backdrop.empty() && m_images.empty() && m_shapes.empty();
   }
 }
 

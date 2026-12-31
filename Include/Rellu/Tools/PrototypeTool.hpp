@@ -71,9 +71,8 @@ namespace Rellu {
    * removes the wire from those edited. The artboards of the selection and
    * those starting a flow show a home marker beside their top left corner,
    * blue on the start of a flow and darker under the pointer, sized by the
-   * zoom, which a click turns on or off; each flow is named by a label
-   * above its artboard, blue while its artboards are selected by marking
-   * it or clicking the label. The Scroll To being edited shows a line
+   * zoom, which a click turns on or off; marking a flow or clicking its
+   * label focuses it. The Scroll To being edited shows a line
    * across its node's artboard at its layer's top moved by its offset, the
    * offset shaded, and a handle on the artboard's left edge dragging the
    * offset. Each edit is one undoable step.
@@ -156,15 +155,6 @@ namespace Rellu {
        * @param context The context worked in.
        */
       std::optional<Rect> get_offset_handle(const ToolContext& context) const;
-
-      /**
-       * Returns the region in logical units of the label naming the flow
-       * starting on an artboard, or <code>std::nullopt</code> if none does.
-       * @param context The context worked in.
-       * @param artboard The artboard.
-       */
-      std::optional<Rect> get_flow_label(
-        const ToolContext& context, const NodeId& artboard) const;
 
       /**
        * Returns the regions in document space where the overlays of the
@@ -271,9 +261,7 @@ namespace Rellu {
       bool m_is_wire_pressed;
       std::string m_tool_tip;
       NodeId m_hover_marker;
-      NodeId m_focused_flow;
       NodeId m_fixed_press;
-      std::vector<NodeId> m_flow_selection;
       mutable std::unordered_map<std::string, std::shared_ptr<const QImage>>
         m_images;
 
@@ -284,9 +272,6 @@ namespace Rellu {
       std::vector<NodeId> get_marked_artboards(
         const ToolContext& context) const;
       NodeId find_marker(const ToolContext& context, Point position) const;
-      bool is_focused_flow(
-        const ToolContext& context, const NodeId& artboard) const;
-      void focus_flow(ToolContext& context, const NodeId& artboard);
       const Interaction* find_edited(
         const ToolContext& context, const InteractionId& id) const;
       void select_trigger(ToolContext& context, const NodeId& owner);
@@ -299,8 +284,6 @@ namespace Rellu {
         ToolContext& context, const NodeId& destination, bool is_shift);
       std::shared_ptr<const QImage> get_marker_image(
         Size size, bool is_flow, bool is_hovered, double scale) const;
-      std::shared_ptr<const QImage> get_label_image(
-        const std::string& name, bool is_focused, double scale) const;
       std::shared_ptr<const QImage> get_offset_handle_image(
         bool is_small, double scale) const;
       std::shared_ptr<const QImage> get_offset_label_image(

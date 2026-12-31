@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QImage>
 #include <QKeyEvent>
@@ -28,6 +29,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <QWidget>
@@ -48,6 +51,7 @@
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
+#include "Rellu/Ui/Theme.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
 #include "FocusWindow.hpp"
 #include "LayoutChecks.hpp"
@@ -231,6 +235,15 @@ namespace {
       return static_cast<int>(std::ranges::find_if(rows, [] (auto row) {
         return row->property("selected").toBool();
       }) - rows.begin());
+    }
+
+    bool is_overridden(int index) const {
+      auto icon = get_rows()[index]->findChild<QLabel*>("state_icon")->
+        pixmap().toImage();
+      auto center = QPoint(icon.width() / 2, icon.height() / 2);
+      auto edge = QPoint(center.x(), center.y() - 3 * icon.height() / 14);
+      return icon.pixelColor(center).alpha() == 255 &&
+        icon.pixelColor(edge).alpha() == 0;
     }
 
     QLineEdit* find_editor() const {
@@ -662,6 +675,34 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(right - left <= 8);
   }
 
+  TEST_CASE("boolean_rows") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto get_offset = [&] (Language language) {
+      set_language(language);
+      auto inspector = PropertyInspector();
+      inspector.set_document(&document);
+      inspector.set_current(ids.m_background);
+      inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+      inspector.show();
+      QCoreApplication::processEvents();
+      set_language(Language::ENGLISH);
+      auto buttons =
+        inspector.find_section("boolean")->findChildren<QToolButton*>();
+      REQUIRE(buttons.size() == 5);
+      auto top = [&] (int index) {
+        return buttons[index]->mapTo(&inspector, QPoint(0, 0)).y();
+      };
+      REQUIRE(top(4) == top(1));
+      return buttons[1]->mapTo(&inspector, QPoint(0, 0)) -
+        buttons[0]->mapTo(&inspector, QPoint(0, 0));
+    };
+    REQUIRE(get_offset(Language::ENGLISH).x() > 100);
+    REQUIRE(std::abs(get_offset(Language::ENGLISH).y()) < 10);
+    REQUIRE(get_offset(Language::SPANISH) == QPoint(0, 33));
+    REQUIRE(get_offset(Language::JAPANESE) == QPoint(0, 33));
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -810,9 +851,10 @@ TEST_SUITE("PropertyInspector") {
         for(auto button : inspector.findChildren<QToolButton*>()) {
           if(button->isVisibleTo(&inspector) && !button->text().isEmpty() &&
               button->sizeHint().width() > button->width() &&
-              button->toolTip() != button->text()) {
+              (button->property("repeat_grid").toBool() ||
+                button->toolTip() != button->text())) {
             failures.push_back(std::string(get_code(language)) + ": " +
-              button->text().toStdString() + " elided without a tooltip");
+              button->text().toStdString() + " elided");
           }
         }
       }
@@ -1227,6 +1269,24 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(corners() == 9);
     enter(inspector, "geometry.corners", "500");
     REQUIRE(corners() == 100);
+  }
+
+  TEST_CASE("corner_count_heart") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto polygon = add_shape(
+      document, ids.m_artboard, PolygonShape(5, Size(40, 40)));
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(polygon);
+    enter(inspector, "geometry.corners", "<4");
+    REQUIRE(editor.get_history().get_undo_count() == 0);
+    enter(inspector, "geometry.corners", " <3 ");
+    REQUIRE(std::holds_alternative<PathShape>(
+      document.get(polygon).get_shape()->m_geometry));
+    REQUIRE(editor.get_history().get_undo_label() == "Heart Shape");
+    REQUIRE(editor.get_selection().get_primary() == polygon);
   }
 
   TEST_CASE("position_clamp") {
@@ -1822,6 +1882,58 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(fixture.get_state() == 0);
   }
 
+  TEST_CASE("state_list_height") {
+    auto fixture = StateFixture();
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto find_area = [&] {
+      auto areas = fixture.m_inspector->findChildren<QScrollArea*>(
+        "states_scroll");
+      REQUIRE(areas.size() == 1);
+      return areas.front();
+    };
+    REQUIRE(find_area()->height() == 128);
+    REQUIRE(find_area()->verticalScrollBar()->maximum() == 0);
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto area = find_area();
+    REQUIRE(area->height() == 144);
+    REQUIRE(area->verticalScrollBar()->maximum() == 8 * 32 - 144);
+    REQUIRE(area->verticalScrollBar()->value() == 8 * 32 - 144);
+    REQUIRE(fixture.get_rows().size() == 9);
+    REQUIRE(!area->isAncestorOf(fixture.get_rows().front()));
+    area->verticalScrollBar()->setValue(0);
+    fixture.click(2);
+    REQUIRE(fixture.get_state() == 2);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 0);
+    fixture.drag(1, 130);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 2);
+    auto indicator = area->findChild<QFrame*>("state_drop_indicator");
+    fixture.drag(1, -6);
+    REQUIRE(indicator->isVisible());
+    REQUIRE(indicator->y() == 0);
+    fixture.drag(1, 160);
+    auto offset = area->verticalScrollBar()->value();
+    auto timer = QElapsedTimer();
+    timer.start();
+    while(area->verticalScrollBar()->value() == offset &&
+        timer.elapsed() < 5000) {
+      QApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
+    }
+    REQUIRE(area->verticalScrollBar()->value() > offset);
+    area->verticalScrollBar()->setValue(2);
+    fixture.drag(1, 130);
+    fixture.send(QEvent::MouseButtonRelease, 1, QPointF(100, 146));
+    REQUIRE(fixture.get_names()[5] == "State 2");
+    fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
+    QApplication::processEvents();
+    REQUIRE(find_area()->height() == 144);
+  }
+
   TEST_CASE("state_menu") {
     auto fixture = StateFixture();
     auto& history = fixture.m_editor.get_history();
@@ -1857,6 +1969,91 @@ TEST_SUITE("PropertyInspector") {
     fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
     QApplication::processEvents();
     REQUIRE(!fixture.open_menu(1));
+  }
+
+  TEST_CASE("state_overrides") {
+    auto fixture = StateFixture();
+    auto& history = fixture.m_editor.get_history();
+    {
+      auto transaction = Transaction(fixture.m_document);
+      auto component = fixture.m_document.get_resources().m_components.at(
+        fixture.m_ids.m_component);
+      component.m_size = Size(80, 30);
+      transaction.replace_component(std::move(component));
+      transaction.commit();
+    }
+    fixture.add_state();
+    press(Qt::Key_Escape);
+    REQUIRE(!fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    auto command = history.execute(std::make_unique<InsertInstanceCommand>(
+      fixture.m_ids.m_component, fixture.m_ids.m_artboard, Matrix()));
+    auto instance =
+      static_cast<const InsertInstanceCommand&>(*command).get_instance();
+    fixture.m_editor.get_selection().select(instance);
+    QApplication::processEvents();
+    REQUIRE(!fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    auto change = [&] {
+      auto child = fixture.m_document.get(instance).m_children.front();
+      history.execute(
+        std::make_unique<SetOpacityCommand>(std::vector{child}, 0.5));
+      QApplication::processEvents();
+    };
+    change();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    fixture.click(1);
+    REQUIRE(fixture.get_state() == 1);
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    change();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(fixture.is_overridden(1));
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{instance}));
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    REQUIRE(history.undo());
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(fixture.is_overridden(1));
+    REQUIRE(history.redo());
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+  }
+
+  TEST_CASE("state_hover") {
+    auto& application = static_cast<QApplication&>(*QApplication::instance());
+    auto style = application.style()->name();
+    auto style_sheet = application.styleSheet();
+    apply_theme(application);
+    {
+      auto fixture = StateFixture();
+      fixture.add_state();
+      press(Qt::Key_Escape);
+      auto get_color = [&] (int index) {
+        auto row = fixture.get_rows()[index];
+        row->setAttribute(Qt::WA_UnderMouse, true);
+        auto color = row->grab().toImage().pixelColor(1, 1);
+        row->setAttribute(Qt::WA_UnderMouse, false);
+        return color;
+      };
+      REQUIRE(fixture.get_state() == 1);
+      REQUIRE(get_color(0) == QColor(0xEE, 0xF9, 0xFF));
+      REQUIRE(get_color(1) == QColor(0xE0, 0xF0, 0xFA));
+      fixture.click(0);
+      REQUIRE(get_color(0) == QColor(0xE0, 0xF0, 0xFA));
+      REQUIRE(get_color(1) == QColor(0xEE, 0xF9, 0xFF));
+      auto row = fixture.get_rows()[1];
+      REQUIRE(row->testAttribute(Qt::WA_Hover));
+      row->setEnabled(false);
+      REQUIRE(get_color(1) != QColor(0xEE, 0xF9, 0xFF));
+    }
+    application.setStyleSheet(style_sheet);
+    QApplication::setStyle(QStyleFactory::create(style));
   }
 
   TEST_CASE("instance_component_section") {
@@ -2551,6 +2748,28 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(!history.is_dirty());
   }
 
+  TEST_CASE("typed_value_in_mode_switch") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto inspector = PropertyInspector();
+    make_editable(inspector, editor);
+    editor.get_selection().select(ids.m_background);
+    inspector.show();
+    inspector.activateWindow();
+    auto& line = get_line(inspector, "transform.width");
+    line.setFocus();
+    QApplication::processEvents();
+    REQUIRE(QApplication::focusWidget() == &line);
+    line.selectAll();
+    line.insert("150");
+    REQUIRE(get_text(inspector, "transform.width") == "100");
+    inspector.set_workspace(Workspace::PROTOTYPE);
+    inspector.set_workspace(Workspace::DESIGN);
+    REQUIRE(get_text(inspector, "transform.width") == "150");
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+  }
+
   TEST_CASE("group_style") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -2623,6 +2842,13 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(window.m_canvas->hasFocus());
     REQUIRE(window.m_releases == 2);
     REQUIRE(history.get_undo_count() == 2);
+    auto& position = focus(*inspector, "transform.y");
+    auto shortcut = QKeyEvent(
+      QEvent::ShortcutOverride, Qt::Key_Tab, Qt::ControlModifier);
+    shortcut.ignore();
+    QApplication::sendEvent(&position, &shortcut);
+    REQUIRE(!shortcut.isAccepted());
+    REQUIRE(position.hasFocus());
     auto& opacity = focus(*inspector, "appearance.opacity");
     type("40");
     press(Qt::Key_Escape);

@@ -60,13 +60,6 @@ namespace {
   constexpr auto SMALL_TAIL_ZOOM = 0.33;
   constexpr auto KNOB_FONT_SIZE = 11.0;
   constexpr auto IMAGE_LIMIT = 256;
-  constexpr auto LABEL_PADDING = 7.0;
-  constexpr auto LABEL_HEIGHT = 28.0;
-  constexpr auto LABEL_RADIUS = 4.0;
-  constexpr auto LABEL_BASELINE = 19.0;
-  constexpr auto LABEL_OFFSET = -57.0;
-  constexpr auto SMALL_LABEL_OFFSET = -39.0;
-  constexpr auto SMALL_LABEL_ZOOM = 0.16;
   constexpr auto PLUS_SIZE = 8.0;
   constexpr auto TIP_OFFSET = Point(15, -30);
   constexpr auto TIP_HEIGHT = 19.0;
@@ -81,14 +74,12 @@ namespace {
   constexpr auto HOUSE_SIZE = Size(8, 22.0 / 3);
   constexpr auto LARGE_HOUSE_TOP = 34.0 / 3;
   constexpr auto MEDIUM_HOUSE_TOP = 8.0;
-  constexpr auto LABEL_FONT_SIZE = 14.0;
   constexpr auto OFFSET_FILL = make_color(255, 74, 225, 0.4);
   constexpr auto OFFSET_LABEL_SIZE = 10.0;
   constexpr auto OFFSET_LABEL_GAP = 6.0;
   constexpr auto OFFSET_LABEL_ASCENT = 6.0;
   const auto MARKER_GREY = QColor(194, 194, 194);
   const auto MARKER_HOVER = QColor(181, 181, 181);
-  const auto LABEL_GREY = QColor(75, 75, 75);
   const auto MARKER_BLUE = QColor(38, 128, 235);
   const auto OFFSET_LABEL_COLOR = QColor(255, 73, 225);
   const auto SELECTED_WIRE = QColor(38, 128, 235);
@@ -1093,46 +1084,6 @@ namespace {
     return std::pair(image, origin);
   }
 
-  double get_label_width(const std::string& name) {
-    auto font = QFont();
-    font.setPixelSize(static_cast<int>(LABEL_FONT_SIZE));
-    return QFontMetricsF(font).horizontalAdvance(
-      QString::fromStdString(name)) + 2 * LABEL_PADDING;
-  }
-
-  std::vector<NodeId> find_reachable(
-      const Document& document, const NodeId& artboard) {
-    auto reached = std::vector<NodeId>();
-    auto pending = std::vector<NodeId>({artboard});
-    while(!pending.empty()) {
-      auto current = pending.front();
-      pending.erase(pending.begin());
-      if(std::ranges::find(reached, current) != reached.end()) {
-        continue;
-      }
-      reached.push_back(current);
-      for(auto& interaction : document.get_prototype().m_interactions) {
-        if(find_artboard(document, interaction.m_owner) != current ||
-            !is_shown(document, interaction.m_owner)) {
-          continue;
-        }
-        auto destination = NodeId();
-        if(auto transition =
-            std::get_if<ArtboardTransition>(&interaction.m_action)) {
-          destination = transition->m_destination;
-        } else if(auto overlay =
-            std::get_if<Overlay>(&interaction.m_action)) {
-          destination = overlay->m_destination;
-        }
-        if(is_artboard(document, destination)) {
-          pending.push_back(destination);
-        }
-      }
-    }
-    std::ranges::reverse(reached);
-    return reached;
-  }
-
   std::shared_ptr<const QImage> get_tip_image(
       ImageCache& images, const std::string& text, double scale) {
     auto key = "tip|" + text + "|" + std::to_string(scale);
@@ -1554,12 +1505,11 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
     }
     return;
   }
-  for(auto& flow : document.get_prototype().m_flows) {
-    if(auto label = get_flow_label(context, flow.m_artboard);
-        label && label->contains(event.m_position)) {
-      focus_flow(context, flow.m_artboard);
-      return;
-    }
+  auto& labels = context.get_flow_labels();
+  if(auto artboard = labels.find(context, event.m_position);
+      !artboard.is_nil()) {
+    labels.focus(context, artboard);
+    return;
   }
   if(auto artboard = find_marker(context, event.m_position);
       !artboard.is_nil()) {
@@ -1569,7 +1519,7 @@ void PrototypeTool::press(ToolContext& context, const PointerEvent& event) {
       editor.execute(
         std::make_unique<AddFlowCommand>(artboard, std::string()));
       if(find_flow(document, artboard)) {
-        focus_flow(context, artboard);
+        labels.focus(context, artboard);
       }
     }
     return;
@@ -1959,11 +1909,6 @@ void PrototypeTool::draw(
     overlay.m_images.push_back(OverlayImage(get_marker_image(
       marker->get_size(), static_cast<bool>(flow),
       title.m_artboard == m_hover_marker, scale), marker->get_top_left()));
-    if(auto label = get_flow_label(context, title.m_artboard)) {
-      overlay.m_images.push_back(OverlayImage(get_label_image(flow->m_name,
-        is_focused_flow(context, title.m_artboard), scale),
-        label->get_top_left()));
-    }
   }
   if(find_selected(context).empty()) {
     for(auto& id : selection.get_nodes()) {
@@ -2147,40 +2092,6 @@ bool PrototypeTool::is_near_handle(
     return inflate(layout->m_handle, WIRE_SLOP, WIRE_SLOP).contains(position);
   }
   return false;
-}
-
-std::optional<Rect> PrototypeTool::get_flow_label(
-    const ToolContext& context, const NodeId& artboard) const {
-  auto& document = context.get_document();
-  auto flow = find_flow(document, artboard);
-  auto node = document.find(artboard);
-  if(!flow || !node || !node->get_artboard() ||
-      !node->m_header.m_is_visible) {
-    return std::nullopt;
-  }
-  auto origin =
-    context.to_view(node->get_artboard()->m_frame.get_top_left());
-  auto offset = context.get_zoom() < SMALL_LABEL_ZOOM ? SMALL_LABEL_OFFSET :
-    LABEL_OFFSET;
-  return Rect(origin.m_x, origin.m_y + offset, get_label_width(flow->m_name),
-    LABEL_HEIGHT);
-}
-
-bool PrototypeTool::is_focused_flow(
-    const ToolContext& context, const NodeId& artboard) const {
-  return !artboard.is_nil() && artboard == m_focused_flow &&
-    context.get_editor().get_selection().get_nodes() == m_flow_selection;
-}
-
-void PrototypeTool::focus_flow(ToolContext& context, const NodeId& artboard) {
-  auto& selection = context.get_editor().get_selection();
-  auto& edit = context.get_editor().get_context();
-  while(!edit.get_container().is_nil()) {
-    edit.exit();
-  }
-  selection.select(find_reachable(context.get_document(), artboard));
-  m_focused_flow = artboard;
-  m_flow_selection = selection.get_nodes();
 }
 
 std::vector<NodeId> PrototypeTool::get_marked_artboards(
@@ -2532,35 +2443,6 @@ std::shared_ptr<const QImage> PrototypeTool::get_marker_image(
       house.closeSubpath();
       painter.fillPath(house, Qt::white);
     }
-    painter.end();
-    return image;
-  });
-}
-
-std::shared_ptr<const QImage> PrototypeTool::get_label_image(
-    const std::string& name, bool is_focused, double scale) const {
-  auto key = "label|" + name + "|" + std::to_string(is_focused) + "|" +
-    std::to_string(scale);
-  return cache_image(m_images, key, [&] {
-    auto font = QFont();
-    font.setPixelSize(static_cast<int>(LABEL_FONT_SIZE));
-    auto text = QString::fromStdString(name);
-    auto width = get_label_width(name);
-    auto image = QImage(
-      std::max(1, static_cast<int>(std::ceil(width * scale))),
-      std::max(1, static_cast<int>(std::ceil(LABEL_HEIGHT * scale))),
-      QImage::Format_RGBA8888_Premultiplied);
-    image.fill(Qt::transparent);
-    auto painter = QPainter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.scale(scale, scale);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(is_focused ? MARKER_BLUE : LABEL_GREY);
-    painter.drawRoundedRect(
-      QRectF(0, 0, width, LABEL_HEIGHT), LABEL_RADIUS, LABEL_RADIUS);
-    painter.setFont(font);
-    painter.setPen(Qt::white);
-    painter.drawText(QPointF(LABEL_PADDING, LABEL_BASELINE), text);
     painter.end();
     return image;
   });

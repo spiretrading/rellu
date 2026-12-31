@@ -238,7 +238,7 @@ namespace {
         return node && is_mirror(*node, source, depth);
       }
 
-      bool is_mapped(const std::map<NodeId, NodeId>& map, const NodeId& id,
+      bool is_mapped(const SyncMap& map, const NodeId& id,
           const NodeId& source, int depth) const {
         auto entry = map.find(id);
         return entry != map.end() && entry->second != id &&
@@ -292,6 +292,12 @@ namespace {
 
 bool Rellu::is_repeat_grid(const Document& document, const NodeId& id) {
   auto node = document.find(id);
+  return node && node->get_group() && node->get_group()->m_repeat_grid;
+}
+
+bool Rellu::is_shown_as_repeat_grid(
+    const Document& document, const NodeId& id) {
+  auto node = find_rendered_node(document, id);
   return node && node->get_group() && node->get_group()->m_repeat_grid;
 }
 
@@ -439,9 +445,11 @@ void RepeatGridCommand::apply(
     }
   }
   sort_by_z_order(document, nodes);
-  auto& topmost = nodes.back();
-  auto parent = document.get(topmost).m_parent;
-  auto index = get_index(document, topmost) + 1;
+  auto is_cell = nodes.size() == 1 &&
+    is_plain_group(document.get(nodes.front())) &&
+    !has_visual_styles(document.get(nodes.front()).m_header);
+  auto [parent, index] = find_wrapper_placement(
+    document, nodes, is_cell ? std::nullopt : m_container);
   auto inverse = invert(get_world_transform(document, parent));
   if(!inverse) {
     throw std::invalid_argument("The container's transform is singular.");
@@ -462,9 +470,6 @@ void RepeatGridCommand::apply(
   if(!bounds) {
     throw std::invalid_argument("There is nothing to repeat.");
   }
-  auto is_cell = nodes.size() == 1 &&
-    is_plain_group(document.get(nodes.front())) &&
-    !has_visual_styles(document.get(nodes.front()).m_header);
   auto header = NodeHeader();
   if(is_cell && document.get(nodes.front()).m_header.m_has_custom_name) {
     header.m_name = document.get(nodes.front()).m_header.m_name;
@@ -529,6 +534,10 @@ void RepeatGridCommand::apply(
       transaction.replace_header(std::move(moved));
     }
   }
+}
+
+void RepeatGridCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> RepeatGridCommand::get_selection() const {

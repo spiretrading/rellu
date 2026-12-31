@@ -21,6 +21,8 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Prototype/InteractionCommands.hpp"
@@ -43,6 +45,9 @@ namespace {
       QGuiApplication::clipboard()->clear();
       add_xd_menus(m_actions);
       add_standard_commands(m_commands);
+      add_repeat_grid_commands(m_commands);
+      add_scroll_group_commands(m_commands);
+      add_component_commands(m_commands);
       m_edit_actions = std::make_unique<EditActions>(m_actions, m_commands);
     }
 
@@ -187,6 +192,33 @@ TEST_SUITE("EditActions") {
     fixture.m_edit_actions->set_editor(nullptr);
     REQUIRE(!fixture.is_enabled("edit.delete"));
     REQUIRE(!fixture.is_enabled("edit.select_all"));
+  }
+
+  TEST_CASE("group_container") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    fixture.m_edit_actions->set_editor(&editor);
+    auto nodes = std::vector{ids.m_background, ids.m_label};
+    for(auto name : {"object.group", "object.repeat_grid",
+        "object.make_component", "object.scroll_group.vertical"}) {
+      CAPTURE(name);
+      editor.get_context().enclose({});
+      editor.get_selection().select(nodes);
+      REQUIRE(actions.trigger(name));
+      auto wrapper = editor.get_selection().get_primary();
+      REQUIRE(document.get(wrapper).m_parent == ids.m_artboard);
+      REQUIRE(actions.trigger("edit.undo"));
+      REQUIRE(editor.get_context().enter(ids.m_card));
+      editor.get_selection().select(nodes);
+      REQUIRE(actions.trigger(name));
+      wrapper = editor.get_selection().get_primary();
+      REQUIRE(document.get_children(ids.m_card) == std::vector{wrapper});
+      REQUIRE(actions.trigger("edit.undo"));
+      REQUIRE(document.get_children(ids.m_card) == nodes);
+    }
   }
 
   TEST_CASE("asset_actions") {
@@ -353,6 +385,78 @@ TEST_SUITE("EditActions") {
     REQUIRE(actions.trigger("edit.paste"));
     REQUIRE(messages.size() == 3);
     REQUIRE(messages.back() == make_color_profile_message());
+  }
+
+  TEST_CASE("converted_main_notice") {
+    auto fixture = Fixture();
+    auto& actions = fixture.m_actions;
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& selection = editor.get_selection();
+    auto messages = std::vector<QString>();
+    auto listen = [&] {
+      messages.clear();
+      fixture.m_edit_actions->set_conversion_handler(
+        [&] (const auto& message) {
+          messages.push_back(message);
+        });
+    };
+    listen();
+    fixture.m_edit_actions->set_editor(&editor);
+    auto make = [&] (std::vector<NodeId> nodes) {
+      selection.select(std::move(nodes));
+      REQUIRE(actions.trigger("object.make_component"));
+      return selection.get_primary();
+    };
+    auto enter = [&] (const NodeId& container) {
+      selection.select(document.get(container).m_children.front());
+      REQUIRE(editor.get_context().enter(container));
+    };
+    auto card = make({ids.m_card});
+    REQUIRE(messages.empty());
+    make({card, ids.m_ellipse});
+    REQUIRE(messages == std::vector{
+      make_conversion_message(MainConversion::INNER, 1)});
+    REQUIRE(editor.undo());
+    make({card, ids.m_ellipse});
+    REQUIRE(messages.size() == 1);
+    REQUIRE(editor.undo());
+    listen();
+    enter(card);
+    make({document.get(card).m_children.front()});
+    REQUIRE(messages == std::vector{
+      make_conversion_message(MainConversion::CREATED, 1)});
+    REQUIRE(editor.undo());
+    editor.get_context().enclose({});
+    listen();
+    auto ellipse = make({ids.m_ellipse});
+    auto loose = make({ids.m_loose});
+    REQUIRE(messages.empty());
+    selection.select(card);
+    REQUIRE(actions.trigger("edit.copy"));
+    enter(loose);
+    REQUIRE(actions.trigger("edit.paste"));
+    REQUIRE(messages.empty());
+    selection.select(card);
+    REQUIRE(actions.trigger("edit.cut"));
+    enter(loose);
+    REQUIRE(actions.trigger("edit.paste"));
+    REQUIRE(messages == std::vector{
+      make_conversion_message(MainConversion::PASTED, 1)});
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    listen();
+    selection.select(std::vector{card, ellipse});
+    editor.get_context().enclose({card, ellipse});
+    REQUIRE(actions.trigger("edit.cut"));
+    REQUIRE(actions.trigger("edit.paste"));
+    REQUIRE(messages.empty());
+    REQUIRE(actions.trigger("edit.undo"));
+    enter(loose);
+    REQUIRE(actions.trigger("edit.paste"));
+    REQUIRE(messages == std::vector{
+      make_conversion_message(MainConversion::PASTED, 2)});
   }
 
   TEST_CASE("color_profile_notice") {
@@ -622,6 +726,29 @@ TEST_SUITE("EditActions") {
     REQUIRE(mixed.m_message ==
       "There was a problem importing 6 of your assets.");
     REQUIRE(mixed.m_explanation.isEmpty());
+  }
+
+  TEST_CASE("conversion_message") {
+    REQUIRE(make_conversion_message(MainConversion::CREATED, 2) ==
+      "Component created as an instance. "
+      "[Learn more|https://adobe.com/go/xd_nested_main]");
+    REQUIRE(make_conversion_message(MainConversion::INNER, 1) ==
+      "The inner component has been converted from a main component to an "
+      "instance. [Learn more|https://adobe.com/go/xd_nested_main]");
+    REQUIRE(make_conversion_message(MainConversion::INNER, 2) ==
+      "The inner components have been converted from main components to "
+      "instances. [Learn more|https://adobe.com/go/xd_nested_main]");
+    REQUIRE(make_conversion_message(MainConversion::PASTED, 1) ==
+      "Main component was pasted as an instance. "
+      "[Learn more|https://adobe.com/go/xd_nested_main]");
+    REQUIRE(make_conversion_message(MainConversion::PASTED, 2) ==
+      "Main components were pasted as instances. "
+      "[Learn more|https://adobe.com/go/xd_nested_main]");
+    set_language(Language::GERMAN);
+    auto german = make_conversion_message(MainConversion::CREATED, 1);
+    set_language(Language::ENGLISH);
+    REQUIRE(german == "Komponente wurde als Instanz erstellt. "
+      "[Weitere Infos|https://adobe.com/go/xd_nested_main]");
   }
 
   TEST_CASE("color_profile_message") {

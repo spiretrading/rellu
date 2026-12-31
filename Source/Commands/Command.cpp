@@ -6,6 +6,8 @@ bool Command::merge(const Command& command) {
   return false;
 }
 
+void Command::set_container(const NodeId& container) {}
+
 std::optional<std::vector<NodeId>> Command::get_selection() const {
   return std::nullopt;
 }

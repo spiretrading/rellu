@@ -5,6 +5,10 @@
 #include <span>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/Locks.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
 
@@ -13,23 +17,10 @@ using namespace Rellu;
 namespace {
   constexpr auto PATH_COLOR = make_color(38, 128, 235);
   constexpr auto WHITE = make_color(255, 255, 255);
+  constexpr auto OVERLAP_TOLERANCE = 0.1;
   constexpr auto SYMMETRY_TOLERANCE = 1e-3;
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto FLATNESS = 0.25;
-
-  bool is_locked(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    while(node) {
-      if(node->m_header.m_is_locked) {
-        return true;
-      }
-      if(node->m_parent.is_nil()) {
-        return false;
-      }
-      node = document.find(node->m_parent);
-    }
-    return false;
-  }
 
   Point get_handle(const Anchor& anchor, HandleSide side) {
     if(side == HandleSide::IN) {
@@ -43,15 +34,11 @@ namespace {
     return context.get_view() * path.m_transform;
   }
 
-  void draw_polyline(const Path& path, CanvasOverlay& overlay) {
-    for(auto& polyline : flatten(path, FLATNESS)) {
-      auto& points = polyline.m_points;
-      for(auto i = std::size_t(1); i < points.size(); ++i) {
-        draw_path_line(points[i - 1], points[i], overlay);
-      }
-      if(polyline.m_is_closed && points.size() > 1) {
-        draw_path_line(points.back(), points.front(), overlay);
-      }
+  void draw_line(
+      Point start, Point end, Color color, CanvasOverlay& overlay) {
+    if(distance(start, end) != 0) {
+      overlay.m_shapes.push_back(
+        make_overlay_line(start, end, LINE_WIDTH, color));
     }
   }
 
@@ -74,8 +61,8 @@ namespace {
 }
 
 bool Rellu::is_point_editable(const Document& document, const NodeId& id) {
-  auto node = document.find(id);
-  if(!node || !node->m_header.m_is_visible || is_locked(document, id)) {
+  auto node = find_rendered_node(document, id);
+  if(!node || !node->m_header.m_is_visible || is_locked_node(document, id)) {
     return false;
   }
   auto shape = node->get_shape();
@@ -87,7 +74,8 @@ std::optional<EditablePath> Rellu::load_path(
   if(!is_point_editable(document, id)) {
     return std::nullopt;
   }
-  auto& geometry = document.get(id).get_shape()->m_geometry;
+  auto& geometry =
+    find_rendered_node(document, id)->get_shape()->m_geometry;
   auto path = EditablePath();
   path.m_node = id;
   path.m_contours = to_contours(to_path(geometry));
@@ -103,6 +91,29 @@ std::unique_ptr<SetPathCommand> Rellu::make_path_command(
   return std::make_unique<SetPathCommand>(std::move(label), path.m_node,
     PathShape(Shared(to_path(path.m_contours, FillRule::NON_ZERO)),
       path.m_fill_rule));
+}
+
+std::unique_ptr<Command> Rellu::open_path(
+    std::string label, EditablePath& path) {
+  auto& contour = path.m_contours.back();
+  auto& anchors = contour.m_anchors;
+  auto start = anchors.front().m_point;
+  contour.m_is_closed = false;
+  anchors.front().m_in = start;
+  while(anchors.size() > 2 &&
+      std::abs(anchors.back().m_point.m_x - start.m_x) <= OVERLAP_TOLERANCE &&
+      std::abs(anchors.back().m_point.m_y - start.m_y) <= OVERLAP_TOLERANCE) {
+    anchors.pop_back();
+  }
+  anchors.back().m_out = anchors.back().m_point;
+  auto alignment = StrokeEdit();
+  alignment.m_alignment = StrokeAlignment::CENTER;
+  auto commands = std::vector<std::unique_ptr<Command>>();
+  commands.push_back(std::make_unique<SetStrokeCommand>(
+    std::vector{path.m_node}, alignment));
+  commands.push_back(make_path_command(label, path));
+  return std::make_unique<CompositeCommand>(
+    std::move(label), std::move(commands));
 }
 
 Anchor Rellu::get_anchor(const EditablePath& path, const AnchorIndex& index) {
@@ -211,6 +222,19 @@ Point Rellu::constrain_to_45_degrees(Point delta) {
   return direction * dot(delta, direction);
 }
 
+void Rellu::draw_path_outline(
+    const Path& path, Color color, CanvasOverlay& overlay) {
+  for(auto& polyline : flatten(path, FLATNESS)) {
+    auto& points = polyline.m_points;
+    for(auto i = std::size_t(1); i < points.size(); ++i) {
+      draw_line(points[i - 1], points[i], color, overlay);
+    }
+    if(polyline.m_is_closed && points.size() > 1) {
+      draw_line(points.back(), points.front(), color, overlay);
+    }
+  }
+}
+
 void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
     const std::vector<AnchorIndex>& selection,
     const std::vector<AnchorIndex>& handles,
@@ -222,7 +246,8 @@ void Rellu::draw_path(const ToolContext& context, const EditablePath& path,
   for(auto& contour : path.m_contours) {
     contours.push_back(transform(contour, view));
   }
-  draw_polyline(to_path(contours, path.m_fill_rule), overlay);
+  draw_path_outline(
+    to_path(contours, path.m_fill_rule), PATH_COLOR, overlay);
   auto hovered_handle = std::optional<HandleIndex>();
   auto hovered_anchor = std::optional<AnchorIndex>();
   if(hover) {
@@ -271,12 +296,7 @@ void Rellu::draw_path_anchor(
 }
 
 void Rellu::draw_path_line(Point start, Point end, CanvasOverlay& overlay) {
-  auto length = distance(start, end);
-  if(length == 0) {
-    return;
-  }
-  overlay.m_shapes.push_back(
-    make_overlay_line(start, end, LINE_WIDTH, PATH_COLOR));
+  draw_line(start, end, PATH_COLOR, overlay);
 }
 
 void Rellu::draw_path_curve(
@@ -284,5 +304,6 @@ void Rellu::draw_path_curve(
   auto contour = Contour();
   contour.m_anchors.push_back(anchor);
   contour.m_anchors.push_back(end);
-  draw_polyline(to_path(std::span(&contour, 1), FillRule::NON_ZERO), overlay);
+  draw_path_outline(to_path(std::span(&contour, 1), FillRule::NON_ZERO),
+    PATH_COLOR, overlay);
 }

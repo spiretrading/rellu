@@ -55,6 +55,12 @@ namespace Rellu {
     /** The device listened to. */
     KeyDevice m_device = KeyDevice::KEYBOARD;
 
+    /**
+     * What the key or button alone is recorded as, such as <code>a</code>
+     * for A, or empty if it is not recorded.
+     */
+    std::string m_printed_key;
+
     bool operator ==(const KeyTrigger&) const = default;
   };
 
@@ -99,6 +105,12 @@ namespace Rellu {
 
     /** The duration in seconds. */
     double m_duration = 0;
+
+    /**
+     * The name of a platform's timing curve, which <i>m_easing</i> stands
+     * for, or empty.
+     */
+    std::string m_platform_easing;
 
     bool operator ==(const Animation& animation) const;
   };
@@ -258,6 +270,7 @@ namespace Rellu {
   inline bool Animation::operator ==(const Animation& animation) const {
     return m_transition == animation.m_transition &&
       m_easing == animation.m_easing &&
+      m_platform_easing == animation.m_platform_easing &&
       equals(m_duration, animation.m_duration);
   }
 

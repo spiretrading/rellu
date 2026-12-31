@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <QClipboard>
@@ -103,6 +104,60 @@ namespace {
     return translate("menu", text + " %1").arg(
       escape(translate("history", QString::fromStdString(label))));
   }
+
+  bool is_in_instance_or_grid(const Document& document, const NodeId& id) {
+    auto node = document.find(id);
+    while(node && !node->m_parent.is_nil()) {
+      node = document.find(node->m_parent);
+      auto group = node ? node->get_group() : nullptr;
+      if(group && (group->m_component_instance || group->m_repeat_grid)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  class MainWatcher {
+    public:
+      explicit MainWatcher(Document& document)
+        : m_document(&document),
+          m_subscription(document.subscribe([this] (const auto& changes) {
+            for(auto& id : changes.m_inserted) {
+              note(id);
+            }
+            for(auto& id : changes.m_moved) {
+              note(id);
+            }
+          })) {}
+
+      int count_converted() const {
+        return static_cast<int>(
+          std::ranges::count_if(m_components, [&] (const auto& component) {
+            return find_main_component(*m_document, component).is_nil();
+          }));
+      }
+
+    private:
+      Document* m_document;
+      std::unordered_set<ComponentId> m_components;
+      Subscription m_subscription;
+
+      MainWatcher(const MainWatcher&) = delete;
+      MainWatcher& operator =(const MainWatcher&) = delete;
+
+      void note(const NodeId& id) {
+        auto node = m_document->find(id);
+        if(!node) {
+          return;
+        }
+        if(auto role = get_instance_role(*node); role && role->m_is_main) {
+          m_components.insert(role->m_component);
+        }
+        for(auto& child : node->m_children) {
+          note(child);
+        }
+      }
+  };
 }
 
 QString Rellu::make_linked_paste_message(
@@ -130,6 +185,28 @@ QString Rellu::make_color_profile_message() {
   return translate("Colors of the pasted object may look slightly different "
     "compared to the original. [Learn more about Color Management.|https://"
     "www.adobe.com/go/xd_color_management]");
+}
+
+QString Rellu::make_conversion_message(MainConversion conversion, int count) {
+  auto message = [&] {
+    if(conversion == MainConversion::CREATED) {
+      return translate("Component created as an instance. [Learn more]");
+    } else if(conversion == MainConversion::INNER) {
+      if(count == 1) {
+        return translate("The inner component has been converted from a main "
+          "component to an instance. [Learn more]");
+      }
+      return translate("The inner components have been converted from main "
+        "components to instances. [Learn more]");
+    } else if(count == 1) {
+      return translate(
+        "Main component was pasted as an instance. [Learn more]");
+    }
+    return translate(
+      "Main components were pasted as instances. [Learn more]");
+  }();
+  return message.insert(
+    message.lastIndexOf(']'), "|https://adobe.com/go/xd_nested_main");
 }
 
 XdAlertContent Rellu::make_import_alert(
@@ -322,6 +399,8 @@ EditActions::EditActions(
           }
         });
       });
+    } else if(name == "object.make_component") {
+      set_action(name, [this] { make_component(); });
     } else {
       set_action(name, [this, name] {
         run([&] {
@@ -443,6 +522,10 @@ void EditActions::set_paste_handler(PasteHandler handler) {
 
 void EditActions::set_notice_handler(NoticeHandler handler) {
   m_notice_handler = std::move(handler);
+}
+
+void EditActions::set_conversion_handler(NoticeHandler handler) {
+  m_conversion_handler = std::move(handler);
 }
 
 void EditActions::set_file_chooser(FileChooser chooser) {
@@ -595,6 +678,39 @@ void EditActions::run(auto operation) {
   update();
 }
 
+void EditActions::show_conversion(MainConversion conversion, int count) {
+  if(m_conversion_handler) {
+    std::exchange(m_conversion_handler, nullptr)(
+      make_conversion_message(conversion, count));
+  }
+}
+
+void EditActions::make_component() {
+  run([&] {
+    auto name = std::string("object.make_component");
+    if(!is_available(name)) {
+      return;
+    }
+    auto& document = m_editor->get_document();
+    auto watcher = MainWatcher(document);
+    if(!m_editor->execute(*m_commands, name)) {
+      return;
+    }
+    auto& created = m_editor->get_selection().get_primary();
+    auto node = document.find(created);
+    auto role = node ? get_instance_role(*node) : nullptr;
+    if(!role) {
+      return;
+    }
+    auto count = watcher.count_converted();
+    if(!role->m_is_main) {
+      show_conversion(MainConversion::CREATED, count);
+    } else if(count != 0) {
+      show_conversion(MainConversion::INNER, count);
+    }
+  });
+}
+
 bool EditActions::remove_interactions() {
   if(m_workspace != Workspace::PROTOTYPE) {
     return false;
@@ -744,6 +860,14 @@ void EditActions::paste() {
     if(auto command = m_clipboard.make_paste_command(target);
         command && m_editor->execute(std::move(command))) {
       reveal_artboards();
+      auto& document = m_editor->get_document();
+      if(is_in_instance_or_grid(
+          document, m_editor->get_selection().get_primary())) {
+        if(auto count = m_clipboard.count_missing_mains(
+            document, target.m_document); count != 0) {
+          show_conversion(MainConversion::PASTED, count);
+        }
+      }
       if(m_notice_handler && m_clipboard.is_from_other_document(
           target.m_document)) {
         auto profile =

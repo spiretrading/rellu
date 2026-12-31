@@ -77,6 +77,13 @@ namespace Rellu {
         const NodeId& container, const std::vector<NodeId>& nodes);
 
       /**
+       * Begins a gesture dragging what fills a node, which snaps only to
+       * that node and is not rounded to whole units.
+       * @param node The node.
+       */
+      virtual void begin_within(const NodeId& node);
+
+      /**
        * Adds nodes that the gesture begun most recently snaps to, though
        * they lie within a node it drags.
        * @param nodes The nodes.
@@ -148,6 +155,13 @@ namespace Rellu {
       virtual void place(const Rect& bounds);
 
       /**
+       * Shows the guides for what a box that is not dragged lines up with,
+       * as after an arrow key moved it.
+       * @param bounds The box in document space.
+       */
+      virtual void show_alignment(const Rect& bounds);
+
+      /**
        * Returns <code>true</code> iff the point snap_point adjusted most
        * recently snapped to an artboard's layout or square grid along
        * either axis.
@@ -181,6 +195,8 @@ namespace Rellu {
   inline void SnapService::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {}
 
+  inline void SnapService::begin_within(const NodeId& node) {}
+
   inline void SnapService::include(const std::vector<NodeId>& nodes) {}
 
   inline Point SnapService::snap_move(
@@ -205,6 +221,8 @@ namespace Rellu {
   }
 
   inline void SnapService::place(const Rect& bounds) {}
+
+  inline void SnapService::show_alignment(const Rect& bounds) {}
 
   inline bool SnapService::is_grid_snapped() const {
     return false;

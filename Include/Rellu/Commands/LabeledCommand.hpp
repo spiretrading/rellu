@@ -32,6 +32,7 @@ namespace Rellu {
        */
       bool merge(const Command& command) override;
 
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
       bool is_selection_edit() const override;
 

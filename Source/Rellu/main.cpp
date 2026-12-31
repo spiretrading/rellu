@@ -77,6 +77,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   set_default_font_files(list_package_fonts());
+  prepare_default_font_library();
   set_language(load_language());
   apply_theme(application);
   application.installEventFilter(new PixelHitFilter(&application));

@@ -84,7 +84,7 @@ namespace Rellu {
   /**
    * Measures a node's content, including its visible descendants, a scroll
    * group's geometry and visual bounds spanning its viewport along the axes
-   * it scrolls in.
+   * it scrolls in and a repeat grid's its whole width and height.
    * @param document The document holding the node.
    * @param id The node's id.
    * @param matrix The transform from the node's local space to the space
@@ -110,6 +110,19 @@ namespace Rellu {
    */
   Rect get_styled_bounds(const Path& path, const Style& style, bool is_open,
     const Matrix& matrix, BoundsType type);
+
+  /**
+   * Returns the bounds of each part of a layer, in the order that they're
+   * united in to make the bounds of its parent.
+   * @param document The document.
+   * @param id The layer.
+   * @param parent The matrix mapping the parent's coordinates.
+   * @param type The type of the bounds.
+   * @param measurer Measures texts.
+   * @return The bounds, none for a hidden layer.
+   */
+  std::vector<Rect> get_part_bounds(const Document& document, const NodeId& id,
+    const Matrix& parent, BoundsType type, const TextMeasurer& measurer);
 
   /**
    * Measures the content of a container, its visible children, in its local

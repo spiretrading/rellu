@@ -19,6 +19,7 @@ namespace {
   constexpr auto SCREEN_TOLERANCE = 1e-6;
   constexpr auto LINE_TOLERANCE = 0.001;
   constexpr auto LINE_THRESHOLD = 4.0;
+  constexpr auto ALIGNMENT_DISTANCE = 0.5;
   constexpr auto MAXIMUM_LABELS = std::size_t(256);
   constexpr auto OBJECTS_PER_BIN = std::size_t(4);
   constexpr auto MAXIMUM_BINS = std::size_t(4096);
@@ -387,6 +388,7 @@ double GuideDistance::get_length() const {
 SmartGuides::SmartGuides(const ToolContext& context)
   : m_context(&context),
     m_is_active(false),
+    m_is_within(false),
     m_is_collected(false),
     m_is_grid_snapped(false),
     m_has_artboard_nodes(false),
@@ -428,7 +430,8 @@ const std::vector<Rect>& SmartGuides::get_measured_outlines() const {
 
 void SmartGuides::begin(
     const NodeId& container, const std::vector<NodeId>& nodes) {
-  if(m_is_active && m_is_collected && container == m_container &&
+  if(m_is_active && !m_is_within && m_is_collected &&
+      container == m_container &&
       nodes == m_nodes && m_included.empty() &&
       m_revision == m_context->get_revision()) {
     m_is_grid_snapped = false;
@@ -436,12 +439,19 @@ void SmartGuides::begin(
     return;
   }
   m_is_active = true;
+  m_is_within = false;
   m_is_collected = false;
   m_is_grid_snapped = false;
   m_container = container;
   m_nodes = nodes;
   m_included.clear();
   clear_guides();
+}
+
+void SmartGuides::begin_within(const NodeId& node) {
+  begin(node, {});
+  m_is_within = true;
+  m_is_collected = false;
 }
 
 void SmartGuides::include(const std::vector<NodeId>& nodes) {
@@ -456,6 +466,9 @@ Point SmartGuides::snap_move(
     is_whole(bounds.m_width) && is_whole(bounds.m_height);
   auto pixel = Suppress::NONE;
   auto round = [&] (Point value) {
+    if(m_is_within) {
+      return value;
+    }
     if(is_forced || (pixel != Suppress::X && pixel != Suppress::ALL)) {
       value.m_x = round_half_up(value.m_x);
     }
@@ -795,6 +808,19 @@ void SmartGuides::place(const Rect& bounds) {
   show(bounds, false);
 }
 
+void SmartGuides::show_alignment(const Rect& bounds) {
+  clear_guides();
+  if(!m_is_active) {
+    return;
+  }
+  prepare();
+  auto initial = -ALIGNMENT_DISTANCE * m_context->get_zoom();
+  m_snap = snap_objects(bounds, false, [&] (std::size_t target) {
+    return is_on_screen(target);
+  }, Suppress::NONE, initial, initial);
+  show(bounds, false);
+}
+
 bool SmartGuides::is_grid_snapped() const {
   return m_is_grid_snapped;
 }
@@ -898,6 +924,26 @@ void SmartGuides::collect() {
   m_viewport = std::nullopt;
   auto& document = m_context->get_document();
   auto& measurer = m_context->get_text_measurer();
+  auto sort = [&] {
+    auto order = [] (const auto& left, const auto& right) {
+      return left.m_value < right.m_value;
+    };
+    std::stable_sort(m_x_entries.begin(), m_x_entries.end(), order);
+    std::stable_sort(m_y_entries.begin(), m_y_entries.end(), order);
+    std::sort(m_x_guides.begin(), m_x_guides.end());
+    std::sort(m_y_guides.begin(), m_y_guides.end());
+    index(true);
+    index(false);
+    m_marks.assign(m_targets.size(), 0);
+  };
+  if(m_is_within) {
+    if(auto bounds = get_world_bounds(
+        document, m_container, BoundsType::GEOMETRY, measurer)) {
+      add_target(*bounds, false, false);
+    }
+    sort();
+    return;
+  }
   auto excluded = std::unordered_set<NodeId>();
   for(auto& id : m_nodes) {
     if(auto node = document.find(id); node && node->get_artboard()) {
@@ -943,16 +989,7 @@ void SmartGuides::collect() {
       add_artboard(artboard);
     }
   }
-  auto order = [] (const auto& left, const auto& right) {
-    return left.m_value < right.m_value;
-  };
-  std::stable_sort(m_x_entries.begin(), m_x_entries.end(), order);
-  std::stable_sort(m_y_entries.begin(), m_y_entries.end(), order);
-  std::sort(m_x_guides.begin(), m_x_guides.end());
-  std::sort(m_y_guides.begin(), m_y_guides.end());
-  index(true);
-  index(false);
-  m_marks.assign(m_targets.size(), 0);
+  sort();
 }
 
 void SmartGuides::add_target(

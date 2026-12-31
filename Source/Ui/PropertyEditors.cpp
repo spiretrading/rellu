@@ -24,6 +24,7 @@
 using namespace Rellu;
 
 namespace {
+  constexpr auto HEART_WORD = "<3";
   constexpr auto MAXIMUM_BLUR = 50.0;
   constexpr auto MAXIMUM_BRIGHTNESS = 50.0;
   constexpr auto MAXIMUM_GRID_SIZE = 9999.0;
@@ -958,9 +959,13 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
   editors.add("stroke.gap",
     make_number_editor(make_dash_setter(false), 0.0, MAXIMUM_LENGTH));
   editors.add("fill.paint", make_editor(set_fill));
-  editors.add("geometry.corners", make_whole_only(make_number_editor(
+  auto corners = make_whole_only(make_number_editor(
     [] (const Document&, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
+      if(auto word = std::get_if<QString>(&value);
+          word && *word == HEART_WORD && !nodes.empty()) {
+        return std::make_unique<MakeHeartCommand>(nodes);
+      }
       auto count = get_numeric(value);
       if(!count || nodes.empty()) {
         return nullptr;
@@ -968,7 +973,9 @@ PropertyEditors Rellu::make_standard_property_editors(TextMeasurer measurer) {
       return std::make_unique<SetCornerCountCommand>(
         nodes, static_cast<int>(std::lround(*count)));
     }, SetCornerCountCommand::MINIMUM_CORNERS,
-    SetCornerCountCommand::MAXIMUM_CORNERS)));
+    SetCornerCountCommand::MAXIMUM_CORNERS));
+  corners.m_word = HEART_WORD;
+  editors.add("geometry.corners", std::move(corners));
   auto star_ratio = make_number_editor(
     [] (const Document&, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {

@@ -201,6 +201,7 @@ namespace Rellu {
 
       void begin(const NodeId& container,
         const std::vector<NodeId>& nodes) override;
+      void begin_within(const NodeId& node) override;
       void include(const std::vector<NodeId>& nodes) override;
       Point snap_move(const Rect& bounds, Point delta,
         Qt::KeyboardModifiers modifiers) override;
@@ -212,6 +213,7 @@ namespace Rellu {
         const std::optional<Size>& aspect,
         Qt::KeyboardModifiers modifiers) override;
       void place(const Rect& bounds) override;
+      void show_alignment(const Rect& bounds) override;
       bool is_grid_snapped() const override;
       void end() override;
       void measure(const std::optional<Rect>& selection, const Rect& target,
@@ -287,6 +289,7 @@ namespace Rellu {
       };
       const ToolContext* m_context;
       bool m_is_active;
+      bool m_is_within;
       bool m_is_collected;
       bool m_is_grid_snapped;
       bool m_has_artboard_nodes;

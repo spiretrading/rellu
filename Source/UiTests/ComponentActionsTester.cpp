@@ -82,6 +82,137 @@ TEST_SUITE("ComponentActions") {
     REQUIRE(!fixture.is_enabled("object.reveal_component"));
   }
 
+  TEST_CASE("edit_main_component_state") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& history = editor.get_history();
+    fixture.m_component_actions->set_editor(&editor);
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{ids.m_card})));
+    auto main = editor.get_selection().get_primary();
+    auto component = get_instance_role(document.get(main))->m_component;
+    REQUIRE(editor.execute(std::make_unique<AddStateCommand>(
+      component, "Hover", StateKind::HOVER)));
+    auto hover = document.get_resources().m_components.at(
+      component).m_states.front().m_id;
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId())));
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      component, NodeId(), make_translation(600, 40))));
+    auto instance = editor.get_selection().get_primary();
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, hover)));
+    auto edit = [&] {
+      editor.get_selection().select(instance);
+      REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+      REQUIRE(find_main_component(document, component) ==
+        editor.get_selection().get_primary());
+    };
+    auto get_state = [&] {
+      return get_instance_role(
+        document.get(find_main_component(document, component)))->m_state;
+    };
+    auto siblings = document.get(ids.m_artboard).m_children;
+    REQUIRE(siblings.back() != main);
+    auto count = history.get_undo_count();
+    edit();
+    REQUIRE(get_state() == hover);
+    REQUIRE(document.get(ids.m_artboard).m_children.back() == main);
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Edit Main Component");
+    REQUIRE(editor.undo());
+    REQUIRE(get_state().is_nil());
+    REQUIRE(document.get(ids.m_artboard).m_children == siblings);
+    REQUIRE(editor.get_selection().get_primary() == instance);
+    REQUIRE(editor.redo());
+    REQUIRE(get_state() == hover);
+    REQUIRE(editor.get_selection().get_primary() == main);
+    edit();
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, StateId())));
+    REQUIRE(fixture.m_component_actions->edit_main_component(component));
+    REQUIRE(get_state() == hover);
+    REQUIRE(history.get_undo_count() == count + 2);
+    edit();
+    REQUIRE(get_state().is_nil());
+    REQUIRE(history.get_undo_count() == count + 3);
+    REQUIRE(history.get_undo_label() == "Change State");
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{instance}, hover)));
+    REQUIRE(editor.execute(
+      std::make_unique<DeleteCommand>(std::vector{main})));
+    edit();
+    REQUIRE(get_state() == hover);
+    REQUIRE(history.get_undo_count() == count + 6);
+    REQUIRE(history.get_undo_label() == "Edit Main Component");
+    REQUIRE(editor.undo());
+    REQUIRE(find_main_component(document, component).is_nil());
+  }
+
+  TEST_CASE("main_component_place") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto view = std::optional(Rect(0, 0, 1000, 1000));
+    fixture.m_component_actions->set_view_provider([&] {
+      return view;
+    });
+    fixture.m_component_actions->set_editor(&editor);
+    auto place = [&] {
+      editor.get_selection().select(ids.m_instance);
+      REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+      auto main = find_main_component(document, ids.m_component);
+      auto transform = get_world_transform(document, main);
+      REQUIRE(editor.get_history().undo());
+      REQUIRE(find_main_component(document, ids.m_component).is_nil());
+      return transform;
+    };
+    REQUIRE(place() == make_translation(545, 50));
+    editor.execute(std::make_unique<InsertInstanceCommand>(
+      ids.m_component, NodeId(), make_translation(600, 40)));
+    REQUIRE(place() == make_translation(750, 50));
+    view = Rect(2000, 0, 1000, 1000);
+    REQUIRE(place() == make_translation(2460, 485));
+    view = std::nullopt;
+    REQUIRE(place() == make_translation(750, 50));
+  }
+
+  TEST_CASE("main_component_outside_canvas") {
+    auto fixture = Fixture();
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto& history = editor.get_history();
+    fixture.m_component_actions->set_view_provider([] {
+      return Rect(0, 0, 1000, 1000);
+    });
+    fixture.m_component_actions->set_editor(&editor);
+    REQUIRE(editor.execute(std::make_unique<RestoreMainComponentCommand>(
+      ids.m_component, make_translation(24990, 100))));
+    auto main = editor.get_selection().get_primary();
+    auto count = history.get_undo_count();
+    auto edit = [&] {
+      editor.get_selection().select(ids.m_instance);
+      REQUIRE(fixture.m_actions.trigger("object.edit_main_component"));
+      REQUIRE(editor.get_selection().get_primary() == main);
+    };
+    edit();
+    REQUIRE(get_world_transform(document, main) == make_translation(545, 50));
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Edit Main Component");
+    edit();
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(editor.undo());
+    REQUIRE(
+      get_world_transform(document, main) == make_translation(24990, 100));
+    REQUIRE(editor.redo());
+    REQUIRE(get_world_transform(document, main) == make_translation(545, 50));
+  }
+
   TEST_CASE("edit_main_component_selection") {
     auto fixture = Fixture();
     auto document = Document();

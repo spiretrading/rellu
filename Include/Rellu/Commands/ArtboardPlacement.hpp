@@ -40,6 +40,19 @@ namespace Rellu {
     const std::vector<NodeId>& selection, const Rect& view, const Rect& bounds);
 
   /**
+   * Finds where Adobe XD places the main component Edit Main Component
+   * adds.
+   * @param document The document the main component is added to.
+   * @param artboard The artboard holding the instance edited, or nil.
+   * @param instances The regions the instances outside artboards cover.
+   * @param view The region of the document in view.
+   * @param bounds The region the main component covers.
+   * @return How far the main component moves to be placed.
+   */
+  Point place_main_component(const Document& document, const NodeId& artboard,
+    const std::vector<Rect>& instances, const Rect& view, const Rect& bounds);
+
+  /**
    * Finds where Adobe XD places an artboard created by a click of the
    * Artboard tool.
    * @param document The document the artboard is added to.

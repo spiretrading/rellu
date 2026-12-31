@@ -174,6 +174,11 @@ namespace {
     }
   }
 
+  void set_easing(Animation& animation, Easing easing) {
+    animation.m_easing = easing;
+    animation.m_platform_easing.clear();
+  }
+
   QString to_label(Easing easing) {
     switch(easing) {
       case Easing::EASE_IN:
@@ -420,19 +425,21 @@ namespace {
 
   class KeyField : public QLineEdit {
     public:
-      std::function<void (const KeyChord&)> m_handler;
+      std::function<
+        void (const KeyChord& chord, const std::string& printed_key)>
+          m_handler;
 
     protected:
       void keyPressEvent(QKeyEvent* event) override {
-        auto chord = make_key_chord(event->key(), event->modifiers(),
-          event->text().toStdU16String());
+        auto text = event->text().toStdU16String();
+        auto chord = make_key_chord(event->key(), event->modifiers(), text);
         if(chord.m_key.empty()) {
           event->accept();
           return;
         }
         setText(QString::fromStdString(to_string(chord)));
         if(m_handler) {
-          m_handler(chord);
+          m_handler(chord, to_printed_key(event->key(), text));
         }
         event->accept();
       }
@@ -1259,9 +1266,12 @@ void PrototypeInspector::rebuild() {
       keys->setObjectName("text_field");
       keys->setText(QString::fromStdString(key->m_keys));
       keys->setPlaceholderText(translate("prototype", "Press a key"));
-      keys->m_handler = [this, base] (const KeyChord& chord) {
+      keys->m_handler = [this, base] (
+          const KeyChord& chord, const std::string& printed_key) {
         auto changed = base;
-        std::get<KeyTrigger>(changed.m_trigger).m_keys = to_string(chord);
+        auto& trigger = std::get<KeyTrigger>(changed.m_trigger);
+        trigger.m_keys = to_string(chord);
+        trigger.m_printed_key = printed_key;
         apply(std::move(changed), "Key");
       };
       add_field(*section.m_layout, "keys", "Key", keys);
@@ -1511,7 +1521,7 @@ void PrototypeInspector::rebuild() {
       QObject::connect(easing, &QComboBox::activated, this,
         [this, base] (int index) {
           auto changed = base;
-          get_animation(changed.m_action)->m_easing = EASINGS[index];
+          set_easing(*get_animation(changed.m_action), EASINGS[index]);
           apply(std::move(changed), "Easing");
         });
       add_field(*section.m_layout, "easing", "Easing", easing);
@@ -1606,70 +1616,29 @@ void PrototypeInspector::rebuild() {
     m_layout->addWidget(hyperlinks.m_widget);
     m_layout->addWidget(make_rule());
   }
-  if(document && !m_node.is_nil()) {
-    if(document->get(m_node).get_artboard()) {
-      auto flows = make_section("Flow");
-      auto flow = find_flow(*document, m_node);
-      auto start = new QCheckBox(translate("prototype", "Start of Flow"));
-      start->setChecked(flow);
-      auto artboard = m_node;
-      QObject::connect(start, &QCheckBox::clicked, this,
-        [this, artboard] (bool is_checked) {
-          if(!m_editor) {
-            return;
-          }
+  if(document && !m_node.is_nil() &&
+      !document->get(m_node).get_artboard()) {
+    auto scrolling = make_section("Scrolling");
+    auto fixed = new QCheckBox(
+      translate("prototype", "Fix Position When Scrolling"));
+    fixed->setChecked(is_fixed(*document, m_node));
+    fixed->setEnabled(static_cast<bool>(m_fixed_position_factory));
+    auto node = m_node;
+    QObject::connect(fixed, &QCheckBox::clicked, this,
+      [this, node] (bool is_checked) {
+        if(!m_editor || !m_fixed_position_factory) {
+          return;
+        }
+        if(auto command = m_fixed_position_factory(node, is_checked)) {
           try {
-            if(is_checked) {
-              m_editor->execute(
-                std::make_unique<AddFlowCommand>(artboard, std::string()));
-            } else {
-              m_editor->execute(std::make_unique<RemoveFlowCommand>(artboard));
-            }
+            m_editor->execute(std::move(command));
           } catch(const std::invalid_argument&) {}
-          schedule();
-        });
-      add_field(*flows.m_layout, "flow", QString(), start);
-      if(flow) {
-        auto name = new QLineEdit();
-        name->setObjectName("text_field");
-        name->setText(QString::fromStdString(flow->m_name));
-        QObject::connect(name, &QLineEdit::editingFinished, this,
-          [this, artboard, name] {
-            if(!m_editor) {
-              return;
-            }
-            try {
-              m_editor->execute(std::make_unique<RenameFlowCommand>(
-                artboard, name->text().toStdString()));
-            } catch(const std::invalid_argument&) {}
-          });
-        add_field(*flows.m_layout, "flow_name", "Name", name);
-      }
-      m_layout->addWidget(flows.m_widget);
-      m_layout->addWidget(make_rule());
-    } else {
-      auto scrolling = make_section("Scrolling");
-      auto fixed = new QCheckBox(
-        translate("prototype", "Fix Position When Scrolling"));
-      fixed->setChecked(is_fixed(*document, m_node));
-      fixed->setEnabled(static_cast<bool>(m_fixed_position_factory));
-      auto node = m_node;
-      QObject::connect(fixed, &QCheckBox::clicked, this,
-        [this, node] (bool is_checked) {
-          if(!m_editor || !m_fixed_position_factory) {
-            return;
-          }
-          if(auto command = m_fixed_position_factory(node, is_checked)) {
-            try {
-              m_editor->execute(std::move(command));
-            } catch(const std::invalid_argument&) {}
-          }
-          schedule();
-        });
-      add_field(*scrolling.m_layout, "fixed", QString(), fixed);
-      m_layout->addWidget(scrolling.m_widget);
-      m_layout->addWidget(make_rule());
-    }
+        }
+        schedule();
+      });
+    add_field(*scrolling.m_layout, "fixed", QString(), fixed);
+    m_layout->addWidget(scrolling.m_widget);
+    m_layout->addWidget(make_rule());
   }
   m_layout->addStretch(1);
   bind_keys();
@@ -1969,7 +1938,7 @@ void PrototypeInspector::build_mixed(
       QObject::connect(easing, &QComboBox::activated, this,
         [this] (int index) {
           apply_all("Easing", [&] (Interaction interaction) {
-            get_animation(interaction.m_action)->m_easing = EASINGS[index];
+            set_easing(*get_animation(interaction.m_action), EASINGS[index]);
             return interaction;
           });
         });

@@ -19,20 +19,21 @@ namespace Rellu {
 
   /**
    * Routes the canvas's pointer and key events to the active tool and
-   * draws the overlay: the artboard grids, guides and titles, the active
-   * tool's state and the snap guides. Modifier keys pressed or released
-   * during a gesture replay the most recent pointer move, so that
-   * constraints apply at once. The pointer's position is the history's,
-   * and the history settles nodes onto or off artboards only once the left
-   * button is released, as Adobe XD ends each drag's edit on release, and
-   * keeps a node is_auto_animate_matched accepts in its artboard.
+   * draws the overlay: the artboard grids, guides and titles, the flows'
+   * labels, the active tool's state and the snap guides. Modifier keys
+   * pressed or released during a gesture replay the most recent pointer
+   * move, so that constraints apply at once. The pointer's position is the
+   * history's, and the history settles nodes onto or off artboards only once
+   * the left button is released, as Adobe XD ends each drag's edit on
+   * release, and keeps a node is_auto_animate_matched accepts in its
+   * artboard.
    * While a gesture holds the left button with the pointer near or past an
    * edge of the canvas, the view pans as AutoPan measures, through the
    * context's scheduler, and the pointer's last move is replayed after each
    * step so that the gesture follows the pointer.
    * Tools are registered by name; the select,
-   * rectangle, ellipse, polygon, line, pen, path_edit, artboard, zoom, text
-   * and prototype tools are registered from the start.
+   * rectangle, ellipse, polygon, line, pen, path_edit, image_edit, artboard,
+   * zoom, text and prototype tools are registered from the start.
    */
   class ToolManager {
     public:
@@ -170,6 +171,7 @@ namespace Rellu {
       ToolManager(const ToolManager&) = delete;
       ToolManager& operator =(const ToolManager&) = delete;
       bool replay(const KeyEvent& event);
+      void update_tool();
       void take_request();
       bool is_auto_panned() const;
       void auto_pan();

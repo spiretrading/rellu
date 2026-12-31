@@ -6,6 +6,7 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include <QFont>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QInputMethod>
@@ -20,6 +21,7 @@
 #include <QWheelEvent>
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Prototype/InteractionCommands.hpp"
 #include "Rellu/Rendering/StripRasterizer.hpp"
 #include "Rellu/Tools/ArtboardOutlines.hpp"
 #include "Rellu/Tools/CanvasBounds.hpp"
@@ -43,6 +45,11 @@ namespace {
   const auto TITLE_STYLE = QString(
     "QLineEdit { border: 1px solid #2680EB; padding: 0px 1px; "
     "background: white; color: #2680EB; }");
+  constexpr auto FLOW_FONT_SIZE = 14;
+  constexpr auto FLOW_PADDING = 6;
+  const auto FLOW_STYLE = QString(
+    "QLineEdit { border: 1px solid #2680EB; padding: 0px; "
+    "background: white; color: black; }");
 
   class TitleEditor : public QLineEdit {
     public:
@@ -115,7 +122,8 @@ DocumentView::DocumentView(QWidget* parent)
       m_is_fit_held(false),
       m_is_space_pressed(false),
       m_is_panning(false),
-      m_title_editor(nullptr) {
+      m_title_editor(nullptr),
+      m_is_flow_renamed(false) {
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
   setAttribute(Qt::WA_InputMethodEnabled);
@@ -366,14 +374,13 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
       m_tools->get_context().set_zooming(m_is_zooming);
     }
     auto overlay = m_tools ? m_tools->draw() : CanvasOverlay();
-    auto outside = std::vector<OverlayShape>();
     for(auto& region : get_outside_regions(
         get_renderer().get_view(), Size(width(), height()))) {
       auto shape = OverlayShape();
       shape.m_center = region.get_center();
       shape.m_size = region.get_size();
       shape.m_fill = OUTSIDE_CANVAS_COLOR;
-      outside.push_back(shape);
+      overlay.m_backdrop.push_back(shape);
     }
     auto outlines = CanvasOverlay();
     auto selection = std::vector<NodeId>();
@@ -382,10 +389,8 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     }
     draw_artboard_outlines(*m_document, get_renderer().get_view(),
       devicePixelRatio(), selection, outlines);
-    outside.insert(
-      outside.end(), outlines.m_shapes.begin(), outlines.m_shapes.end());
-    overlay.m_shapes.insert(
-      overlay.m_shapes.begin(), outside.begin(), outside.end());
+    overlay.m_backdrop.insert(overlay.m_backdrop.end(),
+      outlines.m_shapes.begin(), outlines.m_shapes.end());
     get_renderer().set_overlay(std::move(overlay));
   }
   set_color_managed(m_document &&
@@ -900,24 +905,45 @@ bool DocumentView::start_rename(Point position) {
   if(!m_tools || !m_editor) {
     return false;
   }
-  auto& titles = m_tools->get_context().get_titles();
-  auto id = titles.find(position);
+  auto& context = m_tools->get_context();
+  auto& titles = context.get_titles();
+  auto id = context.get_flow_labels().find(context, position);
+  auto is_flow = !id.is_nil();
+  if(!is_flow) {
+    id = titles.find(position);
+  }
   auto node = m_document ? m_document->find(id) : nullptr;
   if(!node || node->m_header.m_is_locked) {
     return false;
   }
   finish_rename(true);
-  m_editor->get_selection().select(id);
+  auto flow = is_flow ? find_flow(*m_document, id) : nullptr;
+  if(is_flow && !flow) {
+    return false;
+  }
+  if(!is_flow) {
+    m_editor->get_selection().select(id);
+  }
   m_renamed = id;
+  m_is_flow_renamed = is_flow;
   auto editor = new TitleEditor(this);
   editor->m_cancel = [this] {
     finish_rename(false);
   };
-  editor->setStyleSheet(TITLE_STYLE);
   editor->setFrame(false);
-  editor->setFont(titles.get_font());
-  editor->setTextMargins(TITLE_PADDING, 0, TITLE_PADDING, 0);
-  editor->setText(QString::fromStdString(node->m_header.m_name));
+  if(is_flow) {
+    auto font = QFont();
+    font.setPixelSize(FLOW_FONT_SIZE);
+    editor->setStyleSheet(FLOW_STYLE);
+    editor->setFont(font);
+    editor->setTextMargins(FLOW_PADDING, 0, FLOW_PADDING, 0);
+    editor->setText(QString::fromStdString(flow->m_name));
+  } else {
+    editor->setStyleSheet(TITLE_STYLE);
+    editor->setFont(titles.get_font());
+    editor->setTextMargins(TITLE_PADDING, 0, TITLE_PADDING, 0);
+    editor->setText(QString::fromStdString(node->m_header.m_name));
+  }
   QObject::connect(editor, &QLineEdit::editingFinished, this, [this] {
     finish_rename(true);
   });
@@ -925,7 +951,9 @@ bool DocumentView::start_rename(Point position) {
     place_title_editor();
   });
   m_title_editor = editor;
-  titles.set_hidden(id);
+  if(!is_flow) {
+    titles.set_hidden(id);
+  }
   place_title_editor();
   editor->show();
   editor->selectAll();
@@ -948,9 +976,13 @@ void DocumentView::finish_rename(bool is_committed) {
     m_tools->get_context().get_titles().set_hidden(NodeId());
   }
   auto node = m_document ? m_document->find(id) : nullptr;
-  if(is_committed && m_editor && node &&
-      !QString::fromStdString(text).trimmed().isEmpty() &&
-      text != node->m_header.m_name) {
+  auto is_named = is_committed && m_editor && node &&
+    !QString::fromStdString(text).trimmed().isEmpty();
+  if(is_named && m_is_flow_renamed) {
+    if(auto flow = find_flow(*m_document, id); flow && text != flow->m_name) {
+      m_editor->execute(std::make_unique<RenameFlowCommand>(id, text));
+    }
+  } else if(is_named && text != node->m_header.m_name) {
     auto commands = std::vector<std::unique_ptr<Command>>();
     commands.push_back(std::make_unique<RenameCommand>(id, text));
     m_editor->execute(std::make_unique<CompositeCommand>(
@@ -968,6 +1000,21 @@ void DocumentView::place_title_editor() {
   auto node = m_document ? m_document->find(m_renamed) : nullptr;
   auto artboard = node ? node->get_artboard() : nullptr;
   if(!artboard) {
+    return;
+  }
+  if(m_is_flow_renamed) {
+    auto& context = m_tools->get_context();
+    if(auto label =
+        context.get_flow_labels().get_label(context, m_renamed)) {
+      auto advance = QFontMetricsF(m_title_editor->font()).horizontalAdvance(
+        m_title_editor->text());
+      auto width =
+        std::max(label->m_width, advance + 2 * FLOW_PADDING + TITLE_SLACK);
+      m_title_editor->setGeometry(static_cast<int>(std::floor(label->m_x)),
+        static_cast<int>(std::floor(label->m_y)),
+        static_cast<int>(std::ceil(width)),
+        static_cast<int>(std::ceil(label->m_height)) + 1);
+    }
     return;
   }
   auto frame = get_renderer().get_view().map(artboard->m_frame);

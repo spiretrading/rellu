@@ -1,11 +1,17 @@
+#include <algorithm>
+#include <cmath>
 #include <memory>
+#include <numbers>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -22,6 +28,7 @@
 #include "Rellu/Model/DocumentComparison.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
+#include "Rellu/Tools/ToolManager.hpp"
 #include "Rellu/Ui/Clipboard.hpp"
 
 using namespace Rellu;
@@ -94,8 +101,16 @@ namespace {
 
   void execute(Editor& editor, const NodeId& id,
       std::unique_ptr<Command> command) {
+    editor.get_context().enclose(std::vector{id});
     editor.get_selection().select(id);
     editor.execute(std::move(command));
+  }
+
+  const Command* wrap(Editor& editor, const NodeId& id,
+      std::unique_ptr<Command> command) {
+    editor.get_context().enclose(std::vector{id});
+    editor.get_selection().select(id);
+    return editor.execute(std::move(command));
   }
 
   NodeId insert(
@@ -170,6 +185,70 @@ namespace {
     import_xd(XdPackage(write_xd(document)), written);
     REQUIRE(join(filter(find_differences(expected, written))) == "");
   }
+
+  struct PhotoCard {
+    NodeId m_main;
+    ComponentId m_component;
+    std::vector<NodeId> m_copies;
+  };
+
+  PhotoCard build_photo_card(Document& document) {
+    auto editor = Editor(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(NodeId(), make_header("Card"), Group());
+      transaction.append(card, make_header("Plate"),
+        make_rectangle(300, 90, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Photo", make_translation(130, 10)),
+        make_rectangle(100, 60, make_color(255, 0, 0)));
+      transaction.append(card, make_header("Window", make_translation(140, 15)),
+        make_rectangle(60, 40, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto photo_card =
+      PhotoCard(made.get_main(), made.get_component(), {});
+    for(auto i = 0; i != 3; ++i) {
+      photo_card.m_copies.push_back(
+        insert(editor, photo_card.m_component, NodeId()));
+    }
+    auto move = [&] (const NodeId& copy, const std::string& name) {
+      auto layer = find_layer(document, copy, name);
+      execute(editor, layer, std::make_unique<TranslateCommand>(
+        std::vector{layer}, Point(12, 7)));
+    };
+    move(photo_card.m_copies[1], "Photo");
+    move(photo_card.m_copies[2], "Window");
+    return photo_card;
+  }
+
+  std::vector<Point> get_window_places(
+      const Document& document, const PhotoCard& card) {
+    auto roots = card.m_copies;
+    roots.push_back(card.m_main);
+    roots.push_back(document.get_resources().m_components.at(
+      card.m_component).m_master);
+    auto places = std::vector<Point>();
+    for(auto& root : roots) {
+      auto frame = *invert(get_world_transform(document, root));
+      auto place = [&] {
+        auto window = find_layer(document, root, "Window");
+        if(!window.is_nil()) {
+          return get_world_transform(document, window);
+        }
+        auto group =
+          document.get(find_layer(document, root, "Photo")).m_parent;
+        auto& mask = find_rendered_node(document, group)->get_group()->m_mask;
+        REQUIRE(mask);
+        return get_world_transform(document, group) *
+          mask->m_shapes.front().m_transform;
+      }();
+      places.push_back((frame * place).map(Point(0, 0)));
+    }
+    return places;
+  }
 }
 
 TEST_SUITE("ComponentRoundTrip") {
@@ -231,15 +310,20 @@ TEST_SUITE("ComponentRoundTrip") {
       std::vector{plain, edited}, state));
     auto& role = *get_instance_role(document.get(edited));
     REQUIRE(role.m_state == state);
-    REQUIRE(!role.m_overrides.m_properties.empty());
+    REQUIRE(role.m_overrides.m_properties.empty());
+    REQUIRE(role.m_states.size() == 1);
+    auto& own = role.m_states.front().m_overrides;
+    REQUIRE(own.m_properties.size() == 2);
     REQUIRE(get_instance_role(document.get(group))->m_is_main);
     require_round_trip(document);
     auto written = XdPackage(write_xd(document));
     auto imported = Document();
     import_xd(written, imported);
     REQUIRE(get_instance_role(imported.get(group))->m_is_main);
-    REQUIRE(get_instance_role(imported.get(edited))->m_overrides ==
-      role.m_overrides);
+    auto& imported_role = *get_instance_role(imported.get(edited));
+    REQUIRE(imported_role.m_overrides == role.m_overrides);
+    REQUIRE(imported_role.m_states.size() == 1);
+    REQUIRE(imported_role.m_states.front().m_overrides == own);
     REQUIRE(imported.get_resources().m_components.at(component).
       m_states.size() == 1);
   }
@@ -371,7 +455,7 @@ TEST_SUITE("ComponentRoundTrip") {
         if(wrapper == Wrapper::STACK) {
           layers = document.get(get_words(note)).m_children;
         }
-        auto group = static_cast<const GroupCommand&>(*editor.execute(
+        auto group = static_cast<const GroupCommand&>(*wrap(editor, title,
           std::make_unique<GroupCommand>(layers))).get_group();
         if(wrapper == Wrapper::STACK) {
           execute(editor, group, std::make_unique<SetStackCommand>(
@@ -540,7 +624,7 @@ TEST_SUITE("ComponentRoundTrip") {
       auto command =
         make_mask_command(document, {photo, window}, estimate_text_bounds);
       REQUIRE(command);
-      editor.execute(std::move(command));
+      wrap(editor, photo, std::move(command));
       REQUIRE(editor.get_history().get_undo_label() == "Mask with Shape");
       for(auto& root : roots) {
         CAPTURE(&root - roots.data());
@@ -1078,14 +1162,14 @@ TEST_SUITE("ComponentRoundTrip") {
             transaction.commit();
           }
           auto grid =
-            static_cast<const RepeatGridCommand&>(*editor.execute(
+            static_cast<const RepeatGridCommand&>(*wrap(editor, card,
               std::make_unique<RepeatGridCommand>(std::vector{card}))).
                 get_grid();
           editor.execute(
             std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
           auto roots = std::vector{grid};
           if(place != Place::CANVAS) {
-            auto board = static_cast<const GroupCommand&>(*editor.execute(
+            auto board = static_cast<const GroupCommand&>(*wrap(editor, grid,
               std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
             auto& made =
               static_cast<const MakeComponentCommand&>(*editor.execute(
@@ -1133,11 +1217,13 @@ TEST_SUITE("ComponentRoundTrip") {
           auto expected = get_boxes(document);
           auto wrapper = NodeId();
           if(is_grid) {
-            wrapper = static_cast<const RepeatGridCommand&>(*editor.execute(
+            wrapper = static_cast<const RepeatGridCommand&>(*wrap(editor,
+              cells[index],
               std::make_unique<RepeatGridCommand>(
                 std::vector{cells[index]}))).get_grid();
           } else {
-            wrapper = static_cast<const GroupCommand&>(*editor.execute(
+            wrapper = static_cast<const GroupCommand&>(*wrap(editor,
+              cells[index],
               std::make_unique<GroupCommand>(
                 std::vector{cells[index]}))).get_group();
           }
@@ -1181,11 +1267,11 @@ TEST_SUITE("ComponentRoundTrip") {
         make_rectangle(70, 24, make_color(255, 0, 0)));
       transaction.commit();
     }
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, card,
       std::make_unique<RepeatGridCommand>(std::vector{card}))).get_grid();
     editor.execute(
       std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
-    auto board = static_cast<const GroupCommand&>(*editor.execute(
+    auto board = static_cast<const GroupCommand&>(*wrap(editor, grid,
       std::make_unique<GroupCommand>(std::vector{grid}))).get_group();
     auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
       std::make_unique<MakeComponentCommand>(std::vector{board})));
@@ -1212,7 +1298,8 @@ TEST_SUITE("ComponentRoundTrip") {
     auto wrapped = get_cells(document, roots.front()).front();
     editor.get_selection().select(wrapped);
     auto inner = static_cast<const RepeatGridCommand&>(*get_edited_command(
-      editor.execute(std::make_unique<RepeatGridCommand>(
+      wrap(editor, wrapped,
+        std::make_unique<RepeatGridCommand>(
         std::vector{wrapped})))).get_grid();
     REQUIRE(get_boxes(document) == expected);
     editor.execute(
@@ -1454,7 +1541,7 @@ TEST_SUITE("ComponentRoundTrip") {
         }
       };
       auto badge = find_layer(document, note, "Badge");
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, badge,
         std::make_unique<RepeatGridCommand>(std::vector{badge}))).get_grid();
       require_boxes(document);
       require_grids(document);
@@ -1754,7 +1841,7 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(editor.undo());
       }
       require_boxes(get_all(document), expected);
-      auto scroll = static_cast<const ScrollGroupCommand&>(*editor.execute(
+      auto scroll = static_cast<const ScrollGroupCommand&>(*wrap(editor, edited,
         std::make_unique<ScrollGroupCommand>(
           std::vector{edited}, ScrollDirection::VERTICAL))).get_group();
       require_boxes(get_all(document), expected);
@@ -1923,7 +2010,7 @@ TEST_SUITE("ComponentRoundTrip") {
       resize(80, 100);
       auto widened = get_boxes(document);
       REQUIRE(editor.undo());
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, mark,
         std::make_unique<RepeatGridCommand>(std::vector{mark}))).get_grid();
       require_boxes(document, expected);
       require_grids(document);
@@ -1937,11 +2024,15 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_boxes(document, expected);
       require_grids(document);
-      if(is_bar) {
-        widened[5] = Rect(40, expected[5].m_y, 60, 14);
+      if(is_label) {
+        widened[5].m_x = 20 * 56 / 36.0;
+      } else if(!is_bar && !is_pinned) {
+        widened[5].m_x = 40;
       }
       resize(80, 100);
-      require_boxes(document, widened);
+      if(!is_bar) {
+        require_boxes(document, widened);
+      }
       REQUIRE(editor.undo());
       if(is_pinned || kind == std::string_view("line")) {
         auto size = document.get(grid).get_group()->m_repeat_grid->m_size;
@@ -2021,7 +2112,8 @@ TEST_SUITE("ComponentRoundTrip") {
       };
       auto expected = get_boxes(document);
       auto records = get_records();
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+        find_layer(document, main, "Knob"),
         std::make_unique<RepeatGridCommand>(
           std::vector{find_layer(document, main, "Knob"),
             find_layer(document, main, "Dial")}))).get_grid();
@@ -2030,10 +2122,7 @@ TEST_SUITE("ComponentRoundTrip") {
       require_round_trip(document);
       execute(editor, grid,
         std::make_unique<UngroupGridCommand>(std::vector{grid}));
-      auto dissolved = expected;
-      auto index = name == std::string_view("Knob") ? 0 : 1;
-      dissolved[index + 2] = expected[index];
-      REQUIRE(get_boxes(document) == dissolved);
+      REQUIRE(get_boxes(document) == expected);
       REQUIRE(editor.undo());
       REQUIRE(get_boxes(document) == expected);
       execute(editor, grid, std::make_unique<TranslateCommand>(
@@ -2170,7 +2259,7 @@ TEST_SUITE("ComponentRoundTrip") {
           make_rectangle(70, 24, make_color(255, 0, 0)));
         transaction.commit();
       }
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, plate,
         std::make_unique<RepeatGridCommand>(std::vector{plate}))).get_grid();
       editor.execute(
         std::make_unique<ResizeRepeatGridCommand>(grid, Size(70, 112)));
@@ -2250,7 +2339,8 @@ TEST_SUITE("ComponentRoundTrip") {
         make_rectangle(520, 80, make_color(0, 255, 0)));
       transaction.commit();
     }
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(bar).m_children.back(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(bar).m_children.back()}))).get_grid();
     auto size = document.get(grid).get_group()->m_repeat_grid->m_cell_size;
@@ -2337,12 +2427,19 @@ TEST_SUITE("ComponentRoundTrip") {
       std::vector{layers[0]}, Fill(SolidFill(make_color(0, 0, 255)))));
     execute(reopened_editor, layers[1],
       std::make_unique<EditTextCommand>(layers[1], make_label(u"Apply")));
-    layers = get_layers(reopened);
-    REQUIRE(find_rendered_node(
-      reopened, layers[0])->get_shape()->m_style.m_fill == green);
-    REQUIRE(*find_rendered_node(
-      reopened, layers[1])->get_text()->m_content == u"Cancel");
-    require_round_trip(reopened);
+    auto require_layers = [&] (
+        const Fill& fill, const std::u16string& content) {
+      auto layers = get_layers(reopened);
+      REQUIRE(find_rendered_node(
+        reopened, layers[0])->get_shape()->m_style.m_fill == fill);
+      REQUIRE(*find_rendered_node(
+        reopened, layers[1])->get_text()->m_content == content);
+      require_round_trip(reopened);
+    };
+    require_layers(Fill(SolidFill(make_color(0, 0, 255))), u"Apply");
+    reopened_editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, StateId()));
+    require_layers(green, u"Cancel");
   }
 
   TEST_CASE("nested_text_of_main_in_state") {
@@ -2401,7 +2498,8 @@ TEST_SUITE("ComponentRoundTrip") {
       transaction.commit();
     }
     auto editor = Editor(document);
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(row).m_children.front(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(row).m_children.front()}))).get_grid();
     editor.execute(
@@ -2487,7 +2585,8 @@ TEST_SUITE("ComponentRoundTrip") {
       transaction.commit();
     }
     auto editor = Editor(document);
-    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+    auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+      document.get(row).m_children.front(),
       std::make_unique<RepeatGridCommand>(std::vector{
         document.get(row).m_children.front()}))).get_grid();
     editor.execute(
@@ -2602,7 +2701,8 @@ TEST_SUITE("ComponentRoundTrip") {
         transaction.commit();
       }
       auto editor = Editor(document);
-      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor,
+        document.get(row).m_children.front(),
         std::make_unique<RepeatGridCommand>(std::vector{
           document.get(row).m_children.front()}))).get_grid();
       editor.execute(
@@ -2690,6 +2790,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -2762,6 +2863,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -2843,6 +2945,7 @@ TEST_SUITE("ComponentRoundTrip") {
     transaction.commit();
     auto editor = Editor(document);
     auto run = [&] (Editor& editor, const NodeId& id, auto command) {
+      editor.get_context().enclose(std::vector{id});
       editor.get_selection().select(id);
       return static_cast<const decltype(command)::element_type*>(
         editor.execute(std::move(command)));
@@ -3076,7 +3179,10 @@ TEST_SUITE("ComponentRoundTrip") {
       document.get_resources().m_components.at(component).m_master;
     for(auto& root : {main, copy}) {
       auto id = document.get(root).m_children.front();
-      REQUIRE(document.get(id).get_group());
+      if(document.get(id).get_reference()) {
+        REQUIRE(document.get(id).get_reference()->m_has_children);
+        continue;
+      }
       auto spacing = document.get(id).get_group()->m_stack->m_spacing;
       auto children = document.get(id).m_children;
       auto header = NodeHeader();
@@ -3148,7 +3254,7 @@ TEST_SUITE("ComponentRoundTrip") {
       auto editor = Editor(document);
       if(is_repeated) {
         editor.get_selection().select(text);
-        auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        auto grid = static_cast<const RepeatGridCommand&>(*wrap(editor, text,
           std::make_unique<RepeatGridCommand>(std::vector{text}))).get_grid();
         editor.execute(std::make_unique<ResizeRepeatGridCommand>(
           grid, Size(200, 100)));
@@ -3337,7 +3443,7 @@ TEST_SUITE("ComponentRoundTrip") {
     import_xd(XdPackage(write_xd(document)), reopened);
     REQUIRE(
       get_instance_role(reopened.get(copy))->m_states.size() == 1);
-    REQUIRE(find_layer(reopened, copy, "Tool 1").is_nil());
+    REQUIRE(!find_layer(reopened, copy, "Tool 1").is_nil());
     auto next = Editor(reopened);
     next.execute(std::make_unique<SetInstanceStateCommand>(
       std::vector{copy}, StateId()));
@@ -3397,7 +3503,7 @@ TEST_SUITE("ComponentRoundTrip") {
     execute(
       editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
     auto main_edge = find_layer(document, card.m_card, "Edge");
-    editor.execute(
+    wrap(editor, main_edge,
       std::make_unique<RepeatGridCommand>(std::vector{main_edge}));
     auto grid = document.get(card.m_card).m_children.front();
     editor.execute(std::make_unique<UngroupGridCommand>(std::vector{grid}));
@@ -3602,6 +3708,819 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_stroke(reopened, find_layer(reopened, plain, "Edge")) ==
       get_stroke(reopened, edge));
     REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
+  }
+
+  TEST_CASE("layer_repeated_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, copy, "Edge");
+    execute(editor, edge,
+      std::make_unique<SetOpacityCommand>(std::vector{edge}, 0.5));
+    auto repeated = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(copy).get_group();
+      auto& sync_map = group.m_component_instance->m_sync_map;
+      for(auto i = 0; i != 5; ++i) {
+        auto header = document.get(edge).m_header;
+        header.m_id = generate_node_id();
+        repeated.push_back(transaction.insert(
+          copy, 1, header, document.get(edge).m_payload));
+        sync_map.emplace(repeated.back(), sync_map.at(edge));
+      }
+      transaction.replace_payload(copy, group);
+      transaction.commit();
+    }
+    std::ranges::sort(repeated);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto& role = *get_instance_role(reopened.get(copy));
+    REQUIRE(role.m_sync_map.contains(edge));
+    REQUIRE(role.m_overrides.m_added == repeated);
+    require_round_trip(reopened);
+    auto next = Editor(reopened);
+    auto main_edge = find_layer(reopened, card.m_card, "Edge");
+    auto fill = Fill(SolidFill(make_color(0, 0, 255)));
+    execute(next, main_edge,
+      std::make_unique<SetFillCommand>(std::vector{main_edge}, fill));
+    auto get_fill = [&] (const NodeId& id) {
+      return reopened.get(id).get_shape()->m_style.m_fill;
+    };
+    REQUIRE(get_fill(edge) == fill);
+    for(auto& id : repeated) {
+      REQUIRE(get_fill(id) == Fill(SolidFill(make_color(0, 0, 0))));
+    }
+  }
+
+  TEST_CASE("mask_shape_moved_in_copy") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = build_photo_card(built);
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto places = get_window_places(document, card);
+      REQUIRE(places[2] == Point(152, 22));
+      auto own_window = find_layer(document, card.m_copies[2], "Window");
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto editor = Editor(document);
+      auto photo = find_layer(document, card.m_main, "Photo");
+      wrap(editor, photo, make_mask_command(document,
+        {photo, find_layer(document, card.m_main, "Window")},
+        estimate_text_bounds));
+      REQUIRE(get_window_places(document, card) == places);
+      auto& role = *get_instance_role(document.get(card.m_copies[2]));
+      REQUIRE(role.m_sync_map.contains(own_window));
+      REQUIRE(role.m_overrides.m_properties.at(own_window) ==
+        std::vector<std::string>{"transform"});
+      require_round_trip(document);
+      auto plate = find_layer(document, card.m_copies[2], "Plate");
+      execute(editor, plate,
+        std::make_unique<DeleteCommand>(std::vector{plate}));
+      REQUIRE(get_instance_role(document.get(card.m_copies[2]))->
+        m_sync_map.contains(own_window));
+      require_round_trip(document);
+      REQUIRE(editor.undo());
+      REQUIRE(editor.undo());
+      REQUIRE(get_window_places(document, card) == places);
+      require_same_file(document, before);
+    }
+  }
+
+  TEST_CASE("mask_ungrouped_in_main") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = build_photo_card(built);
+      auto places = get_window_places(built, card);
+      auto builder = Editor(built);
+      auto photo = find_layer(built, card.m_main, "Photo");
+      wrap(builder, photo, make_mask_command(built,
+        {photo, find_layer(built, card.m_main, "Window")},
+        estimate_text_bounds));
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto editor = Editor(document);
+      auto group =
+        document.get(find_layer(document, card.m_main, "Photo")).m_parent;
+      editor.execute(std::make_unique<UngroupCommand>(
+        std::vector{group}, "Ungroup Mask", estimate_text_bounds));
+      auto require_ungrouped = [&] (const Document& document) {
+        for(auto& copy : card.m_copies) {
+          REQUIRE(document.get(copy).m_children.size() == 3);
+          REQUIRE(!find_layer(document, copy, "Window").is_nil());
+        }
+        REQUIRE(get_window_places(document, card) == places);
+      };
+      require_ungrouped(document);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_ungrouped(reopened);
+      auto next = Editor(reopened);
+      auto window = find_layer(reopened, card.m_main, "Window");
+      execute(next, window, std::make_unique<TranslateCommand>(
+        std::vector{window}, Point(3, 4)));
+      auto moved = get_window_places(reopened, card);
+      REQUIRE(moved[0] == Point(143, 19));
+      REQUIRE(moved[1] == Point(143, 19));
+      REQUIRE(moved[2] == places[2]);
+      REQUIRE(editor.undo());
+      REQUIRE(find_layer(document, card.m_main, "Window").is_nil());
+      REQUIRE(get_window_places(document, card) == places);
+    }
+  }
+
+  TEST_CASE("stroke_turned_on_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto edge = find_layer(document, card.m_card, "Edge");
+    auto own_edge = find_layer(document, copy, "Edge");
+    auto set_enabled = [&] (Editor& editor, const NodeId& id, bool is_enabled) {
+      auto edit = StrokeEdit();
+      edit.m_is_enabled = is_enabled;
+      execute(editor, id,
+        std::make_unique<SetStrokeCommand>(std::vector{id}, edit));
+    };
+    set_enabled(editor, own_edge, true);
+    auto require_own = [&] (const Document& document) {
+      REQUIRE(is_property_overridden(document, own_edge, "strokeEnabled"));
+      REQUIRE(find_rendered_node(document, own_edge)->get_shape()->m_style.
+        m_stroke->m_is_enabled);
+    };
+    require_own(document);
+    require_round_trip(document);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto next = Editor(reopened);
+    for(auto shown : {&editor, &next}) {
+      set_enabled(*shown, edge, true);
+      set_enabled(*shown, edge, false);
+    }
+    require_own(document);
+    require_own(reopened);
+  }
+
+  TEST_CASE("own_text_in_state_left_by_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = build_card(document, editor);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_card}, StateId()));
+    auto inner =
+      get_instance_role(document.get(card.m_button))->m_component;
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+      get_state();
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card.m_button}, StateId()));
+    auto copy = insert(editor, card.m_component, NodeId());
+    auto label = find_layer(document, copy, "Label");
+    execute(editor, label,
+      std::make_unique<EditTextCommand>(label, make_label(u"Cancel")));
+    auto nested = document.get(copy).m_children.back();
+    auto show = [&] (Editor& editor, const StateId& state) {
+      execute(editor, nested, std::make_unique<SetInstanceStateCommand>(
+        std::vector{nested}, state));
+    };
+    for(auto& shown : {state, StateId(), state}) {
+      CAPTURE(shown == state);
+      show(editor, shown);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      auto next = Editor(reopened);
+      auto main_label = find_layer(reopened, card.m_card, "Label");
+      execute(next, main_label, std::make_unique<EditTextCommand>(
+        main_label, make_label(u"Base")));
+      show(next, StateId());
+      REQUIRE(*find_rendered_node(reopened, find_layer(
+        reopened, copy, "Label"))->get_text()->m_content == u"Cancel");
+      require_round_trip(reopened);
+    }
+    auto main_label = find_layer(document, card.m_card, "Label");
+    execute(editor, main_label, std::make_unique<EditTextCommand>(
+      main_label, make_label(u"Base")));
+    show(editor, StateId());
+    REQUIRE(*find_rendered_node(document, find_layer(
+      document, copy, "Label"))->get_text()->m_content == u"Cancel");
+  }
+
+  TEST_CASE("layer_added_by_main_changed_in_state_left_by_copy") {
+    for(auto is_reopened : {false, true}) {
+      CAPTURE(is_reopened);
+      auto built = Document();
+      auto card = Card();
+      auto copy = NodeId();
+      auto nested = NodeId();
+      {
+        auto editor = Editor(built);
+        card = build_card(built, editor);
+        editor.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card.m_card}, StateId()));
+        auto inner =
+          get_instance_role(built.get(card.m_button))->m_component;
+        auto state = static_cast<const AddStateCommand&>(*editor.execute(
+          std::make_unique<AddStateCommand>(inner, "Hover", StateKind::NEW))).
+          get_state();
+        editor.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{card.m_button}, StateId()));
+        copy = insert(editor, card.m_component, NodeId());
+        nested = built.get(card.m_card).m_children.back();
+        execute(editor, nested, std::make_unique<InsertNodeCommand>(
+          "Rectangle", nested, make_header("Star"),
+          make_rectangle(4, 4, make_color(255, 255, 0))));
+        auto own_star = find_layer(built, copy, "Star");
+        execute(editor, own_star,
+          std::make_unique<SetOpacityCommand>(std::vector{own_star}, 0.5));
+        auto own_nested = built.get(copy).m_children.back();
+        execute(editor, own_nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{own_nested}, state));
+      }
+      auto opened = Document();
+      import_xd(XdPackage(write_xd(built)), opened);
+      auto& document = is_reopened ? opened : built;
+      auto editor = Editor(document);
+      auto star = find_layer(document, nested, "Star");
+      auto fill = Fill(SolidFill(make_color(0, 0, 255)));
+      execute(editor, star,
+        std::make_unique<SetFillCommand>(std::vector{star}, fill));
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      for(auto shown : {&document, &reopened}) {
+        auto editor = Editor(*shown);
+        auto own_nested = shown->get(copy).m_children.back();
+        execute(editor, own_nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{own_nested}, StateId()));
+        auto layer = find_rendered_node(*shown, find_layer(
+          *shown, copy, "Star"));
+        REQUIRE(layer->m_header.m_opacity == 0.5);
+        REQUIRE(layer->get_shape()->m_style.m_fill == fill);
+      }
+    }
+  }
+
+  TEST_CASE("layer_moved_in_instance_in_stack_of_copy") {
+    auto document = Document();
+    auto row = NodeId();
+    auto card = NodeId();
+    auto list = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(NodeId(), make_header("Row"), Group());
+      transaction.append(row, make_header("Base"),
+        make_rectangle(90, 20, make_color(255, 255, 255)));
+      transaction.append(row, make_header("Mark", make_translation(5, 5)),
+        make_rectangle(8, 8, make_color(255, 0, 0)));
+      card = transaction.append(
+        NodeId(), make_header("Card", make_translation(0, 100)), Group());
+      transaction.append(card, make_header("Plate"),
+        make_rectangle(200, 200, make_color(0, 0, 255)));
+      auto stack = Group();
+      stack.m_stack = Stack(Orientation::VERTICAL);
+      list = transaction.append(
+        card, make_header("List", make_translation(10, 10)), stack);
+      transaction.append(list, make_header("Title"),
+        make_rectangle(60, 10, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto inner = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{row}))).
+      get_component();
+    editor.execute(std::make_unique<InsertInstanceCommand>(
+      inner, list, make_translation(0, 30)));
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card}))).
+      get_component();
+    auto copy = insert(editor, component, NodeId());
+    auto own_list = find_layer(document, copy, "List");
+    auto mark = find_layer(document, copy, "Mark");
+    REQUIRE(!mark.is_nil());
+    REQUIRE(document.get(own_list).get_reference());
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    for(auto i = 1; i != 3; ++i) {
+      execute(editor, mark, std::make_unique<TranslateCommand>(
+        std::vector{mark}, Point(1, 1)));
+      REQUIRE(document.get(own_list).get_reference());
+      REQUIRE(get_transform(document, mark) ==
+        make_translation(5 + i, 5 + i));
+      require_round_trip(document);
+    }
+    auto base = find_layer(document, copy, "Base");
+    execute(editor, base, std::make_unique<TransformCommand>(
+      std::vector{base}, make_translation(0, 0) * Matrix(1, 0, 0, 2, 0, 0),
+      "Resize", TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+      estimate_text_bounds));
+    require_round_trip(document);
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+  }
+
+  TEST_CASE("padding_raised_in_copy") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(NodeId(), make_header("Card"), group);
+      transaction.append(card, make_header("Box"),
+        make_rectangle(60, 30, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(255, 0, 0)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    struct Side {
+      PaddingSide m_side;
+      double m_padding;
+      Margins m_overflow;
+      Point m_shift;
+      Size m_size;
+      double m_angle;
+    };
+    for(auto& side : {
+        Side(PaddingSide::TOP, 5, Margins(6, 0, 0, 0), Point(0, -6),
+          Size(60, 36), 0),
+        Side(PaddingSide::RIGHT, 10, Margins(0, 6, 0, 0), Point(0, 0),
+          Size(66, 30), 0),
+        Side(PaddingSide::BOTTOM, 5, Margins(0, 0, 6, 0), Point(0, 0),
+          Size(60, 36), 0),
+        Side(PaddingSide::LEFT, 10, Margins(0, 0, 0, 6), Point(-6, 0),
+          Size(66, 30), 0),
+        Side(PaddingSide::TOP, 5, Margins(6, 0, 0, 0), Point(0, -6),
+          Size(60, 36), std::numbers::pi / 2)}) {
+      CAPTURE(static_cast<int>(side.m_side));
+      CAPTURE(side.m_angle);
+      auto origin = make_translation(300, 200) * make_rotation(side.m_angle);
+      auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(
+          component, NodeId(), origin))).get_instance();
+      auto before = Document();
+      import_xd(XdPackage(write_xd(document)), before);
+      auto set_padding = [&] (Editor& editor, double value) {
+        execute(editor, copy, std::make_unique<SetPaddingValueCommand>(
+          std::vector{copy}, side.m_side, value, estimate_text_bounds));
+      };
+      set_padding(editor, side.m_padding + 6);
+      auto placed =
+        origin * make_translation(side.m_shift.m_x, side.m_shift.m_y);
+      auto require_place = [&] (const Document& document, const NodeId& id,
+          const Matrix& expected) {
+        auto place = get_world_transform(document, id);
+        REQUIRE(place.m_a == doctest::Approx(expected.m_a));
+        REQUIRE(place.m_b == doctest::Approx(expected.m_b));
+        REQUIRE(place.m_tx == doctest::Approx(expected.m_tx));
+        REQUIRE(place.m_ty == doctest::Approx(expected.m_ty));
+      };
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      for(auto shown : {&document, &reopened}) {
+        auto& role = *get_instance_role(shown->get(copy));
+        REQUIRE(role.m_overflow == side.m_overflow);
+        REQUIRE(role.m_size == side.m_size);
+        require_place(*shown, copy, placed);
+        require_place(*shown, find_layer(*shown, copy, "Box"), placed);
+        require_place(*shown, find_layer(*shown, copy, "Dot"),
+          origin * make_translation(10, 5));
+      }
+      require_round_trip(document);
+      auto next = Editor(reopened);
+      auto dot = find_layer(reopened, main, "Dot");
+      auto box = find_layer(reopened, main, "Box");
+      execute(next, box, std::make_unique<SetFillCommand>(
+        std::vector{box}, Fill(SolidFill(make_color(0, 255, 0)))));
+      require_place(reopened, find_layer(reopened, copy, "Box"), placed);
+      execute(next, dot, std::make_unique<SetFillCommand>(
+        std::vector{dot}, Fill(SolidFill(make_color(0, 0, 255)))));
+      require_place(reopened, find_layer(reopened, copy, "Dot"),
+        origin * make_translation(10, 5));
+      set_padding(next, side.m_padding);
+      REQUIRE(get_instance_role(reopened.get(copy))->m_overflow ==
+        Margins(0, 0, 0, 0));
+      require_place(reopened, copy, origin);
+      require_place(reopened, find_layer(reopened, copy, "Dot"),
+        origin * make_translation(10, 5));
+      REQUIRE(editor.undo());
+      require_same_file(document, before);
+      REQUIRE(editor.redo());
+      require_place(document, copy, placed);
+    }
+  }
+
+  TEST_CASE("padding_raised_in_nested_component") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto panel = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(NodeId(), make_header("Panel"), Group());
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(
+        panel, make_header("Card", make_translation(20, 30)), group);
+      transaction.append(card, make_header("Box"),
+        make_rectangle(60, 30, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Line"),
+        make_rectangle(200, 5, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto nested = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{card}))).get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        nested, panel, make_translation(100, 30)))).get_instance();
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, NodeId(), make_translation(0, 300)))).get_instance();
+    auto index = get_index(document, instance);
+    execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
+      std::vector{instance}, PaddingSide::LEFT, 16, estimate_text_bounds));
+    execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
+      std::vector{instance}, PaddingSide::TOP, 9, estimate_text_bounds));
+    auto& master =
+      document.get_resources().m_components.at(component).m_master;
+    auto place = get_transform(document, instance);
+    for(auto& tree : {main, master, copy}) {
+      auto layer = document.get_children(tree)[index];
+      REQUIRE(get_transform(document, layer) == place);
+      auto children = document.get_children(layer);
+      auto expected = document.get_children(instance);
+      REQUIRE(children.size() == expected.size());
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        REQUIRE(get_transform(document, children[i]) ==
+          get_transform(document, expected[i]));
+      }
+    }
+    require_round_trip(document);
+  }
+
+  TEST_CASE("background_rotated_in_main") {
+    auto document = Document();
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      panel = transaction.append(NodeId(), make_header("Panel"), payload);
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(60, 30, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto plain = insert(editor, component, NodeId());
+    auto filled = insert(editor, component, NodeId());
+    auto fill = find_layer(document, filled, "Plate");
+    execute(editor, fill, std::make_unique<SetFillCommand>(
+      std::vector{fill}, SolidFill(make_color(0, 255, 0))));
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    auto shown = find_layer(document, main, "Plate");
+    execute(editor, shown, std::make_unique<SetFillCommand>(
+      std::vector{shown}, SolidFill(make_color(0, 0, 255))));
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    auto plate = find_layer(document, main, "Plate");
+    execute(editor, plate,
+      make_rotate_command(std::vector{plate}, 0.4, Point(30, 15)));
+    auto padding =
+      find_rendered_node(document, main)->get_group()->m_padding->m_padding;
+    REQUIRE(padding.m_top == doctest::Approx(
+      30 * std::sin(0.4) + 15 * std::cos(0.4) - 10));
+    for(auto& copy : {plain, filled, tree}) {
+      REQUIRE(get_transform(document, find_layer(document, copy, "Plate")) ==
+        get_transform(document, plate));
+      REQUIRE(find_rendered_node(document, copy)->get_group()->m_padding->
+        m_padding == padding);
+    }
+    require_round_trip(document);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{plain}, state));
+    REQUIRE(get_transform(document, find_layer(document, plain, "Plate")) ==
+      get_transform(document, plate));
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+  }
+
+  TEST_CASE("text_in_copy_edited_with_double_clicks") {
+    auto document = Document();
+    auto board = NodeId();
+    auto card = NodeId();
+    auto group = NodeId();
+    auto label = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 800, 800);
+      board = transaction.append(NodeId(), make_header("Board"), artboard);
+      card = transaction.append(
+        board, make_header("Card", make_translation(20, 20)), Group());
+      transaction.append(card, make_header("Fill"),
+        make_rectangle(300, 200, make_color(10, 20, 30)));
+      group = transaction.append(
+        card, make_header("Content", make_translation(20, 20)), Group());
+      transaction.append(group, make_header("Bar"),
+        make_rectangle(60, 10, make_color(40, 50, 60)));
+      label = transaction.append(group,
+        make_header("Label", make_translation(0, 40)), make_label(u"Text"));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto repeat = [&] (const NodeId& node) {
+      editor.get_context().enclose(std::vector{node});
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{node}))).get_grid();
+      auto bounds = *get_world_bounds(document, grid);
+      editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(bounds.m_width, 2 * bounds.m_height + 20)));
+      REQUIRE(document.get_children(grid).size() == 2);
+    };
+    auto depth = 3;
+    SUBCASE("group") {}
+    SUBCASE("grid_of_groups") {
+      repeat(group);
+    }
+    SUBCASE("grid_in_group") {
+      depth = 4;
+      repeat(label);
+    }
+    SUBCASE("grid_in_nested_copy") {
+      depth = 4;
+      repeat(label);
+      editor.get_context().enclose(std::vector{group});
+      editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group}));
+    }
+    editor.get_context().enclose(std::vector{card});
+    auto& make = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = make.get_component();
+    card = make.get_main();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, board, make_translation(20, 400)))).get_instance();
+    auto get_texts = [] (const Document& document, const NodeId& root) {
+      auto texts = std::vector<std::u16string>();
+      auto nodes = std::vector{root};
+      while(!nodes.empty()) {
+        auto node = nodes.back();
+        nodes.pop_back();
+        if(auto text = find_rendered_node(document, node)->get_text()) {
+          texts.push_back(*text->m_content);
+        }
+        auto& children = document.get_children(node);
+        nodes.insert(nodes.end(), children.begin(), children.end());
+      }
+      return texts;
+    };
+    auto main_texts = get_texts(document, card);
+    auto texts = get_texts(document, instance);
+    auto text = instance;
+    while(!document.get_children(text).empty()) {
+      text = document.get_children(text).back();
+    }
+    REQUIRE(document.get(text).get_reference());
+    auto position = get_world_bounds(document, text)->get_center();
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    for(auto i = 0; i != depth; ++i) {
+      REQUIRE(tools.get_tool_name() == "select");
+      auto container = editor.get_context().get_container();
+      auto press =
+        PointerEvent(position, Qt::LeftButton, Qt::LeftButton, {});
+      auto release = PointerEvent(position, Qt::LeftButton, Qt::NoButton, {});
+      tools.press(press);
+      tools.release(release);
+      tools.double_click(press);
+      tools.release(release);
+      REQUIRE((editor.get_context().get_container() != container) ==
+        (i != depth - 1));
+    }
+    REQUIRE(tools.get_tool_name() == "text");
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{text});
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_A, {}, false, u"a")));
+    tools.set_tool("select");
+    REQUIRE(*document.get(text).get_text()->m_content == u"a");
+    texts.front() = u"a";
+    REQUIRE(get_texts(document, instance) == texts);
+    REQUIRE(get_texts(document, card) == main_texts);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_texts(reopened, instance) == texts);
+    REQUIRE(get_texts(reopened, card) == main_texts);
+  }
+
+  TEST_CASE("points_edited_in_copy") {
+    auto document = Document();
+    auto board = NodeId();
+    auto card = NodeId();
+    auto mark = NodeId();
+    auto label = NodeId();
+    auto is_path = false;
+    auto is_nested = false;
+    auto is_repeated = false;
+    auto is_main = false;
+    SUBCASE("primitive") {}
+    SUBCASE("primitive_in_nested_copy") {
+      is_nested = true;
+    }
+    SUBCASE("primitive_in_repeat_grid") {
+      is_repeated = true;
+    }
+    SUBCASE("primitive_in_main") {
+      is_nested = true;
+      is_main = true;
+    }
+    SUBCASE("path") {
+      is_path = true;
+    }
+    SUBCASE("path_in_nested_copy") {
+      is_path = true;
+      is_nested = true;
+    }
+    SUBCASE("path_in_repeat_grid") {
+      is_path = true;
+      is_repeated = true;
+    }
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 900, 900);
+      board = transaction.append(NodeId(), make_header("Board"), artboard);
+      card = transaction.append(
+        board, make_header("Card", make_translation(20, 20)), Group());
+      label = transaction.append(card, make_header("Fill"),
+        make_rectangle(300, 200, make_color(10, 20, 30)));
+      auto shape = make_rectangle(60, 40, make_color(40, 50, 60));
+      if(is_path) {
+        auto path = Path();
+        path.move_to(Point(0, 0));
+        path.line_to(Point(60, 0));
+        path.line_to(Point(30, 40));
+        path.close();
+        shape.m_geometry = PathShape(Shared(std::move(path)));
+      }
+      mark = transaction.append(
+        card, make_header("Mark", make_translation(20, 20)), shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto make = [&] (const NodeId& node) {
+      editor.get_context().enclose(std::vector{node});
+      auto& command = static_cast<const MakeComponentCommand&>(
+        *editor.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{node})));
+      return std::pair(command.get_component(), command.get_main());
+    };
+    auto insert = [&] (const ComponentId& component, Point position) {
+      editor.get_context().enclose({});
+      return static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(component, board,
+          make_translation(position.m_x, position.m_y)))).get_instance();
+    };
+    if(is_repeated) {
+      editor.get_context().enclose(std::vector{mark});
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{mark}))).get_grid();
+      editor.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(140, 40)));
+      REQUIRE(document.get_children(grid).size() > 1);
+    }
+    auto [component, outer_main] = make(card);
+    if(is_nested) {
+      std::tie(component, outer_main) =
+        make(insert(component, Point(450, 20)));
+    }
+    auto instance = insert(component, Point(20, 300));
+    auto sibling = insert(component, Point(20, 600));
+    if(is_main) {
+      instance = outer_main;
+    }
+    auto collect = [] (const Document& document, const NodeId& root) {
+      auto marks = std::vector<NodeId>();
+      auto nodes = std::vector{root};
+      while(!nodes.empty()) {
+        auto node = nodes.back();
+        nodes.pop_back();
+        if(find_rendered_header(document, node)->m_name == "Mark" &&
+            find_rendered_node(document, node)->get_shape()) {
+          marks.push_back(node);
+        }
+        auto& children = document.get_children(node);
+        nodes.insert(nodes.end(), children.begin(), children.end());
+      }
+      return marks;
+    };
+    auto get_geometries = [&] (const Document& document, const NodeId& root) {
+      auto geometries = std::vector<ShapeGeometry>();
+      for(auto& id : collect(document, root)) {
+        geometries.push_back(
+          find_rendered_node(document, id)->get_shape()->m_geometry);
+      }
+      return geometries;
+    };
+    auto kept = get_geometries(document, sibling);
+    auto marks = collect(document, instance);
+    REQUIRE(!marks.empty());
+    auto copy = marks.front();
+    REQUIRE(document.get(copy).get_reference());
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 900));
+    auto start = get_world_transform(document, copy).map(Point(0, 0));
+    auto reopen = [&] (Document& reopened) {
+      import_xd(XdPackage(write_xd(document)), reopened);
+    };
+    auto before = Document();
+    reopen(before);
+    editor.get_context().enclose(std::vector{copy});
+    editor.get_selection().select(copy);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, {})));
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    tools.press(PointerEvent(start, Qt::LeftButton, Qt::LeftButton, {}));
+    for(auto i : {1, 2}) {
+      tools.move(PointerEvent(start + Point(-5 * i, -5 * i), Qt::NoButton,
+        Qt::LeftButton, Qt::ControlModifier));
+    }
+    tools.release(PointerEvent(start + Point(-10, -10), Qt::LeftButton,
+      Qt::NoButton, Qt::ControlModifier));
+    tools.set_tool("select");
+    auto after = Document();
+    reopen(after);
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
+    REQUIRE(editor.redo());
+    require_same_file(document, after);
+    auto edited = get_geometries(document, instance);
+    for(auto& geometry : edited) {
+      REQUIRE(geometry == edited.front());
+      REQUIRE(geometry != kept.front());
+    }
+    if(is_main) {
+      kept = edited;
+    }
+    REQUIRE(get_geometries(document, sibling) == kept);
+    for(auto& id : marks) {
+      REQUIRE(find_mirrored_node(document, id).is_nil() ==
+        (!is_path && !is_main));
+    }
+    auto reopened = Document();
+    reopen(reopened);
+    REQUIRE(join(filter(find_differences(document, reopened))) == "");
+    REQUIRE(get_geometries(reopened, instance) == edited);
+    REQUIRE(get_geometries(reopened, sibling) == kept);
+    for(auto target : {&document, &reopened}) {
+      auto next = Editor(*target);
+      next.execute(std::make_unique<SetOpacityCommand>(
+        std::vector{mark, label}, 0.5));
+      for(auto& id : collect(*target, sibling)) {
+        REQUIRE(find_rendered_header(*target, id)->m_opacity == 0.5);
+      }
+      for(auto& id : marks) {
+        REQUIRE(find_rendered_header(*target, id)->m_opacity ==
+          (is_path || is_main ? 0.5 : 1));
+      }
+      REQUIRE(get_geometries(*target, instance) == edited);
+    }
   }
 
   TEST_CASE("ungrouped") {

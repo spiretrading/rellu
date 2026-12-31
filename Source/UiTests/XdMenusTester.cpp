@@ -194,6 +194,8 @@ TEST_SUITE("XdMenus") {
     for(auto tool : {"tool.select", "tool.rectangle", "tool.zoom"}) {
       actions.add(ActionDefinition(tool, tool, QKeySequence(), "", "tools"));
     }
+    actions.add(
+      ActionDefinition("mode.next", "", QKeySequence("Ctrl+Tab"), "", "modes"));
     actions.add(ActionDefinition(
       "file.recent.0", "home.xd", QKeySequence(), "file.recent", "files"));
     for(auto& name : actions.get_names()) {
@@ -217,7 +219,8 @@ TEST_SUITE("XdMenus") {
       "edit.preferences.auto_link", "file.recent.0"}));
     update_document_actions(actions, Workspace::DESIGN, true);
     for(auto name : {"tool.select", "tool.rectangle", "tool.zoom",
-        "view.zoom_in", "view.zoom_fit", "view.layers", "window.preview"}) {
+        "view.zoom_in", "view.zoom_fit", "view.layers", "window.preview",
+        "mode.next"}) {
       REQUIRE(actions.get(name).isEnabled());
     }
     REQUIRE(!actions.get("edit.undo").isEnabled());

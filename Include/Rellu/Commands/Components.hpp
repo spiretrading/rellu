@@ -384,10 +384,13 @@ namespace Rellu {
    * @param measurer The function measuring text.
    * @param recloned The layers of instances cloned again from a main's
    *        layers that arrived in another parent, to which they are added.
+   * @param reshaped Set to the items taking another size from a main in the
+   *        stacks of instances holding other items or another order.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_components(Document& document, ChangeSet& changes,
-    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned);
+    const TextMeasurer& measurer, std::unordered_set<NodeId>& recloned,
+    std::unordered_set<NodeId>& reshaped);
 
   /**
    * Propagates the changes laying out the repeat grids and stacks of

@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "Rellu/Io/XdValue.hpp"
 #include "Rellu/Model/Document.hpp"
@@ -97,6 +99,10 @@ namespace Rellu {
         const ComponentState* m_state;
         ComponentId m_component;
       };
+      struct Link {
+        const SyncMap* m_sync_map;
+        const Overrides* m_overrides;
+      };
       const Document* m_document;
       XdTextLayout m_layout;
       std::vector<NodeId> m_artboards;
@@ -107,10 +113,18 @@ namespace Rellu {
         m_interactions;
       std::unordered_map<InteractionId, InteractionId> m_inherited;
       std::unordered_map<NodeId, const Flow*> m_flows;
+      std::unordered_map<const SyncMap*,
+        std::unordered_set<NodeId>> m_repeated;
+      std::unordered_map<NodeId, std::vector<NodeId>> m_unlinked;
 
       XdGenerator(const XdGenerator&) = delete;
       XdGenerator& operator =(const XdGenerator&) = delete;
       void find_inherited();
+      void find_repeated(const std::vector<Link>& links);
+      std::vector<std::size_t> find_position(const NodeId& id) const;
+      void unlink_repeated(const Link& link, std::vector<NodeId> layers);
+      XdValue make_sync_map(const SyncMap& sync_map) const;
+      void add_unlinked(const NodeId& id, XdValue& overrides) const;
       const Overrides* find_scope(const Node& node) const;
       std::function<bool (const NodeId&)> make_root_recorder(
         const Overrides& overrides) const;

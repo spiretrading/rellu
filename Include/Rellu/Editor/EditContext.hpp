@@ -23,6 +23,14 @@ namespace Rellu {
   };
 
   /**
+   * Tests whether a node can be entered to edit its content, as groups and
+   * compound shapes can, also those a component's copy shows.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool is_enterable(const Document& document, const NodeId& id);
+
+  /**
    * Where the user is working in a document: the container entered for
    * editing, the active artboard, the node under the pointer and the
    * interactions being edited. A removed container gives way to its nearest
@@ -116,6 +124,13 @@ namespace Rellu {
        * @param nodes The nodes.
        */
       void enclose(const std::vector<NodeId>& nodes);
+
+      /**
+       * Enters the container an undoable step records, leaving every
+       * container when it can not be entered.
+       * @param container The container, or nil for the top level.
+       */
+      void restore_container(const NodeId& container);
 
       /**
        * Sets the active artboard.

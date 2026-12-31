@@ -107,6 +107,16 @@ namespace {
     }
   }
 
+  void remap(SyncMap& map, const Mapping& mapping) {
+    auto remapped = SyncMap();
+    for(auto [id, source] : map) {
+      remap(id, mapping);
+      remap(source, mapping);
+      remapped.emplace(id, source);
+    }
+    map = std::move(remapped);
+  }
+
   void remap(Overrides& overrides, const Mapping& mapping) {
     remap(overrides.m_added, mapping);
     remap(overrides.m_removed, mapping);
@@ -1137,7 +1147,7 @@ struct Clipboard::Content {
       const Stray& stray, const NodeId& source,
       const std::vector<NodeId>& children) {
     auto target = find_role(document, stray.m_instance);
-    auto mirrors = std::map<NodeId, NodeId>();
+    auto mirrors = SyncMap();
     auto properties = std::map<NodeId, std::vector<std::string>>();
     if(auto role = find_role(document,
         find_instance(document, document.get(source).m_parent))) {
@@ -1626,6 +1636,7 @@ class Clipboard::PasteCommand : public Command {
       m_localization.clear();
       m_roots.clear();
       m_kept.clear();
+      m_mains.clear();
       if(m_content->m_detached && std::any_of(m_content->m_sources.begin(),
           m_content->m_sources.end(), [&] (const auto& source) {
             return !document.find(source);
@@ -1645,10 +1656,15 @@ class Clipboard::PasteCommand : public Command {
           }
         }
       }
+      m_mains = find_mains(document);
+      auto is_stale = std::ranges::any_of(m_mains, [&] (const auto& entry) {
+          return document.get_resources().m_components.contains(entry.second);
+        }) && !are_components_unchanged(document);
       add_resources(document, transaction);
       auto& trees = m_content->m_trees;
       if(std::any_of(trees.begin(), trees.end(), &Content::is_artboard)) {
         paste_artboards(document, transaction);
+        settle_mains(document, transaction, is_stale);
       } else {
         if(auto container = document.find(m_target.m_container);
             container && container->get_reference() &&
@@ -1658,6 +1674,7 @@ class Clipboard::PasteCommand : public Command {
         }
         for(auto& artboard : find_targets(document)) {
           paste_artwork(document, transaction, artboard);
+          settle_mains(document, transaction, is_stale);
           if(m_is_import) {
             break;
           }
@@ -1787,7 +1804,7 @@ class Clipboard::PasteCommand : public Command {
               })) {
           auto group = *node->get_group();
           for(auto& state : group.m_component_instance->m_states) {
-            std::erase_if(state.m_sync_map, [&] (const auto& entry) {
+            erase_if(state.m_sync_map, [&] (const auto& entry) {
               return removed.contains(entry.first);
             });
           }
@@ -1825,6 +1842,51 @@ class Clipboard::PasteCommand : public Command {
     Mapping m_localization;
     std::vector<NodeId> m_roots;
     std::vector<NodeId> m_kept;
+    std::unordered_map<NodeId, ComponentId> m_mains;
+
+    std::unordered_map<NodeId, ComponentId> find_mains(
+        const Document& document) const {
+      auto mains = std::unordered_map<NodeId, ComponentId>();
+      if(!is_same_document() && !m_content->m_path.empty()) {
+        return mains;
+      }
+      auto components = std::unordered_set<ComponentId>();
+      for(auto& component : m_content->m_components) {
+        if(component.m_link) {
+          components.insert(component.m_id);
+        }
+      }
+      for(auto& tree : m_content->m_trees) {
+        for(auto& entry : tree.m_nodes) {
+          if(!is_main(entry)) {
+            continue;
+          }
+          auto component = std::get<Group>(
+            entry.m_payload).m_component_instance->m_component;
+          if(!components.insert(component).second) {
+            continue;
+          }
+          remap(component, m_localization);
+          if(find_main_component(document, component).is_nil()) {
+            mains.emplace(entry.m_header.m_id, component);
+          }
+        }
+      }
+      return mains;
+    }
+
+    void settle_mains(
+        const Document& document, Transaction& transaction, bool is_stale) {
+      if(is_stale) {
+        for(auto& entry : m_mains) {
+          if(auto main = find_main_component(document, entry.second);
+              !main.is_nil()) {
+            resync_instance(document, transaction, main);
+          }
+        }
+      }
+      m_mains.clear();
+    }
 
     bool is_same_document() const {
       if(m_content->m_source.empty() || m_target.m_document.empty()) {
@@ -1853,14 +1915,18 @@ class Clipboard::PasteCommand : public Command {
     }
 
     bool is_unchanged_since_copy(const Document& document) const {
-      auto& components = document.get_resources().m_components;
       return std::ranges::all_of(m_content->m_trees, [&] (const auto& tree) {
           return is_unchanged(document, tree.m_nodes);
         }) &&
         std::ranges::all_of(m_content->m_states, [&] (const auto& tree) {
           return is_unchanged(document, tree);
         }) &&
-        std::ranges::all_of(m_content->m_masters, [&] (const auto& tree) {
+        are_components_unchanged(document);
+    }
+
+    bool are_components_unchanged(const Document& document) const {
+      auto& components = document.get_resources().m_components;
+      return std::ranges::all_of(m_content->m_masters, [&] (const auto& tree) {
           return is_unchanged(document, tree);
         }) &&
         std::ranges::all_of(m_content->m_components,
@@ -2074,6 +2140,11 @@ class Clipboard::PasteCommand : public Command {
           make_translation(delta.m_x, delta.m_y) * tree.m_transform;
         auto container = find_container(document, placement.m_artboard,
           Content::get_bounds(tree), delta);
+        if(!m_mains.empty() && is_in_instance_or_grid(document, container)) {
+          for(auto& entry : tree.m_nodes) {
+            m_mains.erase(entry.m_header.m_id);
+          }
+        }
         auto copy = make_copy(tree.m_nodes.front(), mapping);
         if(m_content->m_anchored.contains(tree.m_nodes.front().m_header.m_id)) {
           transform = Matrix();
@@ -2393,15 +2464,15 @@ class Clipboard::PasteCommand : public Command {
       }
     }
 
-    static std::pair<NodeHeader, Payload> make_copy(
-        const Content::Entry& entry, const Mapping& mapping) {
+    std::pair<NodeHeader, Payload> make_copy(
+        const Content::Entry& entry, const Mapping& mapping) const {
       auto header = entry.m_header;
       header.m_id = mapping.at(entry.m_header.m_id);
       auto payload = entry.m_payload;
       remap(payload, mapping);
       if(auto group = std::get_if<Group>(&payload)) {
         if(auto& instance = group->m_component_instance) {
-          instance->m_is_main = false;
+          instance->m_is_main = m_mains.contains(entry.m_header.m_id);
         }
       }
       return std::pair(std::move(header), std::move(payload));
@@ -2445,10 +2516,15 @@ class Clipboard::PasteCommand : public Command {
       });
     }
 
-    static void insert_descendants(Transaction& transaction,
-        const std::vector<Content::Entry>& entries, const Mapping& mapping) {
+    bool is_demoted(const Content::Entry& entry) const {
+      return is_main(entry) && !m_mains.contains(entry.m_header.m_id);
+    }
+
+    void insert_descendants(Transaction& transaction,
+        const std::vector<Content::Entry>& entries,
+        const Mapping& mapping) const {
       auto mirrored = std::unordered_set<NodeId>();
-      if(!entries.empty() && is_main(entries.front())) {
+      if(!entries.empty() && is_demoted(entries.front())) {
         mirrored.insert(entries.front().m_header.m_id);
       }
       for(auto i = std::size_t(1); i < entries.size(); ++i) {
@@ -2457,7 +2533,7 @@ class Clipboard::PasteCommand : public Command {
         if(is_mirrored) {
           clear_inherited(copy.second);
         }
-        if(is_mirrored || is_main(entries[i])) {
+        if(is_mirrored || is_demoted(entries[i])) {
           mirrored.insert(entries[i].m_header.m_id);
         }
         transaction.append(mapping.at(entries[i].m_parent),
@@ -3361,6 +3437,26 @@ std::vector<std::string> Clipboard::get_linked_documents(
     }
   }
   return documents;
+}
+
+int Clipboard::count_missing_mains(
+    const Document& document, const std::string& id) const {
+  auto components = std::unordered_set<ComponentId>();
+  auto is_other = is_from_other_document(id);
+  if(m_content && (!is_other || m_content->m_path.empty())) {
+    for(auto& tree : m_content->m_trees) {
+      for(auto& entry : tree.m_nodes) {
+        auto group = std::get_if<Group>(&entry.m_payload);
+        if(group && group->m_component_instance &&
+            group->m_component_instance->m_is_main &&
+            (is_other || find_main_component(document,
+              group->m_component_instance->m_component).is_nil())) {
+          components.insert(group->m_component_instance->m_component);
+        }
+      }
+    }
+  }
+  return static_cast<int>(components.size());
 }
 
 std::unique_ptr<Command> Clipboard::make_paste_appearance_command(

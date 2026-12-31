@@ -73,6 +73,29 @@ TEST_SUITE("OverlayRenderer") {
     REQUIRE(cleared.pixelColor(20, 20) == WHITE);
   }
 
+  TEST_CASE("backdrop") {
+    auto renderer = CanvasRenderer();
+    renderer.set_background(WHITE);
+    auto overlay = CanvasOverlay();
+    REQUIRE(overlay.is_empty());
+    overlay.m_backdrop.push_back(make_overlay_line(
+      Point(2, 5), Point(30, 5), 1, make_color(255, 0, 0)));
+    REQUIRE(!overlay.is_empty());
+    auto image = std::make_shared<QImage>(10, 10, QImage::Format_RGBA8888);
+    image->fill(BLUE);
+    overlay.m_images.push_back(OverlayImage(image, Point(10, 0)));
+    overlay.m_shapes.push_back(make_overlay_line(
+      Point(2, 7), Point(30, 7), 1, make_color(0, 0, 0)));
+    renderer.set_overlay(std::move(overlay));
+    auto offscreen = OffscreenRenderer(renderer);
+    auto rendered = offscreen.render(QSize(40, 40), 1);
+    REQUIRE(rendered.pixelColor(5, 5) == RED);
+    REQUIRE(rendered.pixelColor(15, 5) == BLUE);
+    REQUIRE(rendered.pixelColor(25, 5) == RED);
+    REQUIRE(rendered.pixelColor(5, 7) == BLACK);
+    REQUIRE(rendered.pixelColor(15, 7) == BLACK);
+  }
+
   TEST_CASE("stretched_image") {
     auto renderer = CanvasRenderer();
     renderer.set_background(WHITE);
@@ -89,5 +112,31 @@ TEST_SUITE("OverlayRenderer") {
     REQUIRE(rendered.pixelColor(28, 21) == WHITE);
     REQUIRE(rendered.pixelColor(27, 22) == WHITE);
     REQUIRE(rendered.pixelColor(7, 12) == WHITE);
+  }
+
+  TEST_CASE("transformed_image") {
+    auto renderer = CanvasRenderer();
+    renderer.set_background(WHITE);
+    auto overlay = CanvasOverlay();
+    auto image = std::make_shared<QImage>(4, 2, QImage::Format_RGBA8888);
+    image->fill(BLUE);
+    for(auto y = 0; y != 2; ++y) {
+      image->setPixelColor(0, y, RED);
+      image->setPixelColor(1, y, RED);
+    }
+    auto entry = OverlayImage(image);
+    entry.m_transform = Matrix(0, 5, -5, 0, 20, 4);
+    overlay.m_images.push_back(std::move(entry));
+    renderer.set_overlay(std::move(overlay));
+    auto offscreen = OffscreenRenderer(renderer);
+    auto rendered = offscreen.render(QSize(60, 60), 2);
+    REQUIRE(rendered.pixelColor(20, 8) == RED);
+    REQUIRE(rendered.pixelColor(39, 12) == RED);
+    REQUIRE(rendered.pixelColor(20, 47) == BLUE);
+    REQUIRE(rendered.pixelColor(39, 40) == BLUE);
+    REQUIRE(rendered.pixelColor(30, 7) == WHITE);
+    REQUIRE(rendered.pixelColor(30, 48) == WHITE);
+    REQUIRE(rendered.pixelColor(19, 20) == WHITE);
+    REQUIRE(rendered.pixelColor(40, 20) == WHITE);
   }
 }

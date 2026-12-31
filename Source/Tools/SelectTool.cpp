@@ -13,11 +13,13 @@
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
+#include "Rellu/Tools/ImageEditTool.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/TextTool.hpp"
@@ -29,6 +31,8 @@ namespace {
   constexpr auto CONTEXT_COLOR = make_color(38, 128, 235, 0.2);
   constexpr auto GRID_CONTEXT_COLOR = make_color(30, 203, 64, 0.2);
   constexpr auto LOCKED_CONTEXT_COLOR = make_color(162, 162, 162, 0.3);
+  constexpr auto CONTENT_COLOR = make_color(38, 128, 235, 0.5);
+  constexpr auto COMPONENT_CONTENT_COLOR = make_color(30, 203, 64, 0.5);
   constexpr auto CONTEXT_WIDTH = 4.0;
   constexpr auto MINIMUM_NUDGED_SIZE = 0.5;
   constexpr auto INNER_HOVER_COLOR = make_color(38, 128, 235, 0.36);
@@ -123,15 +127,6 @@ namespace {
     return modifiers.testFlag(Qt::ControlModifier);
   }
 
-  bool is_enterable(const Node& node) {
-    if(node.get_group()) {
-      return true;
-    } else if(auto shape = node.get_shape()) {
-      return std::holds_alternative<CompoundShape>(shape->m_geometry);
-    }
-    return false;
-  }
-
   bool is_artboard(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     return node && node->get_artboard();
@@ -153,6 +148,26 @@ namespace {
       }
     }
     return false;
+  }
+
+  std::optional<Margins> find_content_padding(
+      const Document& document, const NodeId& id) {
+    auto group = document.get(id).get_group();
+    if(group && group->m_stack) {
+      return get_padding(document, id).value_or(Margins());
+    } else if(group && group->m_padding &&
+        group->m_padding->m_is_content_aware) {
+      return group->m_padding->m_padding;
+    }
+    return std::nullopt;
+  }
+
+  Rect shrink(const Rect& rect, const Margins& margins) {
+    auto left = std::max(margins.m_left, 0.0);
+    auto top = std::max(margins.m_top, 0.0);
+    return Rect(rect.m_x + left, rect.m_y + top,
+      std::max(rect.m_width - left - std::max(margins.m_right, 0.0), 0.0),
+      std::max(rect.m_height - top - std::max(margins.m_bottom, 0.0), 0.0));
   }
 
   void add_context_outline(CanvasOverlay& overlay,
@@ -269,6 +284,28 @@ namespace {
     return std::make_unique<TransformCommand>(std::vector{id},
       world * make_rect_mapping(*local, resized) * *inverse, label,
       TransformMode::RESIZE, ResizeRule::RESPONSIVE, measurer);
+  }
+
+  bool is_on_outline(
+      const ToolContext& context, const NodeId& id, Point position) {
+    auto path = load_path(context.get_document(), id);
+    if(!path) {
+      return false;
+    }
+    auto& shape =
+      *find_rendered_node(context.get_document(), id)->get_shape();
+    auto reach = SelectTool::HIT_TOLERANCE;
+    auto& stroke = shape.m_style.m_stroke;
+    if(stroke && stroke->m_is_enabled) {
+      auto width = stroke->m_width;
+      if(stroke->m_alignment == StrokeAlignment::CENTER) {
+        width /= 2;
+      }
+      reach += width * context.get_zoom();
+    } else if(!std::holds_alternative<PathShape>(shape.m_geometry)) {
+      return false;
+    }
+    return static_cast<bool>(find_segment(context, *path, position, reach));
   }
 
   std::string get_nudge_label(Point direction) {
@@ -716,6 +753,7 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
         m_removed = find_selected_ancestor(document, selection, target);
         if(m_removed.is_nil()) {
           selection.add(target);
+          edit.enclose(selection.get_nodes());
         }
       }
     } else if(!is_kept(document, selection, hit, target)) {
@@ -738,6 +776,12 @@ void SelectTool::press(ToolContext& context, const PointerEvent& event) {
       edit.exit();
     }
     select(title, title);
+    return;
+  }
+  auto& labels = context.get_flow_labels();
+  if(auto artboard = labels.find(context, m_press); !artboard.is_nil()) {
+    labels.focus(context, artboard);
+    m_gesture = Gesture::PENDING;
     return;
   }
   auto hit = find_hit(context, m_press_document);
@@ -838,6 +882,7 @@ void SelectTool::release(ToolContext& context, const PointerEvent& event) {
   auto& selection = context.get_editor().get_selection();
   if(m_gesture == Gesture::PENDING && !m_removed.is_nil()) {
     selection.remove(m_removed);
+    context.get_editor().get_context().enclose(selection.get_nodes());
   } else if(m_gesture == Gesture::PENDING && !m_clicked.is_nil()) {
     selection.select(m_clicked);
   } else if(m_gesture == Gesture::GUIDE) {
@@ -887,20 +932,25 @@ void SelectTool::double_click(
     context.request_tool("text");
     return;
   }
+  if(is_image_editable(document, target) && !(target == hit &&
+      is_on_outline(context, target, event.m_position))) {
+    editor.get_selection().select(target);
+    context.request_tool("image_edit");
+    return;
+  }
   if(target == hit && is_point_editable(document, target)) {
     editor.get_selection().select(target);
     context.request_tool("path_edit");
     return;
   }
-  if(!node || !is_enterable(*node) || target == hit) {
+  if(!is_enterable(document, target) || target == hit) {
     return;
   }
   if(!edit.enter(target)) {
     return;
   }
   auto inner = edit.resolve(hit);
-  if(is_repeat_grid(document, target) && inner != hit &&
-      document.find(inner) && is_enterable(document.get(inner)) &&
+  if(is_shown_as_repeat_grid(document, target) && inner != hit &&
       edit.enter(inner)) {
     inner = edit.resolve(hit);
   }
@@ -964,6 +1014,10 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
         return true;
       }
       return false;
+    } else if(is_image_editable(document, target)) {
+      editor.get_selection().select(target);
+      context.request_tool("image_edit");
+      return true;
     } else if(!is_point_editable(document, target)) {
       return false;
     }
@@ -1233,10 +1287,7 @@ NodeId SelectTool::resolve_target(ToolContext& context, const NodeId& hit,
   if(is_control(modifiers)) {
     if(is_entering) {
       auto node = document.find(hit);
-      auto parent = node ? document.find(node->m_parent) : nullptr;
-      if(parent && is_enterable(*parent)) {
-        edit.enter(parent->get_id());
-      } else {
+      if(!node || !edit.enter(node->m_parent)) {
         while(!edit.get_container().is_nil()) {
           edit.exit();
         }
@@ -1476,7 +1527,8 @@ void SelectTool::update_hover(
   auto measured = hover;
   m_inner_hover = NodeId();
   m_locked_hover = NodeId();
-  if(hover.is_nil()) {
+  if(hover.is_nil() &&
+      context.get_flow_labels().find(context, event.m_position).is_nil()) {
     auto point = context.to_document(event.m_position);
     auto hit = find_hit(context, point);
     if(is_artboard(context.get_document(), hit)) {
@@ -1596,6 +1648,20 @@ void SelectTool::draw_context(
   });
   if(!component.is_nil()) {
     outline(component, 2);
+  }
+  if(auto padding = find_content_padding(document, container)) {
+    auto is_component = component == container;
+    auto& box =
+      get_box(context, container, m_context_boxes[is_component ? 2 : 0]);
+    if(box) {
+      auto content = *box;
+      content.m_rect = shrink(content.m_rect, *padding);
+      auto size = context.get_size();
+      add_box_outline(overlay,
+        inset_outline(to_view(view, content.get_corners())),
+        is_component ? COMPONENT_CONTENT_COLOR : CONTENT_COLOR,
+        {true, true, true, true}, Rect(0, 0, size.m_width, size.m_height));
+    }
   }
   auto scroll = find([&] (const auto& id) {
     return is_scroll_group(document, id);

@@ -193,6 +193,14 @@ namespace Rellu {
        */
       virtual void cancel(ToolContext& context);
 
+      /**
+       * Handles a change of the document, the selection or the container
+       * entered made while no gesture is in progress.
+       * @param context The context worked in.
+       * @return <code>true</code> iff the tool asked for another one.
+       */
+      virtual bool update(ToolContext& context);
+
       /** Returns <code>true</code> iff a gesture is in progress. */
       virtual bool is_busy() const;
 
@@ -252,6 +260,10 @@ namespace Rellu {
   }
 
   inline void Tool::cancel(ToolContext& context) {}
+
+  inline bool Tool::update(ToolContext& context) {
+    return false;
+  }
 
   inline bool Tool::is_busy() const {
     return false;

@@ -147,6 +147,10 @@ void OverlayRenderer::initialize(QRhi& rhi) {
   m_sampler.reset(rhi.newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
     QRhiSampler::None, QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
   create(*m_sampler);
+  m_smooth_sampler.reset(rhi.newSampler(QRhiSampler::Linear,
+    QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::ClampToEdge,
+    QRhiSampler::ClampToEdge));
+  create(*m_smooth_sampler);
   m_blank.reset(rhi.newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
   create(*m_blank);
   m_layout_uniforms.reset(rhi.newBuffer(QRhiBuffer::Dynamic,
@@ -177,6 +181,7 @@ void OverlayRenderer::release() {
   m_target.reset();
   m_descriptor.reset();
   m_blank.reset();
+  m_smooth_sampler.reset();
   m_sampler.reset();
   m_image_uniforms.reset();
   m_layout_uniforms.reset();
@@ -200,8 +205,12 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
   }
   auto size = m_size;
   auto vertices = std::vector<float>();
-  vertices.reserve(
-    overlay.m_shapes.size() * VERTICES_PER_SHAPE * VERTEX_FLOATS);
+  vertices.reserve((overlay.m_backdrop.size() + overlay.m_shapes.size()) *
+    VERTICES_PER_SHAPE * VERTEX_FLOATS);
+  for(auto& shape : overlay.m_backdrop) {
+    add_shape(vertices, shape, scale);
+  }
+  auto backdrop_count = vertices.size() / VERTEX_FLOATS;
   for(auto& shape : overlay.m_shapes) {
     add_shape(vertices, shape, scale);
   }
@@ -230,7 +239,12 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
   for(auto& entry : m_images) {
     entry.second.m_is_used = false;
   }
-  auto images = std::vector<std::pair<ImageTexture*, QRect>>();
+  struct Quad {
+    ImageTexture* m_entry;
+    QRect m_rect;
+    std::optional<Matrix> m_transform;
+  };
+  auto images = std::vector<Quad>();
   for(auto& image : overlay.m_images) {
     if(!image.m_image || image.m_image->isNull()) {
       continue;
@@ -240,10 +254,17 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
       auto upload = image.m_image->convertToFormat(
         QImage::Format_RGBA8888_Premultiplied);
       entry.m_image = image.m_image;
+      auto flags = QRhiTexture::Flags();
+      if(image.m_transform) {
+        flags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+      }
       entry.m_texture.reset(m_rhi->newTexture(
-        QRhiTexture::RGBA8, upload.size()));
+        QRhiTexture::RGBA8, upload.size(), 1, flags));
       create(*entry.m_texture);
       batch->uploadTexture(entry.m_texture.get(), upload);
+      if(image.m_transform) {
+        batch->generateMips(entry.m_texture.get());
+      }
       entry.m_bindings.reset();
     }
     entry.m_is_used = true;
@@ -256,11 +277,17 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
         static_cast<int>(std::lround(image.m_size->m_width * scale)),
         static_cast<int>(std::lround(image.m_size->m_height * scale)));
     }
-    images.emplace_back(&entry, QRect(position, extent));
+    auto transform = std::optional<Matrix>();
+    if(image.m_transform) {
+      transform = make_scale(scale, scale) * *image.m_transform *
+        make_scale(image.m_image->width(), image.m_image->height());
+      entry.m_is_smooth = true;
+    }
+    images.push_back(Quad(&entry, QRect(position, extent), transform));
   }
   reserve_images(images.size());
   for(auto i = std::size_t(0); i != images.size(); ++i) {
-    auto& [entry, rect] = images[i];
+    auto& [entry, rect, transform] = images[i];
     if(!entry->m_bindings) {
       entry->m_bindings.reset(m_rhi->newShaderResourceBindings());
       entry->m_bindings->setBindings({
@@ -269,11 +296,21 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
           IMAGE_UNIFORMS_SIZE),
         QRhiShaderResourceBinding::sampledTexture(1,
           QRhiShaderResourceBinding::FragmentStage, entry->m_texture.get(),
-          m_sampler.get())});
+          entry->m_is_smooth ? m_smooth_sampler.get() : m_sampler.get())});
       create(*entry->m_bindings);
     }
     auto uniforms = std::array<float, 24>();
-    std::copy(projection.constData(), projection.constData() + 16,
+    auto placement = projection;
+    if(transform) {
+      placement *= QMatrix4x4(static_cast<float>(transform->m_a),
+        static_cast<float>(transform->m_c), 0,
+        static_cast<float>(transform->m_tx),
+        static_cast<float>(transform->m_b),
+        static_cast<float>(transform->m_d), 0,
+        static_cast<float>(transform->m_ty), 0, 0, 1, 0, 0, 0, 0, 1);
+      rect = QRect(0, 0, 1, 1);
+    }
+    std::copy(placement.constData(), placement.constData() + 16,
       uniforms.begin());
     uniforms[16] = static_cast<float>(rect.x());
     uniforms[17] = static_cast<float>(rect.y());
@@ -292,6 +329,20 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
   });
   buffer.beginPass(m_target.get(), QColor(0, 0, 0, 0),
     QRhiDepthStencilClearValue(1, 0), batch);
+  auto draw_shapes = [&] (std::size_t start, std::size_t end) {
+    if(start == end) {
+      return;
+    }
+    buffer.setGraphicsPipeline(m_shape_pipeline.get());
+    buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
+      static_cast<float>(size.height())));
+    buffer.setShaderResources(m_shape_bindings.get());
+    auto input = QRhiCommandBuffer::VertexInput(m_vertices.get(), 0);
+    buffer.setVertexInput(0, 1, &input);
+    buffer.draw(static_cast<quint32>(end - start), 1,
+      static_cast<quint32>(start));
+  };
+  draw_shapes(0, backdrop_count);
   if(!images.empty()) {
     buffer.setGraphicsPipeline(m_image_pipeline.get());
     buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
@@ -300,20 +351,13 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
     for(auto i = std::size_t(0); i != images.size(); ++i) {
       auto offset = QRhiCommandBuffer::DynamicOffset(
         0, static_cast<quint32>(i * m_uniform_stride));
-      buffer.setShaderResources(images[i].first->m_bindings.get(), 1, &offset);
+      buffer.setShaderResources(
+        images[i].m_entry->m_bindings.get(), 1, &offset);
       buffer.setVertexInput(0, 1, &input);
       buffer.draw(4);
     }
   }
-  if(byte_count != 0) {
-    buffer.setGraphicsPipeline(m_shape_pipeline.get());
-    buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
-      static_cast<float>(size.height())));
-    buffer.setShaderResources(m_shape_bindings.get());
-    auto input = QRhiCommandBuffer::VertexInput(m_vertices.get(), 0);
-    buffer.setVertexInput(0, 1, &input);
-    buffer.draw(static_cast<quint32>(vertices.size() / VERTEX_FLOATS));
-  }
+  draw_shapes(backdrop_count, vertices.size() / VERTEX_FLOATS);
   buffer.endPass();
 }
 

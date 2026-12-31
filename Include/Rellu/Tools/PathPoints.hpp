@@ -68,7 +68,7 @@ namespace Rellu {
 
   /**
    * Tests whether the points of a node can be edited: a visible, unlocked
-   * shape other than a compound shape.
+   * shape other than a compound shape, also one a component's copy shows.
    * @param document The document holding the node.
    * @param id The node's id.
    */
@@ -91,6 +91,15 @@ namespace Rellu {
    */
   std::unique_ptr<SetPathCommand> make_path_command(
     std::string label, const EditablePath& path);
+
+  /**
+   * Opens the last contour of a closed path at its first point and centers
+   * the node's stroke.
+   * @param label The label naming the operation.
+   * @param path The edited points, updated to the opened path.
+   * @return The command giving the node the opened outline.
+   */
+  std::unique_ptr<Command> open_path(std::string label, EditablePath& path);
 
   /**
    * Returns the anchor at an index in document space.
@@ -173,6 +182,15 @@ namespace Rellu {
    * lies on its anchor, neither drawn nor found.
    */
   constexpr auto PATH_HANDLE_SLOP = 3.0;
+
+  /**
+   * Draws the outline of a path.
+   * @param path The path in logical units.
+   * @param color The color of the line.
+   * @param overlay The overlay to draw into.
+   */
+  void draw_path_outline(
+    const Path& path, Color color, CanvasOverlay& overlay);
 
   /**
    * Draws a path's outline, its anchors and the handles of some of them.

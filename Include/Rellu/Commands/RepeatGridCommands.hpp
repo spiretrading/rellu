@@ -29,6 +29,14 @@ namespace Rellu {
   bool is_repeat_grid(const Document& document, const NodeId& id);
 
   /**
+   * Tests whether a node is or shows, as in a component's copy, a repeat
+   * grid.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool is_shown_as_repeat_grid(const Document& document, const NodeId& id);
+
+  /**
    * Counts the layers created by adding a cell to a repeat grid, those
    * created in its copies in other cells and component instances included.
    * @param document The document holding the grid.
@@ -66,7 +74,8 @@ namespace Rellu {
    * blended, not rotated, scaled or turned in 3D becomes the cell itself,
    * the grid taking its custom name;
    * otherwise the nodes are grouped into the cell. The grid takes the place
-   * of the topmost node and covers what the nodes draw, its cell sized to
+   * of the cell, or goes where find_wrapper_placement places it, and covers
+   * what the nodes draw, its cell sized to
    * match, and every node keeps where it appears on the canvas.
    */
   class RepeatGridCommand : public Command {
@@ -85,11 +94,13 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       TextMeasurer m_measurer;
+      std::optional<NodeId> m_container;
       NodeId m_grid;
   };
 

@@ -92,6 +92,9 @@ namespace {
   const auto LAST_PROPERTIES_KEY = QString("last_text_properties");
   const auto GROUP_DELETION_KEY =
     QString("assets/delete_nested_group_contents_dismissed");
+  const auto PADDING_HINT_KEY = QString("tools/padding_hint_dismissed");
+  const auto CONVERSION_KEY =
+    QString("components/converted_main_dismissed");
   const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
   const auto SORT_KEY = QString("assets/sort");
   const auto SORT_REVERSED_KEY = QString("assets/sort_reversed");
@@ -615,6 +618,10 @@ void MainWindow::changeEvent(QEvent* event) {
     check_language(load_language());
     m_assets->set_group_deletion_confirmed(
       !QSettings().value(GROUP_DELETION_KEY, false).toBool());
+    if(auto tools = m_view->get_tools()) {
+      tools->get_context().set_padding_hint_enabled(
+        !QSettings().value(PADDING_HINT_KEY, false).toBool());
+    }
     m_assets->set_recent_searches(
       QSettings().value(RECENT_SEARCHES_KEY).toStringList());
     load_asset_settings(*m_assets);
@@ -811,6 +818,14 @@ bool MainWindow::is_caption(QPoint position) const {
     return !m_menu_bar->actionAt(m_menu_bar->mapFrom(m_menu_row, local));
   }
   return static_cast<bool>(qobject_cast<QLabel*>(child));
+}
+
+std::optional<Rect> MainWindow::find_view_region() const {
+  auto inverse = invert(m_view->get_renderer().get_view());
+  if(!inverse || m_view->width() <= 0 || m_view->height() <= 0) {
+    return std::nullopt;
+  }
+  return inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
 }
 
 std::optional<MainWindow::GradientTarget>
@@ -1204,12 +1219,8 @@ void MainWindow::add_actions() {
     }
     return source;
   });
-  auto view_provider = [this] () -> std::optional<Rect> {
-    auto inverse = invert(m_view->get_renderer().get_view());
-    if(!inverse || m_view->width() <= 0 || m_view->height() <= 0) {
-      return std::nullopt;
-    }
-    return inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
+  auto view_provider = [this] {
+    return find_view_region();
   };
   m_edit_actions->set_view_provider(view_provider);
   m_presets->set_view_provider(view_provider);
@@ -1223,6 +1234,12 @@ void MainWindow::add_actions() {
   m_edit_actions->set_error_handler([this] (const auto& message) {
     QMessageBox::warning(this, "Rellu", message);
   });
+  if(!QSettings().value(CONVERSION_KEY, false).toBool()) {
+    m_edit_actions->set_conversion_handler([this] (const auto& message) {
+      QSettings().setValue(CONVERSION_KEY, true);
+      m_banners->show(message);
+    });
+  }
   m_edit_actions->set_notice_handler([this] (const auto& message) {
     m_banners->show(message);
   });
@@ -1302,6 +1319,11 @@ void MainWindow::add_actions() {
     });
   }
   m_actions.add(ActionDefinition(
+    "mode.next", QString(), QKeySequence("Ctrl+Tab"), "", "modes"));
+  m_actions.set_handler("mode.next", [this] {
+    set_workspace(get_next_workspace(m_app_bar->get_workspace()));
+  });
+  m_actions.add(ActionDefinition(
     "edit.eyedropper", QString(), QKeySequence(Qt::Key_I), "", "canvas"));
   m_actions.set_handler("edit.eyedropper", [this] {
     if(m_inspector->isVisible()) {
@@ -1312,9 +1334,16 @@ void MainWindow::add_actions() {
 }
 
 void MainWindow::add_component_actions() {
-  m_component_actions = std::make_unique<ComponentActions>(m_actions);
+  m_component_actions =
+    std::make_unique<ComponentActions>(m_actions, m_measurer);
+  m_component_actions->set_view_provider([this] {
+    return find_view_region();
+  });
   m_component_actions->set_reveal_handler([this] (const auto& id) {
-    reveal(id);
+    if(auto bounds = get_world_bounds(m_session->get_document(), id,
+        BoundsType::GEOMETRY, m_measurer)) {
+      show_region(*bounds);
+    }
   });
   m_component_actions->set_component_handler([this] (const auto& ids) {
     show_panel("assets");
@@ -1398,7 +1427,7 @@ void MainWindow::select_tool(const std::string& name) {
 void MainWindow::update_tool() {
   if(auto tools = m_view->get_tools()) {
     if(auto& name = tools->get_tool_name();
-        name == "prototype" || name == "path_edit") {
+        name == "prototype" || name == "path_edit" || name == "image_edit") {
       m_toolbar->set_tool("select");
     } else {
       m_toolbar->set_tool(tools->get_tool_name());
@@ -1918,6 +1947,11 @@ void MainWindow::install(
     tools->get_context().set_rich_text_face_finder(
       make_rich_text_face_finder(get_default_font_library()));
     tools->get_context().set_rich_text_encoder(get_rich_text_encoder());
+    tools->get_context().set_padding_hint_enabled(
+      !QSettings().value(PADDING_HINT_KEY, false).toBool());
+    tools->get_context().set_padding_hint_handler([] {
+      QSettings().setValue(PADDING_HINT_KEY, true);
+    });
     m_guide_actions->set_settings(m_guide_actions->get_settings());
     m_grid_actions->set_settings(m_grid_actions->get_settings());
     m_tool_subscription = tools->subscribe_tool([this] {
@@ -2067,10 +2101,9 @@ void MainWindow::show_region(const Rect& region) {
     return;
   }
   auto visible = inverse->map(Rect(0, 0, m_view->width(), m_view->height()));
-  if(visible.contains(region)) {
-    return;
+  if(auto center = find_scroll_center(region, visible)) {
+    m_view->center_on(*center);
   }
-  m_view->center_on(region.get_center());
 }
 
 void MainWindow::update_presets() {

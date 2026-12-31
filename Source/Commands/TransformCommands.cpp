@@ -269,8 +269,14 @@ namespace {
       bool is_horizontal, bool is_vertical) {
     auto mirrored = fill;
     if(auto image = std::get_if<ImageFill>(&mirrored)) {
-      image->m_is_flipped_horizontally ^= is_horizontal;
-      image->m_is_flipped_vertically ^= is_vertical;
+      if(is_horizontal) {
+        image->m_offset.m_x = -image->m_offset.m_x;
+        image->m_is_flipped_horizontally = !image->m_is_flipped_horizontally;
+      }
+      if(is_vertical) {
+        image->m_offset.m_y = -image->m_offset.m_y;
+        image->m_is_flipped_vertically = !image->m_is_flipped_vertically;
+      }
     } else if(auto gradient = std::get_if<GradientFill>(&mirrored)) {
       if(gradient->m_units == GradientUnits::OBJECT_BOUNDING_BOX) {
         mirror_gradient(*gradient,

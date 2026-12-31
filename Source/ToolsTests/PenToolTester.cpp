@@ -4,6 +4,7 @@
 #include <variant>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Geometry/Contour.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
@@ -406,6 +407,40 @@ TEST_SUITE("PenTool") {
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
   }
 
+  TEST_CASE("curved_continuation") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(setup.m_document);
+      auto outline = Path();
+      outline.move_to(Point(50, 50));
+      outline.cubic_to(Point(50, 20), Point(130, 40), Point(150, 50));
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      id = transaction.append(
+        setup.m_artboard, make_header("Arc"), std::move(shape));
+      transaction.commit();
+    }
+    auto make_line = [&] (Point end, Point target) {
+      click(tools, end);
+      click(tools, target);
+      tools.cancel();
+      return setup.get_contours(id).front().m_anchors;
+    };
+    auto anchors = make_line(Point(250, 150), Point(350, 250));
+    REQUIRE(anchors.size() == 3);
+    REQUIRE(anchors[1].m_in == Point(130, 40));
+    REQUIRE(anchors[1].m_out == Point(170, 60));
+    REQUIRE(anchors[2] == make_anchor(Point(250, 150)));
+    anchors = make_line(Point(150, 150), Point(150, 350));
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[2].m_in == Point(50, 20));
+    REQUIRE(anchors[2].m_out == Point(50, 80));
+    REQUIRE(anchors[3] == make_anchor(Point(50, 250)));
+  }
+
   TEST_CASE("unselected_continuation") {
     auto setup = Setup();
     auto& tools = setup.m_tools;
@@ -437,6 +472,156 @@ TEST_SUITE("PenTool") {
     tools.cancel();
     REQUIRE(setup.get_contours(id).front().m_anchors.size() == 3);
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
+  }
+
+  TEST_CASE("continuation_in_copy") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto& editor = setup.m_editor;
+    auto& tools = setup.m_tools;
+    click(tools, Point(150, 150));
+    auto source = setup.get_drawn();
+    click(tools, Point(250, 150));
+    tools.cancel();
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{source}))).get_component();
+    auto insert = [&] (Point position) {
+      auto instance =
+        static_cast<const InsertInstanceCommand&>(*editor.execute(
+          std::make_unique<InsertInstanceCommand>(component, setup.m_artboard,
+            make_translation(position.m_x, position.m_y)))).get_instance();
+      return document.get_children(instance).front();
+    };
+    auto copy = insert(Point(200, 200));
+    auto other = insert(Point(200, 300));
+    REQUIRE(document.get(copy).get_reference());
+    auto count = document.get_children(setup.m_artboard).size();
+    auto get_points = [&] (const NodeId& id) {
+      auto path = load_path(document, id);
+      REQUIRE(path);
+      auto points = std::vector<Point>();
+      for(auto& anchor : path->m_contours.front().m_anchors) {
+        points.push_back(path->m_transform.map(anchor.m_point));
+      }
+      return points;
+    };
+    auto points = get_points(copy);
+    REQUIRE(points.size() == 2);
+    auto source_points = get_points(source);
+    auto other_points = get_points(other);
+    editor.get_context().enclose(std::vector{copy});
+    editor.get_selection().select(copy);
+    tools.set_tool("pen");
+    click(tools, points.back());
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == copy);
+    auto end = points.back() + Point(0, 60);
+    click(tools, end);
+    tools.cancel();
+    points.push_back(end);
+    REQUIRE(get_points(copy) == points);
+    REQUIRE(get_points(source) == source_points);
+    REQUIRE(get_points(other) == other_points);
+    REQUIRE(document.get_children(setup.m_artboard).size() == count);
+    REQUIRE(editor.get_history().undo());
+    points.pop_back();
+    REQUIRE(get_points(copy) == points);
+  }
+
+  TEST_CASE("closed_continuation") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto& document = setup.m_document;
+    auto& history = setup.m_editor.get_history();
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto outline = Path();
+      outline.move_to(Point(50, 50));
+      outline.line_to(Point(150, 50));
+      outline.cubic_to(Point(150, 80), Point(180, 150), Point(150, 150));
+      outline.line_to(Point(50, 50));
+      outline.close();
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::INSIDE;
+      id = transaction.append(
+        setup.m_artboard, make_header("Outline"), std::move(shape));
+      transaction.commit();
+    }
+    auto closed = *document.get(id).get_shape();
+    auto count = history.get_undo_count();
+    tools.move(make_event(Point(250, 150), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::PEN);
+    tools.move(make_event(Point(150, 150), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::PEN_EXTEND);
+    click(tools, Point(150, 150));
+    REQUIRE(setup.get_drawn() == id);
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Extend Path");
+    auto contours = setup.get_contours(id);
+    REQUIRE(contours.size() == 1);
+    REQUIRE(!contours.front().m_is_closed);
+    REQUIRE(contours.front().m_anchors.size() == 3);
+    REQUIRE(contours.front().m_anchors[0] == make_anchor(Point(50, 50)));
+    REQUIRE(contours.front().m_anchors[2].m_point == Point(150, 150));
+    REQUIRE(document.get(id).get_shape()->m_style.m_stroke->m_alignment ==
+      StrokeAlignment::CENTER);
+    click(tools, Point(150, 250));
+    auto anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[2].m_out == Point(120, 150));
+    REQUIRE(anchors[3].m_point == Point(50, 150));
+    click(tools, Point(150, 150));
+    REQUIRE(setup.get_contours(id).front().m_is_closed);
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(*document.get(id).get_shape() == closed);
+    REQUIRE(document.get_children(setup.m_artboard).size() == 1);
+    tools.set_tool("select");
+    tools.set_tool("pen");
+    setup.m_editor.get_selection().select(id);
+    click(tools, Point(150, 150));
+    REQUIRE(!setup.get_contours(id).front().m_is_closed);
+  }
+
+  TEST_CASE("continuation_with_several_contours") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(setup.m_document);
+      auto outline = Path();
+      outline.move_to(Point(20, 20));
+      outline.line_to(Point(80, 20));
+      outline.move_to(Point(20, 100));
+      outline.line_to(Point(80, 100));
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      id = transaction.append(
+        setup.m_artboard, make_header("Lines"), std::move(shape));
+      transaction.commit();
+    }
+    auto& pen = setup.get_pen();
+    auto original = setup.get_contours(id);
+    setup.m_editor.get_selection().select(id);
+    for(auto& point : {Point(120, 120), Point(180, 120), Point(120, 200)}) {
+      click(tools, point);
+      REQUIRE(pen.get_path(tools.get_context()).is_nil());
+      REQUIRE(setup.get_contours(id) == original);
+    }
+    click(tools, Point(180, 200));
+    REQUIRE(pen.get_path(tools.get_context()) == id);
+    click(tools, Point(180, 300));
+    auto contours = setup.get_contours(id);
+    REQUIRE(contours.size() == 2);
+    REQUIRE(contours[0] == original[0]);
+    REQUIRE(contours[1].m_anchors.size() == 3);
+    REQUIRE(contours[1].m_anchors[2] == make_anchor(Point(80, 200)));
   }
 
   TEST_CASE("added_point") {

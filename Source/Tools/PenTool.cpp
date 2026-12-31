@@ -4,6 +4,7 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -26,7 +27,7 @@ namespace {
   }
 
   bool is_path(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
+    auto node = find_rendered_node(document, id);
     return node && node->get_shape() &&
       std::holds_alternative<PathShape>(node->get_shape()->m_geometry);
   }
@@ -88,6 +89,28 @@ namespace {
     return std::nullopt;
   }
 
+  bool is_extendable(const EditablePath& path, const AnchorIndex& index) {
+    if(index.m_contour + 1 != path.m_contours.size()) {
+      return false;
+    }
+    auto& contour = path.m_contours[index.m_contour];
+    if(index.m_anchor == 0) {
+      return contour.m_is_closed || path.m_contours.size() == 1 ||
+        contour.m_anchors.size() == 1;
+    }
+    return !contour.m_is_closed &&
+      index.m_anchor + 1 == contour.m_anchors.size();
+  }
+
+  Anchor make_tail(Contour contour, bool is_reversed) {
+    if(is_reversed) {
+      reverse(contour);
+    }
+    auto tail = contour.m_anchors.back();
+    tail.m_out = tail.m_point * 2 - tail.m_in;
+    return tail;
+  }
+
   struct PathEnd {
     NodeId m_node;
     AnchorIndex m_index;
@@ -110,13 +133,15 @@ namespace {
       }
       auto contour = path->m_contours.size() - 1;
       auto& anchors = path->m_contours.back().m_anchors;
-      if(path->m_contours.back().m_is_closed || anchors.empty()) {
+      if(anchors.empty()) {
         continue;
       }
       auto add = [&] (std::size_t anchor) {
         auto index = AnchorIndex(contour, anchor);
-        ends.push_back(PathEnd(id, index,
-          context.get_view().map(get_anchor(*path, index).m_point)));
+        if(is_extendable(*path, index)) {
+          ends.push_back(PathEnd(id, index,
+            context.get_view().map(get_anchor(*path, index).m_point)));
+        }
       };
       add(0);
       if(anchors.size() > 1) {
@@ -235,9 +260,7 @@ void PenTool::press(ToolContext& context, const PointerEvent& event) {
   if(selected) {
     if(auto index = find_anchor(context, *selected, event.m_position,
         ANCHOR_REACH)) {
-      auto& contour = selected->m_contours[index->m_contour];
-      if(!contour.m_is_closed && (index->m_anchor == 0 ||
-          index->m_anchor + 1 == contour.m_anchors.size())) {
+      if(is_extendable(*selected, *index)) {
         extend(context, *selected, *index);
       }
       return;
@@ -438,9 +461,7 @@ bool PenTool::is_over_end(const ToolContext& context, Point position) const {
   if(auto selected = load_selected(context)) {
     if(auto index =
         find_anchor(context, *selected, position, ANCHOR_REACH)) {
-      auto& contour = selected->m_contours[index->m_contour];
-      return !contour.m_is_closed && (index->m_anchor == 0 ||
-        index->m_anchor + 1 == contour.m_anchors.size());
+      return is_extendable(*selected, *index);
     }
   }
   return static_cast<bool>(find_end(get_ends(context,
@@ -463,10 +484,9 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
     if(auto position = find_inner_segment(context, *path, *m_hover)) {
       if(!find_anchor(context, *path, *m_hover, ANCHOR_REACH)) {
         auto width = 0.0;
-        if(auto shape =
-            context.get_document().get(path->m_node).get_shape(); shape &&
-              shape->m_style.m_stroke &&
-              shape->m_style.m_stroke->m_is_enabled) {
+        auto node = find_rendered_node(context.get_document(), path->m_node);
+        if(auto shape = node->get_shape(); shape && shape->m_style.m_stroke &&
+            shape->m_style.m_stroke->m_is_enabled) {
           width = shape->m_style.m_stroke->m_width;
         }
         draw_new_anchor(position->m_position.m_point,
@@ -565,11 +585,24 @@ void PenTool::apply(ToolContext& context, const EditablePath& path,
 void PenTool::extend(ToolContext& context, const EditablePath& path,
     const AnchorIndex& index) {
   auto& editor = context.get_editor();
+  if(path.m_contours[index.m_contour].m_is_closed) {
+    auto opened = path;
+    auto command = open_path("Extend Path", opened);
+    editor.get_selection().select(path.m_node);
+    editor.execute(std::move(command));
+    m_is_drawing = true;
+    m_node = path.m_node;
+    m_contour = index.m_contour;
+    m_is_reversed = false;
+    m_tail = make_tail(opened.m_contours[index.m_contour], m_is_reversed);
+    return;
+  }
   m_is_drawing = true;
   m_node = path.m_node;
   m_contour = index.m_contour;
   m_is_reversed = index.m_anchor == 0 &&
     path.m_contours[index.m_contour].m_anchors.size() > 1;
+  m_tail = make_tail(path.m_contours[index.m_contour], m_is_reversed);
   editor.get_selection().select(path.m_node);
   editor.get_history().record("Extend Path", nullptr, nullptr);
 }

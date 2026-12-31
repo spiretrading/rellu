@@ -441,6 +441,13 @@ void AppBar::pick_zoom(double zoom) {
   }
 }
 
+Workspace Rellu::get_next_workspace(Workspace workspace) {
+  if(workspace == Workspace::DESIGN) {
+    return Workspace::PROTOTYPE;
+  }
+  return Workspace::DESIGN;
+}
+
 QString Rellu::format_zoom(double zoom) {
   auto single = static_cast<double>(static_cast<float>(zoom));
   auto tenths = std::round(single * 1000);

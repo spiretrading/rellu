@@ -50,7 +50,8 @@ QWidget#inspector_frame {
   background: #F5F5F5;
   border-left: 2px solid #E4E4E4;
 }
-QScrollArea#inspector_scroll, QWidget#inspector_content {
+QScrollArea#inspector_scroll, QWidget#inspector_content,
+QScrollArea#states_scroll, QWidget#states_content {
   background: #F5F5F5;
 }
 QToolTip {
@@ -359,6 +360,9 @@ QLineEdit#component_name:disabled {
 }
 QWidget#state_row {
   background: transparent;
+}
+QWidget#state_row[selected="false"]:hover:enabled {
+  background: #EEF9FF;
 }
 QWidget#state_row[selected="true"] {
   background: #E0F0FA;

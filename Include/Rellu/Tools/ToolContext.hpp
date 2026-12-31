@@ -17,6 +17,7 @@
 #include "Rellu/Model/Subscription.hpp"
 #include "Rellu/Tools/AnchorIndex.hpp"
 #include "Rellu/Tools/ArtboardTitles.hpp"
+#include "Rellu/Tools/FlowLabels.hpp"
 #include "Rellu/Tools/GridSettings.hpp"
 #include "Rellu/Tools/GuideSettings.hpp"
 #include "Rellu/Tools/HitTester.hpp"
@@ -68,6 +69,9 @@ namespace Rellu {
 
       /** Returns the artboard titles laid out in the current view. */
       ArtboardTitles& get_titles() const;
+
+      /** Returns the labels naming the document's flows. */
+      FlowLabels& get_flow_labels() const;
 
       /** Returns the snap service. */
       SnapService& get_snap_service() const;
@@ -224,6 +228,17 @@ namespace Rellu {
       std::optional<std::string> take_tool_request();
 
       /**
+       * Hands the press or key press being handled to the tool requested.
+       */
+      void pass_event();
+
+      /**
+       * Returns and clears whether the event being handled goes to the tool
+       * requested.
+       */
+      bool take_passed_event();
+
+      /**
        * Hands the anchors to select to the next tool editing a path's
        * points.
        * @param node The path.
@@ -299,6 +314,31 @@ namespace Rellu {
        */
       void set_focused_padding(std::optional<PaddingSide> side);
 
+      /**
+       * Returns whether the gaps of a repeat grid are pointed out while it is
+       * resized.
+       */
+      bool is_padding_hint_enabled() const;
+
+      /**
+       * Sets whether the gaps of a repeat grid are pointed out while it is
+       * resized, off unless set.
+       * @param is_enabled Whether the gaps are pointed out.
+       */
+      void set_padding_hint_enabled(bool is_enabled);
+
+      /**
+       * Sets the function called once the gaps no longer need pointing out.
+       * @param handler The function.
+       */
+      void set_padding_hint_handler(std::function<void ()> handler);
+
+      /**
+       * Stops pointing out the gaps of a repeat grid for good, as when the
+       * user drags one.
+       */
+      void dismiss_padding_hint();
+
       /** Returns <code>true</code> iff the view is zooming. */
       bool is_zooming() const;
 
@@ -312,6 +352,7 @@ namespace Rellu {
       Editor* m_editor;
       HitTester* m_hit_tester;
       ArtboardTitles* m_titles;
+      std::unique_ptr<FlowLabels> m_flow_labels;
       std::unique_ptr<SnapService> m_default_snap_service;
       SnapService* m_snap_service;
       TextMeasurer m_measurer;
@@ -326,6 +367,7 @@ namespace Rellu {
       Scheduler m_scheduler;
       std::vector<NodeId> m_floating;
       std::optional<std::string> m_tool_request;
+      bool m_is_event_passed;
       NodeId m_handed_path;
       std::vector<AnchorIndex> m_handed_anchors;
       std::uint64_t m_revision;
@@ -333,6 +375,8 @@ namespace Rellu {
       GridSettings m_grid_settings;
       std::optional<GuideReference> m_dragged_guide;
       std::optional<PaddingSide> m_focused_padding;
+      bool m_is_padding_hint_enabled;
+      std::function<void ()> m_padding_hint_handler;
       bool m_is_zooming;
       Subscription m_subscription;
 

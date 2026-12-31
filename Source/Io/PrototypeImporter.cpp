@@ -97,8 +97,12 @@ namespace {
       animation.m_transition = *transition;
       properties.consume("transition"_L1);
     }
-    if(auto easing = to_easing(json.value("easing"_L1).toString())) {
+    auto name = json.value("easing"_L1).toString();
+    if(auto easing = to_easing(name)) {
       animation.m_easing = *easing;
+      properties.consume("easing"_L1);
+    } else if(!name.isEmpty()) {
+      animation.m_platform_easing = name.toStdString();
       properties.consume("easing"_L1);
     }
     animation.m_duration = properties.get_number("duration"_L1, 0);
@@ -139,6 +143,10 @@ namespace {
         } else if(device == "xboxOne"_L1) {
           key.m_device = KeyDevice::XBOX_ONE;
           properties.consume("keysGamepadDevice"_L1);
+        }
+        if(auto printed =
+            properties.get_string("keysGamepadPrintedBaseKey"_L1)) {
+          key.m_printed_key = to_std_string(*printed);
         }
         properties.ignore({"keysGamepadPrintedBaseKey"_L1});
         return key;

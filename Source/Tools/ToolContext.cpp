@@ -12,6 +12,7 @@ ToolContext::ToolContext(
     : m_editor(&editor),
       m_hit_tester(&hit_tester),
       m_titles(&titles),
+      m_flow_labels(std::make_unique<FlowLabels>()),
       m_default_snap_service(std::make_unique<SmartGuides>(*this)),
       m_snap_service(m_default_snap_service.get()),
       m_measurer(estimate_text_bounds),
@@ -19,7 +20,9 @@ ToolContext::ToolContext(
       m_rich_text_encoder(encode_known_code_page),
       m_scale(1),
       m_size(0, 0),
+      m_is_event_passed(false),
       m_revision(0),
+      m_is_padding_hint_enabled(false),
       m_is_zooming(false) {
   m_subscription = editor.get_document().subscribe([this] (const auto&) {
     ++m_revision;
@@ -40,6 +43,10 @@ HitTester& ToolContext::get_hit_tester() const {
 
 ArtboardTitles& ToolContext::get_titles() const {
   return *m_titles;
+}
+
+FlowLabels& ToolContext::get_flow_labels() const {
+  return *m_flow_labels;
 }
 
 SnapService& ToolContext::get_snap_service() const {
@@ -183,6 +190,14 @@ std::optional<std::string> ToolContext::take_tool_request() {
   return std::exchange(m_tool_request, std::nullopt);
 }
 
+void ToolContext::pass_event() {
+  m_is_event_passed = true;
+}
+
+bool ToolContext::take_passed_event() {
+  return std::exchange(m_is_event_passed, false);
+}
+
 void ToolContext::hand_anchors(
     const NodeId& node, std::vector<AnchorIndex> anchors) {
   m_handed_path = node;
@@ -206,7 +221,7 @@ bool ToolContext::cancel_editing() {
     auto container = edit.get_container();
     edit.exit();
     if(auto node = get_document().find(container); node &&
-        is_repeat_grid(get_document(), node->m_parent) &&
+        is_shown_as_repeat_grid(get_document(), node->m_parent) &&
         edit.get_container() == node->m_parent) {
       container = node->m_parent;
       edit.exit();
@@ -261,6 +276,28 @@ const std::optional<PaddingSide>& ToolContext::get_focused_padding() const {
 
 void ToolContext::set_focused_padding(std::optional<PaddingSide> side) {
   m_focused_padding = side;
+}
+
+bool ToolContext::is_padding_hint_enabled() const {
+  return m_is_padding_hint_enabled;
+}
+
+void ToolContext::set_padding_hint_enabled(bool is_enabled) {
+  m_is_padding_hint_enabled = is_enabled;
+}
+
+void ToolContext::set_padding_hint_handler(std::function<void ()> handler) {
+  m_padding_hint_handler = std::move(handler);
+}
+
+void ToolContext::dismiss_padding_hint() {
+  if(!m_is_padding_hint_enabled) {
+    return;
+  }
+  m_is_padding_hint_enabled = false;
+  if(m_padding_hint_handler) {
+    m_padding_hint_handler();
+  }
 }
 
 bool ToolContext::is_zooming() const {

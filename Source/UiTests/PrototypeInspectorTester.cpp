@@ -635,6 +635,32 @@ TEST_SUITE("PrototypeInspector") {
     REQUIRE(!inspector.find_field("animation"));
   }
 
+  TEST_CASE("platform_easing") {
+    auto document = Document();
+    auto scene = build_prototype_scene(document);
+    auto animation =
+      Animation(Transition::DISSOLVE, Easing::EASE_OUT, DEFAULT_DURATION);
+    animation.m_platform_easing = "ios-ease-out";
+    add_interaction(document, scene.m_button, TapTrigger(),
+      ArtboardTransition(scene.m_second, animation));
+    auto editor = Editor(document);
+    auto inspector = PrototypeInspector();
+    inspector.set_editor(&editor);
+    editor.get_selection().select(scene.m_button);
+    QApplication::processEvents();
+    choose(get<QComboBox>(inspector, "easing"), "Ease Out");
+    auto get_animation = [&] {
+      return std::get<ArtboardTransition>(
+        get_first(document, scene.m_button).m_action).m_animation;
+    };
+    REQUIRE(get_animation() ==
+      Animation(Transition::DISSOLVE, Easing::EASE_OUT, DEFAULT_DURATION));
+    REQUIRE(editor.undo());
+    REQUIRE(get_animation() == animation);
+    REQUIRE(editor.redo());
+    REQUIRE(get_animation().m_platform_easing.empty());
+  }
+
   TEST_CASE("states") {
     auto document = Document();
     auto scene = build_prototype_scene(document);
@@ -1068,7 +1094,7 @@ TEST_SUITE("PrototypeInspector") {
     QApplication::sendEvent(&keys, &event);
     QApplication::processEvents();
     REQUIRE(get_interactions(document, scene.m_button)[1]->m_trigger ==
-      Trigger(KeyTrigger("Shift+B")));
+      Trigger(KeyTrigger("Shift+B", KeyDevice::KEYBOARD, "B")));
     REQUIRE(editor.get_history().get_undo_label() == "Key");
     REQUIRE(!inspector.find_field("remove"));
   }
@@ -1251,20 +1277,12 @@ TEST_SUITE("PrototypeInspector") {
     editor.get_selection().select(scene.m_second);
     QApplication::processEvents();
     REQUIRE(!inspector.find_field("fixed"));
-    auto& flow = get<QCheckBox>(inspector, "flow");
-    REQUIRE(!flow.isChecked());
-    flow.click();
+    REQUIRE(!inspector.find_field("flow"));
+    editor.execute(
+      std::make_unique<AddFlowCommand>(scene.m_second, "Checkout"));
     QApplication::processEvents();
-    REQUIRE(find_flow(document, scene.m_second)->m_name == "Flow 1");
-    auto& name = get<QLineEdit>(inspector, "flow_name");
-    name.setText("Checkout");
-    name.editingFinished();
-    QApplication::processEvents();
-    REQUIRE(find_flow(document, scene.m_second)->m_name == "Checkout");
-    get<QCheckBox>(inspector, "flow").click();
-    QApplication::processEvents();
-    REQUIRE(!find_flow(document, scene.m_second));
-    REQUIRE(editor.get_history().get_undo_count() == 3);
+    REQUIRE(!inspector.find_field("flow"));
+    REQUIRE(!inspector.find_field("flow_name"));
   }
 
   TEST_CASE("fixed_position") {

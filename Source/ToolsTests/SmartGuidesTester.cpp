@@ -101,6 +101,28 @@ TEST_SUITE("SmartGuides") {
     REQUIRE(guides.get_distances().empty());
   }
 
+  TEST_CASE("snapping_within_node") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& guides = get_guides(tools);
+    guides.begin_within(board.m_left);
+    auto image = Rect(90, 90, 80, 80);
+    REQUIRE(guides.snap_move(image, Point(7.75, 30.25), {}) ==
+      Point(10, 30.25));
+    REQUIRE(guides.snap_move(image, Point(112.25, 112.25), {}) ==
+      Point(112.25, 112.25));
+    REQUIRE(guides.snap_move(image, Point(7.75, 30.25),
+      Qt::ControlModifier) == Point(7.75, 30.25));
+    REQUIRE(guides.snap_point(Point(152, 198), SnapAxes::BOTH, {}) ==
+      Point(150, 198));
+    guides.begin(board.m_artboard, std::vector{board.m_left});
+    REQUIRE(guides.snap_point(Point(152, 198), SnapAxes::BOTH, {}) ==
+      Point(152, 200));
+  }
+
   TEST_CASE("center_alignment") {
     auto document = Document();
     auto board = build_board(document);

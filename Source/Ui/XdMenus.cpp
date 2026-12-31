@@ -287,7 +287,7 @@ namespace {
     "view.zoom_in", "view.zoom_out", "view.zoom_actual", "view.zoom_double",
     "view.zoom_fit", "view.libraries", "view.layers", "view.plugins",
     "window.preview", "mode.design", "mode.prototype", "mode.share",
-    "edit.eyedropper"});
+    "mode.next", "edit.eyedropper"});
 
   bool is_document_free(std::string_view name) {
     return name == "file.new" || name == "file.open" ||

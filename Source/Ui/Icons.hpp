@@ -145,7 +145,9 @@ namespace Rellu {
     PENCIL,
     STACK_VERTICAL,
     STACK_HORIZONTAL,
-    MAIN_STATE
+    MAIN_STATE,
+    INSTANCE_STATE,
+    OVERRIDDEN_STATE
   };
 
   /**

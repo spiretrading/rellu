@@ -618,10 +618,17 @@ void ScrollGroupCommand::apply(
   }
   auto group = GroupCommand(std::move(nodes), make_node_name(document,
     std::string(localize("name", "Scroll Group")) + ' '), m_measurer);
+  if(m_container) {
+    group.set_container(*m_container);
+  }
   group.apply(document, transaction);
   m_group = group.get_group();
   set_direction(document, transaction, m_group, m_direction, true, m_measurer);
   m_selection = std::vector{m_group};
+}
+
+void ScrollGroupCommand::set_container(const NodeId& container) {
+  m_container = container;
 }
 
 std::optional<std::vector<NodeId>> ScrollGroupCommand::get_selection() const {

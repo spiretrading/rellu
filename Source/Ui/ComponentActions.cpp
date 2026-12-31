@@ -2,23 +2,48 @@
 #include <exception>
 #include <memory>
 #include <string>
-#include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Ui/ComponentActions.hpp"
+#include "Rellu/Ui/PropertyDescriptor.hpp"
 #include "Rellu/Ui/Translation.hpp"
 
 using namespace Rellu;
 
 namespace {
-  constexpr auto MAIN_OFFSET = 100.0;
-
   const auto EDIT_MAIN = "object.edit_main_component";
   const auto PREVIOUS_INSTANCE = "object.previous_instance";
   const auto REVEAL_COMPONENT = "object.reveal_component";
   const auto ADD_STATE = "component.add_state";
   const auto ADD_HOVER_STATE = "component.add_hover_state";
   const auto ADD_TOGGLE_STATE = "component.add_toggle_state";
+
+  class EditMainCommand : public CompositeCommand {
+    public:
+      EditMainCommand(std::string label,
+          std::vector<std::unique_ptr<Command>> commands, NodeId main)
+        : CompositeCommand(std::move(label), std::move(commands)),
+          m_main(main) {}
+
+      std::optional<std::vector<NodeId>> get_selection() const override {
+        return std::vector{m_main};
+      }
+
+    private:
+      NodeId m_main;
+  };
+
+  bool is_in_front(const Document& document, const NodeId& id) {
+    auto& siblings = document.get_children(document.get(id).m_parent);
+    return std::ranges::none_of(std::ranges::find(siblings, id),
+      siblings.end(), [&] (const auto& sibling) {
+        return sibling != id && !document.get(sibling).get_artboard();
+      });
+  }
 
   void ensure(ActionRegistry& actions, const char* name, const QString& text) {
     if(!actions.find(name)) {
@@ -50,18 +75,49 @@ namespace {
     }
     return std::string(localize("name", "Hover State"));
   }
+
+  Rect get_main_bounds(const Document& document, const ComponentId& id,
+      const TextMeasurer& measurer) {
+    auto& master =
+      document.get_resources().m_components.at(id).m_master;
+    auto inverse = invert(document.get(master).m_header.m_transform);
+    auto frame = get_frame(document, std::vector{master}, measurer);
+    if(!frame || !inverse) {
+      return Rect(0, 0, 0, 0);
+    }
+    return inverse->map(*frame);
+  }
+
+  std::vector<Rect> get_loose_instances(
+      const Document& document, const TextMeasurer& measurer) {
+    auto instances = std::vector<Rect>();
+    for(auto& id : document.get_canvas()) {
+      if(get_instance_role(document.get(id))) {
+        if(auto frame = get_frame(document, std::vector{id}, measurer)) {
+          instances.push_back(*frame);
+        }
+      }
+    }
+    return instances;
+  }
 }
 
-ComponentActions::ComponentActions(ActionRegistry& actions)
+ComponentActions::ComponentActions(
+  ActionRegistry& actions, TextMeasurer measurer)
     : m_actions(&actions),
-      m_editor(nullptr) {
+      m_editor(nullptr),
+      m_measurer(std::move(measurer)) {
   ensure(actions, ADD_STATE, "New State");
   ensure(actions, ADD_HOVER_STATE, "Hover State");
   ensure(actions, ADD_TOGGLE_STATE, "Toggle State");
   actions.set_handler(EDIT_MAIN, [this] {
     auto component = get_selected_component();
     if(!component.is_nil()) {
-      edit_main_component(component);
+      auto& document = m_editor->get_document();
+      auto instance =
+        find_instance(document, m_editor->get_selection().get_primary());
+      edit_main_component(
+        component, get_instance_role(document.get(instance))->m_state);
     }
   });
   actions.set_handler(PREVIOUS_INSTANCE, [this] {
@@ -125,41 +181,48 @@ void ComponentActions::set_reveal_handler(NodeHandler handler) {
   m_reveal_handler = std::move(handler);
 }
 
+void ComponentActions::set_view_provider(ViewProvider provider) {
+  m_view_provider = std::move(provider);
+}
+
 void ComponentActions::set_component_handler(ComponentHandler handler) {
   m_component_handler = std::move(handler);
 }
 
 bool ComponentActions::edit_main_component(const ComponentId& component) {
+  return edit_main_component(component, std::nullopt);
+}
+
+bool ComponentActions::edit_main_component(
+    const ComponentId& component, const std::optional<StateId>& state) {
   if(!m_editor || is_linked(m_editor->get_document(), component)) {
     return false;
   }
   auto& document = m_editor->get_document();
-  if(!document.get_resources().m_components.contains(component)) {
+  auto entry = document.get_resources().m_components.find(component);
+  if(entry == document.get_resources().m_components.end()) {
     return false;
   }
+  auto has_state = state && (state->is_nil() || std::ranges::contains(
+    entry->second.m_states, *state, &ComponentState::m_id));
   auto origin = m_editor->get_selection().get_primary();
   auto instance = origin.is_nil() ? NodeId() : find_instance(document, origin);
   auto main = find_main_component(document, component);
+  auto place = [&] (const Rect& bounds) {
+    auto artboard =
+      instance.is_nil() ? NodeId() : find_artboard(document, instance);
+    auto view = m_view_provider ? m_view_provider() : std::nullopt;
+    return place_main_component(document, artboard,
+      get_loose_instances(document, m_measurer),
+      view.value_or(CANVAS_BOUNDS), bounds);
+  };
   if(main.is_nil()) {
-    auto position = Point(0, 0);
-    auto anchor = instance;
-    if(!anchor.is_nil()) {
-      auto artboard = find_artboard(document, anchor);
-      if(!artboard.is_nil()) {
-        anchor = artboard;
-      }
-      if(auto bounds = get_world_bounds(document, anchor)) {
-        position = Point(bounds->m_x + bounds->m_width + MAIN_OFFSET,
-          bounds->m_y);
-      }
-    } else if(auto bounds = get_world_bounds(document, document.get_canvas())) {
-      position = Point(bounds->m_x + bounds->m_width + MAIN_OFFSET,
-        bounds->m_y);
-    }
+    auto position = place(get_main_bounds(document, component, m_measurer));
     try {
       auto command = m_editor->execute(
         std::make_unique<RestoreMainComponentCommand>(
-          component, make_translation(position.m_x, position.m_y)));
+          component, make_translation(position.m_x, position.m_y),
+          has_state ? *state : StateId()));
       if(!command) {
         return false;
       }
@@ -169,6 +232,26 @@ bool ComponentActions::edit_main_component(const ComponentId& component) {
       return false;
     }
   } else {
+    m_editor->get_context().enclose(std::vector{main});
+    auto commands = std::vector<std::unique_ptr<Command>>();
+    auto label = std::string("Change State");
+    if(auto frame = get_frame(document, std::vector{main}, m_measurer);
+        frame && !CANVAS_BOUNDS.contains(*frame)) {
+      label = "Edit Main Component";
+      commands.push_back(std::make_unique<TranslateCommand>(
+        std::vector{main}, place(*frame)));
+    }
+    if(!is_in_front(document, main)) {
+      label = "Edit Main Component";
+      commands.push_back(std::make_unique<ArrangeCommand>(
+        std::vector{main}, Arrangement::BRING_TO_FRONT));
+    }
+    if(has_state) {
+      commands.push_back(std::make_unique<SetInstanceStateCommand>(
+        std::vector{main}, *state));
+    }
+    m_editor->execute(std::make_unique<EditMainCommand>(
+      std::move(label), std::move(commands), main));
     m_editor->get_selection().select(main);
   }
   if(!instance.is_nil() && instance != main) {
@@ -190,6 +273,7 @@ bool ComponentActions::return_to_instance() {
     auto instance = m_instances.back();
     m_instances.pop_back();
     if(m_editor->get_document().find(instance)) {
+      m_editor->get_context().enclose(std::vector{instance});
       m_editor->get_selection().select(instance);
       if(m_reveal_handler) {
         m_reveal_handler(instance);

@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <utility>
 #include "Rellu/Commands/ArtboardPlacement.hpp"
+#include "Rellu/Commands/TransformCommands.hpp"
 
 using namespace Rellu;
 
@@ -126,6 +127,14 @@ namespace {
     }
   }
 
+  void push_down_in_view(
+      Rect& bounds, const Rect& view, const std::vector<Rect>& frames) {
+    auto center = Rect(view.m_x + (view.m_width - bounds.m_width) / 2,
+      view.m_y + (view.m_height - bounds.m_height) / 2 - ARTBOARD_ROW_SPACING,
+      0, 0);
+    push_down(bounds, center, frames);
+  }
+
   bool is_off_view(const Rect& view, const Rect& bounds, const Rect& last) {
     return !(last.m_x + last.m_width / 2 < view.get_right()) &&
       bounds.m_x > view.m_x + view.m_width * (1 + VIEW_TOLERANCE);
@@ -181,14 +190,38 @@ Rect Rellu::place_artboards(const Document& document,
       push_down(placed, *row, frames);
     }
   } else {
-    auto center = Rect(view.m_x + (view.m_width - bounds.m_width) / 2,
-      view.m_y + (view.m_height - bounds.m_height) / 2 - ARTBOARD_ROW_SPACING,
-      0, 0);
-    push_down(placed, center, frames);
+    push_down_in_view(placed, view, frames);
   }
   placed.m_x = snap(placed.m_x);
   placed.m_y = snap(placed.m_y);
   return placed;
+}
+
+Point Rellu::place_main_component(const Document& document,
+    const NodeId& artboard, const std::vector<Rect>& instances,
+    const Rect& view, const Rect& bounds) {
+  auto frames = get_frames(document);
+  auto obstacles = frames;
+  obstacles.insert(obstacles.end(), instances.begin(), instances.end());
+  auto selected = std::vector<Rect>();
+  if(auto node = document.find(artboard); node && node->get_artboard()) {
+    selected.push_back(node->get_artboard()->m_frame);
+  }
+  auto placed = bounds;
+  if(auto row = pick_row(selected, frames, view)) {
+    auto last = push_right(placed, *row, obstacles);
+    if(placed.get_right() > CANVAS_BOUNDS.get_right() ||
+        is_off_view(view, placed, last)) {
+      push_down(placed, *row, obstacles);
+      if(placed.get_bottom() > CANVAS_BOUNDS.get_bottom()) {
+        placed = bounds;
+      }
+    }
+  } else {
+    push_down_in_view(placed, view, obstacles);
+  }
+  return Point(
+    snap(placed.m_x - bounds.m_x), snap(placed.m_y - bounds.m_y));
 }
 
 Rect Rellu::place_artboard_at(

@@ -289,31 +289,35 @@ TEST_SUITE("PrototypeTool") {
   TEST_CASE("flow_label") {
     auto setup = Setup();
     auto& tools = *setup.m_tools;
-    auto& tool = get_tool(tools);
+    auto& context = tools.get_context();
+    auto& labels = context.get_flow_labels();
     auto& editor = *setup.m_editor;
     auto& boards = setup.m_boards;
     auto& selection = editor.get_selection();
     REQUIRE(editor.execute(std::make_unique<AddInteractionCommand>(
       Interaction(NodeId(), boards.m_button, TapTrigger(), ArtboardTransition(
         boards.m_second, make_default_animation())))));
-    REQUIRE(!tool.get_flow_label(tools.get_context(), boards.m_first));
+    REQUIRE(!labels.get_label(context, boards.m_first));
     click(tools, Point(200, 175));
     click(tools, Point(90, 110));
     REQUIRE(find_flow(setup.m_document, boards.m_first));
     REQUIRE(editor.get_history().get_undo_label() == "Mark as flow root");
     REQUIRE(selection.get_nodes() ==
       std::vector({boards.m_second, boards.m_first}));
-    auto label = tool.get_flow_label(tools.get_context(), boards.m_first);
+    auto label = labels.get_label(context, boards.m_first);
     REQUIRE(label);
     REQUIRE(label->get_top_left() == Point(100, 43));
     REQUIRE(label->m_height == 28);
+    REQUIRE(labels.find(context, label->get_center()) ==
+      boards.m_first);
+    REQUIRE(labels.find(context, Point(100, 75)).is_nil());
     selection.clear();
     click(tools, label->get_center());
     REQUIRE(selection.get_nodes() ==
       std::vector({boards.m_second, boards.m_first}));
     tools.set_view(Matrix(0.1, 0, 0, 0.1, 0, 0), 1, Size(1000, 800));
-    REQUIRE(tool.get_flow_label(tools.get_context(),
-      boards.m_first)->get_top_left() == Point(10, -29));
+    REQUIRE(labels.get_label(
+      context, boards.m_first)->get_top_left() == Point(10, -29));
     click(tools, Point(5, 12));
     REQUIRE(!find_flow(setup.m_document, boards.m_first));
     REQUIRE(editor.get_history().get_undo_label() == "Unmark as flow root");

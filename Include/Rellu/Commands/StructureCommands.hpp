@@ -118,9 +118,45 @@ namespace Rellu {
         const std::vector<NodeId>& nodes) const;
   };
 
+  /** Where a node wrapping layers is inserted. */
+  struct WrapperPlacement {
+
+    /** The container the node goes in, or nil for the canvas. */
+    NodeId m_parent;
+
+    /** The position among the container's children. */
+    std::size_t m_index;
+  };
+
+  /** Lists the layers a node wrapping them can take the place of. */
+  enum class WrapperLevel : unsigned char {
+
+    /** The topmost layer. */
+    TOPMOST,
+
+    /** The bottom-most layer. */
+    BOTTOMMOST
+  };
+
   /**
-   * Groups nodes, labelled Group. The group takes the place of the topmost
-   * node, and every node keeps where it appears on the canvas. A parent
+   * Finds where Adobe XD places a new node wrapping layers: in the container
+   * being edited, or when none is entered, in the upper-most and then
+   * left-most artboard holding any of the layers or else on the canvas, at
+   * the level of the child holding the layer it takes the place of, or on top
+   * when no layer is in the container.
+   * @param document The document holding the layers.
+   * @param nodes The layers, at least one, the bottom-most first.
+   * @param container The container being edited or nil, or none for the
+   *        parent of the topmost layer.
+   * @param level The layer whose place is taken.
+   */
+  WrapperPlacement find_wrapper_placement(const Document& document,
+    const std::vector<NodeId>& nodes, const std::optional<NodeId>& container,
+    WrapperLevel level = WrapperLevel::TOPMOST);
+
+  /**
+   * Groups nodes, labelled Group. The group goes where find_wrapper_placement
+   * places it, and every node keeps where it appears on the canvas. A parent
    * other than an artboard that the nodes leave empty is removed as
    * remove_layers removes it.
    */
@@ -150,12 +186,14 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       std::string m_name;
       TextMeasurer m_measurer;
+      std::optional<NodeId> m_container;
       NodeId m_group;
   };
 
@@ -163,7 +201,8 @@ namespace Rellu {
    * Masks nodes with one of them, labelled Mask with Shape, as Adobe XD
    * does: the nodes are grouped in a new Mask Group N whose mask is the
    * mask node's shape, keeping its id, name and style, and the mask node is
-   * removed.
+   * removed. A mask node below another of the nodes counts as the topmost
+   * child of its parent when the group is placed.
    */
   class MaskCommand : public Command {
     public:
@@ -182,12 +221,14 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       NodeId m_mask;
       TextMeasurer m_measurer;
+      std::optional<NodeId> m_container;
       NodeId m_group;
   };
 

@@ -261,6 +261,7 @@ namespace Rellu {
       bool is_caption(QPoint position) const;
       bool select_for_context_menu(QPoint position);
       void set_highlights(std::vector<NodeId> nodes);
+      std::optional<Rect> find_view_region() const;
       std::optional<GradientTarget> find_gradient_target() const;
       void paint_gradient_editor(QPainter& painter);
       bool handle_gradient_event(
