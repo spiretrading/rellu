@@ -3,6 +3,7 @@
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
@@ -22,6 +23,7 @@
 #include "Rellu/Model/DocumentComparison.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/Transaction.hpp"
+#include "Rellu/Tools/ToolManager.hpp"
 #include "Rellu/Ui/Clipboard.hpp"
 
 using namespace Rellu;
@@ -3621,6 +3623,114 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(get_stroke(reopened, find_layer(reopened, plain, "Edge")) ==
       get_stroke(reopened, edge));
     REQUIRE(get_stroke(reopened, own_edge) == *own_stroke);
+  }
+
+  TEST_CASE("text_in_copy_edited_with_double_clicks") {
+    auto document = Document();
+    auto board = NodeId();
+    auto card = NodeId();
+    auto group = NodeId();
+    auto label = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 800, 800);
+      board = transaction.append(NodeId(), make_header("Board"), artboard);
+      card = transaction.append(
+        board, make_header("Card", make_translation(20, 20)), Group());
+      transaction.append(card, make_header("Fill"),
+        make_rectangle(300, 200, make_color(10, 20, 30)));
+      group = transaction.append(
+        card, make_header("Content", make_translation(20, 20)), Group());
+      transaction.append(group, make_header("Bar"),
+        make_rectangle(60, 10, make_color(40, 50, 60)));
+      label = transaction.append(group,
+        make_header("Label", make_translation(0, 40)), make_label(u"Text"));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto repeat = [&] (const NodeId& node) {
+      editor.get_context().enclose(std::vector{node});
+      auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{node}))).get_grid();
+      auto bounds = *get_world_bounds(document, grid);
+      editor.execute(std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(bounds.m_width, 2 * bounds.m_height + 20)));
+      REQUIRE(document.get_children(grid).size() == 2);
+    };
+    auto depth = 3;
+    SUBCASE("group") {}
+    SUBCASE("grid_of_groups") {
+      repeat(group);
+    }
+    SUBCASE("grid_in_group") {
+      depth = 4;
+      repeat(label);
+    }
+    SUBCASE("grid_in_nested_copy") {
+      depth = 4;
+      repeat(label);
+      editor.get_context().enclose(std::vector{group});
+      editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group}));
+    }
+    editor.get_context().enclose(std::vector{card});
+    auto& make = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto component = make.get_component();
+    card = make.get_main();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, board, make_translation(20, 400)))).get_instance();
+    auto get_texts = [] (const Document& document, const NodeId& root) {
+      auto texts = std::vector<std::u16string>();
+      auto nodes = std::vector{root};
+      while(!nodes.empty()) {
+        auto node = nodes.back();
+        nodes.pop_back();
+        if(auto text = find_rendered_node(document, node)->get_text()) {
+          texts.push_back(*text->m_content);
+        }
+        auto& children = document.get_children(node);
+        nodes.insert(nodes.end(), children.begin(), children.end());
+      }
+      return texts;
+    };
+    auto main_texts = get_texts(document, card);
+    auto texts = get_texts(document, instance);
+    auto text = instance;
+    while(!document.get_children(text).empty()) {
+      text = document.get_children(text).back();
+    }
+    REQUIRE(document.get(text).get_reference());
+    auto position = get_world_bounds(document, text)->get_center();
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    for(auto i = 0; i != depth; ++i) {
+      REQUIRE(tools.get_tool_name() == "select");
+      auto container = editor.get_context().get_container();
+      auto press =
+        PointerEvent(position, Qt::LeftButton, Qt::LeftButton, {});
+      auto release = PointerEvent(position, Qt::LeftButton, Qt::NoButton, {});
+      tools.press(press);
+      tools.release(release);
+      tools.double_click(press);
+      tools.release(release);
+      REQUIRE((editor.get_context().get_container() != container) ==
+        (i != depth - 1));
+    }
+    REQUIRE(tools.get_tool_name() == "text");
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{text});
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_A, {}, false, u"a")));
+    tools.set_tool("select");
+    REQUIRE(*document.get(text).get_text()->m_content == u"a");
+    texts.front() = u"a";
+    REQUIRE(get_texts(document, instance) == texts);
+    REQUIRE(get_texts(document, card) == main_texts);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_texts(reopened, instance) == texts);
+    REQUIRE(get_texts(reopened, card) == main_texts);
   }
 
   TEST_CASE("ungrouped") {
