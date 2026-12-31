@@ -2108,10 +2108,7 @@ TEST_SUITE("ComponentRoundTrip") {
       require_round_trip(document);
       execute(editor, grid,
         std::make_unique<UngroupGridCommand>(std::vector{grid}));
-      auto dissolved = expected;
-      auto index = name == std::string_view("Knob") ? 0 : 1;
-      dissolved[index + 2] = expected[index];
-      REQUIRE(get_boxes(document) == dissolved);
+      REQUIRE(get_boxes(document) == expected);
       REQUIRE(editor.undo());
       REQUIRE(get_boxes(document) == expected);
       execute(editor, grid, std::make_unique<TranslateCommand>(
@@ -3752,9 +3749,9 @@ TEST_SUITE("ComponentRoundTrip") {
       auto before = Document();
       import_xd(XdPackage(write_xd(document)), before);
       auto editor = Editor(document);
-      editor.execute(make_mask_command(document,
-        {find_layer(document, card.m_main, "Photo"),
-          find_layer(document, card.m_main, "Window")},
+      auto photo = find_layer(document, card.m_main, "Photo");
+      wrap(editor, photo, make_mask_command(document,
+        {photo, find_layer(document, card.m_main, "Window")},
         estimate_text_bounds));
       REQUIRE(get_window_places(document, card) == places);
       auto& role = *get_instance_role(document.get(card.m_copies[2]));
@@ -3781,9 +3778,11 @@ TEST_SUITE("ComponentRoundTrip") {
       auto built = Document();
       auto card = build_photo_card(built);
       auto places = get_window_places(built, card);
-      Editor(built).execute(make_mask_command(built,
-        {find_layer(built, card.m_main, "Photo"),
-          find_layer(built, card.m_main, "Window")}, estimate_text_bounds));
+      auto builder = Editor(built);
+      auto photo = find_layer(built, card.m_main, "Photo");
+      wrap(builder, photo, make_mask_command(built,
+        {photo, find_layer(built, card.m_main, "Window")},
+        estimate_text_bounds));
       auto opened = Document();
       import_xd(XdPackage(write_xd(built)), opened);
       auto& document = is_reopened ? opened : built;

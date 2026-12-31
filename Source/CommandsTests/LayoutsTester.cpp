@@ -1404,7 +1404,7 @@ TEST_SUITE("Layouts") {
     auto edited = document.get(item.m_children.front()).m_children.front();
     history.execute(std::make_unique<TranslateCommand>(
       std::vector{edited}, Point(0, 3), "Move"));
-    require_stacks({87, 47, 0}, 107);
+    require_stacks({90, 50, 0}, 110);
     REQUIRE(history.undo());
     require_stacks({90, 50, 0}, 110);
   }
