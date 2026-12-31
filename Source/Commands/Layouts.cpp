@@ -178,6 +178,7 @@ namespace {
     NodeId m_counterpart;
     std::optional<Baseline> m_baseline;
     std::optional<OriginalCell> m_cell;
+    bool m_is_edited = false;
   };
 
   bool is_near(double left, double right) {
@@ -3290,10 +3291,11 @@ namespace {
         layout.m_cell = get_original_cell(context, originals, id);
       }
       auto mask = analysis.m_masks.find(source);
-      if(!is_new_layout(context, originals, source, *group) &&
-          !is_padding_arranged(analysis, *group, id) &&
-          (mask == analysis.m_masks.end() ||
-            !is_set(mask->second, ChangeMask::ROLES))) {
+      layout.m_is_edited = is_new_layout(context, originals, source, *group) ||
+        is_padding_arranged(analysis, *group, id) ||
+        mask != analysis.m_masks.end() &&
+          is_set(mask->second, ChangeMask::ROLES);
+      if(!layout.m_is_edited) {
         layout.m_baseline = make_baseline(context, originals, id);
       }
       layouts.push_back(std::move(layout));
@@ -3312,9 +3314,8 @@ namespace {
     return layouts;
   }
 
-  bool copy_background(Context& context, const Originals& originals,
-      const NodeId& source, const NodeId& target) {
-    auto& document = *context.m_document;
+  Group make_background(const Context& context, const Originals& originals,
+      const NodeId& source, const Group& target) {
     auto record = find_original(context, originals, source);
     if(!originals.get_records().contains(source)) {
       if(auto pass_record = find_pass_record(context, source)) {
@@ -3322,11 +3323,11 @@ namespace {
       }
     }
     auto before = record ? record->get_group() : nullptr;
-    auto after = document.get(source).get_group();
+    auto after = context.m_document->get(source).get_group();
+    auto payload = target;
     if(!before || !after) {
-      return false;
+      return payload;
     }
-    auto payload = *document.get(target).get_group();
     auto copy = [&] (auto member) {
       auto& from = before->*member;
       auto& to = after->*member;
@@ -3340,12 +3341,31 @@ namespace {
     };
     copy(&Group::m_stack);
     copy(&Group::m_padding);
-    if(payload == *document.get(target).get_group()) {
+    return payload;
+  }
+
+  bool copy_background(Context& context, const Originals& originals,
+      const NodeId& source, const NodeId& target) {
+    auto& group = *context.m_document->get(target).get_group();
+    auto payload = make_background(context, originals, source, group);
+    if(payload == group) {
       return false;
     }
     context.m_transaction->replace_payload(target, std::move(payload));
     context.m_is_changed = true;
     return true;
+  }
+
+  bool is_layout_kept(const Context& context, const Originals& originals,
+      const CellLayout& layout) {
+    if(context.m_is_changed || layout.m_is_edited) {
+      return false;
+    }
+    auto rendered =
+      find_rendered_node(*context.m_document, layout.m_counterpart);
+    auto group = rendered ? rendered->get_group() : nullptr;
+    return group && !group->m_repeat_grid && make_background(
+      context, originals, layout.m_id, *group) == *group;
   }
 
   void propagate(Context& context, const Analysis& analysis,
@@ -3355,6 +3375,7 @@ namespace {
     auto sync = CellSync(source, target, {}, {}, is_nested);
     match_cells(context, analysis, originals, source, target, 0, sync);
     auto layouts = find_layouts(context, analysis, originals, sync);
+    auto is_changed = std::exchange(context.m_is_changed, false);
     synchronize_children(
       context, analysis, originals, sync, source, target, 0);
     for(auto& displaced : sync.m_displaced) {
@@ -3366,6 +3387,9 @@ namespace {
     for(auto& layout : layouts) {
       auto node = document.find(layout.m_counterpart);
       if(node && node->get_reference() && !context.m_is_followed) {
+        if(is_layout_kept(context, originals, layout)) {
+          continue;
+        }
         materialize_reference(
           document, *context.m_transaction, layout.m_counterpart);
         context.m_is_changed = true;
@@ -3403,6 +3427,7 @@ namespace {
           layout.m_baseline ? &*layout.m_baseline : nullptr);
       }
     }
+    context.m_is_changed |= is_changed;
   }
 
   bool is_repeat_grid_shown(const Document& document, const NodeId& id) {

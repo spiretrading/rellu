@@ -12346,6 +12346,66 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("repeat_grid_cell_layouts_without_shared_changes") {
+    for(auto is_stacked : {false, true}) {
+      for(auto is_text : {false, true}) {
+        CAPTURE(is_stacked);
+        CAPTURE(is_text);
+        auto document = Document();
+        auto main = build_row(document);
+        auto history = History(document);
+        auto cell = document.get(main).m_children.back();
+        if(is_stacked) {
+          history.execute(std::make_unique<SetStackCommand>(
+            std::vector{cell}, Orientation::VERTICAL, estimate_text_bounds));
+        } else {
+          history.execute(std::make_unique<SetPaddingCommand>(
+            std::vector{cell}, true, estimate_text_bounds));
+        }
+        auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{cell}))).get_grid();
+        history.execute(
+          std::make_unique<ResizeRepeatGridCommand>(grid, Size(350, 80)));
+        auto component = make_component(history, main);
+        auto copy = add_instance(
+          history, component, document.get(main).m_parent, 20, 300);
+        auto get_cells = [&] {
+          return document.get(document.get(copy).m_children.back()).m_children;
+        };
+        REQUIRE(get_cells().size() >= 3);
+        auto cells = get_cells();
+        auto width = get_world_bounds(document, cells[0])->m_width;
+        auto& layers = document.get(cells[1]).m_children;
+        auto id = *std::ranges::find_if(layers, [&] (const auto& layer) {
+          auto node = resolve_node(document, layer);
+          return is_text && node.get_text() ||
+            !is_text && node.m_header.m_name == "Mark";
+        });
+        if(is_text) {
+          edit(history, id, std::make_unique<EditTextCommand>(
+            id, make_text(u"Longer text")));
+        } else {
+          edit(history, id, std::make_unique<TranslateCommand>(
+            std::vector{id}, Point(200, 0)));
+        }
+        REQUIRE(get_cells() == cells);
+        for(auto i = std::size_t(0); i != cells.size(); ++i) {
+          CAPTURE(i);
+          auto bounds = get_world_bounds(document, cells[i]);
+          if(is_text && i != 1) {
+            REQUIRE(document.get(cells[i]).get_reference());
+            REQUIRE(bounds->m_width == doctest::Approx(width));
+          } else if(!is_text) {
+            REQUIRE(bounds->m_width > width + 100);
+            REQUIRE(bounds->m_width == doctest::Approx(
+              get_world_bounds(document, cells[1])->m_width));
+          }
+        }
+        require_xd_form(document);
+      }
+    }
+  }
+
   TEST_CASE("repeat_grid_follows_main") {
     auto document = Document();
     auto parts = build_parts(document);
