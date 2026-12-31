@@ -2919,6 +2919,7 @@ namespace {
           is_followed = true;
           follow(dependents, placed, stacks);
         }
+        fit_shifted_stacks(ids, stacks);
         if(!is_followed) {
           return;
         }
@@ -3047,6 +3048,35 @@ namespace {
             if(job.m_context->m_kind == ContextKind::STATE) {
               m_sources.push_back(Event(id, ChangeMask::TRANSFORM));
             }
+          }
+        }
+      }
+
+      void fit_shifted_stacks(const std::vector<NodeId>& placed,
+          const std::unordered_set<NodeId>& stacks) {
+        index_unchanged();
+        auto sources =
+          std::unordered_set<NodeId>(placed.begin(), placed.end());
+        for(auto& stack : stacks) {
+          auto node = m_document->find(stack);
+          if(!node) {
+            continue;
+          }
+          auto shifted = std::ranges::find_if(node->m_children,
+            [&] (const auto& child) {
+              auto reference = m_document->get(child).get_reference();
+              return reference && !reference->m_transform &&
+                sources.contains(reference->m_source) &&
+                is_moved_along_stack(child, reference->m_source);
+            });
+          if(shifted == node->m_children.end()) {
+            continue;
+          }
+          auto& source = m_document->get(*shifted).get_reference()->m_source;
+          auto context = find_context(stack);
+          if(context && !is_stacked_alike(
+              *context, stack, m_document->get(source).m_parent)) {
+            m_fitted.insert(stack);
           }
         }
       }
@@ -3625,6 +3655,7 @@ namespace {
         m_known_sources;
       std::unordered_set<NodeId> m_noted_trees;
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
+      std::unordered_set<NodeId> m_adopting;
       std::unordered_set<NodeId> m_removed;
       bool m_is_padding_kept = false;
       bool m_is_following_layouts = false;
@@ -8692,7 +8723,7 @@ namespace {
           keep_source(host, host_source);
         }
         auto children = m_document->get(host).m_children;
-        auto index = children.size();
+        auto index = std::min(get_index(*m_document, source), children.size());
         for(auto i = std::size_t(0); i != children.size(); ++i) {
           if(children[i] != child &&
               get_source(context, children[i]) == source) {
@@ -8703,6 +8734,7 @@ namespace {
         }
         auto sources = get_sources(context, child);
         m_transaction->move(child, host, index);
+        m_adopting.insert(host);
         for(auto& entry : sources) {
           keep_source(entry.first, entry.second);
         }
@@ -8720,28 +8752,19 @@ namespace {
         return false;
       }
 
-      std::size_t find_wrapped_index(const Context& context,
-          const NodeId& parent, const std::vector<NodeId>& sources,
-          std::size_t position, std::size_t index) {
-        auto nodes = std::vector<NodeId>();
-        collect_subtree(*m_document, sources[position], nodes);
-        auto layers = std::unordered_set<NodeId>();
-        for(auto i = std::size_t(1); i < nodes.size(); ++i) {
-          auto& copies = get_copies(context, nodes[i]);
-          if(copies.size() == 1) {
-            layers.insert(copies.front());
-          }
-        }
+      std::size_t find_added_index(const NodeId& parent,
+          const std::unordered_set<NodeId>& leaving,
+          std::size_t position) const {
         auto& children = m_document->get(parent).m_children;
-        auto siblings =
-          std::unordered_set<NodeId>(sources.begin(), sources.end());
+        if(leaving.empty()) {
+          return std::min(position, children.size());
+        }
         auto count = std::size_t(0);
         for(auto i = std::size_t(0); i != children.size(); ++i) {
-          if(layers.contains(children[i])) {
+          if(leaving.contains(children[i])) {
             continue;
           }
-          if(i >= index && (count >= position ||
-              siblings.contains(get_source(context, children[i])))) {
+          if(count == position) {
             return i;
           }
           ++count;
@@ -8908,9 +8931,7 @@ namespace {
       }
 
       NodeId relocate(const Context& context, const NodeId& id,
-          const std::vector<NodeId>& source_children, std::size_t position,
-          std::size_t index) {
-        auto& source = source_children[position];
+          const NodeId& source, std::size_t index) {
         auto copies = get_copies(context, source);
         if(copies.size() == 1) {
           auto copy = copies.front();
@@ -8937,9 +8958,8 @@ namespace {
         header.m_id = generate_node_id();
         auto payload = node.m_payload;
         keep_masks(context, id, header.m_transform, payload);
-        auto copy = m_transaction->insert(id,
-          find_wrapped_index(context, id, source_children, position, index),
-          std::move(header), std::move(payload));
+        auto copy = m_transaction->insert(
+          id, index, std::move(header), std::move(payload));
         m_created.insert(copy);
         if(has_own_frame(m_document->get(copy))) {
           m_created_grids.emplace(copy, context);
@@ -9788,6 +9808,24 @@ namespace {
             copies.emplace(child_source, child);
           }
         }
+        auto is_kept = [&] (const NodeId& child, const NodeId& child_source) {
+          return child_source.is_nil() || sources.contains(child_source) ||
+            added.contains(child) && !inherited.contains(child_source);
+        };
+        auto group = m_document->get(id).get_group();
+        auto is_indexed = previous_children != m_previous_children.end() &&
+          !(group && group->m_repeat_grid);
+        auto leaving = std::unordered_set<NodeId>();
+        if(is_indexed) {
+          for(auto& child : m_document->get(id).m_children) {
+            auto child_source = get_source(context, child);
+            if(!is_kept(child, child_source) && (
+                !m_document->find(child_source) ||
+                find_tree(child_source) == tree)) {
+              leaving.insert(child);
+            }
+          }
+        }
         auto inserted = std::map<NodeId, NodeId>();
         auto former_cells = std::optional<FormerCells>();
         auto is_sought = false;
@@ -9806,7 +9844,9 @@ namespace {
           }
           auto& children = m_document->get(id).m_children;
           auto index = std::size_t(0);
-          if(!previous.is_nil()) {
+          if(is_indexed) {
+            index = find_added_index(id, leaving, i);
+          } else if(!previous.is_nil()) {
             index = static_cast<std::size_t>(std::find(
               children.begin(), children.end(), previous) -
               children.begin()) + 1;
@@ -9814,7 +9854,7 @@ namespace {
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
           auto handed_place = find_handed_place(context, id, child);
-          auto copy = relocate(context, id, source_children, i, index);
+          auto copy = relocate(context, id, child, index);
           if(handed_place && !copy.is_nil()) {
             set_place(copy, handed_place->m_transform);
             if(handed_place->m_is_moved) {
@@ -9872,8 +9912,7 @@ namespace {
         for(auto& child :
             std::vector<NodeId>(m_document->get(id).m_children)) {
           auto child_source = get_source(context, child);
-          if(child_source.is_nil() || sources.contains(child_source) ||
-              added.contains(child) && !inherited.contains(child_source)) {
+          if(is_kept(child, child_source)) {
             continue;
           }
           auto moved = m_document->find(child_source);
@@ -9902,7 +9941,8 @@ namespace {
         keep_cloned_overrides(id, cloned);
         auto& children = m_document->get(id).m_children;
         auto is_ordered = previous_children != m_previous_children.end() &&
-          previous_children->second == source_children;
+          !m_adopting.contains(id) &&
+          has_same_order(previous_children->second, source_children);
         if(!is_ordered && !is_switched && std::none_of(
             children.begin(), children.end(),
             [&] (const auto& child) { return reordered.contains(child); }) &&
@@ -9912,6 +9952,26 @@ namespace {
           is_changed = true;
         }
         return is_changed;
+      }
+
+      static bool has_same_order(const std::vector<NodeId>& former,
+          const std::vector<NodeId>& children) {
+        auto ranks = std::unordered_map<NodeId, std::size_t>();
+        for(auto i = std::size_t(0); i != former.size(); ++i) {
+          ranks.emplace(former[i], i);
+        }
+        auto last = std::size_t(0);
+        for(auto& child : children) {
+          auto rank = ranks.find(child);
+          if(rank == ranks.end()) {
+            continue;
+          }
+          if(rank->second < last) {
+            return false;
+          }
+          last = rank->second;
+        }
+        return true;
       }
 
       bool is_reordered_by_source(

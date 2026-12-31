@@ -12937,10 +12937,11 @@ TEST_SUITE("ComponentCommands") {
       std::vector{document.get(column).m_children[3]}));
     auto children = document.get(instance).m_children;
     REQUIRE(children.size() == rows.size());
-    REQUIRE(document.get(children[5]).m_children == std::vector{rows[5]});
-    children[5] = rows[5];
+    REQUIRE(document.get(children[3]).m_children == std::vector{rows[5]});
+    children.erase(children.begin() + 3);
+    children.insert(children.begin() + 5, rows[5]);
     REQUIRE(children == rows);
-    for(auto i = std::size_t(0); i != rows.size(); ++i) {
+    for(auto i : {0, 1, 2, 6}) {
       CAPTURE(i);
       REQUIRE(get_world_bounds(document, rows[i]) == places[i]);
     }
@@ -13539,6 +13540,80 @@ TEST_SUITE("ComponentCommands") {
         REQUIRE(plate.m_x == doctest::Approx(mark.m_x - 5));
         REQUIRE(plate.m_width == doctest::Approx(mark.m_width + 10));
       }
+    }
+  }
+
+  TEST_CASE("layers_added_at_index_of_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto column = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_stack = Stack();
+      column = transaction.append(parts.m_artboard,
+        make_header("Column", make_translation(20, 20)), payload);
+      for(auto i = 0; i != 5; ++i) {
+        transaction.append(column,
+          make_header("Bar", make_translation(0, 80 - 20 * i)),
+          make_rectangle_shape(50, 20));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, column);
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 4; ++i) {
+      copies.push_back(add_instance(
+        history, component, parts.m_artboard, 100 + 60 * i, 20));
+    }
+    auto reordered = document.get(copies[1]).m_children[3];
+    edit(history, reordered, std::make_unique<ReparentCommand>(
+      std::vector{reordered}, copies[1], 1));
+    auto removed = document.get(copies[2]).m_children[1];
+    edit(history, removed,
+      std::make_unique<DeleteCommand>(std::vector{removed}));
+    history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+      copies[3], make_header("Own"), make_rectangle_shape(50, 10)));
+    auto own = document.get(copies[3]).m_children.back();
+    edit(history, own, std::make_unique<ReparentCommand>(
+      std::vector{own}, copies[3], 0));
+    auto layer = document.get(column).m_children[3];
+    auto require_added = [&] (std::unique_ptr<Command> command) {
+      auto counts = std::vector<std::size_t>();
+      for(auto& copy : copies) {
+        counts.push_back(document.get(copy).m_children.size());
+      }
+      auto count = document.get(column).m_children.size();
+      auto& made = *require_undoable(history, std::move(command));
+      auto added = made.get_selection()->front();
+      auto index = get_index(document, added);
+      auto source = get_master_node(document, column, added);
+      for(auto i = std::size_t(0); i != copies.size(); ++i) {
+        CAPTURE(i);
+        auto& children = document.get(copies[i]).m_children;
+        REQUIRE(children.size() + count ==
+          counts[i] + document.get(column).m_children.size());
+        REQUIRE(get_master_node(document, copies[i], children[index]) ==
+          source);
+        for(auto j = std::size_t(1); j != children.size(); ++j) {
+          CAPTURE(j);
+          REQUIRE(get_world_bounds(document, children[j])->get_bottom() <=
+            get_world_bounds(document, children[j - 1])->m_y);
+        }
+      }
+      require_xd_form(document);
+      REQUIRE(history.undo());
+    };
+    SUBCASE("group") {
+      require_added(std::make_unique<GroupCommand>(std::vector{layer}));
+    }
+    SUBCASE("repeat_grid") {
+      require_added(std::make_unique<RepeatGridCommand>(std::vector{layer}));
+    }
+    SUBCASE("duplicate") {
+      require_added(std::make_unique<DuplicateCommand>(std::vector{layer}));
     }
   }
 
