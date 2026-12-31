@@ -7579,6 +7579,7 @@ namespace {
         auto children = m_document->get(id).m_children;
         auto is_changed = false;
         auto left = std::vector<NodeId>();
+        auto is_left = std::unordered_set<NodeId>();
         auto claimed = std::unordered_set<NodeId>();
         for(auto& child : children) {
           auto child_source = get_source(context, child);
@@ -7627,7 +7628,9 @@ namespace {
               unlink(*scope, instances, ids);
             }
             record_nested(parent, ChangeMask::CHILDREN);
-            left.push_back(parent);
+            if(is_left.insert(parent).second) {
+              left.push_back(parent);
+            }
             is_changed = true;
           }
         }
