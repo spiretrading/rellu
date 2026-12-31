@@ -1825,6 +1825,90 @@ TEST_SUITE("Clipboard") {
       get_world_transform(document, ids.m_ellipse));
   }
 
+  TEST_CASE("paste_into_boolean_group") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto compound = document.get(badge).m_children.front();
+    auto style = Style();
+    style.m_fill = SolidFill(make_color(1, 2, 3));
+    style.m_stroke = Stroke(make_color(4, 5, 6), 3);
+    auto shadow = DropShadow();
+    shadow.m_offset = Point(2, 3);
+    style.m_effects.push_back(shadow);
+    auto panel = NodeId();
+    auto oval = NodeId();
+    auto caption = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(compound).m_header;
+      header.m_opacity = 0.5;
+      header.m_blend_mode = BlendMode::MULTIPLY;
+      transaction.replace_header(header);
+      auto shape = *document.get(compound).get_shape();
+      shape.m_style = style;
+      transaction.replace_payload(compound, shape);
+      panel = transaction.append(
+        ids.m_artboard, make_header("Panel"), Group());
+      oval = transaction.append(
+        panel, make_header("Oval"), make_rectangle_shape(30, 5));
+      auto text = Text();
+      text.m_content = Shared(std::u16string(u"Go"));
+      text.m_style.m_fill = SolidFill(make_color(9, 9, 9));
+      caption = transaction.append(panel, make_header("Caption"), text);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {panel}));
+    auto left = document.get(document.get(compound).m_children.front());
+    auto target = make_target({}, Rect(0, 0, 1000, 1000));
+    target.m_focus = ids.m_artboard;
+    target.m_container = compound;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(document.get(copy).m_parent == compound);
+    auto require_header = [&] (const NodeId& id) {
+      REQUIRE(document.get(id).m_header.m_opacity == 0.5);
+      REQUIRE(document.get(id).m_header.m_blend_mode == BlendMode::MULTIPLY);
+    };
+    auto require_look = [&] (const NodeId& parent) {
+      auto& children = document.get(parent).m_children;
+      REQUIRE(children.size() == 2);
+      require_header(children[0]);
+      require_header(children[1]);
+      REQUIRE(document.get(children[0]).get_shape()->m_style == style);
+      auto& text = document.get(children[1]).get_text()->m_style;
+      REQUIRE(text.m_fill == style.m_fill);
+      REQUIRE(text.m_effects == style.m_effects);
+      REQUIRE(!text.m_stroke->m_is_enabled);
+    };
+    require_header(copy);
+    require_look(copy);
+    REQUIRE(
+      document.get(document.get(compound).m_children.front()) == left);
+    REQUIRE(document.get(oval).get_shape()->m_style != style);
+    auto pasted = document.get(document.get(copy).m_children.back());
+    REQUIRE(editor.get_history().undo());
+    REQUIRE(document.get(compound).m_children.size() == 2);
+    REQUIRE(editor.get_history().redo());
+    require_header(copy);
+    require_look(copy);
+    REQUIRE(
+      document.get(document.get(copy).m_children.back()) == pasted);
+    REQUIRE(clipboard.copy(document, {oval, caption}));
+    target.m_container = copy;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto& children = document.get(copy).m_children;
+    REQUIRE(children.size() == 4);
+    for(auto& child : children) {
+      require_header(child);
+    }
+    REQUIRE(document.get(children[2]).get_shape()->m_style == style);
+    REQUIRE(document.get(children[3]).get_text()->m_style.m_fill ==
+      style.m_fill);
+  }
+
   TEST_CASE("stack_paste_order") {
     for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
       auto document = Document();

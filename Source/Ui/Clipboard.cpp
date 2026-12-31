@@ -43,6 +43,7 @@
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/Locks.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -1876,6 +1877,9 @@ class Clipboard::PasteCommand : public Command {
       }
       if(placement.m_is_overflowing && copies.size() > 1) {
         copies = {group(document, transaction, copies)};
+      }
+      for(auto& copy : copies) {
+        adopt_compound_look(document, transaction, copy);
       }
       m_copies.insert(m_copies.end(), copies.begin(), copies.end());
     }
