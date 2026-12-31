@@ -3056,6 +3056,64 @@ TEST_SUITE("Clipboard") {
       fill.m_image.get_bytes().data()), NodeId::SIZE) == digest);
   }
 
+  TEST_CASE("image_in_repeat_grid_cell") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto tiles = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(40, 30), 10, 10, 2, 1, Size(90, 30));
+      auto header = make_header("Grid");
+      header.m_transform = make_translation(100, 200);
+      grid = transaction.append(ids.m_artboard, header, group);
+      for(auto i = 0; i != 2; ++i) {
+        auto cell = make_header("Cell");
+        cell.m_transform = make_translation(50 * i, 0);
+        cells.push_back(transaction.append(grid, cell, Group()));
+        tiles.push_back(transaction.append(
+          cells.back(), make_header("Tile"), make_rectangle_shape(40, 30)));
+      }
+      transaction.commit();
+    }
+    auto& artboard = document.get(ids.m_artboard).get_artboard()->m_frame;
+    auto editor = Editor(document);
+    auto clipboard = Clipboard();
+    auto image = QImage(12, 12, QImage::Format_RGBA8888);
+    image.fill(QColor(255, 128, 0));
+    auto data = QMimeData();
+    data.setImageData(image);
+    REQUIRE(clipboard.load(data));
+    auto paste = [&] (const NodeId& container, const Rect& view) {
+      auto target = make_target({tiles[1]}, view);
+      target.m_focus = ids.m_artboard;
+      target.m_container = container;
+      REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+      return editor.get_selection().get_primary();
+    };
+    auto tile = *get_world_bounds(document, tiles[1]);
+    auto view = Rect(artboard.m_x, artboard.m_y, 400, 400);
+    auto picture = paste(cells[1], view);
+    REQUIRE(document.get(picture).m_parent == cells[1]);
+    REQUIRE(*get_world_bounds(document, picture) ==
+      Rect(tile.m_x + 14, tile.m_y + 9, 12, 12));
+    REQUIRE(editor.undo());
+    view = Rect(tile.m_x + 20, tile.m_y - 100, 200, 200);
+    picture = paste(cells[1], view);
+    REQUIRE(document.get(picture).m_parent == cells[1]);
+    REQUIRE(*get_world_bounds(document, picture) ==
+      Rect(tile.m_x + 24, tile.m_y + 9, 12, 12));
+    REQUIRE(editor.undo());
+    view = Rect(tile.m_x + 100, tile.m_y, 100, 100);
+    picture = paste(cells[1], view);
+    REQUIRE(document.get(picture).m_parent == ids.m_artboard);
+    REQUIRE(*get_world_bounds(document, picture) ==
+      Rect(tile.m_x + 144, tile.m_y + 44, 12, 12));
+  }
+
   TEST_CASE("image_appearance") {
     auto document = Document();
     auto ids = build_test_document(document);
