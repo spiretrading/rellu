@@ -19,6 +19,7 @@
 #include "Rellu/Geometry/Shapes.hpp"
 #include "Rellu/Geometry/SvgPath.hpp"
 #include "Rellu/Io/XdImporters.hpp"
+#include "Rellu/Io/XdValues.hpp"
 #include "Rellu/Io/XdWriter.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
 #include "Rellu/Model/DocumentComparison.hpp"
@@ -941,6 +942,41 @@ TEST_SUITE("XdWriter") {
     REQUIRE(!properties.contains("destination"_L1));
     REQUIRE(properties.value("transition"_L1) == "none"_L1);
     REQUIRE(properties.value("easing"_L1) == "ease-in"_L1);
+  }
+
+  TEST_CASE("inherited_interaction_order") {
+    auto document = Document();
+    auto built = build(document);
+    auto inherited = *std::ranges::find(
+      document.get_prototype().m_interactions, built.m_rectangle,
+      &Interaction::m_owner);
+    {
+      auto to_text = [] (const NodeId& id) {
+        return QString::fromStdString(to_string(id));
+      };
+      inherited.m_id =
+        derive_node_id(to_text(inherited.m_id), to_text(built.m_instance));
+      inherited.m_owner = built.m_instance;
+      auto transaction = Transaction(document);
+      transaction.add_interaction(inherited);
+      transaction.add_interaction(Interaction(NodeId(), built.m_instance,
+        TapTrigger(), Hyperlink("https://www.example.com")));
+      transaction.commit();
+    }
+    auto get_written = [&] (const Document& document) {
+      return get_ux(find_written(XdPackage(write_xd(document)),
+        built.m_instance)).value("interactions"_L1).toArray();
+    };
+    auto written = get_written(document);
+    REQUIRE(written.size() == 3);
+    REQUIRE(!written.at(0).toObject().value("inherited"_L1).toBool());
+    REQUIRE(!written.at(1).toObject().value("inherited"_L1).toBool());
+    REQUIRE(written.at(2).toObject().value("inherited"_L1).toBool());
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(reopened.get_prototype().m_interactions.size() ==
+      document.get_prototype().m_interactions.size());
+    REQUIRE(get_written(reopened) == written);
   }
 
   TEST_CASE("hyperlink") {

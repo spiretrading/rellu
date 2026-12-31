@@ -1950,10 +1950,12 @@ std::vector<NodeId> Rellu::materialize_reference(
   }
   if(auto group = std::get_if<Group>(&payload);
       group && group->m_stack && reference.m_has_children) {
-    auto scope = find_instance(document, parent);
-    auto role =
-      scope.is_nil() ? nullptr : get_instance_role(document.get(scope));
-    auto is_in_main = role && role->m_is_main;
+    auto is_in_main = false;
+    for(auto scope = find_instance(document, parent);
+        !scope.is_nil() && !is_in_main;
+        scope = find_instance(document, document.get(scope).m_parent)) {
+      is_in_main = get_instance_role(document.get(scope))->m_is_main;
+    }
     auto& spacing = group->m_stack->m_spacing;
     spacing.clear();
     for(auto& child : own) {
@@ -2252,18 +2254,8 @@ bool Rellu::has_dangling_reference(
 
 std::vector<NodeId> Rellu::find_kept_interiors(
     const Document& document, const std::vector<NodeId>& copies) {
-  auto is_nested = [&] (const auto& copy) {
-    for(auto node = document.find(document.get(copy).m_parent); node;
-        node = document.find(node->m_parent)) {
-      if(auto group = node->get_group(); group &&
-          (group->m_component_instance || group->m_repeat_grid)) {
-        return true;
-      }
-    }
-    return false;
-  };
   if(std::ranges::any_of(copies, [&] (const auto& copy) {
-        return is_nested(copy) || has_dangling_reference(document, copy);
+        return has_dangling_reference(document, copy);
       })) {
     return {};
   }
@@ -11021,6 +11013,28 @@ namespace {
           std::max(grid.m_row_count, 1);
       }
 
+      bool refill_grid(const NodeId& id,
+          const std::vector<std::size_t>& vacated, std::size_t capacity) {
+        if(capacity == std::numeric_limits<std::size_t>::max()) {
+          return false;
+        }
+        auto is_refilled = false;
+        for(auto& index : vacated) {
+          auto& cells = m_document->get(id).m_children;
+          if(cells.empty() || cells.size() >= capacity) {
+            break;
+          }
+          auto place = std::min(index, cells.size());
+          auto cell = cells[std::min(place, cells.size() - 1)];
+          auto layers = std::unordered_map<NodeId, NodeId>();
+          auto copy = clone_subtree(
+            *m_document, *m_transaction, cell, id, place, layers);
+          unlink(copy, SyncMap());
+          is_refilled = true;
+        }
+        return is_refilled;
+      }
+
       std::size_t hash_shown(const NodeId& id) const {
         auto hash = std::size_t(0);
         auto add = [&] (std::size_t value) {
@@ -11478,6 +11492,7 @@ namespace {
         }
         auto count = m_document->get_modification_count();
         auto is_adopted = false;
+        auto vacated = std::vector<std::size_t>();
         for(auto i = std::size_t(0); i != layers.size(); ++i) {
           auto& child = layers[i];
           if(is_adopted || !mirrored[i].m_is_known &&
@@ -11507,8 +11522,13 @@ namespace {
             invalidate(context);
           } else {
             remove_copy(context, child);
+            vacated.push_back(i);
           }
           is_changed = true;
+        }
+        if(!vacated.empty() && refill_grid(id, vacated, capacity ?
+            *capacity : find_own_capacity(context, id, source))) {
+          is_filled = true;
         }
         if(!inserted.empty() || is_changed) {
           update_sync_map(context, inserted, false);

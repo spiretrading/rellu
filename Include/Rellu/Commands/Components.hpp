@@ -373,8 +373,8 @@ namespace Rellu {
    * @param document The document holding the copies.
    * @param copies The copies.
    * @return The copies and the state trees of the component instances among
-   *         them and their descendants, or none if a copy lies in a
-   *         component instance or a repeat grid or refers to a missing node.
+   *         them and their descendants, or none if a copy refers to a missing
+   *         node.
    */
   std::vector<NodeId> find_kept_interiors(
     const Document& document, const std::vector<NodeId>& copies);
