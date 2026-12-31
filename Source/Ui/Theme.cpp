@@ -50,7 +50,8 @@ QWidget#inspector_frame {
   background: #F5F5F5;
   border-left: 2px solid #E4E4E4;
 }
-QScrollArea#inspector_scroll, QWidget#inspector_content {
+QScrollArea#inspector_scroll, QWidget#inspector_content,
+QScrollArea#states_scroll, QWidget#states_content {
   background: #F5F5F5;
 }
 QToolTip {

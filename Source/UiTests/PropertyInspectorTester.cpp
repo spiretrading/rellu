@@ -1863,6 +1863,43 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(fixture.get_state() == 0);
   }
 
+  TEST_CASE("state_list_height") {
+    auto fixture = StateFixture();
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto find_area = [&] {
+      auto areas = fixture.m_inspector->findChildren<QScrollArea*>(
+        "states_scroll");
+      REQUIRE(areas.size() == 1);
+      return areas.front();
+    };
+    REQUIRE(find_area()->height() == 128);
+    REQUIRE(find_area()->verticalScrollBar()->maximum() == 0);
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto area = find_area();
+    REQUIRE(area->height() == 144);
+    REQUIRE(area->verticalScrollBar()->maximum() == 8 * 32 - 144);
+    REQUIRE(area->verticalScrollBar()->value() == 8 * 32 - 144);
+    REQUIRE(fixture.get_rows().size() == 9);
+    REQUIRE(!area->isAncestorOf(fixture.get_rows().front()));
+    area->verticalScrollBar()->setValue(0);
+    fixture.click(2);
+    REQUIRE(fixture.get_state() == 2);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 0);
+    fixture.drag(1, 130);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 2);
+    fixture.send(QEvent::MouseButtonRelease, 1, QPointF(100, 146));
+    REQUIRE(fixture.get_names()[5] == "State 2");
+    fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
+    QApplication::processEvents();
+    REQUIRE(find_area()->height() == 144);
+  }
+
   TEST_CASE("state_menu") {
     auto fixture = StateFixture();
     auto& history = fixture.m_editor.get_history();
