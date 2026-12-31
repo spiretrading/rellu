@@ -2254,18 +2254,8 @@ bool Rellu::has_dangling_reference(
 
 std::vector<NodeId> Rellu::find_kept_interiors(
     const Document& document, const std::vector<NodeId>& copies) {
-  auto is_nested = [&] (const auto& copy) {
-    for(auto node = document.find(document.get(copy).m_parent); node;
-        node = document.find(node->m_parent)) {
-      if(auto group = node->get_group(); group &&
-          (group->m_component_instance || group->m_repeat_grid)) {
-        return true;
-      }
-    }
-    return false;
-  };
   if(std::ranges::any_of(copies, [&] (const auto& copy) {
-        return is_nested(copy) || has_dangling_reference(document, copy);
+        return has_dangling_reference(document, copy);
       })) {
     return {};
   }

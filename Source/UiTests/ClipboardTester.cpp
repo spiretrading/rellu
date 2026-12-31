@@ -1163,11 +1163,33 @@ TEST_SUITE("Clipboard") {
     auto grouped = editor.execute(clipboard.make_paste_command(target));
     REQUIRE(grouped);
     REQUIRE(!grouped->get_kept_interiors().empty());
-    REQUIRE(clipboard.copy(document, {ids.m_ellipse}));
-    target.m_container = ids.m_instance;
-    auto instance = editor.execute(clipboard.make_paste_command(target));
-    REQUIRE(instance);
-    REQUIRE(instance->get_kept_interiors().empty());
+  }
+
+  TEST_CASE("kept_interior_in_instance_or_grid") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto badge = add_badge(document, ids.m_artboard);
+    auto stored = get_union(document, badge);
+    auto editor = Editor(document);
+    auto& made = dynamic_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{ids.m_card})));
+    auto cell = document.get(made.get_grid()).m_children.front();
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {badge}));
+    for(auto& container : {ids.m_instance, cell}) {
+      auto target = PasteTarget();
+      target.m_container = container;
+      auto before = take_snapshot(document);
+      REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+      auto copy = editor.get_selection().get_primary();
+      REQUIRE(document.get(copy).m_parent == container);
+      REQUIRE(get_union(document, copy) == stored);
+      auto pasted = take_snapshot(document);
+      REQUIRE(editor.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(editor.redo());
+      REQUIRE(take_snapshot(document) == pasted);
+    }
   }
 
   TEST_CASE("kept_instance_follows_main") {
