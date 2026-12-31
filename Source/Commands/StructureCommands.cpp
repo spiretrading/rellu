@@ -45,17 +45,6 @@ namespace {
     return false;
   }
 
-  bool is_in_instance_or_grid(const Document& document, const NodeId& id) {
-    for(auto node = document.find(document.get(id).m_parent); node;
-        node = document.find(node->m_parent)) {
-      if(auto group = node->get_group(); group &&
-          (group->m_component_instance || group->m_repeat_grid)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   void place_after(Transaction& transaction, std::vector<NodeId>& children,
       const NodeId& parent, const NodeId& id, const NodeId& predecessor) {
     auto position = std::find(children.begin(), children.end(), id);
@@ -1216,11 +1205,7 @@ void DuplicateCommand::apply(
   if(m_mode == DuplicateMode::CLONE) {
     return;
   }
-  if(std::ranges::none_of(m_copies, [&] (const auto& copy) {
-        return is_in_instance_or_grid(document, copy);
-      })) {
-    m_kept = find_kept_interiors(document, m_copies);
-  }
+  m_kept = find_kept_interiors(document, m_copies);
   auto namer = CopyNamer();
   for(auto& copy : m_copies) {
     if(!is_placed) {

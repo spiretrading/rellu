@@ -6,6 +6,8 @@
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -664,8 +666,8 @@ TEST_SUITE("StructureCommands") {
       document.clear_history();
     }
     auto get_outline = [&] (const NodeId& id) {
-      auto& shape = document.get(document.get(id).m_children.front());
-      return *std::get<CompoundShape>(shape.get_shape()->m_geometry).m_path;
+      auto& shape = *find_rendered_node(document, id)->get_shape();
+      return *std::get<CompoundShape>(shape.m_geometry).m_path;
     };
     auto history = History(document);
     auto command = require_undoable(
@@ -674,16 +676,32 @@ TEST_SUITE("StructureCommands") {
       static_cast<const DuplicateCommand&>(*command).get_copies();
     REQUIRE(copies.size() == 1);
     REQUIRE(command->get_kept_interiors() == copies);
-    REQUIRE(get_outline(copies.front()) == outline);
+    REQUIRE(get_outline(document.get(copies.front()).m_children.front()) ==
+      outline);
     command = history.execute(std::make_unique<RepeatGridCommand>(
       std::vector{badge}));
     auto grid = command->get_selection()->front();
     auto cell = document.get(document.get(grid).m_children.front()).
       m_children.front();
+    auto duplicate = [&] (const NodeId& id) {
+      auto command = require_undoable(
+        history, std::make_unique<DuplicateCommand>(std::vector{id}));
+      auto copies =
+        static_cast<const DuplicateCommand&>(*command).get_copies();
+      REQUIRE(copies.size() == 1);
+      REQUIRE(command->get_kept_interiors() == copies);
+      REQUIRE(get_outline(copies.front()) == outline);
+    };
+    duplicate(cell);
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
     command = history.execute(
-      std::make_unique<DuplicateCommand>(std::vector{cell}));
-    REQUIRE(command);
-    REQUIRE(command->get_kept_interiors().empty());
+      std::make_unique<DuplicateCommand>(std::vector{main}));
+    auto instance =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    auto repeated = document.get(instance).m_children.front();
+    duplicate(document.get(document.get(repeated).m_children.front()).
+      m_children.front());
   }
 
   TEST_CASE("duplicate_names") {
