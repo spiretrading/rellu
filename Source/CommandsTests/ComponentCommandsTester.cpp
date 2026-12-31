@@ -18006,4 +18006,58 @@ TEST_SUITE("ComponentCommands") {
       make_bounds_command(document, copy, Rect(0, 0, 140, 40)));
     require_layers(120);
   }
+
+  TEST_CASE("grid_made_in_main_group_with_own_pins_in_narrower_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto panel = NodeId();
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto make_pinned = [&] (std::string name, double x, bool is_wide) {
+        auto header = make_header(name, make_translation(x, 0));
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_left = true;
+        header.m_constraints.m_right = is_wide;
+        header.m_constraints.m_width = !is_wide;
+        return header;
+      };
+      panel = transaction.append(parts.m_artboard,
+        make_header("Panel", make_translation(20, 100)), Group());
+      transaction.append(panel, make_pinned("Backdrop", 0, true),
+        make_rectangle_shape(200, 40));
+      auto strip = transaction.append(
+        panel, make_pinned("Strip", 0, true), Group());
+      transaction.append(
+        strip, make_pinned("Button", 0, false), make_rectangle_shape(30, 20));
+      layer = transaction.append(
+        strip, make_pinned("Field", 40, true), make_rectangle_shape(160, 20));
+      transaction.commit();
+    }
+    auto component = make_component(history, panel);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto pinned = add_instance(history, component, parts.m_artboard, 200, 200);
+    for(auto& copy : {plain, pinned}) {
+      history.execute(
+        make_bounds_command(document, copy, Rect(0, 0, 120, 40)));
+    }
+    auto constraints = ConstraintsEdit();
+    constraints.m_right = false;
+    constraints.m_width = true;
+    history.execute(std::make_unique<SetConstraintsCommand>(
+      std::vector{document.get(pinned).m_children.back()}, constraints));
+    auto get_layer = [&] (const NodeId& copy, bool is_first) {
+      auto& children =
+        document.get(document.get(copy).m_children.back()).m_children;
+      return *get_world_bounds(
+        document, is_first ? children.front() : children.back());
+    };
+    require_undoable(
+      history, std::make_unique<RepeatGridCommand>(std::vector{layer}));
+    REQUIRE(get_layer(plain, true) == Rect(200, 100, 30, 20));
+    REQUIRE(get_layer(plain, false) == Rect(180, 100, 160, 20));
+    REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
+    REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
+  }
 }

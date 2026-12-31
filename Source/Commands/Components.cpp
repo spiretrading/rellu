@@ -9289,6 +9289,43 @@ namespace {
           find(corner.m_x, bounds->m_x), find(corner.m_y, bounds->m_y));
       }
 
+      Point find_kept_shift(const Context& context, const NodeId& source,
+          const Document& layout, Point shift) {
+        if(std::abs(shift.m_x) <= SIZE_TOLERANCE &&
+            std::abs(shift.m_y) <= SIZE_TOLERANCE) {
+          return shift;
+        }
+        index_unchanged();
+        auto has_kept_layers = false;
+        auto is_kept_horizontally = std::abs(shift.m_x) > SIZE_TOLERANCE;
+        auto is_kept_vertically = std::abs(shift.m_y) > SIZE_TOLERANCE;
+        for(auto& child : m_document->get(source).m_children) {
+          auto former = find_former(child);
+          auto placed = layout.find(child);
+          auto original = resolve(*m_document, child);
+          auto copies = get_copies(context, child);
+          if(is_inserted(child) || former && former->m_parent != source ||
+              !placed || !original || copies.empty() ||
+              !is_near(find_former_transform(child),
+                original->m_header.m_transform) ||
+              has_own_layout(context, copies.front(), *original)) {
+            continue;
+          }
+          auto& target = placed->m_header.m_transform;
+          auto current = get_transform(*m_document, copies.front());
+          has_kept_layers = true;
+          is_kept_horizontally &= is_near(target.m_tx, current.m_tx);
+          is_kept_vertically &= is_near(target.m_ty, current.m_ty);
+        }
+        if(has_kept_layers && is_kept_horizontally) {
+          shift.m_x = 0;
+        }
+        if(has_kept_layers && is_kept_vertically) {
+          shift.m_y = 0;
+        }
+        return shift;
+      }
+
       void place_copies(const Context& context, const Document& layout,
           const NodeId& source, Point offset, const TextMeasurer& measurer,
           int depth) {
@@ -9314,9 +9351,16 @@ namespace {
         if(!is_shown) {
           return;
         }
+        auto is_placed = false;
         for(auto& copy : copies) {
-          is_shown = place(context, copy, source, layout, offset, shift,
-            measurer) && is_shown;
+          if(place(context, copy, source, layout, offset, shift, measurer)) {
+            is_placed = true;
+          } else {
+            is_shown = false;
+          }
+        }
+        if(!is_placed) {
+          shift = find_kept_shift(context, source, layout, shift);
         }
         if(placed->get_shape() && !is_shown || get_instance_role(*placed)) {
           return;
