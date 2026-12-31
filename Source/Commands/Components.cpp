@@ -39,6 +39,8 @@
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Equality.hpp"
 #include "Rellu/Geometry/Path.hpp"
+#include "Rellu/Model/IdMap.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 
@@ -2345,7 +2347,7 @@ namespace {
   };
 
   struct Mirror {
-    std::unordered_map<NodeId, std::unordered_map<NodeId, NodeId>> m_tables;
+    std::unordered_map<NodeId, IdMap<NodeId>> m_tables;
   };
 
   struct Arrangement {
@@ -2564,7 +2566,7 @@ namespace {
           : m_document(&document),
             m_transaction(&transaction),
             m_count(0),
-            m_is_indexed(false),
+            m_originals(nullptr),
             m_measurement(&measurer, {}) {
         auto originals = std::unordered_map<ComponentId, const Component*>();
         for(auto& entry : document.get_original_components()) {
@@ -2732,18 +2734,28 @@ namespace {
       const Document* m_document;
       const Transaction* m_transaction;
       std::size_t m_count;
-      bool m_is_indexed;
-      std::unordered_map<NodeId, const Node*> m_records;
+      const IdMap<const Node*>* m_originals;
+      IdMap<const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
-      std::unordered_set<NodeId> m_changed;
+      IdSet m_changed;
       std::unordered_map<NodeId, Measured> m_measured;
       Measurement m_measurement;
 
       const Node* lookup(const NodeId& id) const {
-        if(auto entry = m_records.find(id); entry != m_records.end()) {
-          return entry->second;
+        if(auto record = find_record(id)) {
+          return *record;
         }
         return m_document->find(id);
+      }
+
+      const Node* const* find_record(const NodeId& id) const {
+        if(auto entry = m_originals->find(id); entry != m_originals->end()) {
+          return &entry->second;
+        }
+        if(auto entry = m_records.find(id); entry != m_records.end()) {
+          return &entry->second;
+        }
+        return nullptr;
       }
 
       Measured measure(const NodeId& id, Measurement& measurement) const {
@@ -2786,19 +2798,15 @@ namespace {
 
       void index() {
         auto& records = m_document->get_original_records();
-        m_records.reserve(records.size());
+        m_originals = &m_document->index_original_records();
         m_changed.reserve(records.size());
-        for(auto& entry : records) {
-          m_records.emplace(entry.first, entry.second.get());
-        }
         for(auto& entry : records) {
           mark(entry.first);
         }
-        m_is_indexed = true;
       }
 
       void synchronize() {
-        if(!m_is_indexed) {
+        if(!m_originals) {
           index();
         }
         auto& records = m_transaction->get_original_records();
@@ -2807,7 +2815,8 @@ namespace {
         }
         for(; m_count != records.size(); ++m_count) {
           auto& entry = records[m_count];
-          if(m_records.emplace(entry.first, entry.second.get()).second) {
+          if(!m_originals->contains(entry.first) && m_records.emplace(
+              entry.first, entry.second.get()).second) {
             mark(entry.first);
           }
         }
@@ -2815,16 +2824,18 @@ namespace {
       }
 
       void mark(const NodeId& id) {
+        if(m_changed.contains(id)) {
+          return;
+        }
         auto pending = std::vector{id};
         while(!pending.empty()) {
           auto current = pending.back();
           pending.pop_back();
-          if(current.is_nil() || !m_changed.insert(current).second) {
+          if(current.is_nil() || !m_changed.insert(current)) {
             continue;
           }
-          if(auto entry = m_records.find(current);
-              entry != m_records.end() && entry->second) {
-            pending.push_back(entry->second->m_parent);
+          if(auto record = find_record(current); record && *record) {
+            pending.push_back((*record)->m_parent);
           }
           if(auto node = m_document->find(current)) {
             pending.push_back(node->m_parent);
@@ -3510,10 +3521,11 @@ namespace {
             }
           }
         }
-        auto inserted = std::unordered_set<NodeId>(
-          changes.m_inserted.begin(), changes.m_inserted.end());
+        auto unplaced = IdSet();
+        auto inserted =
+          IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
         for(auto& id : changes.m_inserted) {
-          note_placement(id);
+          note_placement(id, unplaced);
           if(auto node = m_document->find(id);
               node && node->get_group() && is_plain(*node) &&
               std::ranges::any_of(node->m_children, [&] (const auto& child) {
@@ -3523,7 +3535,7 @@ namespace {
           }
         }
         for(auto& id : changes.m_moved) {
-          note_placement(id);
+          note_placement(id, unplaced);
         }
         for(auto& change : changes.m_modified) {
           auto placing_changes = is_definition(change.m_id) ?
@@ -3532,7 +3544,7 @@ namespace {
               !is_fitted_background(change.m_id, edited) &&
               (is_merged || !is_layout_kept(
                 change.m_id, change.m_mask & placing_changes))) {
-            note_placement(change.m_id);
+            note_placement(change.m_id, unplaced);
           }
         }
         for(auto pass = 0; pass != MAXIMUM_LAYOUT_PASSES &&
@@ -3972,9 +3984,9 @@ namespace {
       std::map<NodeId, SyncMapEdit> m_sync_map_edits;
       std::unordered_set<NodeId> m_stable_contexts;
       std::deque<Event> m_sources;
-      const std::unordered_map<NodeId, const Node*>* m_originals = nullptr;
+      const IdMap<const Node*>* m_originals = nullptr;
       std::optional<Baseline> m_baseline;
-      std::unordered_map<NodeId, const Node*> m_unchanged;
+      IdMap<const Node*> m_unchanged;
       std::size_t m_unchanged_count = 0;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
@@ -4484,12 +4496,16 @@ namespace {
           }
           return;
         }
-        auto found = std::vector<std::vector<NodeId>>(children.size());
-        std::transform(std::execution::par, children.begin(), children.end(),
-          found.begin(), [&] (const auto& child) {
-            auto ids = std::vector<NodeId>();
-            find_unexpanded(child, ids);
-            return ids;
+        auto found = std::vector<std::vector<NodeId>>(
+          (children.size() + CONFORMED_CHUNK - 1) / CONFORMED_CHUNK);
+        std::for_each(std::execution::par, found.begin(), found.end(),
+          [&] (auto& ids) {
+            auto start =
+              static_cast<std::size_t>(&ids - found.data()) * CONFORMED_CHUNK;
+            for(auto& child : std::span(children).subspan(start,
+                std::min(CONFORMED_CHUNK, children.size() - start))) {
+              find_unexpanded(child, ids);
+            }
           });
         for(auto& ids : found) {
           unexpanded.insert(unexpanded.end(), ids.begin(), ids.end());
@@ -8606,9 +8622,17 @@ namespace {
       }
 
       void note_placement(const NodeId& id) {
+        auto unplaced = IdSet();
+        note_placement(id, unplaced);
+      }
+
+      void note_placement(const NodeId& id, IdSet& unplaced) {
         auto child = NodeId();
         auto current = id;
         for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          if(unplaced.contains(current)) {
+            return;
+          }
           auto node = m_document->find(current);
           if(!node) {
             return;
@@ -8623,6 +8647,10 @@ namespace {
           current = node->m_parent;
         }
         if(!is_definition(current)) {
+          for(auto node = m_document->find(id);
+              node && unplaced.insert(node->get_id());) {
+            node = m_document->find(node->m_parent);
+          }
           return;
         }
         auto& placement = m_placements[current];
@@ -9872,15 +9900,22 @@ namespace {
         }
       }
 
-      std::optional<Node> find_released_mask(const Context& context,
-          const NodeId& id, const NodeId& source) const {
+      std::vector<NodeId> find_masks(const NodeId& id) const {
+        auto masks = std::vector<NodeId>();
         for(auto& child : m_document->get(id).m_children) {
-          auto& node = m_document->get(child);
-          auto group = node.get_group();
-          if(!group || !group->m_mask) {
-            continue;
+          auto group = m_document->get(child).get_group();
+          if(group && group->m_mask) {
+            masks.push_back(child);
           }
-          for(auto& shape : group->m_mask->m_shapes) {
+        }
+        return masks;
+      }
+
+      std::optional<Node> find_released_mask(const Context& context,
+          const std::vector<NodeId>& masks, const NodeId& source) const {
+        for(auto& mask : masks) {
+          auto& node = m_document->get(mask);
+          for(auto& shape : node.get_group()->m_mask->m_shapes) {
             if(!m_document->find(shape.m_id) &&
                 find_mapped_source(context, shape.m_id) == source) {
               auto released = make_node(shape);
@@ -10830,6 +10865,7 @@ namespace {
         auto former_cells = std::shared_ptr<FormerCells>();
         auto is_sought = false;
         auto cloned = std::vector<ClonedCell>();
+        auto masks = std::optional<std::vector<NodeId>>();
         auto previous = NodeId();
         auto position = std::size_t(0);
         auto is_shifted = false;
@@ -10859,6 +10895,7 @@ namespace {
           auto is_moved = get_copies(context, child).size() == 1;
           auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, child, index);
+          auto is_referenced = false;
           if(handed_place && !copy.is_nil()) {
             set_place(copy, handed_place->m_transform);
             if(handed_place->m_is_moved) {
@@ -10896,7 +10933,10 @@ namespace {
             clear_shown(context, id, child);
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
-              auto released = find_released_mask(context, id, child);
+              if(!masks) {
+                masks = find_masks(id);
+              }
+              auto released = find_released_mask(context, *masks, child);
               auto header = NodeHeader();
               header.m_id =
                 released ? released->get_id() : generate_node_id();
@@ -10905,6 +10945,8 @@ namespace {
               add_copy(context, copy, child);
               if(released) {
                 keep_released(context, copy, *released);
+              } else {
+                is_referenced = !is_moved;
               }
             } else {
               auto mapping = std::unordered_map<NodeId, NodeId>();
@@ -10918,6 +10960,9 @@ namespace {
           if(is_moved && !is_cloned && !m_created.contains(id) &&
               !m_created.contains(copy)) {
             resync(context, copy);
+          }
+          if(!is_referenced) {
+            masks = std::nullopt;
           }
           previous = copy;
           position = index;
@@ -12206,14 +12251,15 @@ bool Rellu::refresh_component_sizes(Document& document,
       touched.push_back(change.m_id);
     }
   }
-  auto visited = std::unordered_set<NodeId>();
+  auto visited = IdSet();
+  visited.reserve(touched.size());
   auto instances = std::vector<NodeId>();
   auto roots = std::vector<NodeId>();
   auto trees = std::vector<NodeId>();
   for(auto& id : touched) {
     auto current = id;
     for(auto depth = 0; depth != MAXIMUM_DEPTH && !current.is_nil(); ++depth) {
-      if(!visited.insert(current).second) {
+      if(!visited.insert(current)) {
         break;
       }
       auto node = document.find(current);
@@ -12242,7 +12288,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     if(!node) {
       continue;
     }
-    if(get_instance_role(*node) && visited.insert(id).second) {
+    if(get_instance_role(*node) && visited.insert(id)) {
       instances.push_back(id);
     }
     pending.insert(
@@ -12322,7 +12368,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     }
     component.m_size = *size;
     for(auto& state : component.m_states) {
-      if(visited.insert(state.m_tree).second &&
+      if(visited.insert(state.m_tree) &&
           document.find(state.m_tree)) {
         trees.push_back(state.m_tree);
       }
@@ -12386,7 +12432,7 @@ bool Rellu::refresh_component_sizes(Document& document,
       for(auto& state : role->m_states) {
         owners.emplace(state.m_tree, id);
         if(growths.contains(get_state_tree(document, *role, state.m_id)) &&
-            visited.insert(state.m_tree).second &&
+            visited.insert(state.m_tree) &&
             document.find(state.m_tree)) {
           trees.push_back(state.m_tree);
         }

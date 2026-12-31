@@ -6,6 +6,7 @@
 #include <vector>
 #include "Rellu/Commands/Compounds.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
@@ -48,8 +49,30 @@ namespace {
       node.get_id());
   }
 
+  bool is_shared(const Document& document, const Node& node, IdSet& shown) {
+    auto current = &node;
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      if(shown.contains(current->get_id())) {
+        break;
+      }
+      auto parent = document.find(current->m_parent);
+      if(!parent) {
+        if(!document.is_on_canvas(current->get_id())) {
+          return true;
+        }
+        break;
+      }
+      current = parent;
+    }
+    current = &node;
+    while(current && shown.insert(current->get_id())) {
+      current = document.find(current->m_parent);
+    }
+    return false;
+  }
+
   void add_compounds(const Document& document, const NodeId& id,
-      bool is_result_changed, std::vector<Entry>& compounds) {
+      bool is_result_changed, IdSet& visited, std::vector<Entry>& compounds) {
     auto node = document.find(id);
     if(!node) {
       return;
@@ -59,7 +82,8 @@ namespace {
     }
     for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
       auto parent = document.find(node->m_parent);
-      if(!parent || parent->get_artboard()) {
+      if(!parent || parent->get_artboard() ||
+          !visited.insert(parent->get_id())) {
         return;
       }
       if(get_compound(*parent)) {
@@ -112,11 +136,12 @@ namespace {
 
   void add_referencing_compounds(const Document& document,
       const std::unordered_set<NodeId>& lineage,
-      std::vector<Entry>& compounds) {
+      IdSet& visited, std::vector<Entry>& compounds) {
     document.get_nodes().for_each([&] (const Node& node) {
       if(get_compound(node) && is_affected(document, node, lineage, 0)) {
         compounds.push_back(make_entry(document, node));
-        add_compounds(document, node.get_id(), false, compounds);
+        add_compounds(
+          document, node.get_id(), false, visited, compounds);
       }
     });
   }
@@ -126,29 +151,31 @@ bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
     const CompoundFilter& filter, const TextOutliner& outliner) {
   auto compounds = std::vector<Entry>();
   auto lineage = std::unordered_set<NodeId>();
+  auto visited = IdSet();
+  auto shown = IdSet();
   auto add_changed = [&] (const NodeId& id) {
     auto node = document.find(id);
-    if(node && make_entry(document, *node).m_is_shared) {
+    if(node && is_shared(document, *node, shown)) {
       add_lineage(document, id, lineage);
     }
   };
   for(auto& id : changes.m_inserted) {
-    add_compounds(document, id, false, compounds);
+    add_compounds(document, id, false, visited, compounds);
     add_changed(id);
   }
   for(auto& id : changes.m_moved) {
-    add_compounds(document, id, false, compounds);
+    add_compounds(document, id, false, visited, compounds);
     add_changed(id);
   }
   for(auto& change : changes.m_modified) {
     if(is_set(change.m_mask, OPERAND_CHANGES)) {
       add_compounds(document, change.m_id,
-        is_set(change.m_mask, RESULT_CHANGES), compounds);
+        is_set(change.m_mask, RESULT_CHANGES), visited, compounds);
       add_changed(change.m_id);
     }
   }
   if(!lineage.empty()) {
-    add_referencing_compounds(document, lineage, compounds);
+    add_referencing_compounds(document, lineage, visited, compounds);
   }
   if(compounds.empty()) {
     return false;

@@ -116,6 +116,71 @@ namespace {
     return Rect(m_left, m_top, m_right - m_left, m_bottom - m_top);
   }
 
+  class PathMeasurement {
+    public:
+      PathMeasurement() noexcept;
+
+      Rect get_bounds() const;
+      void add(const Segment& segment);
+
+    private:
+      BoundsBuilder m_bounds;
+      Point m_current;
+      bool m_is_pending;
+  };
+
+  PathMeasurement::PathMeasurement() noexcept
+    : m_is_pending(false) {}
+
+  Rect PathMeasurement::get_bounds() const {
+    auto bounds = m_bounds;
+    if(m_is_pending && bounds.is_empty()) {
+      bounds.add(m_current);
+    }
+    return bounds.get_bounds();
+  }
+
+  void PathMeasurement::add(const Segment& segment) {
+    auto& points = segment.m_points;
+    if(segment.m_type == SegmentType::MOVE) {
+      m_current = points[0];
+      m_is_pending = true;
+      return;
+    }
+    if(m_is_pending) {
+      m_bounds.add(m_current);
+      m_is_pending = false;
+    }
+    if(segment.m_type == SegmentType::QUADRATIC) {
+      for(auto is_vertical : {false, true}) {
+        auto roots =
+          get_quadratic_extrema(m_current, points[0], points[1], is_vertical);
+        for(auto i = 0; i != roots.m_count; ++i) {
+          if(roots.m_values[i] > 0 && roots.m_values[i] < 1) {
+            m_bounds.add(evaluate_quadratic(
+              m_current, points[0], points[1], roots.m_values[i]));
+          }
+        }
+      }
+      m_current = points[1];
+    } else if(segment.m_type == SegmentType::CUBIC) {
+      for(auto is_vertical : {false, true}) {
+        auto roots = get_cubic_extrema(
+          m_current, points[0], points[1], points[2], is_vertical);
+        for(auto i = 0; i != roots.m_count; ++i) {
+          if(roots.m_values[i] > 0 && roots.m_values[i] < 1) {
+            m_bounds.add(evaluate_cubic(m_current, points[0], points[1],
+              points[2], roots.m_values[i]));
+          }
+        }
+      }
+      m_current = points[2];
+    } else {
+      m_current = points[0];
+    }
+    m_bounds.add(m_current);
+  }
+
   class WindingCounter {
     public:
       explicit WindingCounter(Point point) noexcept;
@@ -348,59 +413,44 @@ Path Rellu::transform(const Path& path, const Matrix& matrix) {
 }
 
 Rect Rellu::get_bounds(const Path& path) {
-  auto bounds = BoundsBuilder();
-  auto current = Point();
-  auto is_pending = false;
+  auto measurement = PathMeasurement();
   for(auto& segment : path.get_segments()) {
-    auto& points = segment.m_points;
-    if(segment.m_type == SegmentType::MOVE) {
-      current = points[0];
-      is_pending = true;
-      continue;
-    }
-    if(is_pending) {
-      bounds.add(current);
-      is_pending = false;
-    }
-    if(segment.m_type == SegmentType::LINE) {
-      current = points[0];
-    } else if(segment.m_type == SegmentType::QUADRATIC) {
-      for(auto is_vertical : {false, true}) {
-        auto roots =
-          get_quadratic_extrema(current, points[0], points[1], is_vertical);
-        for(auto i = 0; i != roots.m_count; ++i) {
-          if(roots.m_values[i] > 0 && roots.m_values[i] < 1) {
-            bounds.add(evaluate_quadratic(
-              current, points[0], points[1], roots.m_values[i]));
-          }
-        }
-      }
-      current = points[1];
-    } else if(segment.m_type == SegmentType::CUBIC) {
-      for(auto is_vertical : {false, true}) {
-        auto roots = get_cubic_extrema(
-          current, points[0], points[1], points[2], is_vertical);
-        for(auto i = 0; i != roots.m_count; ++i) {
-          if(roots.m_values[i] > 0 && roots.m_values[i] < 1) {
-            bounds.add(evaluate_cubic(current, points[0], points[1],
-              points[2], roots.m_values[i]));
-          }
-        }
-      }
-      current = points[2];
-    } else {
-      current = points[0];
-    }
-    bounds.add(current);
+    measurement.add(segment);
   }
-  if(is_pending && bounds.is_empty()) {
-    bounds.add(current);
-  }
-  return bounds.get_bounds();
+  return measurement.get_bounds();
 }
 
 Rect Rellu::get_bounds(const Path& path, const Matrix& matrix) {
-  return get_bounds(transform(path, matrix));
+  auto measurement = PathMeasurement();
+  auto current = Point();
+  auto mapped = Point();
+  for(auto& segment : path.get_segments()) {
+    auto& points = segment.m_points;
+    auto last = std::size_t(0);
+    if(segment.m_type == SegmentType::QUADRATIC) {
+      last = 1;
+    } else if(segment.m_type == SegmentType::CUBIC) {
+      last = 2;
+    }
+    auto end = matrix.map(points[last]);
+    if(segment.m_type == SegmentType::CUBIC && segment.m_is_arc) {
+      auto corner =
+        matrix.map(current + (points[0] - current) / ARC_CONTROL);
+      measurement.add(make_segment(segment.m_type,
+        mapped + ARC_CONTROL * (corner - mapped),
+        end + ARC_CONTROL * (corner - end), end));
+    } else {
+      auto image = Segment(segment.m_type);
+      for(auto i = std::size_t(0); i != last; ++i) {
+        image.m_points[i] = matrix.map(points[i]);
+      }
+      image.m_points[last] = end;
+      measurement.add(image);
+    }
+    current = points[last];
+    mapped = end;
+  }
+  return measurement.get_bounds();
 }
 
 bool Rellu::contains(const Path& path, Point point, FillRule rule) {

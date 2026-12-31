@@ -956,6 +956,16 @@ std::vector<Interaction> Transaction::find_interactions(
   return found;
 }
 
+std::vector<Interaction> Transaction::take_interactions(
+    const std::unordered_set<NodeId>& owners) {
+  check_open();
+  auto taken = find_interactions(owners);
+  if(!taken.empty()) {
+    remove_interactions(owners);
+  }
+  return taken;
+}
+
 void Transaction::set_home_artboard(const NodeId& artboard) {
   check_open();
   if(!artboard.is_nil()) {

@@ -148,7 +148,7 @@ namespace Rellu {
       bool operator ==(const std::map<NodeId, NodeId>& entries) const;
 
     private:
-      static constexpr auto CAPACITY = std::size_t(128);
+      static constexpr auto CAPACITY = std::size_t(64);
       std::shared_ptr<Data> m_data;
 
       friend std::size_t erase_if(SyncMap& map, auto&& predicate);
