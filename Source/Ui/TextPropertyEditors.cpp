@@ -234,7 +234,8 @@ namespace {
   }
 
   PropertySetter make_paragraph_setter(TextSelectionSource source,
-      TextLayouter layouter, auto make_edit, bool is_unlinking = false) {
+      TextLayouter layouter, auto make_edit, bool is_unlinking = false,
+      TextMeasurer measurer = TextMeasurer()) {
     return [=] (const Document& document, const std::vector<NodeId>& nodes,
         const PropertyValue& value) -> std::unique_ptr<Command> {
       if(nodes.empty()) {
@@ -253,7 +254,7 @@ namespace {
         }
       }
       auto command = std::make_unique<SetParagraphStyleCommand>(
-        nodes, std::move(*edit), layouter);
+        nodes, std::move(*edit), layouter, measurer);
       if(!is_unlinking) {
         return command;
       }
@@ -427,7 +428,7 @@ void Rellu::add_text_property_editors(PropertyEditors& editors,
       auto edit = ParagraphStyleEdit();
       edit.m_alignment = static_cast<TextAlignment>(*index);
       return edit;
-    })));
+    }, false, measurer)));
   editors.add("text.line_height", make_editor(make_paragraph_setter(selection,
     layouter,
     [] (const PropertyValue& value) -> std::optional<ParagraphStyleEdit> {

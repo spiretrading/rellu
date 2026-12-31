@@ -17469,4 +17469,46 @@ TEST_SUITE("ComponentCommands") {
       std::vector{card}, state));
     require_size(document.get(card).m_children.back());
   }
+
+  TEST_CASE("grid_made_in_main_pinned_in_narrower_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Strip", make_translation(20, 100)), Group());
+      auto backdrop = make_header("Backdrop");
+      backdrop.m_constraints.m_is_custom = true;
+      backdrop.m_constraints.m_left = true;
+      backdrop.m_constraints.m_right = true;
+      backdrop.m_constraints.m_top = true;
+      backdrop.m_constraints.m_bottom = true;
+      transaction.append(group, backdrop, make_rectangle_shape(120, 40));
+      auto stripe = make_header("Stripe", make_translation(0, 10));
+      stripe.m_constraints.m_is_custom = true;
+      stripe.m_constraints.m_left = true;
+      stripe.m_constraints.m_right = true;
+      layer = transaction.append(group, stripe, make_rectangle_shape(100, 20));
+      transaction.commit();
+    }
+    auto component = make_component(history, group);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    history.execute(
+      make_bounds_command(document, copy, Rect(0, 0, 80, 40)));
+    history.execute(std::make_unique<RepeatGridCommand>(std::vector{layer}));
+    auto require_layers = [&] (double width) {
+      auto& children = document.get(copy).m_children;
+      REQUIRE(*get_world_bounds(document, children.front()) ==
+        Rect(200, 100, width, 40));
+      REQUIRE(*get_world_bounds(document, children.back()) ==
+        Rect(200, 110, 100, 20));
+    };
+    require_layers(80);
+    require_undoable(history,
+      make_bounds_command(document, copy, Rect(0, 0, 140, 40)));
+    require_layers(120);
+  }
 }
