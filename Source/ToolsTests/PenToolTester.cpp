@@ -4,6 +4,7 @@
 #include <variant>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Geometry/Contour.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
@@ -471,6 +472,60 @@ TEST_SUITE("PenTool") {
     tools.cancel();
     REQUIRE(setup.get_contours(id).front().m_anchors.size() == 3);
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
+  }
+
+  TEST_CASE("continuation_in_copy") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto& editor = setup.m_editor;
+    auto& tools = setup.m_tools;
+    click(tools, Point(150, 150));
+    auto source = setup.get_drawn();
+    click(tools, Point(250, 150));
+    tools.cancel();
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{source}))).get_component();
+    auto insert = [&] (Point position) {
+      auto instance =
+        static_cast<const InsertInstanceCommand&>(*editor.execute(
+          std::make_unique<InsertInstanceCommand>(component, setup.m_artboard,
+            make_translation(position.m_x, position.m_y)))).get_instance();
+      return document.get_children(instance).front();
+    };
+    auto copy = insert(Point(200, 200));
+    auto other = insert(Point(200, 300));
+    REQUIRE(document.get(copy).get_reference());
+    auto count = document.get_children(setup.m_artboard).size();
+    auto get_points = [&] (const NodeId& id) {
+      auto path = load_path(document, id);
+      REQUIRE(path);
+      auto points = std::vector<Point>();
+      for(auto& anchor : path->m_contours.front().m_anchors) {
+        points.push_back(path->m_transform.map(anchor.m_point));
+      }
+      return points;
+    };
+    auto points = get_points(copy);
+    REQUIRE(points.size() == 2);
+    auto source_points = get_points(source);
+    auto other_points = get_points(other);
+    editor.get_context().enclose(std::vector{copy});
+    editor.get_selection().select(copy);
+    tools.set_tool("pen");
+    click(tools, points.back());
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == copy);
+    auto end = points.back() + Point(0, 60);
+    click(tools, end);
+    tools.cancel();
+    points.push_back(end);
+    REQUIRE(get_points(copy) == points);
+    REQUIRE(get_points(source) == source_points);
+    REQUIRE(get_points(other) == other_points);
+    REQUIRE(document.get_children(setup.m_artboard).size() == count);
+    REQUIRE(editor.get_history().undo());
+    points.pop_back();
+    REQUIRE(get_points(copy) == points);
   }
 
   TEST_CASE("closed_continuation") {

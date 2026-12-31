@@ -4,6 +4,7 @@
 #include <utility>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -26,7 +27,7 @@ namespace {
   }
 
   bool is_path(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
+    auto node = find_rendered_node(document, id);
     return node && node->get_shape() &&
       std::holds_alternative<PathShape>(node->get_shape()->m_geometry);
   }
@@ -483,10 +484,9 @@ void PenTool::draw(const ToolContext& context, CanvasOverlay& overlay) const {
     if(auto position = find_inner_segment(context, *path, *m_hover)) {
       if(!find_anchor(context, *path, *m_hover, ANCHOR_REACH)) {
         auto width = 0.0;
-        if(auto shape =
-            context.get_document().get(path->m_node).get_shape(); shape &&
-              shape->m_style.m_stroke &&
-              shape->m_style.m_stroke->m_is_enabled) {
+        auto node = find_rendered_node(context.get_document(), path->m_node);
+        if(auto shape = node->get_shape(); shape && shape->m_style.m_stroke &&
+            shape->m_style.m_stroke->m_is_enabled) {
           width = shape->m_style.m_stroke->m_width;
         }
         draw_new_anchor(position->m_position.m_point,
