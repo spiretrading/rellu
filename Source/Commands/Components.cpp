@@ -10577,6 +10577,27 @@ namespace {
         return m_former_cells;
       }
 
+      std::size_t find_own_capacity(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto group = m_document->get(id).get_group();
+        if(!group || !group->m_repeat_grid || !contains(
+            get_overridden(context, id), "repeatGridStructure")) {
+          return std::numeric_limits<std::size_t>::max();
+        }
+        auto cells = find_former_cells(source);
+        if(!cells || !cells->m_is_resized) {
+          return std::numeric_limits<std::size_t>::max();
+        }
+        auto& grid = *group->m_repeat_grid;
+        auto& former = *cells->m_former->get_group()->m_repeat_grid;
+        if(grid.m_column_count == former.m_column_count &&
+            grid.m_row_count == former.m_row_count) {
+          return std::numeric_limits<std::size_t>::max();
+        }
+        return static_cast<std::size_t>(std::max(grid.m_column_count, 1)) *
+          std::max(grid.m_row_count, 1);
+      }
+
       std::size_t hash_shown(const NodeId& id) const {
         auto hash = std::size_t(0);
         auto add = [&] (std::size_t value) {
@@ -10917,6 +10938,8 @@ namespace {
         auto previous = NodeId();
         auto position = std::size_t(0);
         auto is_shifted = false;
+        auto is_filled = false;
+        auto capacity = std::optional<std::size_t>();
         for(auto i = std::size_t(0); i != source_children.size(); ++i) {
           auto& child = source_children[i];
           if(copies[i] != MirroredChild::NONE) {
@@ -10938,6 +10961,13 @@ namespace {
             auto shift = is_shifted && children.size() > layers.size() ?
               children.size() - layers.size() : 0;
             index = find_index(children, previous, position + shift) + 1;
+          }
+          if(!capacity) {
+            capacity = find_own_capacity(context, id, source);
+          }
+          if(children.size() >= *capacity) {
+            is_filled = true;
+            continue;
           }
           clear_removed(context, id, child);
           auto is_moved = get_copies(context, child).size() == 1;
@@ -11050,6 +11080,9 @@ namespace {
           update_sync_map(context, inserted, false);
         }
         keep_cloned_overrides(id, cloned);
+        if(is_filled) {
+          record_structure(context, id, source);
+        }
         auto& children = m_document->get(id).m_children;
         auto is_ordered = previous_children != m_previous_children.end() &&
           !m_adopting.contains(id) && arrangement->m_is_order_kept ||
