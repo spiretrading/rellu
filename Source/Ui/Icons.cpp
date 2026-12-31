@@ -1077,6 +1077,21 @@ namespace {
         painter.drawPolyline(make_polygon({QPointF(16, 4.5),
           QPointF(19, 7.5), QPointF(16, 10.5)}));
         break;
+      case Glyph::STACK_SPACING_VERTICAL:
+      case Glyph::STACK_SPACING_HORIZONTAL:
+        painter.save();
+        if(glyph == Glyph::STACK_SPACING_HORIZONTAL) {
+          painter.translate(24, 0);
+          painter.rotate(90);
+        }
+        for(auto y : {3.5, 10.5, 17.5}) {
+          fill_rect(painter, color, QRectF(5, y, 14, 3));
+        }
+        for(auto y : {8.5, 15.5}) {
+          line(painter, color, QPointF(7, y), QPointF(17, y));
+        }
+        painter.restore();
+        break;
     }
   }
 

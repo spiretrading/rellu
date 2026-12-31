@@ -407,6 +407,34 @@ TEST_SUITE("TextCommands") {
       m_paragraph_spacing == 8);
   }
 
+  TEST_CASE("alignment_keeps_text_in_place") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto history = History(document);
+    auto measurer = [] (const Text& text) {
+      auto alignment = text.m_paragraph_style.m_alignment;
+      if(alignment == TextAlignment::CENTER) {
+        return Rect(-30, -12, 60, 16);
+      } else if(alignment == TextAlignment::RIGHT) {
+        return Rect(-60, -12, 60, 16);
+      }
+      return Rect(0, -12, 60, 16);
+    };
+    auto before = document.get(scene.m_text).m_header.m_transform;
+    auto edit = ParagraphStyleEdit();
+    edit.m_alignment = TextAlignment::RIGHT;
+    require_undoable(history, std::make_unique<SetParagraphStyleCommand>(
+      std::vector{scene.m_text}, edit, TextLayouter(), measurer));
+    REQUIRE(history.get_undo_label() == "Text Align");
+    REQUIRE(document.get(scene.m_text).m_header.m_transform ==
+      before * make_translation(60, 0));
+    edit.m_alignment = TextAlignment::CENTER;
+    require_undoable(history, std::make_unique<SetParagraphStyleCommand>(
+      std::vector{scene.m_text}, edit, TextLayouter(), measurer));
+    REQUIRE(document.get(scene.m_text).m_header.m_transform ==
+      before * make_translation(30, 0));
+  }
+
   TEST_CASE("frame_command") {
     auto document = Document();
     auto scene = build_scene(document);

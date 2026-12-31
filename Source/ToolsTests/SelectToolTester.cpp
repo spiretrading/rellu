@@ -1166,6 +1166,14 @@ TEST_SUITE("SelectTool") {
       std::vector{board.m_rectangle}, 0)));
     drag(tools, Point(414, 164), Point(460, 210), Qt::AltModifier);
     REQUIRE(get_radii() == CornerRadii(50, 0, 0, 0));
+    auto count_dots = [&] {
+      return std::ranges::count(
+        tools.draw().m_shapes, 1.5, &OverlayShape::m_radius);
+    };
+    REQUIRE(count_dots() == 3);
+    REQUIRE(editor.execute(std::make_unique<SetCornerRadiusCommand>(
+      std::vector{board.m_rectangle}, CornerRadii(40, 0, 0, 0))));
+    REQUIRE(count_dots() == 4);
     editor.get_selection().select(board.m_locked);
     REQUIRE(get_handle_centers(tools.draw()).empty());
   }
@@ -2850,5 +2858,82 @@ TEST_SUITE("SelectTool") {
     REQUIRE(slots.front().m_y == doctest::Approx(120));
     tools.release(make_event(Point(150, 130), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier));
+  }
+
+  TEST_CASE("repeat_grid_cells") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(40, 90), 20, 20, 3, 1, Size(160, 90));
+      grid = transaction.append(board.m_artboard,
+        make_header("Grid", make_translation(100, 250)), group);
+      for(auto i = 0; i != 3; ++i) {
+        cells.push_back(transaction.append(
+          grid, make_header("", make_translation(60 * i, 0)), Group()));
+        layers.push_back(
+          add_rectangle(transaction, cells.back(), Rect(0, 0, 40, 40)));
+        layers.push_back(
+          add_rectangle(transaction, cells.back(), Rect(0, 50, 40, 40)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    auto upper = [] (int cell) {
+      return Point(220 + 60 * cell, 370);
+    };
+    auto lower = [] (int cell) {
+      return Point(220 + 60 * cell, 420);
+    };
+    auto enter = [&] (Point point) {
+      click(tools, point);
+      tools.double_click(make_event(
+        point, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+      tools.release(make_event(
+        point, Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    };
+    click(tools, upper(1));
+    REQUIRE(selection.get_nodes() == std::vector{grid});
+    selection.clear();
+    enter(upper(1));
+    REQUIRE(selection.get_nodes() == std::vector{layers[2]});
+    REQUIRE(context.get_container() == cells[1]);
+    hover(tools, lower(2));
+    REQUIRE(context.get_hover() == layers[5]);
+    click(tools, lower(2));
+    REQUIRE(selection.get_nodes() == std::vector{layers[5]});
+    REQUIRE(context.get_container() == cells[2]);
+    editor.select_all();
+    REQUIRE(selection.get_nodes() == std::vector{layers[4], layers[5]});
+    click(tools, upper(0), Qt::ControlModifier);
+    REQUIRE(selection.get_nodes() == std::vector{layers[0]});
+    REQUIRE(context.get_container() == cells[0]);
+    click(tools, lower(0), Qt::ShiftModifier);
+    REQUIRE(selection.get_nodes() == std::vector{layers[0], layers[1]});
+    click(tools, lower(1), Qt::ShiftModifier);
+    REQUIRE(selection.get_nodes() == std::vector{grid});
+    REQUIRE(context.get_container().is_nil());
+    enter(upper(1));
+    drag(tools, Point(245, 405), Point(320, 460));
+    for(auto& node : selection.get_nodes()) {
+      REQUIRE(!std::ranges::contains(cells, node));
+    }
+    enter(upper(1));
+    type(tools, Qt::Key_Escape);
+    REQUIRE(selection.get_nodes() == std::vector{grid});
+    REQUIRE(context.get_container().is_nil());
+    click(tools, Point(420, 170));
+    REQUIRE(selection.get_nodes() == std::vector{board.m_rectangle});
+    REQUIRE(context.get_container().is_nil());
   }
 }

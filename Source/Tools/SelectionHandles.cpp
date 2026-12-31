@@ -1181,8 +1181,8 @@ std::optional<SelectionHandles::RadiusHandles>
     get_frame(to_view(view, SelectionBox(rect, transform).get_corners()));
   auto centers = std::array<Point, 4>();
   for(auto i = std::size_t(0); i != handles.m_points.size(); ++i) {
-    auto inset = std::min(std::max(get_corner_radius(handles.m_radii, i),
-      handles.m_minimum), handles.m_limit);
+    auto inset =
+      std::max(get_corner_radius(handles.m_radii, i), handles.m_minimum);
     centers[i] = context.to_view(
       transform.map(get_corner_point(rect, i) + get_inward(i) * inset));
     handles.m_points[i] = snap_radius_handle(frame, centers[i], i);
@@ -1201,6 +1201,24 @@ std::optional<SelectionHandles::RadiusHandles>
   hide_overlap(2, 3);
   hide_overlap(0, 2);
   hide_overlap(1, 3);
+  auto side = std::min(rect.m_width, rect.m_height) * scale;
+  auto box = SelectionBox(rect, transform);
+  auto layout = get_layout(context, box);
+  auto reach = HandleLayout::HANDLE_OUTER_RADIUS + RADIUS_HANDLE_RADIUS;
+  for(auto i = std::size_t(0); i != handles.m_points.size(); ++i) {
+    auto radius = get_corner_radius(handles.m_radii, i) * scale;
+    if(radius + RADIUS_HANDLE_RADIUS > side) {
+      shown[i] = false;
+    }
+    for(auto handle : HANDLES) {
+      if(layout.is_resizer(handle)) {
+        auto offset = get_handle_center(context, box, handle) - centers[i];
+        if(std::abs(offset.m_x) < reach && std::abs(offset.m_y) < reach) {
+          shown[i] = false;
+        }
+      }
+    }
+  }
   return handles;
 }
 

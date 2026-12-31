@@ -1250,14 +1250,13 @@ TEST_SUITE("ComponentRoundTrip") {
           REQUIRE(cells.size() == 3);
           auto expected = get_boxes(document);
           auto wrapper = NodeId();
+          editor.get_selection().select(cells[index]);
           if(is_grid) {
-            wrapper = static_cast<const RepeatGridCommand&>(*wrap(editor,
-              cells[index],
+            wrapper = static_cast<const RepeatGridCommand&>(*editor.merge(
               std::make_unique<RepeatGridCommand>(
                 std::vector{cells[index]}))).get_grid();
           } else {
-            wrapper = static_cast<const GroupCommand&>(*wrap(editor,
-              cells[index],
+            wrapper = static_cast<const GroupCommand&>(*editor.merge(
               std::make_unique<GroupCommand>(
                 std::vector{cells[index]}))).get_group();
           }
@@ -2058,11 +2057,6 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_boxes(document, expected);
       require_grids(document);
-      if(is_label) {
-        widened[5].m_x = 20 * 56 / 36.0;
-      } else if(!is_bar && !is_pinned) {
-        widened[5].m_x = 40;
-      }
       resize(80, 100);
       if(!is_bar) {
         require_boxes(document, widened);

@@ -276,6 +276,88 @@ TEST_SUITE("StackCommands") {
       Padding(Margins(5, 5, 5, 5), true, true));
   }
 
+  TEST_CASE("item_of_hidden_subgroup") {
+    auto document = Document();
+    auto box = NodeId();
+    auto last = NodeId();
+    auto subgroup = NodeId();
+    auto layer = NodeId();
+    {
+      auto transaction = Transaction(document);
+      box = transaction.append(
+        NodeId(), make_header("Box", make_translation(100, 100)), Group());
+      last = transaction.append(box,
+        make_header("Last", make_translation(0, 60)),
+        make_rectangle_shape(100, 20));
+      auto group = transaction.append(
+        box, make_header("Group", make_translation(0, 30)), Group());
+      subgroup = transaction.append(group, make_header("Subgroup"), Group());
+      layer = transaction.append(
+        subgroup, make_header("Layer"), make_rectangle_shape(100, 20));
+      transaction.append(
+        box, make_header("First"), make_rectangle_shape(100, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box}, Orientation::VERTICAL, estimate_text_bounds));
+    auto set_visible = [&] (const NodeId& id, bool is_visible) {
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{id}, is_visible));
+    };
+    set_visible(layer, false);
+    require_frame(document, last, Rect(0, 40, 100, 20));
+    history.execute(std::make_unique<SetStackSpacingCommand>(
+      std::vector{box}, 15, estimate_text_bounds));
+    require_frame(document, last, Rect(0, 50, 100, 20));
+    set_visible(layer, true);
+    require_frame(document, last, Rect(0, 70, 100, 20));
+    for(auto place : {50, 40, 60}) {
+      REQUIRE(history.undo());
+      require_frame(document, last, Rect(0, place, 100, 20));
+    }
+    set_visible(subgroup, false);
+    require_frame(document, last, Rect(0, 30, 100, 20));
+  }
+
+  TEST_CASE("overlap_of_freed_items") {
+    auto document = Document();
+    auto box = NodeId();
+    auto last = NodeId();
+    auto lower = NodeId();
+    auto upper = NodeId();
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      box = transaction.append(
+        NodeId(), make_header("Box", make_translation(100, 100)), Group());
+      last = transaction.append(box,
+        make_header("Last", make_translation(0, 30)),
+        make_rectangle_shape(100, 20));
+      group = transaction.append(box, make_header("Group"), Group());
+      lower = transaction.append(
+        group, make_header("Lower"), make_rectangle_shape(100, 20));
+      upper = transaction.append(group,
+        make_header("Upper", make_translation(0, -15)),
+        make_rectangle_shape(100, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{box}, Orientation::VERTICAL, estimate_text_bounds));
+    history.execute(std::make_unique<UngroupCommand>(std::vector{group}));
+    auto& spacing = get_group(document, box).m_stack->m_spacing;
+    REQUIRE(spacing.at(upper) == -5);
+    REQUIRE(spacing.at(lower) == 10);
+    require_frame(document, upper, Rect(0, -15, 100, 20));
+    require_frame(document, lower, Rect(0, 5, 100, 20));
+    require_frame(document, last, Rect(0, 35, 100, 20));
+    REQUIRE(history.undo());
+    require_frame(document, last, Rect(0, 30, 100, 20));
+  }
+
   TEST_CASE("kept_margins") {
     auto document = Document();
     auto box = build_box(document);

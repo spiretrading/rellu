@@ -190,9 +190,9 @@ namespace {
     Item(TOGGLE, "object.text.subscript", "Subscript", "", "object.text",
       "script"),
     Item(ACTION, "object.text.increase_size", "Increase Font Size",
-      "Shift+Ctrl+>", "object.text", "size"),
+      "Ctrl+>", "object.text", "size"),
     Item(ACTION, "object.text.decrease_size", "Decrease Font Size",
-      "Shift+Ctrl+<", "object.text", "size"),
+      "Ctrl+<", "object.text", "size"),
     Item(ACTION, "arrange.bring_to_front", "Bring to Front", "Shift+Ctrl+]",
       "object.arrange", "arrange"),
     Item(ACTION, "arrange.bring_forward", "Bring Forward", "Ctrl+]",
@@ -305,9 +305,11 @@ namespace {
         text.data(), static_cast<qsizetype>(text.size()));
     };
     auto combination = shortcut[0];
+    auto key = combination.key();
     auto modifiers = combination.keyboardModifiers();
     auto text = QString();
-    if(modifiers & Qt::ShiftModifier) {
+    if((modifiers & Qt::ShiftModifier) || key == Qt::Key_Greater ||
+        key == Qt::Key_Less) {
       text += name("Shift") + separator;
     }
     if(modifiers & Qt::ControlModifier) {
@@ -319,7 +321,6 @@ namespace {
     if(modifiers & Qt::MetaModifier) {
       text += name("Win") + separator;
     }
-    auto key = combination.key();
     for(auto& entry : KEY_NAMES) {
       if(entry.first == key) {
         return text + name(entry.second);

@@ -258,6 +258,60 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(document.get(board.m_grid).m_children.size() == 3);
   }
 
+  TEST_CASE("grid_resize_modifiers") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_grid);
+    auto& context = tools.get_context();
+    auto require_frame = [&] (
+        Point position, Size size, int columns, int rows) {
+      auto& grid = get_grid(document, board.m_grid);
+      REQUIRE(get_transform(document, board.m_grid) ==
+        make_translation(position.m_x, position.m_y));
+      REQUIRE(grid.m_size == size);
+      REQUIRE(grid.m_column_count == columns);
+      REQUIRE(grid.m_row_count == rows);
+    };
+    drag(tools, Point(200, 120), Point(230, 120), Qt::AltModifier);
+    require_frame(Point(70, 100), Size(160, 40), 3, 1);
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+    REQUIRE(editor.get_history().get_undo_label() == "Resize Repeat Grid");
+    editor.undo();
+    require_frame(Point(100, 100), Size(100, 40), 2, 1);
+    editor.redo();
+    require_frame(Point(70, 100), Size(160, 40), 3, 1);
+    editor.undo();
+    drag(tools, Point(150, 140), Point(150, 170), Qt::AltModifier);
+    require_frame(Point(100, 70), Size(100, 100), 2, 2);
+    editor.undo();
+    drag(tools, Point(200, 120), Point(300, 120), Qt::ShiftModifier);
+    require_frame(Point(100, 80), Size(200, 80), 4, 2);
+    editor.undo();
+    drag(tools, Point(150, 140), Point(150, 180), Qt::ShiftModifier);
+    require_frame(Point(50, 100), Size(200, 80), 4, 2);
+    editor.undo();
+    drag(tools, Point(200, 120), Point(250, 120),
+      Qt::ShiftModifier | Qt::AltModifier);
+    require_frame(Point(50, 80), Size(200, 80), 4, 2);
+    editor.undo();
+    auto move = [&] (Point position, Qt::KeyboardModifiers modifiers) {
+      tools.move(
+        PointerEvent(position, Qt::NoButton, Qt::LeftButton, modifiers));
+    };
+    tools.press(PointerEvent(Point(200, 120), Qt::LeftButton, Qt::LeftButton,
+      Qt::ControlModifier));
+    move(Point(230, 120), Qt::AltModifier);
+    move(Point(261, 120), Qt::ControlModifier);
+    tools.release(
+      make_event(Point(261, 120), Qt::LeftButton, Qt::NoButton));
+    require_frame(Point(100, 100), Size(161, 40), 3, 1);
+    REQUIRE(editor.get_selection().get_nodes() == std::vector{board.m_grid});
+    REQUIRE(editor.get_history().get_undo_count() == 1);
+  }
+
   TEST_CASE("grid_resize_snaps") {
     auto document = Document();
     auto board = build_board(document);

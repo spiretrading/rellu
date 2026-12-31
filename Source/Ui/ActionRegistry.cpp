@@ -140,10 +140,14 @@ void ActionRegistry::validate() const {
   }
 }
 
-bool ActionRegistry::trigger(std::string_view name) {
+void ActionRegistry::validate(std::string_view name) const {
   if(auto& validator = get_entry(name).m_validator) {
     validator();
   }
+}
+
+bool ActionRegistry::trigger(std::string_view name) {
+  validate(name);
   auto& action = get(name);
   if(!action.isEnabled()) {
     return false;

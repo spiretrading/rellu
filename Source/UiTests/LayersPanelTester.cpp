@@ -1138,4 +1138,125 @@ TEST_SUITE("LayersPanel") {
       REQUIRE(header->visualIndex(LayersModel::VISIBILITY) == 3);
     }
   }
+
+  TEST_CASE("repeat_grid") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(20, 10), 5, 5, 2, 1, Size(45, 10));
+      grid = transaction.append(ids.m_artboard, make_header("Grid"), group);
+      for(auto i = 0; i != 2; ++i) {
+        auto cell = make_header("Cell");
+        cell.m_transform = make_translation(25 * i, 0);
+        cells.push_back(transaction.append(grid, cell, Group()));
+        for(auto name : {"Lower", "Upper"}) {
+          layers.push_back(transaction.append(
+            cells.back(), make_header(name), make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    auto& model = panel.get_model();
+    auto& view = panel.get_view();
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    auto require_selected = [&] (const NodeId& id) {
+      auto index = model.find(id);
+      REQUIRE(index.isValid());
+      REQUIRE(panel.get_current() == id);
+      REQUIRE(view.selectionModel()->selectedRows() ==
+        QModelIndexList({index}));
+      REQUIRE(view.isExpanded(index.parent()));
+    };
+    selection.select(layers[2]);
+    require_selected(layers[2]);
+    REQUIRE(!model.find(layers[0]).isValid());
+    selection.select(layers[1]);
+    require_selected(layers[1]);
+    REQUIRE(!model.find(layers[2]).isValid());
+    context.enclose({layers[3]});
+    selection.clear();
+    REQUIRE(model.find(layers[3]).isValid());
+    view.setCurrentIndex(model.find(layers[3]));
+    REQUIRE(selection.get_nodes() == std::vector{layers[3]});
+    REQUIRE(context.get_container() == cells[1]);
+    require_selected(layers[3]);
+    REQUIRE(panel.rename(layers[3]));
+    REQUIRE(panel.toggle_visibility(layers[3]));
+    REQUIRE(!document.get(layers[3]).m_header.m_is_visible);
+    REQUIRE(panel.toggle_lock(layers[3]));
+    REQUIRE(document.get(layers[3]).m_header.m_is_locked);
+    REQUIRE(panel.move({layers[3]}, cells[1], 0));
+    REQUIRE(document.get(cells[1]).m_children ==
+      std::vector{layers[3], layers[2]});
+    require_selected(layers[3]);
+    panel.set_search("er");
+    REQUIRE(!panel.is_filtered_out(layers[3]));
+    auto& results = *panel.get_results().model();
+    REQUIRE(results.rowCount() == 3);
+    panel.set_search("cell");
+    REQUIRE(results.rowCount() == 0);
+    panel.set_search("er");
+    panel.get_results().setCurrentIndex(results.index(2, LayersModel::NAME));
+    REQUIRE(selection.get_nodes() == std::vector{layers[3]});
+    selection.select(layers[0]);
+    REQUIRE(panel.get_search().isEmpty());
+    require_selected(layers[0]);
+    context.enclose(std::vector<NodeId>());
+    selection.select(ids.m_card);
+    REQUIRE(model.find(layers[0]).isValid());
+    REQUIRE(panel.move({ids.m_ellipse}, cells[0], 1));
+    selection.select(ids.m_ellipse);
+    require_selected(ids.m_ellipse);
+  }
+
+  TEST_CASE("repeat_grid_context_rows") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto grid = NodeId();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(10, 10), 5, 5, 2, 1, Size(25, 10));
+      grid = transaction.append(ids.m_artboard, make_header("Grid"), group);
+      for(auto i = 0; i != 2; ++i) {
+        auto cell = transaction.append(grid, make_header(""), Group());
+        layers.push_back(transaction.append(
+          cell, make_header("Layer"), make_rectangle_shape(10, 10)));
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 600);
+    auto& model = panel.get_model();
+    auto& view = panel.get_view();
+    auto palette = view.palette();
+    palette.setColor(QPalette::Base, QColor(0xF5, 0xF5, 0xF5));
+    view.setPalette(palette);
+    editor.get_context().enclose({layers[1]});
+    editor.get_selection().select(layers[1]);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto color_of = [&] (const NodeId& id) {
+      auto rect = view.visualRect(model.find(id));
+      auto image = view.viewport()->grab().toImage();
+      return image.pixelColor(1, rect.center().y());
+    };
+    REQUIRE(color_of(grid) == QColor(0xFF, 0xFF, 0xFF));
+    REQUIRE(color_of(ids.m_ellipse) == QColor(0xF5, 0xF5, 0xF5));
+    panel.hide();
+  }
 }

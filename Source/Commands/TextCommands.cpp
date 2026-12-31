@@ -629,10 +629,12 @@ void RestyleTextCommand::apply(
 }
 
 SetParagraphStyleCommand::SetParagraphStyleCommand(std::vector<NodeId> nodes,
-  ParagraphStyleEdit edit, TextLayouter layouter) noexcept
+  ParagraphStyleEdit edit, TextLayouter layouter,
+  TextMeasurer measurer) noexcept
   : m_nodes(std::move(nodes)),
     m_edit(std::move(edit)),
-    m_layouter(std::move(layouter)) {}
+    m_layouter(std::move(layouter)),
+    m_measurer(std::move(measurer)) {}
 
 std::string SetParagraphStyleCommand::get_label() const {
   auto count = 0;
@@ -659,13 +661,22 @@ std::string SetParagraphStyleCommand::get_label() const {
 void SetParagraphStyleCommand::apply(
     const Document& document, Transaction& transaction) {
   for(auto& id : get_texts(document, m_nodes)) {
-    auto& text = *document.get(id).get_text();
+    auto& node = document.get(id);
+    auto& text = *node.get_text();
     auto payload = edit_paragraph_style(text, m_edit);
     if(payload == text) {
       continue;
     }
     relay(payload, m_layouter);
+    auto header = node.m_header;
+    if(m_edit.m_alignment && m_measurer) {
+      auto offset = m_measurer(text).m_x - m_measurer(payload).m_x;
+      header.m_transform = header.m_transform * make_translation(offset, 0);
+    }
     transaction.replace_payload(id, std::move(payload));
+    if(header != node.m_header) {
+      transaction.replace_header(std::move(header));
+    }
   }
 }
 

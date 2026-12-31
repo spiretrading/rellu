@@ -6,6 +6,7 @@
 #include <vector>
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Rect.hpp"
+#include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Tools/Tool.hpp"
@@ -17,7 +18,8 @@ namespace Rellu {
    * canvas as Adobe XD does. A repeat grid shows a rounded white handle
    * outlined in green across the middle of its right and bottom edges,
    * where get_grid_handle_rect places them, filled green while hovered or
-   * dragged, which is dragged to add or remove columns and rows. The gap
+   * dragged, which is dragged to add or remove columns and rows, Shift
+   * keeping the grid's proportions and Alt its center in place. The gap
    * under the pointer between a repeat grid's columns or rows is filled in
    * pink, lined along its sides and dragged to change that spacing, and
    * while one is dragged every gap between its columns, or between its
@@ -222,6 +224,8 @@ namespace Rellu {
       Matrix m_press_transform;
       bool m_is_dragging;
       double m_initial;
+      Size m_initial_size;
+      Point m_anchor;
       double m_spacing;
       bool m_is_applied;
       bool m_is_all;

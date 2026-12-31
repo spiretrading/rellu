@@ -413,4 +413,42 @@ TEST_SUITE("Editor") {
     REQUIRE(editor.undo());
     REQUIRE(document.get(group).m_parent == board);
   }
+
+  TEST_CASE("add_to_selection") {
+    auto document = Document();
+    auto grid = NodeId();
+    auto cells = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_repeat_grid =
+        RepeatGrid(Size(20, 10), 5, 5, 2, 1, Size(45, 10));
+      grid = transaction.append(NodeId(), make_header("Grid"), group);
+      for(auto i = 0; i != 2; ++i) {
+        cells.push_back(transaction.append(
+          grid, make_header("", make_translation(25 * i, 0)), Group()));
+        for(auto j = 0; j != 2; ++j) {
+          layers.push_back(transaction.append(cells.back(),
+            make_header("Layer", make_translation(10 * j, 0)),
+            make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    context.enter(cells[1]);
+    editor.select_all();
+    REQUIRE(selection.get_nodes() == std::vector{layers[2], layers[3]});
+    selection.clear();
+    editor.add_to_selection(layers[2]);
+    editor.add_to_selection(layers[3]);
+    REQUIRE(selection.get_nodes() == std::vector{layers[2], layers[3]});
+    REQUIRE(context.get_container() == cells[1]);
+    editor.add_to_selection(layers[0]);
+    REQUIRE(selection.get_nodes() == std::vector{grid});
+    REQUIRE(context.get_container().is_nil());
+  }
 }

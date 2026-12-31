@@ -43,6 +43,17 @@ namespace {
     return false;
   }
 
+  bool is_in_instance_or_grid(const Document& document, const NodeId& id) {
+    for(auto node = document.find(document.get(id).m_parent); node;
+        node = document.find(node->m_parent)) {
+      if(auto group = node->get_group(); group &&
+          (group->m_component_instance || group->m_repeat_grid)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void place_after(Transaction& transaction, std::vector<NodeId>& children,
       const NodeId& parent, const NodeId& id, const NodeId& predecessor) {
     auto position = std::find(children.begin(), children.end(), id);
@@ -894,7 +905,8 @@ namespace {
     for(auto& item : items) {
       auto span = get_stack_span(document, stack, item,
         group.m_header.m_transform * get_transform(document, item), measurer);
-      if(!span || !spans.empty() && span->second > spans.back().first) {
+      if(!span || !spans.empty() && spans.back().first != 0 &&
+          span->second > spans.back().first) {
         return margins;
       }
       spans.push_back(*span);
@@ -1152,7 +1164,11 @@ void DuplicateCommand::apply(
   if(m_mode == DuplicateMode::CLONE) {
     return;
   }
-  m_kept = find_kept_interiors(document, m_copies);
+  if(std::ranges::none_of(m_copies, [&] (const auto& copy) {
+        return is_in_instance_or_grid(document, copy);
+      })) {
+    m_kept = find_kept_interiors(document, m_copies);
+  }
   auto namer = CopyNamer();
   for(auto& copy : m_copies) {
     if(!is_placed) {

@@ -698,7 +698,7 @@ LayersPanel::LayersPanel(QWidget* parent)
         return false;
       }
       auto id = m_model->get_id(index);
-      return id == container ||
+      return id == container || m_model->get_cell(id) == container ||
         is_ancestor(m_editor->get_document(), container, id);
     };
   m_view->setDragDropMode(QAbstractItemView::InternalMove);
@@ -1042,14 +1042,10 @@ void LayersPanel::collect_matches(
   if(is_match(node)) {
     matches.push_back(id);
   }
-  auto group = node.get_group();
-  if(group && group->m_repeat_grid) {
-    if(!node.m_children.empty()) {
-      collect_matches(node.m_children.front(), matches);
-    }
-    return;
-  }
-  for(auto i = node.m_children.rbegin(); i != node.m_children.rend(); ++i) {
+  auto cell = m_model->get_cell(id);
+  auto& children = cell.is_nil() ? node.m_children :
+    m_model->get_document()->get(cell).m_children;
+  for(auto i = children.rbegin(); i != children.rend(); ++i) {
     collect_matches(*i, matches);
   }
 }
@@ -1236,6 +1232,10 @@ void LayersPanel::set_editor(Editor* editor) {
     synchronize();
   });
   m_context_subscription = m_editor->get_context().subscribe([this] {
+    if(show_cells()) {
+      auto guard = Guard(m_is_synchronizing);
+      synchronize();
+    }
     m_view->viewport()->update();
   });
   synchronize();
@@ -1251,6 +1251,7 @@ void LayersPanel::set_current(const NodeId& id) {
     m_editor->get_context().enclose(m_editor->get_selection().get_nodes());
     return;
   }
+  m_model->show_cells(id);
   auto index = m_model->find(id);
   if(!index.isValid()) {
     m_view->selectionModel()->clear();
@@ -1321,6 +1322,7 @@ void LayersPanel::synchronize() {
     }
   }
   auto guard = Guard(m_is_synchronizing);
+  show_cells();
   auto& selection = m_editor->get_selection();
   auto items = QItemSelection();
   for(auto& id : selection.get_nodes()) {
@@ -1350,8 +1352,24 @@ void LayersPanel::synchronize() {
   }
 }
 
+bool LayersPanel::show_cells() {
+  auto node = m_editor->get_selection().get_primary();
+  if(node.is_nil()) {
+    node = m_editor->get_context().get_container();
+  }
+  if(!m_model->show_cells(node)) {
+    return false;
+  }
+  m_is_results_stale = true;
+  return true;
+}
+
 void LayersPanel::on_change(const ChangeSet& changes) {
   m_is_results_stale = true;
+  if(m_editor && (!changes.m_inserted.empty() ||
+      !changes.m_removed.empty() || !changes.m_moved.empty())) {
+    show_cells();
+  }
   update_scope();
   if(changes.m_inserted.empty() && changes.m_removed.empty() &&
       changes.m_moved.empty()) {

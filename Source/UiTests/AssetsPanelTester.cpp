@@ -25,10 +25,13 @@
 #include <QPixmap>
 #include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "Rellu/Ui/DisplayColors.hpp"
+#include "Rellu/Ui/EditActions.hpp"
+#include "Rellu/Ui/XdMenus.hpp"
 #include "TestDocument.hpp"
 
 using namespace Rellu;
@@ -127,6 +130,28 @@ TEST_SUITE("AssetsPanel") {
     panel.set_document(nullptr);
     REQUIRE(panel.get_entries(AssetSection::COMPONENTS).empty());
     REQUIRE(panel.is_empty_shown());
+  }
+
+  TEST_CASE("section_hover") {
+    auto document = Document();
+    auto panel = AssetsPanel();
+    panel.set_document(&document);
+    panel.resize(240, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto toggle = panel.findChild<QToolButton*>("section_toggle");
+    REQUIRE(toggle);
+    auto header = toggle->parentWidget();
+    auto get_color = [&] (int y) {
+      return header->grab().toImage().pixelColor(header->width() - 2, y);
+    };
+    auto bottom = header->height() - 2;
+    auto color = get_color(bottom);
+    header->setAttribute(Qt::WA_UnderMouse, true);
+    REQUIRE(get_color(bottom) != color);
+    REQUIRE(get_color(1) == color);
+    header->setAttribute(Qt::WA_UnderMouse, false);
+    REQUIRE(get_color(bottom) == color);
   }
 
   TEST_CASE("component_thumbnails") {
@@ -1065,6 +1090,55 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(triggered == 1);
   }
 
+  TEST_CASE("add_actions_follow_selection") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto owner = QWidget();
+    auto actions = ActionRegistry(owner);
+    add_xd_menus(actions);
+    auto commands = CommandRegistry();
+    add_standard_commands(commands);
+    add_asset_commands(commands);
+    auto edit_actions = EditActions(actions, commands);
+    edit_actions.set_editor(&editor);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    panel.set_actions(&actions);
+    panel.show();
+    auto is_enabled = [&] (const QString& tip) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      for(auto button : panel.findChildren<QToolButton*>()) {
+        if(button->toolTip().startsWith(tip)) {
+          return button->isEnabled();
+        }
+      }
+      return false;
+    };
+    auto wait = [&] (const QString& tip, bool is_expected) {
+      auto start = std::chrono::steady_clock::now();
+      while(is_enabled(tip) != is_expected &&
+          std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+      }
+      return is_enabled(tip) == is_expected;
+    };
+    REQUIRE(!is_enabled("Add color from selection"));
+    REQUIRE(!is_enabled("Add character style from selection"));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(wait("Add color from selection", true));
+    REQUIRE(!is_enabled("Add character style from selection"));
+    editor.get_selection().select(ids.m_label);
+    REQUIRE(wait("Add character style from selection", true));
+    editor.get_selection().clear();
+    REQUIRE(wait("Add color from selection", false));
+    REQUIRE(wait("Add character style from selection", false));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(wait("Add color from selection", true));
+    REQUIRE(actions.trigger("object.add_color"));
+    REQUIRE(wait("Add color from selection", false));
+  }
+
   TEST_CASE("overlay_scroll_bar") {
     auto document = Document();
     build_test_document(document);
@@ -1431,6 +1505,7 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(rows() == 0);
     panel.set_missing_fonts_collapsed(false);
     REQUIRE(rows() == 1);
+    REQUIRE(panel.findChild<QWidget*>("missing_font_row")->height() == 40);
     panel.set_search_text("hello");
     REQUIRE(rows() == 0);
     panel.set_search_text("");

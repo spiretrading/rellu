@@ -4,6 +4,7 @@
 #include <variant>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Editor/EditContext.hpp"
 
 using namespace Rellu;
@@ -21,6 +22,36 @@ namespace {
     }
     std::reverse(ancestors.begin(), ancestors.end());
     return ancestors;
+  }
+
+  NodeId pop(const Document& document, std::vector<NodeId>& containers) {
+    while(!containers.empty()) {
+      auto container = containers.back();
+      containers.pop_back();
+      if(document.find(container) &&
+          !is_shown_as_repeat_grid(document, container)) {
+        return container;
+      }
+    }
+    return NodeId();
+  }
+
+  NodeId find_target(
+      const Document& document, const NodeId& hit, const NodeId& container) {
+    auto is_inside_grid = is_shown_as_repeat_grid(document, container);
+    auto target = NodeId();
+    auto current = hit;
+    while(auto node = document.find(current)) {
+      if(node->m_parent == container) {
+        if(is_inside_grid) {
+          return target;
+        }
+        return current;
+      }
+      target = current;
+      current = node->m_parent;
+    }
+    return NodeId();
   }
 }
 
@@ -161,6 +192,10 @@ bool EditContext::enter(const NodeId& container) {
   if(!is_enterable(*m_document, container)) {
     return false;
   }
+  if(is_shown_as_repeat_grid(*m_document, container)) {
+    auto& cells = m_document->get(container).m_children;
+    return !cells.empty() && enter(cells.front());
+  }
   auto artboard = find_artboard(*m_document, container);
   if(container == m_container &&
       (artboard.is_nil() || artboard == m_artboard)) {
@@ -179,12 +214,7 @@ void EditContext::exit() {
   if(m_container.is_nil()) {
     return;
   }
-  if(m_ancestors.empty()) {
-    m_container = NodeId();
-  } else {
-    m_container = m_ancestors.back();
-    m_ancestors.pop_back();
-  }
+  m_container = pop(*m_document, m_ancestors);
   m_signal();
 }
 
@@ -199,11 +229,7 @@ void EditContext::enclose(const std::vector<NodeId>& nodes) {
         ancestors.begin(), ancestors.end()).first, containers.end());
     }
   }
-  auto container = NodeId();
-  if(!containers.empty()) {
-    container = containers.back();
-    containers.pop_back();
-  }
+  auto container = pop(*m_document, containers);
   if(container == m_container && containers == m_ancestors) {
     return;
   }
@@ -283,18 +309,20 @@ NodeId EditContext::resolve(const NodeId& hit) const {
   if(!node) {
     return NodeId();
   }
-  if(is_ancestor(*m_document, m_container, hit)) {
-    while(node->m_parent != m_container) {
-      node = m_document->find(node->m_parent);
+  auto container = m_document->find(m_container);
+  while(container) {
+    auto target = find_target(*m_document, hit, container->get_id());
+    if(!target.is_nil()) {
+      return target;
     }
-  } else {
-    while(!node->m_parent.is_nil()) {
-      auto parent = m_document->find(node->m_parent);
-      if(!parent || parent->get_artboard()) {
-        break;
-      }
-      node = parent;
+    container = m_document->find(container->m_parent);
+  }
+  while(!node->m_parent.is_nil()) {
+    auto parent = m_document->find(node->m_parent);
+    if(!parent || parent->get_artboard()) {
+      break;
     }
+    node = parent;
   }
   return node->get_id();
 }
@@ -309,16 +337,8 @@ void EditContext::on_change(const ChangeSet& changes) {
   }
   auto is_changed = false;
   if(!m_container.is_nil() && !m_document->find(m_container)) {
-    m_container = NodeId();
-    while(!m_ancestors.empty()) {
-      auto ancestor = m_ancestors.back();
-      m_ancestors.pop_back();
-      if(m_document->find(ancestor)) {
-        m_container = ancestor;
-        m_ancestors = get_enterable_ancestors(*m_document, ancestor);
-        break;
-      }
-    }
+    m_container = pop(*m_document, m_ancestors);
+    m_ancestors = get_enterable_ancestors(*m_document, m_container);
     is_changed = true;
   }
   if(!m_artboard.is_nil() && !m_document->find(m_artboard)) {
