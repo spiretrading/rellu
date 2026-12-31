@@ -102,6 +102,7 @@ namespace {
   constexpr auto STATE_LIST_GAP = 6;
   constexpr auto STATE_LIST_BOTTOM = 20;
   constexpr auto STATE_ROW_HEIGHT = 32;
+  constexpr auto STATE_LIST_HEIGHT = 144;
   constexpr auto STATE_ROW_LEFT = 13;
   constexpr auto STATE_ROW_INDENT = 18;
   constexpr auto STATE_ICON_SIZE = 18;
@@ -117,6 +118,7 @@ namespace {
   constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
   constexpr auto BOOLEAN_ICON_SIZE = 23;
   constexpr auto BOOLEAN_RIGHT_MARGIN = 10;
+  constexpr auto BOOLEAN_ROW_GAP = 7;
   constexpr auto PIN_BOX_SIZE = 72;
   constexpr auto PIN_BOX_RADIUS = 3.0;
   constexpr auto PIN_INSET = 8.0;
@@ -942,6 +944,61 @@ namespace {
         releaseKeyboard();
         m_end_drag(is_dropped);
       }
+  };
+
+  class StateArea : public OverlayScrollArea {
+    public:
+      StateArea()
+          : m_content(new QWidget()),
+            m_layout(new QVBoxLayout(m_content)),
+            m_indicator(new QFrame(m_content)) {
+        setObjectName("states_scroll");
+        setFrameShape(QFrame::NoFrame);
+        setFocusPolicy(Qt::NoFocus);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setWidgetResizable(true);
+        m_content->setObjectName("states_content");
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(0);
+        m_indicator->setObjectName("state_drop_indicator");
+        m_indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_indicator->hide();
+        setWidget(m_content);
+      }
+
+      void add(StateRow& row) {
+        m_layout->addWidget(&row);
+        setFixedHeight(
+          std::min(m_layout->count() * STATE_ROW_HEIGHT, STATE_LIST_HEIGHT));
+      }
+
+      void reveal(StateRow& row) {
+        QTimer::singleShot(0, &row, [this, &row] {
+          ensureWidgetVisible(&row, 0, 0);
+        });
+      }
+
+      QPoint reach(const QPoint& position) {
+        auto point = m_content->mapFromGlobal(position);
+        ensureVisible(0, point.y(), 0, 0);
+        return point;
+      }
+
+      void show_indicator(int edge) {
+        m_indicator->setGeometry(0, edge - STATE_DROP_INDICATOR_HEIGHT / 2,
+          m_content->width(), STATE_DROP_INDICATOR_HEIGHT);
+        m_indicator->raise();
+        m_indicator->show();
+      }
+
+      void hide_indicator() {
+        m_indicator->hide();
+      }
+
+    private:
+      QWidget* m_content;
+      QVBoxLayout* m_layout;
+      QFrame* m_indicator;
   };
 
   class RenameFilter : public QObject {
@@ -1790,6 +1847,12 @@ namespace {
     }
     row_layout->addWidget(grid_button);
     row_layout->addStretch(1);
+    auto is_split = get_language() != Language::ENGLISH;
+    if(is_split) {
+      layout.addWidget(row);
+      layout.addSpacing(BOOLEAN_ROW_GAP - layout.spacing());
+      row = make_row(row_layout, 0);
+    }
     auto buttons = std::make_shared<std::vector<QToolButton*>>();
     for(auto [glyph, tip, action] : {
         std::tuple(Glyph::BOOLEAN_ADD, "Add", "object.path.add"),
@@ -1806,9 +1869,13 @@ namespace {
       buttons->push_back(button);
     }
     row_layout->setSpacing(0);
-    auto margins = layout.contentsMargins();
-    margins.setRight(BOOLEAN_RIGHT_MARGIN);
-    layout.setContentsMargins(margins);
+    if(is_split) {
+      row_layout->addStretch(1);
+    } else {
+      auto margins = layout.contentsMargins();
+      margins.setRight(BOOLEAN_RIGHT_MARGIN);
+      layout.setContentsMargins(margins);
+    }
     if(binding.m_find("boolean.operation")) {
       binding.m_register("boolean.operation", row, false,
         [=] (const PropertyDescriptor& property) {
@@ -1928,11 +1995,9 @@ namespace {
     auto layout = new QVBoxLayout(list);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    auto indicator = new QFrame(list);
-    indicator->setObjectName("state_drop_indicator");
-    indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
-    indicator->hide();
+    auto area = std::make_shared<StateArea*>(nullptr);
     auto rows = std::make_shared<std::vector<StateRow*>>();
+    auto revealed = std::make_shared<int>(-1);
     auto options = std::make_shared<QStringList>();
     auto target = std::make_shared<std::optional<int>>();
     auto finish_name = [=] {
@@ -1948,6 +2013,12 @@ namespace {
         row->deleteLater();
       }
       rows->clear();
+      if(*area) {
+        (*area)->hide();
+        (*area)->deleteLater();
+        *area = nullptr;
+      }
+      *revealed = -1;
       for(auto i = 0; i != names.size(); ++i) {
         auto row = make_state_row(binding, i, is_main);
         row->setEnabled(binding.m_is_enabled);
@@ -1982,8 +2053,8 @@ namespace {
         if(i != 0 && is_movable) {
           row->m_drag = [=] (const QPoint& position) {
             target->reset();
-            indicator->hide();
-            auto point = list->mapFromGlobal(position);
+            (*area)->hide_indicator();
+            auto point = (*area)->reach(position);
             for(auto j = 1; j != static_cast<int>(rows->size()); ++j) {
               auto bounds = (*rows)[j]->geometry();
               if(!bounds.contains(point)) {
@@ -1995,18 +2066,14 @@ namespace {
               } else {
                 *target = i > j ? j + 1 : j;
               }
-              auto edge = is_above ? bounds.top() : bounds.bottom() + 1;
-              indicator->setGeometry(0,
-                edge - STATE_DROP_INDICATOR_HEIGHT / 2, list->width(),
-                STATE_DROP_INDICATOR_HEIGHT);
-              indicator->raise();
-              indicator->show();
+              (*area)->show_indicator(
+                is_above ? bounds.top() : bounds.bottom() + 1);
               return;
             }
           };
           row->m_end_drag = [=, commit = binding.m_commit,
               finish = binding.m_finish] (bool is_dropped) {
-            indicator->hide();
+            (*area)->hide_indicator();
             auto index = std::exchange(*target, std::nullopt);
             if(is_dropped && index && *index != i) {
               commit(move_path, Point(i, *index));
@@ -2014,7 +2081,15 @@ namespace {
             }
           };
         }
-        layout->addWidget(row);
+        if(i == 0) {
+          layout->addWidget(row);
+        } else {
+          if(!*area) {
+            *area = new StateArea();
+            layout->addWidget(*area);
+          }
+          (*area)->add(*row);
+        }
         rows->push_back(row);
       }
     };
@@ -2047,6 +2122,10 @@ namespace {
           make_icon(glyph, is_selected ? Colors::ICON : INACTIVE_ICON_COLOR).
             pixmap(QSize(size, size)));
       }
+      if(index > 0 && index != *revealed) {
+        (*area)->reveal(*(*rows)[index]);
+      }
+      *revealed = index;
     };
     auto& choice = std::get<Choice>(property->m_value);
     update(choice.m_options);

@@ -441,6 +441,7 @@ Interaction Rellu::change_trigger(Interaction interaction, Trigger trigger) {
   } else if(std::holds_alternative<DragTrigger>(trigger)) {
     animation.m_transition = Transition::AUTO_ANIMATE;
     animation.m_easing = Easing::LINEAR;
+    animation.m_platform_easing.clear();
     if(auto transition = std::get_if<ArtboardTransition>(&action)) {
       transition->m_animation = animation;
     } else if(auto overlay = std::get_if<Overlay>(&action)) {

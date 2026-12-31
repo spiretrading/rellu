@@ -97,8 +97,12 @@ namespace {
       animation.m_transition = *transition;
       properties.consume("transition"_L1);
     }
-    if(auto easing = to_easing(json.value("easing"_L1).toString())) {
+    auto name = json.value("easing"_L1).toString();
+    if(auto easing = to_easing(name)) {
       animation.m_easing = *easing;
+      properties.consume("easing"_L1);
+    } else if(!name.isEmpty()) {
+      animation.m_platform_easing = name.toStdString();
       properties.consume("easing"_L1);
     }
     animation.m_duration = properties.get_number("duration"_L1, 0);

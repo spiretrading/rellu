@@ -2,6 +2,8 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <execution>
+#include <future>
 #include <limits>
 #include <string_view>
 #include <system_error>
@@ -140,6 +142,33 @@ namespace {
       return FontLanguage::INDIC;
     }
     return FontLanguage::ENGLISH;
+  }
+
+  std::vector<FontFace> read_faces(const std::filesystem::path& file) {
+    auto faces = std::vector<FontFace>();
+    auto owner = std::shared_ptr<const void>();
+    auto blob = map_font_file(file, owner);
+    if(!blob) {
+      return faces;
+    }
+    auto count = hb_face_count(blob);
+    for(auto index = 0u; index != count; ++index) {
+      auto face = hb_face_create(blob, index);
+      auto font = hb_font_create(face);
+      auto language = find_language(font);
+      auto instances = hb_ot_var_get_named_instance_count(face);
+      faces.push_back(FontFace(file, index, std::nullopt,
+        read_names(face, font, std::nullopt), language, instances == 0));
+      for(auto instance = 0u; instance != instances; ++instance) {
+        hb_font_set_var_named_instance(font, instance);
+        faces.push_back(FontFace(file, index, instance,
+          read_names(face, font, instance), language));
+      }
+      hb_font_destroy(font);
+      hb_face_destroy(face);
+    }
+    hb_blob_destroy(blob);
+    return faces;
   }
 
   QCollator make_collator() {
@@ -343,6 +372,14 @@ void FontLibrary::scan() const {
   }
   m_is_scanned = true;
   auto scanned = std::unordered_set<std::filesystem::path::string_type>();
+  auto paths = std::vector<std::filesystem::path>();
+  auto append = [&] (const std::vector<std::filesystem::path>& files) {
+    for(auto& file : files) {
+      if(scanned.insert(to_lower(file.lexically_normal().native())).second) {
+        paths.push_back(file);
+      }
+    }
+  };
   for(auto& directory : m_directories) {
     auto files = std::vector<std::filesystem::path>();
     auto error = std::error_code();
@@ -355,42 +392,17 @@ void FontLibrary::scan() const {
       }
     }
     std::sort(files.begin(), files.end());
-    for(auto& file : files) {
-      if(scanned.insert(to_lower(file.lexically_normal().native())).second) {
-        scan(file);
-      }
+    append(files);
+  }
+  append(m_files);
+  auto faces = std::vector<std::vector<FontFace>>(paths.size());
+  std::transform(std::execution::par, paths.begin(), paths.end(),
+    faces.begin(), read_faces);
+  for(auto& file : faces) {
+    for(auto& face : file) {
+      add(std::move(face));
     }
   }
-  for(auto& file : m_files) {
-    if(scanned.insert(to_lower(file.lexically_normal().native())).second) {
-      scan(file);
-    }
-  }
-}
-
-void FontLibrary::scan(const std::filesystem::path& file) const {
-  auto owner = std::shared_ptr<const void>();
-  auto blob = map_font_file(file, owner);
-  if(!blob) {
-    return;
-  }
-  auto count = hb_face_count(blob);
-  for(auto index = 0u; index != count; ++index) {
-    auto face = hb_face_create(blob, index);
-    auto font = hb_font_create(face);
-    auto language = find_language(font);
-    auto instances = hb_ot_var_get_named_instance_count(face);
-    add(FontFace(file, index, std::nullopt,
-      read_names(face, font, std::nullopt), language, instances == 0));
-    for(auto instance = 0u; instance != instances; ++instance) {
-      hb_font_set_var_named_instance(font, instance);
-      add(FontFace(file, index, instance,
-        read_names(face, font, instance), language));
-    }
-    hb_font_destroy(font);
-    hb_face_destroy(face);
-  }
-  hb_blob_destroy(blob);
 }
 
 void FontLibrary::add(FontFace face) const {
@@ -596,6 +608,12 @@ const FontLibrary& Rellu::get_default_font_library() {
     return FontLibrary(std::move(directories), get_default_files());
   }();
   return library;
+}
+
+void Rellu::prepare_default_font_library() {
+  auto& library = get_default_font_library();
+  static auto preparation = std::async(
+    std::launch::async, [&] { library.get_faces(); });
 }
 
 const char* Rellu::to_string(FontMatch match) {

@@ -674,6 +674,34 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(right - left <= 8);
   }
 
+  TEST_CASE("boolean_rows") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto get_offset = [&] (Language language) {
+      set_language(language);
+      auto inspector = PropertyInspector();
+      inspector.set_document(&document);
+      inspector.set_current(ids.m_background);
+      inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+      inspector.show();
+      QCoreApplication::processEvents();
+      set_language(Language::ENGLISH);
+      auto buttons =
+        inspector.find_section("boolean")->findChildren<QToolButton*>();
+      REQUIRE(buttons.size() == 5);
+      auto top = [&] (int index) {
+        return buttons[index]->mapTo(&inspector, QPoint(0, 0)).y();
+      };
+      REQUIRE(top(4) == top(1));
+      return buttons[1]->mapTo(&inspector, QPoint(0, 0)) -
+        buttons[0]->mapTo(&inspector, QPoint(0, 0));
+    };
+    REQUIRE(get_offset(Language::ENGLISH).x() > 100);
+    REQUIRE(std::abs(get_offset(Language::ENGLISH).y()) < 10);
+    REQUIRE(get_offset(Language::SPANISH) == QPoint(0, 33));
+    REQUIRE(get_offset(Language::JAPANESE) == QPoint(0, 33));
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -822,9 +850,10 @@ TEST_SUITE("PropertyInspector") {
         for(auto button : inspector.findChildren<QToolButton*>()) {
           if(button->isVisibleTo(&inspector) && !button->text().isEmpty() &&
               button->sizeHint().width() > button->width() &&
-              button->toolTip() != button->text()) {
+              (button->property("repeat_grid").toBool() ||
+                button->toolTip() != button->text())) {
             failures.push_back(std::string(get_code(language)) + ": " +
-              button->text().toStdString() + " elided without a tooltip");
+              button->text().toStdString() + " elided");
           }
         }
       }
@@ -1834,6 +1863,43 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(fixture.get_state() == 0);
   }
 
+  TEST_CASE("state_list_height") {
+    auto fixture = StateFixture();
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto find_area = [&] {
+      auto areas = fixture.m_inspector->findChildren<QScrollArea*>(
+        "states_scroll");
+      REQUIRE(areas.size() == 1);
+      return areas.front();
+    };
+    REQUIRE(find_area()->height() == 128);
+    REQUIRE(find_area()->verticalScrollBar()->maximum() == 0);
+    for(auto i = 0; i != 4; ++i) {
+      fixture.add_state();
+      press(Qt::Key_Escape);
+    }
+    auto area = find_area();
+    REQUIRE(area->height() == 144);
+    REQUIRE(area->verticalScrollBar()->maximum() == 8 * 32 - 144);
+    REQUIRE(area->verticalScrollBar()->value() == 8 * 32 - 144);
+    REQUIRE(fixture.get_rows().size() == 9);
+    REQUIRE(!area->isAncestorOf(fixture.get_rows().front()));
+    area->verticalScrollBar()->setValue(0);
+    fixture.click(2);
+    REQUIRE(fixture.get_state() == 2);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 0);
+    fixture.drag(1, 130);
+    REQUIRE(find_area()->verticalScrollBar()->value() == 2);
+    fixture.send(QEvent::MouseButtonRelease, 1, QPointF(100, 146));
+    REQUIRE(fixture.get_names()[5] == "State 2");
+    fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
+    QApplication::processEvents();
+    REQUIRE(find_area()->height() == 144);
+  }
+
   TEST_CASE("state_menu") {
     auto fixture = StateFixture();
     auto& history = fixture.m_editor.get_history();
@@ -2717,6 +2783,13 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(window.m_canvas->hasFocus());
     REQUIRE(window.m_releases == 2);
     REQUIRE(history.get_undo_count() == 2);
+    auto& position = focus(*inspector, "transform.y");
+    auto shortcut = QKeyEvent(
+      QEvent::ShortcutOverride, Qt::Key_Tab, Qt::ControlModifier);
+    shortcut.ignore();
+    QApplication::sendEvent(&position, &shortcut);
+    REQUIRE(!shortcut.isAccepted());
+    REQUIRE(position.hasFocus());
     auto& opacity = focus(*inspector, "appearance.opacity");
     type("40");
     press(Qt::Key_Escape);

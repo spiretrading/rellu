@@ -20,6 +20,7 @@ ToolContext::ToolContext(
       m_scale(1),
       m_size(0, 0),
       m_revision(0),
+      m_is_padding_hint_enabled(false),
       m_is_zooming(false) {
   m_subscription = editor.get_document().subscribe([this] (const auto&) {
     ++m_revision;
@@ -261,6 +262,28 @@ const std::optional<PaddingSide>& ToolContext::get_focused_padding() const {
 
 void ToolContext::set_focused_padding(std::optional<PaddingSide> side) {
   m_focused_padding = side;
+}
+
+bool ToolContext::is_padding_hint_enabled() const {
+  return m_is_padding_hint_enabled;
+}
+
+void ToolContext::set_padding_hint_enabled(bool is_enabled) {
+  m_is_padding_hint_enabled = is_enabled;
+}
+
+void ToolContext::set_padding_hint_handler(std::function<void ()> handler) {
+  m_padding_hint_handler = std::move(handler);
+}
+
+void ToolContext::dismiss_padding_hint() {
+  if(!m_is_padding_hint_enabled) {
+    return;
+  }
+  m_is_padding_hint_enabled = false;
+  if(m_padding_hint_handler) {
+    m_padding_hint_handler();
+  }
 }
 
 bool ToolContext::is_zooming() const {

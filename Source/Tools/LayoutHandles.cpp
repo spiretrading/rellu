@@ -289,7 +289,8 @@ LayoutHandles::LayoutHandles()
     m_is_shift(false),
     m_is_alt(false),
     m_reference(0, 0, 0, 0),
-    m_modified() {}
+    m_modified(),
+    m_hint(std::make_shared<Hint>(Target(Part::NONE, 0, NodeId()), 0)) {}
 
 NodeId LayoutHandles::get_grid(const ToolContext& context) const {
   auto id = get_selected(context);
@@ -451,6 +452,9 @@ std::optional<ToolCursor> LayoutHandles::hover(const ToolContext& context,
   m_is_alt = modifiers.testFlag(Qt::AltModifier);
   auto target = find(context, position, is_handle_hit);
   m_hover = target.value_or(Target(Part::NONE, 0, NodeId()));
+  if(is_grid_gap(m_hover.m_part)) {
+    clear_hint();
+  }
   if(!target) {
     return std::nullopt;
   }
@@ -486,6 +490,7 @@ bool LayoutHandles::press(
   m_target = *target;
   m_press = inverse->map(event.m_position);
   m_press_view = event.m_position;
+  ++m_hint->m_count;
   m_is_dragging = false;
   m_item = NodeId();
   m_is_all = false;
@@ -527,6 +532,10 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     return;
   }
   m_is_dragging = true;
+  if(is_grid_gap(m_target.m_part)) {
+    clear_hint();
+    context.dismiss_padding_hint();
+  }
   m_is_shift = event.m_modifiers.testFlag(Qt::ShiftModifier);
   m_is_alt = event.m_modifiers.testFlag(Qt::AltModifier);
   auto delta = inverse->map(event.m_position) - m_press;
@@ -642,6 +651,10 @@ void LayoutHandles::move(ToolContext& context, const PointerEvent& event) {
     m_is_applied = static_cast<bool>(editor.merge(
       std::make_unique<LabeledCommand>("Resize Repeat Grid",
         std::make_unique<ResizeRepeatGridCommand>(m_node, size))));
+    if(context.is_padding_hint_enabled()) {
+      m_hint->m_target =
+        Target(is_right ? Part::COLUMN_GAP : Part::ROW_GAP, 0, m_node);
+    }
   } else {
     auto is_column = m_target.m_part == Part::COLUMN_GAP;
     auto offset = is_column ? delta.m_x : delta.m_y;
@@ -665,6 +678,14 @@ void LayoutHandles::release(ToolContext& context) {
   }
   if(m_target.m_part == Part::RIGHT || m_target.m_part == Part::BOTTOM) {
     context.get_snap_service().end();
+    if(m_hint->m_target.m_part != Part::NONE) {
+      context.schedule(HINT_DURATION,
+        [hint = std::weak_ptr(m_hint), count = m_hint->m_count] {
+          if(auto shown = hint.lock(); shown && shown->m_count == count) {
+            shown->m_target = Target(Part::NONE, 0, NodeId());
+          }
+        });
+    }
   }
   m_target = Target(Part::NONE, 0, NodeId());
   m_node = NodeId();
@@ -678,6 +699,14 @@ void LayoutHandles::cancel(ToolContext& context) {
     context.get_editor().undo();
   }
   release(context);
+}
+
+void LayoutHandles::clear_hint() {
+  m_hint->m_target = Target(Part::NONE, 0, NodeId());
+}
+
+bool LayoutHandles::is_grid_gap(Part part) {
+  return part == Part::COLUMN_GAP || part == Part::ROW_GAP;
 }
 
 bool LayoutHandles::is_active() const {
@@ -726,16 +755,17 @@ void LayoutHandles::draw(
     shown = Target(Part::NONE, 0, NodeId());
   }
   auto matrix = get_view_transform(context, id);
-  auto is_gap = [] (Part part) {
-    return part == Part::COLUMN_GAP || part == Part::ROW_GAP;
-  };
-  if(is_active() && is_gap(m_target.m_part)) {
-    auto is_column = m_target.m_part == Part::COLUMN_GAP;
+  auto labelled = m_target.m_part;
+  if(!is_grid_gap(labelled) && m_hint->m_target.m_node == id) {
+    labelled = m_hint->m_target.m_part;
+  }
+  if(is_grid_gap(labelled)) {
+    auto is_column = labelled == Part::COLUMN_GAP;
     auto spacing = is_column ? grid->m_column_spacing : grid->m_row_spacing;
     auto label = make_label(context, format_spacing(spacing));
     for(auto i = 1; i <= get_gap_count(*grid, is_column, get_scale(matrix));
         ++i) {
-      auto gap = get_gap(context, Target(m_target.m_part, i, id), false);
+      auto gap = get_gap(context, Target(labelled, i, id), false);
       if(!gap) {
         continue;
       }
@@ -743,13 +773,13 @@ void LayoutHandles::draw(
         make_box(matrix, *gap, GAP_FILL, Color(0, 0, 0, 0), 0));
       add_label(context, overlay, label, matrix, *gap, is_column);
     }
-  } else if(is_gap(shown.m_part)) {
+  } else if(is_grid_gap(shown.m_part)) {
     if(auto gap = get_gap(context, shown, false)) {
       overlay.m_shapes.push_back(
         make_box(matrix, *gap, GAP_FILL, Color(0, 0, 0, 0), 0));
     }
   }
-  if(is_gap(shown.m_part)) {
+  if(is_grid_gap(shown.m_part)) {
     if(auto gap = get_gap(context, shown, false)) {
       add_gap_sides(
         overlay, matrix, *gap, shown.m_part == Part::COLUMN_GAP);

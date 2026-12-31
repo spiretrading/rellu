@@ -9,9 +9,11 @@
 using namespace Rellu;
 
 namespace {
-  bool is_entry(int key) {
+  bool is_entry(const QKeyEvent& event) {
+    auto key = event.key();
     return key == Qt::Key_Return || key == Qt::Key_Enter ||
-      key == Qt::Key_Tab || key == Qt::Key_Backtab;
+      ((key == Qt::Key_Tab || key == Qt::Key_Backtab) &&
+        !(event.modifiers() & Qt::ControlModifier));
   }
 
   QLineEdit* find_line(QWidget& field) {
@@ -40,8 +42,9 @@ namespace {
             event->type() != QEvent::ShortcutOverride) {
           return QObject::eventFilter(watched, event);
         }
-        auto key = static_cast<QKeyEvent*>(event)->key();
-        if(key != Qt::Key_Escape && !is_entry(key)) {
+        auto& key_event = *static_cast<QKeyEvent*>(event);
+        auto key = key_event.key();
+        if(key != Qt::Key_Escape && !is_entry(key_event)) {
           return QObject::eventFilter(watched, event);
         }
         if(event->type() == QEvent::ShortcutOverride) {

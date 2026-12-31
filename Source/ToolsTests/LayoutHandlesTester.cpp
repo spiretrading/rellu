@@ -125,6 +125,63 @@ TEST_SUITE("LayoutHandles") {
     REQUIRE(shapes[1].m_size.m_width == doctest::Approx(39));
   }
 
+  TEST_CASE("padding_hint") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    editor.get_selection().select(board.m_grid);
+    auto& context = tools.get_context();
+    auto tasks = std::vector<std::pair<int, std::function<void ()>>>();
+    context.set_scheduler([&] (auto milliseconds, auto task) {
+      tasks.emplace_back(milliseconds, std::move(task));
+    });
+    auto dismissals = 0;
+    context.set_padding_hint_handler([&] {
+      ++dismissals;
+    });
+    auto count_labels = [&] {
+      return tools.draw().m_images.size();
+    };
+    drag(tools, Point(200, 120), Point(260, 120));
+    REQUIRE(get_grid(document, board.m_grid).m_column_count == 3);
+    REQUIRE(count_labels() == 0);
+    REQUIRE(tasks.empty());
+    context.set_padding_hint_enabled(true);
+    tools.press(make_event(Point(260, 120), Qt::LeftButton, Qt::LeftButton));
+    REQUIRE(count_labels() == 0);
+    tools.move(make_event(Point(320, 120), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(get_grid(document, board.m_grid).m_column_count == 4);
+    REQUIRE(count_labels() == 3);
+    tools.release(make_event(Point(320, 120), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(count_labels() == 3);
+    REQUIRE(tasks.size() == 1);
+    REQUIRE(tasks.back().first == LayoutHandles::HINT_DURATION);
+    drag(tools, Point(210, 140), Point(210, 200));
+    REQUIRE(get_grid(document, board.m_grid).m_row_count == 2);
+    REQUIRE(count_labels() == 1);
+    REQUIRE(tasks.size() == 2);
+    tasks.front().second();
+    REQUIRE(count_labels() == 1);
+    tasks.back().second();
+    REQUIRE(count_labels() == 0);
+    drag(tools, Point(320, 150), Point(380, 150));
+    REQUIRE(count_labels() == 4);
+    editor.get_selection().clear();
+    REQUIRE(count_labels() == 0);
+    editor.get_selection().select(board.m_grid);
+    tools.move(make_event(Point(150, 120), Qt::NoButton, Qt::NoButton));
+    REQUIRE(count_labels() == 0);
+    REQUIRE(context.is_padding_hint_enabled());
+    drag(tools, Point(150, 120), Point(160, 120));
+    REQUIRE(get_grid(document, board.m_grid).m_column_spacing == 30);
+    REQUIRE(!context.is_padding_hint_enabled());
+    REQUIRE(dismissals == 1);
+    drag(tools, Point(380, 150), Point(450, 150));
+    REQUIRE(count_labels() == 0);
+  }
+
   TEST_CASE("grid_gaps") {
     auto document = Document();
     auto transaction = Transaction(document);

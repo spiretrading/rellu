@@ -617,7 +617,9 @@ namespace {
     auto set_animation = [&] (const Animation& animation) {
       properties.set("transition", to_name(animation.m_transition));
       properties.set("duration", animation.m_duration);
-      properties.set("easing", to_name(animation.m_easing));
+      properties.set("easing", animation.m_platform_easing.empty() ?
+        std::string(to_name(animation.m_easing)) :
+        animation.m_platform_easing);
     };
     auto action = "artboard-transition";
     if(auto transition =

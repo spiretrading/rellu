@@ -98,6 +98,21 @@ TEST_SUITE("FontLibrary") {
       std::filesystem::path(RELLU_FONTS_DIRECTORY));
   }
 
+  TEST_CASE("prepared_library") {
+    prepare_default_font_library();
+    prepare_default_font_library();
+    auto& library = get_default_font_library();
+    auto faces = library.get_faces();
+    auto expected =
+      FontLibrary(library.get_directories(), library.get_files()).get_faces();
+    REQUIRE(!faces.empty());
+    REQUIRE(std::ranges::equal(faces, expected,
+      [] (const auto& left, const auto& right) {
+        return left.m_path == right.m_path &&
+          left.m_index == right.m_index && left.m_instance == right.m_instance;
+      }));
+  }
+
   TEST_CASE("character_fallback") {
     auto fallback = get_library().find_fallback(U'\u2192', make_names(400));
     REQUIRE(fallback.m_typeface);

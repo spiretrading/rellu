@@ -167,6 +167,13 @@ namespace Rellu {
   };
 
   /**
+   * Returns the workspace Ctrl+Tab switches to, going back and forth between
+   * Design and Prototype.
+   * @param workspace The current workspace.
+   */
+  Workspace get_next_workspace(Workspace workspace);
+
+  /**
    * Formats a zoom as a percentage the way XD's zoom field shows it, with
    * one decimal when the percentage is not whole, such as 30.6%, rounding
    * the zoom held in single precision as XD holds it.
