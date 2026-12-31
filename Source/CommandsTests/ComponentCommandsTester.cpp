@@ -4914,6 +4914,67 @@ TEST_SUITE("ComponentCommands") {
       added[0], added[3], added[1], added[2], added[4], added[5]});
   }
 
+  TEST_CASE("interactions_of_several_instances_in_another_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instances = std::vector<NodeId>();
+    for(auto i = 1; i != 4; ++i) {
+      instances.push_back(
+        add_instance(history, component, parts.m_artboard, 200, 50 * i));
+    }
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "On", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto added = std::vector<Interaction>();
+    {
+      auto transaction = Transaction(document);
+      auto add = [&] (const NodeId& owner) {
+        auto action = ArtboardTransition();
+        action.m_destination = parts.m_artboard;
+        added.push_back(Interaction(
+          generate_node_id(), owner, TapTrigger(), action));
+        transaction.add_interaction(added.back());
+      };
+      for(auto i = std::size_t(0); i != 2; ++i) {
+        add(parts.m_artboard);
+        for(auto& instance : instances) {
+          add(document.get(instance).m_children[i]);
+          add(instance);
+        }
+      }
+      transaction.commit();
+    }
+    auto get_added = [&] {
+      auto interactions = std::vector<Interaction>();
+      for(auto& interaction : document.get_prototype().m_interactions) {
+        if(std::ranges::contains(
+            added, interaction.m_id, &Interaction::m_id)) {
+          interactions.push_back(interaction);
+        }
+      }
+      return interactions;
+    };
+    REQUIRE(get_added() == added);
+    auto expected = std::vector{added[0], added[2], added[3], added[4],
+      added[6], added[7], added[9], added[10], added[11], added[13],
+      added[5], added[12], added[1], added[8]};
+    auto switched = std::vector{instances[2], instances[0]};
+    require_undoable(history,
+      std::make_unique<SetInstanceStateCommand>(switched, state));
+    REQUIRE(get_added() == expected);
+    for(auto& instance : switched) {
+      REQUIRE(get_role(document, instance).m_states.size() == 1);
+    }
+    require_undoable(history,
+      std::make_unique<SetInstanceStateCommand>(switched, StateId()));
+    REQUIRE(get_added() == expected);
+    require_undoable(history,
+      std::make_unique<SetInstanceStateCommand>(switched, state));
+    REQUIRE(get_added() == expected);
+  }
+
   TEST_CASE("stored_state") {
     auto document = Document();
     auto parts = build_parts(document);

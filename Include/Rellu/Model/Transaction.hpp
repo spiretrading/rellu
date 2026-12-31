@@ -252,6 +252,14 @@ namespace Rellu {
         const std::unordered_set<NodeId>& owners);
 
       /**
+       * Removes the interactions of a set of nodes.
+       * @param owners The ids of the nodes owning the interactions.
+       * @return The removed interactions in stored order.
+       */
+      std::vector<Interaction> take_interactions(
+        const std::unordered_set<NodeId>& owners);
+
+      /**
        * Sets the artboard the prototype starts on.
        * @param artboard The artboard's id, or nil to unset it.
        */

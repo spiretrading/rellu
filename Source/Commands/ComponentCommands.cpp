@@ -373,21 +373,97 @@ namespace {
     return role.m_state;
   }
 
-  std::unordered_set<InteractionId> find_inherited(
-      const Document& document, const NodeId& id,
-      const Component& component) {
+  std::vector<InteractionId> find_component_interactions(
+      const Document& document, const Component& component) {
     auto trees = std::unordered_set<NodeId>({component.m_master});
     for(auto& state : component.m_states) {
       trees.insert(state.m_tree);
     }
-    auto inherited = std::unordered_set<InteractionId>();
+    auto interactions = std::vector<InteractionId>();
     for(auto& interaction : document.get_prototype().m_interactions) {
       if(trees.contains(interaction.m_owner)) {
-        inherited.insert(derive_inherited_id(interaction.m_id, id));
+        interactions.push_back(interaction.m_id);
       }
+    }
+    return interactions;
+  }
+
+  std::unordered_set<InteractionId> derive_inherited(
+      const std::vector<InteractionId>& interactions, const NodeId& id) {
+    auto inherited = std::unordered_set<InteractionId>();
+    for(auto& interaction : interactions) {
+      inherited.insert(derive_inherited_id(interaction, id));
     }
     return inherited;
   }
+
+  class StateSources {
+    public:
+      explicit StateSources(const Document& document)
+        : m_document(&document),
+          m_finder(document) {}
+
+      const SourceFinder& get_finder() const {
+        return m_finder;
+      }
+
+      const std::unordered_map<NodeId, NodeId>& load_masters(
+          const ComponentId& id, const Component& component) {
+        auto entry = m_masters.find(id);
+        if(entry == m_masters.end()) {
+          entry = m_masters.emplace(
+            id, std::unordered_map<NodeId, NodeId>()).first;
+          for(auto& state : component.m_states) {
+            if(m_document->find(state.m_tree)) {
+              auto nodes = std::vector<NodeId>();
+              collect(*m_document, state.m_tree, nodes);
+              nodes.erase(nodes.begin());
+              entry->second.merge(m_finder.find(state.m_tree, nodes));
+            }
+          }
+        }
+        return entry->second;
+      }
+
+      const std::vector<InteractionId>& load_interactions(
+          const ComponentId& id, const Component& component) {
+        auto entry = m_interactions.find(id);
+        if(entry == m_interactions.end()) {
+          entry = m_interactions.emplace(
+            id, find_component_interactions(*m_document, component)).first;
+        }
+        return entry->second;
+      }
+
+      void hold(const NodeId& instance, Interaction interaction) {
+        m_held[instance].push_back(std::move(interaction));
+      }
+
+      void hold(const std::vector<NodeId>& instances) {
+        for(auto& instance : instances) {
+          m_held.try_emplace(instance);
+        }
+      }
+
+      const std::vector<Interaction>* find_held(const NodeId& instance) const {
+        auto entry = m_held.find(instance);
+        return entry == m_held.end() ? nullptr : &entry->second;
+      }
+
+      void clear() {
+        m_masters.clear();
+        m_interactions.clear();
+      }
+
+    private:
+      const Document* m_document;
+      SourceFinder m_finder;
+      std::unordered_map<ComponentId, std::unordered_map<NodeId, NodeId>>
+        m_masters;
+      std::unordered_map<ComponentId, std::vector<InteractionId>>
+        m_interactions;
+      std::unordered_map<NodeId, std::vector<Interaction>> m_held;
+  };
 
   bool differs_from_sources(const Document& document, const NodeId& id,
       const std::vector<NodeId>& nodes, bool is_following,
@@ -426,7 +502,7 @@ namespace {
   }
 
   bool has_unrecorded_changes(const Document& document, const NodeId& id,
-      bool is_following, const SourceFinder& finder) {
+      bool is_following, StateSources& sources) {
     if(!is_on_canvas_tree(document, id)) {
       return false;
     }
@@ -439,7 +515,8 @@ namespace {
     auto nodes = std::vector<NodeId>();
     collect(document, id, nodes);
     nodes.erase(nodes.begin());
-    if(differs_from_sources(document, id, nodes, is_following, finder)) {
+    if(differs_from_sources(
+        document, id, nodes, is_following, sources.get_finder())) {
       return true;
     }
     auto layers = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
@@ -456,7 +533,9 @@ namespace {
     }
     auto inherited =
       std::unordered_map<NodeId, std::unordered_set<InteractionId>>();
-    for(auto& interaction : document.get_prototype().m_interactions) {
+    auto held = sources.find_held(id);
+    for(auto& interaction :
+        held ? *held : document.get_prototype().m_interactions) {
       auto& owner = interaction.m_owner;
       if(!layers.contains(owner)) {
         continue;
@@ -467,8 +546,9 @@ namespace {
       }
       auto entry = inherited.find(owner);
       if(entry == inherited.end()) {
-        entry = inherited.emplace(owner, find_inherited(document, owner,
-          get_component(document, role->m_component))).first;
+        entry = inherited.emplace(owner, derive_inherited(
+          sources.load_interactions(role->m_component,
+            get_component(document, role->m_component)), owner)).first;
       }
       if(!entry->second.contains(interaction.m_id)) {
         return true;
@@ -478,14 +558,15 @@ namespace {
   }
 
   bool has_own_changes(const Document& document, const NodeId& id,
-      bool is_following, const SourceFinder& finder) {
+      bool is_following, StateSources& sources) {
     return has_overrides(document, id) ||
-      has_unrecorded_changes(document, id, is_following, finder);
+      has_unrecorded_changes(document, id, is_following, sources);
   }
 
-  bool is_state_kept(const Document& document, const NodeId& id) {
+  bool is_state_kept(
+      const Document& document, StateSources& sources, const NodeId& id) {
     return !is_on_canvas_tree(document, id) ||
-      has_own_changes(document, id, false, SourceFinder(document));
+      has_own_changes(document, id, false, sources);
   }
 
   void rekey_root(Overrides& overrides, const NodeId& from, const NodeId& to) {
@@ -528,45 +609,6 @@ namespace {
       return document.find(interaction.m_owner);
     });
   }
-
-  class StateSources {
-    public:
-      explicit StateSources(const Document& document)
-        : m_document(&document),
-          m_finder(document) {}
-
-      const SourceFinder& get_finder() const {
-        return m_finder;
-      }
-
-      const std::unordered_map<NodeId, NodeId>& load_masters(
-          const ComponentId& id, const Component& component) {
-        auto entry = m_masters.find(id);
-        if(entry == m_masters.end()) {
-          entry = m_masters.emplace(
-            id, std::unordered_map<NodeId, NodeId>()).first;
-          for(auto& state : component.m_states) {
-            if(m_document->find(state.m_tree)) {
-              auto nodes = std::vector<NodeId>();
-              collect(*m_document, state.m_tree, nodes);
-              nodes.erase(nodes.begin());
-              entry->second.merge(m_finder.find(state.m_tree, nodes));
-            }
-          }
-        }
-        return entry->second;
-      }
-
-      void clear() {
-        m_masters.clear();
-      }
-
-    private:
-      const Document* m_document;
-      SourceFinder m_finder;
-      std::unordered_map<ComponentId, std::unordered_map<NodeId, NodeId>>
-        m_masters;
-  };
 
   void edit_outer_overrides(const Document& document,
       Transaction& transaction, const NodeId& instance, auto edit) {
@@ -648,8 +690,8 @@ namespace {
         is_switched = is_switched && !m_role.m_is_main;
         auto is_carried = keeps_overrides && !is_switched;
         auto is_kept = is_switched &&
-          has_own_changes(*m_document, m_instance, !canonical.is_nil(),
-            m_sources->get_finder());
+          has_own_changes(
+            *m_document, m_instance, !canonical.is_nil(), *m_sources);
         auto new_state = state;
         if(new_state == m_component->m_default_state) {
           new_state = StateId();
@@ -730,7 +772,11 @@ namespace {
           }
         }
         auto subtree = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
-        m_interactions = m_transaction->find_interactions(subtree);
+        if(auto held = m_sources->find_held(m_instance)) {
+          m_interactions = *held;
+        } else {
+          m_interactions = m_transaction->find_interactions(subtree);
+        }
         auto active = is_kept ?
           take_children(*m_document, m_instance) : std::vector<Layer>();
         auto children =
@@ -1191,24 +1237,33 @@ namespace {
     return false;
   }
 
+  const ComponentState* find_stored_state(const Document& document,
+      const Component& component, const ComponentInstance& role,
+      const StateId& state) {
+    auto target = state.is_nil() ? component.m_default_state : state;
+    auto stored = std::ranges::find_if(role.m_states,
+      [&] (const auto& candidate) {
+        return candidate.m_id == target && document.find(candidate.m_tree);
+      });
+    return stored == role.m_states.end() ? nullptr : &*stored;
+  }
+
   bool restore_state(const Document& document, Transaction& transaction,
-      const NodeId& id, const StateId& state) {
+      StateSources& sources, const NodeId& id, const StateId& state) {
     auto role = *get_instance_role(document.get(id));
     if(role.m_is_main) {
       return false;
     }
     auto& component = get_component(document, role.m_component);
     auto target = state.is_nil() ? component.m_default_state : state;
-    auto stored = std::ranges::find_if(role.m_states,
-      [&] (const auto& candidate) {
-        return candidate.m_id == target && document.find(candidate.m_tree);
-      });
-    if(stored == role.m_states.end()) {
+    auto stored = find_stored_state(document, component, role, state);
+    if(!stored) {
       return false;
     }
     auto record = *stored;
-    role.m_states.erase(stored);
-    auto is_kept = is_state_kept(document, id);
+    role.m_states.erase(
+      role.m_states.begin() + (stored - role.m_states.data()));
+    auto is_kept = is_state_kept(document, sources, id);
     auto header = document.get(id).m_header;
     auto tree_header = document.get(record.m_tree).m_header;
     auto group = *document.get(id).get_group();
@@ -1220,7 +1275,9 @@ namespace {
     collect(document, id, nodes);
     collect(document, record.m_tree, nodes);
     auto subtree = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
-    auto interactions = transaction.find_interactions(subtree);
+    auto held = sources.find_held(id);
+    auto interactions =
+      held ? *held : transaction.find_interactions(subtree);
     auto active = take_children(document, id);
     auto shown = take_children(document, record.m_tree);
     for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
@@ -1298,6 +1355,65 @@ namespace {
     return true;
   }
 
+  bool restore_state(const Document& document, Transaction& transaction,
+      const NodeId& id, const StateId& state) {
+    auto sources = StateSources(document);
+    return restore_state(document, transaction, sources, id, state);
+  }
+
+  void hold_interactions(const Document& document, Transaction& transaction,
+      StateSources& sources, const std::vector<NodeId>& instances,
+      const StateId& state) {
+    if(instances.size() < 2) {
+      return;
+    }
+    auto selected =
+      std::unordered_set<NodeId>(instances.begin(), instances.end());
+    auto roots = std::unordered_map<NodeId, NodeId>();
+    auto switched = std::vector<NodeId>();
+    for(auto& id : instances) {
+      auto& node = document.get(id);
+      auto& role = *get_instance_role(node);
+      if(role.m_is_main || !is_on_canvas_tree(document, id)) {
+        return;
+      }
+      for(auto parent = node.m_parent; !parent.is_nil();
+          parent = document.get(parent).m_parent) {
+        if(selected.contains(parent)) {
+          return;
+        }
+      }
+      auto& component = get_component(document, role.m_component);
+      auto target = state.is_nil() ? component.m_default_state : state;
+      if(get_shown_state(component, role) == target) {
+        continue;
+      }
+      switched.push_back(id);
+      roots.emplace(id, id);
+      if(auto stored = find_stored_state(document, component, role, state)) {
+        roots.emplace(stored->m_tree, id);
+      }
+    }
+    auto hosts = std::unordered_map<NodeId, NodeId>();
+    auto owners = std::unordered_set<NodeId>();
+    for(auto& interaction : document.get_prototype().m_interactions) {
+      auto& owner = interaction.m_owner;
+      for(auto parent = document.get(owner).m_parent; !parent.is_nil();
+          parent = document.get(parent).m_parent) {
+        if(auto root = roots.find(parent); root != roots.end()) {
+          hosts.emplace(owner, root->second);
+          owners.insert(owner);
+          break;
+        }
+      }
+    }
+    sources.hold(switched);
+    for(auto& interaction : transaction.take_interactions(owners)) {
+      auto host = hosts.at(interaction.m_owner);
+      sources.hold(host, std::move(interaction));
+    }
+  }
+
   NodeId find_canonical(
       const Document& document, const NodeId& id, const StateId& state) {
     auto& role = *get_instance_role(document.get(id));
@@ -1347,8 +1463,8 @@ namespace {
         parent && parent->get_reference()) {
       materialize_reference(document, transaction, node.m_parent);
     }
-    auto inherited = find_inherited(
-      document, id, get_component(document, role.m_component));
+    auto inherited = derive_inherited(find_component_interactions(
+      document, get_component(document, role.m_component)), id);
     auto interactions = std::vector<Interaction>();
     for(auto& interaction : document.get_prototype().m_interactions) {
       if(interaction.m_owner == id && !inherited.contains(interaction.m_id)) {
@@ -1926,6 +2042,7 @@ void SetInstanceStateCommand::apply(
     }
   }
   auto sources = StateSources(document);
+  hold_interactions(document, transaction, sources, instances, m_state);
   for(auto& id : instances) {
     auto role = *get_instance_role(document.get(id));
     auto& component = get_component(document, role.m_component);
@@ -1940,7 +2057,7 @@ void SetInstanceStateCommand::apply(
         role.m_state == component.m_default_state && state.is_nil()) {
       continue;
     }
-    if(restore_state(document, transaction, id, state)) {
+    if(restore_state(document, transaction, sources, id, state)) {
       continue;
     }
     auto rebuild = Rebuild(document, transaction, sources, id);
@@ -1954,10 +2071,10 @@ void SetInstanceStateCommand::apply(
 void Rellu::follow_instance_state(const Document& document,
     Transaction& transaction, const NodeId& copy, const NodeId& canonical) {
   auto state = get_instance_role(document.get(canonical))->m_state;
-  if(restore_state(document, transaction, copy, state)) {
+  auto sources = StateSources(document);
+  if(restore_state(document, transaction, sources, copy, state)) {
     return;
   }
-  auto sources = StateSources(document);
   auto rebuild = Rebuild(document, transaction, sources, copy);
   rebuild.run(state, true, canonical, true);
 }
