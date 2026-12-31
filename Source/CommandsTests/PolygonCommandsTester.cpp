@@ -69,6 +69,32 @@ TEST_SUITE("PolygonCommands") {
     REQUIRE(square.m_header.m_transform.m_tx == 16.5);
   }
 
+  TEST_CASE("make_heart") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto transaction = Transaction(document);
+    auto shape = Shape();
+    shape.m_geometry = PolygonShape(3, Size(92, 120));
+    auto polygon = transaction.append(scene.m_artboard,
+      make_header("Polygon", make_translation(10, 20)), shape);
+    transaction.commit();
+    auto history = History(document);
+    require_undoable(history,
+      std::make_unique<MakeHeartCommand>(std::vector{polygon, scene.m_group}));
+    REQUIRE(history.get_undo_label() == "Heart Shape");
+    auto& path = std::get<PathShape>(
+      document.get(polygon).get_shape()->m_geometry);
+    REQUIRE(path.m_path->get_segments().size() == 6);
+    auto bounds = get_bounds(*path.m_path);
+    REQUIRE(std::abs(bounds.m_x) < 1e-9);
+    REQUIRE(std::abs(bounds.m_y) < 1e-9);
+    REQUIRE(bounds.m_width == doctest::Approx(92));
+    REQUIRE(bounds.m_height == doctest::Approx(84));
+    auto& matrix = document.get(polygon).m_header.m_transform;
+    REQUIRE(matrix.m_tx == 10);
+    REQUIRE(matrix.m_ty == 38);
+  }
+
   TEST_CASE("star_ratio") {
     auto document = Document();
     auto scene = build_scene(document);
