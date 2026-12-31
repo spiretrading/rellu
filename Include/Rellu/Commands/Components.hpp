@@ -409,8 +409,8 @@ namespace Rellu {
    *        whose sources the layout changed are added to this set.
    * @param fitted Set to the padded groups of instances and states holding
    *        a background of their own whose source the layout changed, and to
-   *        their stacks holding items that can't take the places the layout
-   *        gave their sources.
+   *        their stacks holding items of their own or items that can't take
+   *        the places the layout gave their sources.
    * @return <code>true</code> iff anything changed.
    */
   bool refresh_component_layouts(Document& document, ChangeSet& changes,

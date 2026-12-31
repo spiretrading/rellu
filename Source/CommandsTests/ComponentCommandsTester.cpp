@@ -13566,6 +13566,89 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("own_layer_after_last_item_grown_in_main") {
+    enum class Growth { SPACING, HANDLE, HEIGHT };
+    for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
+      for(auto growth : {Growth::SPACING, Growth::HANDLE, Growth::HEIGHT}) {
+        auto is_vertical = orientation == Orientation::VERTICAL;
+        CAPTURE(is_vertical);
+        CAPTURE(static_cast<int>(growth));
+        auto place = [&] (double value) {
+          return is_vertical ?
+            make_translation(0, value) : make_translation(value, 0);
+        };
+        auto document = Document();
+        auto parts = build_parts(document);
+        auto card = NodeId();
+        auto list = NodeId();
+        auto last = NodeId();
+        {
+          auto transaction = Transaction(document);
+          card = transaction.append(parts.m_artboard,
+            make_header("Card", make_translation(20, 20)), Group());
+          list = transaction.append(card, make_header("List"), Group());
+          last = transaction.append(list, make_header("Last", place(30)),
+            make_rectangle_shape(26, 22));
+          transaction.append(
+            list, make_header("First"), make_rectangle_shape(26, 22));
+          transaction.commit();
+          document.clear_history();
+        }
+        auto history = History(document);
+        history.execute(std::make_unique<SetStackCommand>(
+          std::vector{list}, orientation, estimate_text_bounds));
+        if(growth != Growth::HEIGHT) {
+          last = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+            std::make_unique<RepeatGridCommand>(
+              std::vector{last}))).get_grid();
+          history.execute(std::make_unique<ResizeRepeatGridCommand>(
+            last, is_vertical ? Size(26, 110) : Size(120, 22)));
+        }
+        auto component = make_component(history, card);
+        auto instance =
+          add_instance(history, component, parts.m_artboard, 400, 20);
+        auto copy = find_copy(
+          document, instance, get_master_node(document, card, last));
+        auto parent = document.get(copy).m_parent;
+        edit(history, parent, std::make_unique<InsertNodeCommand>("Insert",
+          parent, make_header("Own"), make_rectangle_shape(6, 6)));
+        auto own = document.get(parent).m_children.back();
+        edit(history, own, std::make_unique<ArrangeCommand>(
+          std::vector{own}, Arrangement::SEND_TO_BACK));
+        refer(document, copy);
+        refer_with_layers(document, parent);
+        document.clear_history();
+        auto editing = History(document);
+        auto get_gap = [&] {
+          auto item = *get_world_bounds(document, copy);
+          auto after = *get_world_bounds(document, own);
+          return is_vertical ? after.get_top() - item.get_bottom() :
+            after.get_left() - item.get_right();
+        };
+        auto gap = get_gap();
+        auto place_before = *get_world_bounds(document, own);
+        if(growth == Growth::SPACING) {
+          auto& repetition =
+            *find_rendered_node(document, last)->get_group()->m_repeat_grid;
+          auto spacing = is_vertical ?
+            repetition.m_row_spacing : repetition.m_column_spacing;
+          require_undoable(
+            editing, std::make_unique<SetRepeatGridSpacingCommand>(
+              std::vector{last}, orientation, spacing + 8));
+        } else if(growth == Growth::HANDLE) {
+          require_undoable(editing, std::make_unique<ResizeRepeatGridCommand>(
+            last, is_vertical ? Size(26, 190) : Size(200, 22)));
+        } else {
+          require_undoable(editing, make_bounds_command(document, last,
+            is_vertical ? Rect(0, 0, 26, 52) : Rect(0, 0, 56, 22),
+            estimate_text_bounds));
+        }
+        REQUIRE(get_gap() == doctest::Approx(gap));
+        REQUIRE(*get_world_bounds(document, own) != place_before);
+      }
+    }
+  }
+
   TEST_CASE("own_background_fits_content_changed_in_main") {
     enum class Edit {
       HIDE,

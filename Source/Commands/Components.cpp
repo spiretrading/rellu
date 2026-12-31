@@ -3370,6 +3370,57 @@ namespace {
         }
       }
 
+      std::unordered_set<NodeId> find_extended(
+          const std::unordered_set<NodeId>& stacks) {
+        struct Job {
+          Context m_context;
+          std::vector<NodeId> m_extended;
+        };
+        auto trees = std::unordered_set<NodeId>();
+        for(auto& stack : stacks) {
+          auto node = m_document->find(stack);
+          auto group = node ? node->get_group() : nullptr;
+          if(group && group->m_stack) {
+            if(auto tree = find_tree(stack); is_definition(tree)) {
+              trees.insert(tree);
+            }
+          }
+        }
+        auto jobs = std::vector<Job>();
+        for(auto& tree : trees) {
+          for(auto& dependent : get_dependents(tree)) {
+            if(dependent.m_kind != ContextKind::MAIN) {
+              jobs.push_back(Job(dependent, std::vector<NodeId>()));
+            }
+          }
+        }
+        std::for_each(std::execution::par, jobs.begin(), jobs.end(),
+          [&] (auto& job) {
+            auto nodes = std::vector<NodeId>();
+            collect_synced(*m_document, job.m_context.m_root, nodes);
+            std::ranges::copy_if(nodes, std::back_inserter(job.m_extended),
+              [&] (const auto& id) {
+                return !stacks.contains(id) &&
+                  holds_own_item(job.m_context, id) &&
+                  stacks.contains(get_source(job.m_context, id));
+              });
+          });
+        auto extended = std::unordered_set<NodeId>();
+        for(auto& job : jobs) {
+          extended.insert(job.m_extended.begin(), job.m_extended.end());
+        }
+        return extended;
+      }
+
+      bool holds_own_item(const Context& context, const NodeId& stack) const {
+        auto& children = m_document->get(stack).m_children;
+        return !children.empty() && std::any_of(
+          children.begin(), children.end() - 1, [&] (const auto& child) {
+            return !m_document->get(child).get_reference() &&
+              get_source(context, child).is_nil();
+          });
+      }
+
       bool is_moved_along_stack(
           const NodeId& id, const NodeId& source) const {
         auto axis = find_stack_axis(id);
@@ -12035,6 +12086,12 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
       refresh.follow_placements(placements, stacks);
       fitted = refresh.get_fitted();
     }));
+  if(std::ranges::any_of(stacks, [&] (const auto& id) {
+        return document.find(id) &&
+          is_definition(document, find_root(document, id));
+      })) {
+    fitted.merge(Refresh(document, nullptr).find_extended(stacks));
+  }
   if(!backgrounds.empty()) {
     fitted.merge(
       Refresh(document, nullptr).find_fitted(std::move(backgrounds)));
