@@ -2147,13 +2147,21 @@ TEST_SUITE("ComponentCommands") {
     require_length(5);
     history.seal();
     history.execute(rewrite(u"B"));
-    REQUIRE(get_runs().size() == 1);
+    REQUIRE(get_runs() == std::vector{runs[0]});
+    require_xd_form(document);
     history.merge(rewrite(u"Back"));
     require_length(3);
     REQUIRE(history.undo());
     require_length(5);
     REQUIRE(history.redo());
     require_length(3);
+    history.seal();
+    history.execute(rewrite(u"B"));
+    REQUIRE(get_runs() == std::vector{runs[0]});
+    REQUIRE(history.undo());
+    require_length(3);
+    REQUIRE(history.redo());
+    REQUIRE(get_runs() == std::vector{runs[0]});
   }
 
   TEST_CASE("partly_styled_text_in_repeat_grid") {

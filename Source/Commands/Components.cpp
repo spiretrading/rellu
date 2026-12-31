@@ -1054,7 +1054,7 @@ namespace {
     }
     auto runs = text->m_runs;
     fit_runs(runs, after->m_content->size());
-    if(runs.size() != text->m_runs.size() || runs == after->m_runs) {
+    if(after->m_content->empty() || runs == after->m_runs) {
       return;
     }
     auto previous_text = previous ? previous->get_text() : nullptr;

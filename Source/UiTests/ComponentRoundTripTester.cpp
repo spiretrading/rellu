@@ -3316,6 +3316,20 @@ TEST_SUITE("ComponentRoundTrip") {
       auto reopened_editor = Editor(reopened);
       change(reopened, reopened_editor, false);
       require_round_trip(reopened);
+      auto main = find_label(reopened, group);
+      auto run = reopened.get(label).get_text()->m_runs.front();
+      for(auto& content : {u"A", u"Another"}) {
+        auto text = *reopened.get(main).get_text();
+        text.m_content = Shared<std::u16string>(content);
+        text.m_runs = std::vector{
+          TextRun(text.m_content->size(), text.m_base_style)};
+        text.m_layout = std::nullopt;
+        execute(
+          reopened_editor, main, std::make_unique<EditTextCommand>(main, text));
+        run.m_length = text.m_content->size();
+        REQUIRE(reopened.get(label).get_text()->m_runs == std::vector{run});
+        require_round_trip(reopened);
+      }
     }
   }
 
