@@ -250,6 +250,13 @@ namespace {
       std::abs(left.m_height - right.m_height) <= tolerance;
   }
 
+  bool is_near(const Margins& left, const Margins& right) {
+    return is_near(left.m_top, right.m_top) &&
+      is_near(left.m_right, right.m_right) &&
+      is_near(left.m_bottom, right.m_bottom) &&
+      is_near(left.m_left, right.m_left);
+  }
+
   bool is_near(const Matrix& left, const Matrix& right) {
     return is_near(left.m_a, right.m_a) && is_near(left.m_b, right.m_b) &&
       is_near(left.m_c, right.m_c) && is_near(left.m_d, right.m_d) &&
@@ -1597,8 +1604,8 @@ namespace {
     return main;
   }
 
-  bool follow_main_padding(
-      Context& context, const LayoutOptions& options, const NodeId& id) {
+  bool follow_main_padding(Context& context, const Originals& originals,
+      const LayoutOptions& options, const NodeId& id) {
     if(options.m_padded.contains(id)) {
       return false;
     }
@@ -1614,6 +1621,12 @@ namespace {
       }
       drop_background(context, id, document.get(id).m_children.front());
       return true;
+    }
+    auto original = find_original_group(
+      context, originals, find_original(context, originals, main));
+    if(original && original->m_padding && is_near(
+        original->m_padding->m_padding, *padding)) {
+      return false;
     }
     auto payload = *document.get(id).get_group();
     if(payload.m_padding->m_padding != *padding) {
@@ -4466,7 +4479,7 @@ namespace {
         } else if(payload.m_padding && entry.m_is_changed) {
           if(is_background_edited(context, originals, options, id)) {
             derive_padding(context, id);
-          } else if(!follow_main_padding(context, options, id) &&
+          } else if(!follow_main_padding(context, originals, options, id) &&
               !is_rotation_followed(context, originals, options, id)) {
             arrange_padding(context, id,
               baseline != baselines.end() ? &baseline->second : nullptr);

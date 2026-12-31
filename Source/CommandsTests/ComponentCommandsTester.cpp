@@ -2710,6 +2710,99 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("own_padding_kept_when_main_background_and_content_move") {
+    for(auto [is_placed, is_overflowing] : {std::pair(false, false),
+        std::pair(true, false), std::pair(true, true)}) {
+      auto document = Document();
+      auto view = NodeId();
+      auto button = NodeId();
+      {
+        auto transaction = Transaction(document);
+        view = transaction.append(NodeId(), make_header("View"), Group());
+        transaction.append(view, make_header("Panel",
+          make_translation(0, 70)), make_rectangle_shape(280, 148));
+        auto group = Group();
+        group.m_padding = Padding(Margins(8, 70, 14, 70), true, true);
+        button = transaction.append(view, make_header("Button"), group);
+        transaction.append(button, make_header("Box"),
+          make_rectangle_shape(280, 70));
+        auto content = transaction.append(
+          button, make_header("Content", make_translation(70, 8)), Group());
+        transaction.append(
+          content, make_header("Icon"), make_rectangle_shape(120, 48));
+        transaction.append(content, make_header("Arrow",
+          make_translation(129, 23)), make_rectangle_shape(11, 7));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, view);
+      auto copy = add_instance(history, component, NodeId(), 0, 300);
+      auto nested = document.get_children(copy).back();
+      auto content = document.get_children(nested).back();
+      auto arrow = document.get_children(content).back();
+      edit(history, arrow, std::make_unique<SetVisibilityCommand>(
+        std::vector{arrow}, false));
+      for(auto side : {PaddingSide::LEFT, PaddingSide::RIGHT}) {
+        edit(history, nested, std::make_unique<SetPaddingValueCommand>(
+          std::vector{nested}, side, 80, estimate_text_bounds));
+      }
+      if(is_overflowing) {
+        auto panel = document.get_children(copy).front();
+        edit(history, panel, std::make_unique<SetVisibilityCommand>(
+          std::vector{panel}, false));
+        edit(history, panel, std::make_unique<TranslateCommand>(
+          std::vector{panel}, Point(10, 0)));
+        auto role = get_role(document, copy);
+        role.m_overflow = Margins(0, -10, -148, 10);
+        role.m_size = Size(280, 70);
+        auto group = *document.get(copy).get_group();
+        group.m_component_instance = role;
+        auto transaction = Transaction(document);
+        transaction.replace_payload(copy, group);
+        transaction.commit();
+      }
+      if(is_placed) {
+        refer_with_layers(document, content);
+        auto transaction = Transaction(document);
+        auto reference = *document.get(content).get_reference();
+        reference.m_transform = make_translation(80, 8);
+        transaction.replace_payload(content, reference);
+        auto header =
+          document.get(document.get_children(nested).front()).m_header;
+        header.m_transform = Matrix();
+        transaction.replace_header(header);
+        transaction.commit();
+      }
+      auto measure = [&] {
+        auto bounds = std::vector<Rect>();
+        for(auto& layer : document.get_children(nested)) {
+          bounds.push_back(*get_world_bounds(document, layer));
+        }
+        return bounds;
+      };
+      auto left = is_placed ? 0 : -10;
+      auto before = std::vector{
+        Rect(left, 300, 280, 70), Rect(left + 80, 308, 120, 48)};
+      auto after = std::vector{
+        Rect(left + 7, 303, 280, 70), Rect(left + 87, 311, 120, 48)};
+      REQUIRE(measure() == before);
+      if(is_overflowing) {
+        after = before;
+      }
+      auto layers = document.get_children(button);
+      edit(history, layers.front(),
+        std::make_unique<TranslateCommand>(layers, Point(7, 3)));
+      REQUIRE(measure() == after);
+      auto& padding = resolve_node(document, nested).get_group()->m_padding;
+      REQUIRE(padding->m_padding == Margins(8, 80, 14, 80));
+      history.undo();
+      REQUIRE(measure() == before);
+      history.redo();
+      REQUIRE(measure() == after);
+    }
+  }
+
   TEST_CASE("nested_background_moved_out") {
     auto document = Document();
     auto artboard = NodeId();

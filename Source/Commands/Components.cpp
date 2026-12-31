@@ -8053,8 +8053,10 @@ namespace {
             follow_plain(context, id, source, values->m_header.m_transform);
         }
         if(!followed) {
-          followed = is_in_other_frame(context, id, source) &&
-              is_in_padding(id) ?
+          followed = is_in_padding(id) &&
+              (is_in_other_frame(context, id, source) ||
+                contains(get_overridden(context, node.m_parent),
+                  "contentPadding")) ?
             follow_framed(id, source, values->m_header.m_transform) :
             follow_stacked(id, source, values->m_header.m_transform);
         }
@@ -9225,6 +9227,26 @@ namespace {
           group->m_padding->m_is_content_aware;
       }
 
+      Matrix find_padding_offset(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto& parent = m_document->get(id).m_parent;
+        if(!is_in_padding(id) || is_background(id) ||
+            !contains(get_overridden(context, parent), "contentPadding")) {
+          return Matrix();
+        }
+        auto original =
+          resolve(*m_document, m_document->get(source).m_parent);
+        auto group = original ? original->get_group() : nullptr;
+        if(!group || !group->m_padding) {
+          return Matrix();
+        }
+        auto resolved = resolve(*m_document, parent);
+        auto& own = resolved->get_group()->m_padding->m_padding;
+        auto& padding = group->m_padding->m_padding;
+        return make_translation(
+          own.m_left - padding.m_left, own.m_top - padding.m_top);
+      }
+
       std::optional<Matrix> follow_framed(const NodeId& id,
           const NodeId& source, const Matrix& transform) const {
         auto previous = lookup_unchanged(source);
@@ -9349,7 +9371,9 @@ namespace {
             placed.m_header.m_transform *
             make_translation(-shift.m_x, -shift.m_y));
         auto current = get_transform(*m_document, id);
-        if(is_near(transform, current)) {
+        if(is_near(transform, current) ||
+            is_near(find_padding_offset(context, id, source) * transform,
+              current)) {
           transform = current;
         }
         auto target = m_document->get(id);
