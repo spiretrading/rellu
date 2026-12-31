@@ -705,7 +705,15 @@ namespace {
           });
         order.insert(position, item);
       }
-      entries = std::move(order);
+      auto get_shown = [&] (auto items) {
+        std::erase_if(items, [&] (const auto& item) {
+          return !bounds.contains(item);
+        });
+        return items;
+      };
+      if(get_shown(order) != get_shown(entries)) {
+        entries = std::move(order);
+      }
     }
     auto desired = std::vector<NodeId>();
     if(!background.is_nil()) {

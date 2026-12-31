@@ -15148,6 +15148,51 @@ TEST_SUITE("ComponentCommands") {
     require_places(hidden, {9, 0});
   }
 
+  TEST_CASE("item_moved_across_stack_beside_hidden_item") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto stack = NodeId();
+    auto hidden = NodeId();
+    auto first = NodeId();
+    {
+      auto transaction = Transaction(document);
+      stack = transaction.append(parts.m_artboard,
+        make_header("Stack", make_translation(20, 100)), Group());
+      transaction.append(stack, make_header("Last", make_translation(70, 0)),
+        make_rectangle_shape(20, 20));
+      hidden = transaction.append(stack,
+        make_header("Hidden", make_translation(35, 0)),
+        make_rectangle_shape(30, 20));
+      first = transaction.append(stack, make_header("First"),
+        make_rectangle_shape(30, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{stack}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, stack);
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+    edit(history, hidden, std::make_unique<SetVisibilityCommand>(
+      std::vector{hidden}, false));
+    auto shown = document.get(copy).m_children[1];
+    edit(history, shown, std::make_unique<SetVisibilityCommand>(
+      std::vector{shown}, true));
+    auto get_places = [&] {
+      auto places = std::vector<double>();
+      for(auto& child : document.get(copy).m_children) {
+        places.push_back(get_world_bounds(document, child)->m_x);
+      }
+      return places;
+    };
+    auto places = get_places();
+    auto children = document.get(stack).m_children;
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{first}, Point(0, 3)));
+    REQUIRE(document.get(stack).m_children == children);
+    REQUIRE(get_places() == places);
+  }
+
   TEST_CASE("stack_item_with_own_frame_in_copy") {
     auto document = Document();
     auto parts = build_parts(document);
