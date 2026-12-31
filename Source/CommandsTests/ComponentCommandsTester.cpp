@@ -16585,6 +16585,44 @@ TEST_SUITE("ComponentCommands") {
       document.get(copy).get_shape()->m_geometry));
   }
 
+  TEST_CASE("boolean_style_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      dot = transaction.append(
+        parts.m_group, make_header("Dot"), make_rectangle_shape(90, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    history.execute(std::make_unique<BooleanCommand>(
+      std::vector{parts.m_rectangle, dot}, CompoundOperation::UNION));
+    auto get_fills = [&] (const NodeId& id) {
+      auto fills = std::vector<Color>();
+      auto visit = [&] (this auto& self, const NodeId& layer) -> void {
+        if(resolve_node(document, layer).get_shape()) {
+          fills.push_back(get_fill(document, layer));
+        }
+        for(auto& child : document.get_children(layer)) {
+          self(child);
+        }
+      };
+      visit(id);
+      return fills;
+    };
+    auto main = get_fills(parts.m_group);
+    auto combined = document.get_children(instance).front();
+    auto blue = make_color(0, 0, 255);
+    edit(history, combined, make_fill(combined, blue));
+    REQUIRE(get_fills(combined) == std::vector(3, blue));
+    REQUIRE(get_fills(parts.m_group) == main);
+    history.undo();
+    REQUIRE(get_fills(instance) == main);
+  }
+
   TEST_CASE("layers_added_to_nested_instance_combined_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

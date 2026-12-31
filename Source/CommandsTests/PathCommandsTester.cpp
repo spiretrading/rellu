@@ -10,6 +10,7 @@
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/BooleanOperation.hpp"
 #include "Rellu/Geometry/Path.hpp"
@@ -653,6 +654,45 @@ TEST_SUITE("PathCommands") {
         BlendMode::MULTIPLY);
     }
     REQUIRE(document.get(group).m_header.m_opacity == 1);
+  }
+
+  TEST_CASE("boolean_style") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    add_standard_commands(registry);
+    auto history = History(document);
+    auto combine = [&] (std::vector<NodeId> nodes) {
+      return static_cast<const BooleanCommand*>(history.execute(registry.make(
+        "object.path.add", document, std::move(nodes))))->get_compound();
+    };
+    auto group = static_cast<const GroupCommand*>(history.execute(
+      registry.make("object.group", document,
+        std::vector{board.m_top, board.m_ellipse})))->get_group();
+    auto inner = combine({group, board.m_bottom});
+    auto other = static_cast<const DuplicateCommand*>(history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{inner})))->
+        get_copies().front();
+    auto outer = combine({inner, other});
+    auto shapes = std::vector{
+      outer, inner, board.m_bottom, board.m_top, board.m_ellipse};
+    auto blue = Fill(SolidFill(make_color(0, 0, 255)));
+    require_undoable(
+      history, std::make_unique<SetFillCommand>(std::vector{outer}, blue));
+    for(auto& shape : shapes) {
+      REQUIRE(get_shape(document, shape).m_style.m_fill == blue);
+    }
+    auto edit = StrokeEdit();
+    edit.m_color = make_color(255, 0, 0);
+    edit.m_width = 7;
+    require_undoable(history,
+      std::make_unique<SetStrokeCommand>(std::vector{board.m_top}, edit));
+    for(auto& shape : shapes) {
+      auto& stroke = get_shape(document, shape).m_style.m_stroke;
+      REQUIRE(stroke);
+      REQUIRE(stroke->m_color == make_color(255, 0, 0));
+      REQUIRE(stroke->m_width == 7);
+    }
   }
 
   TEST_CASE("boolean_stroke_positions") {

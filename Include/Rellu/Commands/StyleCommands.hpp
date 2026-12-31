@@ -13,8 +13,10 @@ namespace Rellu {
   /**
    * Sets the fill of shapes other than lines and of text, and the background
    * of artboards, labelled Change Fill unless given another label. A group's
-   * fill is set on the shapes and text within it. A gradient leaves text
-   * unchanged, and a solid fill also colors every character of a text node.
+   * fill is set on the shapes and text within it. A boolean group and its
+   * layers share one fill, so that setting it on any of them sets it on all.
+   * A gradient leaves text unchanged, and a solid fill also colors every
+   * character of a text node.
    */
   class SetFillCommand : public Command {
     public:
@@ -83,7 +85,8 @@ namespace Rellu {
   /**
    * Sets stroke properties of shapes and text, labelled Change Stroke,
    * adding a default stroke to those without one. A group's stroke is set
-   * on the shapes and text within it.
+   * on the shapes and text within it. A boolean group and its layers share
+   * one stroke, so that setting it on any of them sets it on all.
    */
   class SetStrokeCommand : public Command {
     public:
