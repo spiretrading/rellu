@@ -3637,6 +3637,114 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("background_edited_in_nested_copy") {
+    auto is_main = false;
+    auto is_grouped = false;
+    auto is_opened = false;
+    SUBCASE("copy") {}
+    SUBCASE("copy_in_opened_file") {
+      is_opened = true;
+    }
+    SUBCASE("main") {
+      is_main = true;
+    }
+    SUBCASE("main_in_opened_file") {
+      is_main = true;
+      is_opened = true;
+    }
+    SUBCASE("group_in_copy") {
+      is_grouped = true;
+    }
+    SUBCASE("group_in_main") {
+      is_main = true;
+      is_grouped = true;
+    }
+    auto document = Document();
+    auto key = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto parent = is_grouped ?
+        transaction.append(NodeId(), make_header("Holder"), Group()) :
+        NodeId();
+      key = transaction.append(parent, make_header("Key"), Group());
+      transaction.append(key, make_header("Plate"),
+        make_rectangle(50, 28, make_color(255, 0, 0)));
+      transaction.append(key, make_header("Mark", make_translation(8, 7)),
+        make_rectangle(34, 14, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    execute(editor, key, std::make_unique<SetPaddingCommand>(
+      std::vector{key}, true, estimate_text_bounds));
+    auto make = [&] (const NodeId& id) {
+      return static_cast<const MakeComponentCommand&>(*wrap(editor, id,
+        std::make_unique<MakeComponentCommand>(std::vector{id}))).
+          get_component();
+    };
+    auto inner =
+      make(is_grouped ? document.get(key).m_parent : key);
+    editor.get_context().enclose({});
+    auto nested = insert(editor, inner, NodeId());
+    auto outer = make(nested);
+    editor.get_context().enclose({});
+    auto main = NodeId();
+    document.get_nodes().for_each([&] (const auto& node) {
+      auto role = get_instance_role(node);
+      if(role && role->m_is_main && role->m_component == outer) {
+        main = node.get_id();
+      }
+    });
+    auto copy = insert(editor, outer, NodeId());
+    auto sibling = insert(editor, outer, NodeId());
+    auto opened = Document();
+    import_xd(XdPackage(write_xd(document)), opened);
+    auto& target = is_opened ? opened : document;
+    auto require_layout = [&] (const Document& document, const NodeId& root,
+        const Size& size, const Margins& padding) {
+      auto plate = find_layer(document, root, "Plate");
+      auto bounds = get_local_bounds(
+        document, plate, BoundsType::GEOMETRY, estimate_text_bounds);
+      REQUIRE(bounds->m_width == doctest::Approx(size.m_width));
+      REQUIRE(bounds->m_height == doctest::Approx(size.m_height));
+      auto group = find_rendered_node(document,
+        document.get(plate).m_parent)->get_group();
+      REQUIRE(group->m_padding->m_padding == padding);
+    };
+    auto require_layouts = [&] (const Document& document, const Size& size,
+        const Margins& padding) {
+      for(auto& root : {main, copy, sibling}) {
+        if(is_main || root == copy) {
+          require_layout(document, root, size, padding);
+        } else {
+          require_layout(document, root, Size(50, 28), Margins(7, 8, 7, 8));
+        }
+      }
+    };
+    require_layout(target, copy, Size(50, 28), Margins(7, 8, 7, 8));
+    auto before = Document();
+    import_xd(XdPackage(write_xd(target)), before);
+    auto edit = [&] (Editor& editor, const Rect& bounds) {
+      auto& document = editor.get_document();
+      auto plate = find_layer(document, is_main ? main : copy, "Plate");
+      execute(editor, plate, make_bounds_command(
+        document, plate, bounds, estimate_text_bounds));
+    };
+    auto resizer = Editor(target);
+    edit(resizer, Rect(0, 0, 62, 34));
+    require_layouts(target, Size(62, 34), Margins(7, 20, 13, 8));
+    auto after = Document();
+    import_xd(XdPackage(write_xd(target)), after);
+    require_layouts(after, Size(62, 34), Margins(7, 20, 13, 8));
+    REQUIRE(join(filter(find_differences(target, after))) == "");
+    REQUIRE(resizer.undo());
+    require_same_file(target, before);
+    REQUIRE(resizer.redo());
+    require_same_file(target, after);
+    auto reopened = Editor(after);
+    edit(reopened, Rect(0, 0, 70, 30));
+    require_layouts(after, Size(70, 30), Margins(7, 28, 9, 8));
+  }
+
   TEST_CASE("layer_removed_from_group_wrapped_in_main") {
     auto document = Document();
     auto card = NodeId();

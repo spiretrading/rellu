@@ -1529,25 +1529,6 @@ namespace {
     return is_holder;
   }
 
-  bool is_nested_copy(const Document& document, const NodeId& id) {
-    auto copies = 0;
-    for(auto node = document.find(id); node;
-        node = document.find(node->m_parent)) {
-      auto group = node->get_group();
-      if(group && group->m_component_instance) {
-        if(group->m_component_instance->m_is_main) {
-          return copies != 0;
-        }
-        ++copies;
-      }
-      if(node->m_parent.is_nil()) {
-        return copies > 1 ||
-          copies != 0 && !document.is_on_canvas(node->get_id());
-      }
-    }
-    return false;
-  }
-
   NodeId find_followed_main(const Document& document,
       const LayoutOptions& options, const NodeId& id) {
     auto source = find_shown_source(document, id);
@@ -1673,9 +1654,6 @@ namespace {
       return false;
     }
     auto& background = node.m_children.front();
-    if(is_nested_copy(document, id)) {
-      return false;
-    }
     auto record = find_original(context, originals, id);
     if(!record || record->m_children.empty() ||
         record->m_children.front() != background) {

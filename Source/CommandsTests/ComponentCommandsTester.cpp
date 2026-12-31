@@ -2872,10 +2872,9 @@ TEST_SUITE("ComponentCommands") {
       auto start = get_layers(row);
       run(start[0], std::make_unique<TranslateCommand>(
         std::vector{start[0]}, Point(70, 30), "Move"));
-      for(auto& id : {start[1], start[2]}) {
-        run(id, std::make_unique<TranslateCommand>(
-          std::vector{id}, Point(-70, -30), "Move"));
-      }
+      auto inside = std::vector{start[1], start[2]};
+      history.execute(make_instance_edit(document, inside,
+        std::make_unique<TranslateCommand>(inside, Point(-70, -30), "Move")));
       run(start[0], std::make_unique<SetBlendModeCommand>(
         std::vector{start[0]}, BlendMode::NORMAL, false));
       auto mark = std::vector{start[3]};
@@ -6248,14 +6247,14 @@ TEST_SUITE("ComponentCommands") {
     auto background = first(nested);
     edit(history, background,
       std::make_unique<TranslateCommand>(std::vector{background}, Point(5, 0)));
-    REQUIRE(get_transform(document, first(nested)) == Matrix());
-    REQUIRE(get_transform(document, first(copy)) == Matrix());
+    REQUIRE(get_transform(document, first(nested)) == make_translation(5, 0));
+    REQUIRE(get_transform(document, first(copy)) == make_translation(5, 0));
     auto padding = [&] (const NodeId& id) {
       return document.get(document.get(id).m_children.front()).get_group()->
         m_padding->m_padding;
     };
-    REQUIRE(padding(nested) == Margins(7, 8, 7, 8));
-    REQUIRE(padding(copy) == Margins(7, 8, 7, 8));
+    REQUIRE(padding(nested) == Margins(7, 13, 7, 3));
+    REQUIRE(padding(copy) == Margins(7, 13, 7, 3));
   }
 
   TEST_CASE("followed_background_in_other_stack") {
