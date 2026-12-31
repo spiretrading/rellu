@@ -1102,6 +1102,28 @@ TEST_SUITE("SelectTool") {
     REQUIRE(get_handle_centers(tools.draw()).empty());
   }
 
+  TEST_CASE("corner_radius_overlap") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto small = add_rectangle(transaction, NodeId(), Rect(100, 100, 50, 20));
+    transaction.commit();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    editor.get_selection().select(small);
+    auto count = [&] (double zoom) {
+      tools.set_view(Matrix(zoom, 0, 0, zoom, 0, 0), 1, Size(1000, 800));
+      hover(tools, Point(125, 110) * zoom);
+      return std::ranges::count(
+        tools.draw().m_shapes, 1.5, &OverlayShape::m_radius);
+    };
+    REQUIRE(count(1) == 0);
+    for(auto zoom : {1.45, 1.55, 1.65, 1.675714, 1.69}) {
+      CAPTURE(zoom);
+      REQUIRE(count(zoom) == 2);
+    }
+    REQUIRE(count(2) == 4);
+  }
+
   TEST_CASE("polygon_handles") {
     auto document = Document();
     auto add_polygon = [&] (int count, double side, Point origin) {
