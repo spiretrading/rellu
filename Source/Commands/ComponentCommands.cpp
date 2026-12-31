@@ -427,24 +427,24 @@ namespace {
 
   bool has_unrecorded_changes(const Document& document, const NodeId& id,
       bool is_following, const SourceFinder& finder) {
-    if(!is_on_canvas_tree(document, id)) {
+    if(get_instance_role(document.get(id))->m_is_main) {
       return false;
     }
+    auto is_in_main = false;
     for(auto ancestor = id; !ancestor.is_nil();
         ancestor = find_instance(document, document.get(ancestor).m_parent)) {
-      if(get_instance_role(document.get(ancestor))->m_is_main) {
-        return false;
-      }
+      is_in_main |= get_instance_role(document.get(ancestor))->m_is_main;
     }
     auto nodes = std::vector<NodeId>();
     collect(document, id, nodes);
     nodes.erase(nodes.begin());
-    if(differs_from_sources(document, id, nodes, is_following, finder)) {
+    if(!is_in_main &&
+        differs_from_sources(document, id, nodes, is_following, finder)) {
       return true;
     }
     auto layers = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
     for(auto ancestor = find_instance(document, document.get(id).m_parent);
-        !ancestor.is_nil();
+        !is_in_main && !ancestor.is_nil();
         ancestor = find_instance(document, document.get(ancestor).m_parent)) {
       auto& overrides = get_instance_role(document.get(ancestor))->m_overrides;
       if(std::ranges::any_of(overrides.m_properties, [&] (const auto& entry) {

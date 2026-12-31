@@ -16056,6 +16056,87 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("state_left_by_nested_instance_in_main") {
+    for(auto is_linked : {true, false}) {
+      CAPTURE(is_linked);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto icon = NodeId();
+      {
+        auto transaction = Transaction(document);
+        icon =
+          transaction.append(parts.m_artboard, make_header("Icon"), Group());
+        for(auto& name : {"Base", "Dot"}) {
+          transaction.append(
+            icon, make_header(name), make_rectangle_shape(9, 9));
+        }
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto inner = make_component(history, icon);
+      auto state = static_cast<const AddStateCommand&>(*history.execute(
+        std::make_unique<AddStateCommand>(inner, "On", StateKind::NEW))).
+        get_state();
+      history.execute(std::make_unique<DeleteCommand>(
+        std::vector{document.get(icon).m_children.front()}));
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{icon}, StateId()));
+      REQUIRE(document.get(icon).m_children.size() == 2);
+      auto nested = add_instance(history, inner, parts.m_group, 2, 2);
+      auto outer = make_component(history, parts.m_group);
+      auto copy = add_instance(history, outer, parts.m_artboard, 200, 0);
+      auto master = document.get_resources().m_components.at(outer).m_master;
+      auto roots = std::vector{parts.m_group, master, copy};
+      history.execute(std::make_unique<MakeEditableCommand>(
+        std::vector{nested}, "Edit"));
+      auto get_base = [&] (const NodeId& root) {
+        return document.get(
+          document.get(root).m_children.back()).m_children.front();
+      };
+      auto link = generate_node_id();
+      auto color = make_color(1, 2, 3);
+      if(is_linked) {
+        history.execute(std::make_unique<EditInteractionsCommand>(
+          [&] (auto& transaction) {
+            auto action = ArtboardTransition();
+            action.m_destination = parts.m_artboard;
+            transaction.add_interaction(
+              Interaction(link, get_base(parts.m_group), TapTrigger(), action));
+          }));
+      } else {
+        auto transaction = Transaction(document);
+        for(auto& root : {parts.m_group, master}) {
+          auto base = get_base(root);
+          auto shape = *resolve_node(document, base).get_shape();
+          shape.m_style.m_fill = SolidFill(color);
+          materialize_reference(document, transaction, base);
+          transaction.replace_payload(base, shape);
+        }
+        transaction.commit();
+      }
+      auto before = document.get_prototype().m_interactions;
+      auto show = [&] (const StateId& state) {
+        require_undoable(history, std::make_unique<SetInstanceStateCommand>(
+          std::vector{nested}, state));
+      };
+      show(state);
+      for(auto& root : roots) {
+        REQUIRE(document.get(
+          document.get(root).m_children.back()).m_children.size() == 1);
+      }
+      show(StateId());
+      if(is_linked) {
+        REQUIRE(document.get_prototype().m_interactions == before);
+        REQUIRE(before.front().m_owner == get_base(parts.m_group));
+      } else {
+        for(auto& root : roots) {
+          REQUIRE(get_fill(document, get_base(root)) == color);
+        }
+      }
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("nested_instance_layers_changed_in_other_state") {
     enum class Change { ADDED, DELETED, GROUPED, DELETED_IN_GROUP };
     for(auto change : {Change::ADDED, Change::DELETED, Change::GROUPED,
