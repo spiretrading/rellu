@@ -1172,6 +1172,24 @@ TEST_SUITE("AssetsPanel") {
     panel.hide();
   }
 
+  TEST_CASE("overlay_scroll_bar_of_fitting_content") {
+    auto panel = AssetsPanel();
+    panel.resize(242, 800);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto scroll = panel.findChild<QScrollArea*>("assets_scroll");
+    REQUIRE(scroll);
+    REQUIRE(scroll->verticalScrollBar()->maximum() == 0);
+    auto bar = panel.findChild<QScrollBar*>("assets_overlay_bar");
+    REQUIRE(bar);
+    scroll->setAttribute(Qt::WA_UnderMouse, true);
+    auto enter = QEnterEvent(QPointF(10, 10), QPointF(10, 10),
+      scroll->mapToGlobal(QPointF(10, 10)));
+    QCoreApplication::sendEvent(scroll, &enter);
+    REQUIRE(!bar->isVisible());
+    panel.hide();
+  }
+
   TEST_CASE("highlight_on_canvas") {
     auto document = Document();
     auto ids = build_test_document(document);

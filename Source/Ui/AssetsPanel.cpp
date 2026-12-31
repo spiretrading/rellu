@@ -827,6 +827,7 @@ namespace {
         m_bar->setObjectName("assets_overlay_bar");
         m_bar->hide();
         auto source = verticalScrollBar();
+        m_bar->setRange(source->minimum(), source->maximum());
         QObject::connect(source, &QScrollBar::rangeChanged, m_bar,
           [this] (int minimum, int maximum) {
             m_bar->setRange(minimum, maximum);
