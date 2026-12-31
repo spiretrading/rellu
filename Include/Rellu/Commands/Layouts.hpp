@@ -59,7 +59,8 @@ namespace Rellu {
 
     /**
      * The padded groups laid out by the padding they hold, whatever the
-     * padding of the main whose background was edited.
+     * padding of the main whose background was edited, and the stacks whose
+     * items take another size from a main.
      */
     std::unordered_set<NodeId> m_padded;
 

@@ -102,8 +102,8 @@ namespace Rellu {
   };
 
   /**
-   * Shows a state of component instances, keeping their overrides, labelled
-   * Change State.
+   * Shows a state of component instances as it was left, or as the component
+   * defines it the first time, labelled Change State.
    */
   class SetInstanceStateCommand : public Command {
     public:

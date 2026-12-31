@@ -309,15 +309,20 @@ TEST_SUITE("ComponentRoundTrip") {
       std::vector{plain, edited}, state));
     auto& role = *get_instance_role(document.get(edited));
     REQUIRE(role.m_state == state);
-    REQUIRE(!role.m_overrides.m_properties.empty());
+    REQUIRE(role.m_overrides.m_properties.empty());
+    REQUIRE(role.m_states.size() == 1);
+    auto& own = role.m_states.front().m_overrides;
+    REQUIRE(own.m_properties.size() == 2);
     REQUIRE(get_instance_role(document.get(group))->m_is_main);
     require_round_trip(document);
     auto written = XdPackage(write_xd(document));
     auto imported = Document();
     import_xd(written, imported);
     REQUIRE(get_instance_role(imported.get(group))->m_is_main);
-    REQUIRE(get_instance_role(imported.get(edited))->m_overrides ==
-      role.m_overrides);
+    auto& imported_role = *get_instance_role(imported.get(edited));
+    REQUIRE(imported_role.m_overrides == role.m_overrides);
+    REQUIRE(imported_role.m_states.size() == 1);
+    REQUIRE(imported_role.m_states.front().m_overrides == own);
     REQUIRE(imported.get_resources().m_components.at(component).
       m_states.size() == 1);
   }
@@ -2116,10 +2121,7 @@ TEST_SUITE("ComponentRoundTrip") {
       require_round_trip(document);
       execute(editor, grid,
         std::make_unique<UngroupGridCommand>(std::vector{grid}));
-      auto dissolved = expected;
-      auto index = name == std::string_view("Knob") ? 0 : 1;
-      dissolved[index + 2] = expected[index];
-      REQUIRE(get_boxes(document) == dissolved);
+      REQUIRE(get_boxes(document) == expected);
       REQUIRE(editor.undo());
       REQUIRE(get_boxes(document) == expected);
       execute(editor, grid, std::make_unique<TranslateCommand>(
@@ -2424,12 +2426,19 @@ TEST_SUITE("ComponentRoundTrip") {
       std::vector{layers[0]}, Fill(SolidFill(make_color(0, 0, 255)))));
     execute(reopened_editor, layers[1],
       std::make_unique<EditTextCommand>(layers[1], make_label(u"Apply")));
-    layers = get_layers(reopened);
-    REQUIRE(find_rendered_node(
-      reopened, layers[0])->get_shape()->m_style.m_fill == green);
-    REQUIRE(*find_rendered_node(
-      reopened, layers[1])->get_text()->m_content == u"Cancel");
-    require_round_trip(reopened);
+    auto require_layers = [&] (
+        const Fill& fill, const std::u16string& content) {
+      auto layers = get_layers(reopened);
+      REQUIRE(find_rendered_node(
+        reopened, layers[0])->get_shape()->m_style.m_fill == fill);
+      REQUIRE(*find_rendered_node(
+        reopened, layers[1])->get_text()->m_content == content);
+      require_round_trip(reopened);
+    };
+    require_layers(Fill(SolidFill(make_color(0, 0, 255))), u"Apply");
+    reopened_editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{copy}, StateId()));
+    require_layers(green, u"Cancel");
   }
 
   TEST_CASE("nested_text_of_main_in_state") {
@@ -3433,7 +3442,7 @@ TEST_SUITE("ComponentRoundTrip") {
     import_xd(XdPackage(write_xd(document)), reopened);
     REQUIRE(
       get_instance_role(reopened.get(copy))->m_states.size() == 1);
-    REQUIRE(find_layer(reopened, copy, "Tool 1").is_nil());
+    REQUIRE(!find_layer(reopened, copy, "Tool 1").is_nil());
     auto next = Editor(reopened);
     next.execute(std::make_unique<SetInstanceStateCommand>(
       std::vector{copy}, StateId()));

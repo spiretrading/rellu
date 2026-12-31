@@ -117,6 +117,16 @@ namespace {
     });
   }
 
+  void add_stacks(const Document& document, NodeId id,
+      std::unordered_set<NodeId>& stacks) {
+    while(auto node = document.find(id)) {
+      if(auto group = node->get_group(); group && group->m_stack) {
+        stacks.insert(id);
+      }
+      id = node->m_parent;
+    }
+  }
+
   void without_roots(ChangeSet& changes,
       const std::unordered_set<NodeId>& roots, auto refresh) {
     if(roots.empty()) {
@@ -655,8 +665,9 @@ bool History::refresh() {
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);
-  refresh_components(
-    *m_document, changes, m_layout.m_measurer, m_layout.m_recloned);
+  auto reshaped = std::unordered_set<NodeId>();
+  refresh_components(*m_document, changes, m_layout.m_measurer,
+    m_layout.m_recloned, reshaped);
   auto placed_groups = std::exchange(m_placed, std::vector<NodeId>());
   auto kept = std::exchange(m_kept, std::vector<NodeId>());
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
@@ -682,7 +693,18 @@ bool History::refresh() {
   }
   auto stacks = std::unordered_set<NodeId>();
   auto is_laid_out = with_placed([&] (const auto& changes) {
-    return refresh_layouts(*m_document, changes, m_layout, stacks);
+    if(reshaped.empty()) {
+      return refresh_layouts(*m_document, changes, m_layout, stacks);
+    }
+    auto arranged = changes;
+    for(auto& id : reshaped) {
+      arranged.m_modified.push_back(NodeChange(id, ChangeMask::GEOMETRY));
+      add_stacks(*m_document, id, m_layout.m_padded);
+    }
+    auto is_arranged =
+      refresh_layouts(*m_document, arranged, m_layout, stacks);
+    m_layout.m_padded.clear();
+    return is_arranged;
   });
   m_layout.m_recloned.clear();
   m_layout.m_kept.clear();

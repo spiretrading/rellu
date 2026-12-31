@@ -333,6 +333,15 @@ namespace {
       bounds.m_width + padding->m_left + padding->m_right, bounds.m_height);
   }
 
+  Rect get_item_bounds(const Group* group, const Matrix& transform,
+      const Rect& bounds, Orientation orientation) {
+    if(group && group->m_repeat_grid && !group->m_scroll_group) {
+      auto& size = group->m_repeat_grid->m_size;
+      return transform.map(Rect(0, 0, size.m_width, size.m_height));
+    }
+    return expand_by_padding(group, bounds, orientation);
+  }
+
   std::optional<Rect> unite(
       const std::optional<Rect>& left, const std::optional<Rect>& right) {
     if(!left) {
@@ -613,9 +622,9 @@ namespace {
           !(plan.m_is_detached && plan.m_floating.contains(entry))) {
         if(auto rect = measure_child(document, entry, *context.m_measurer)) {
           auto rendered = find_rendered_node(document, entry);
-          bounds.emplace(entry, expand_by_padding(
-            rendered ? rendered->get_group() : nullptr, *rect,
-            stack.m_orientation));
+          bounds.emplace(entry, get_item_bounds(
+            rendered ? rendered->get_group() : nullptr,
+            get_transform(document, entry), *rect, stack.m_orientation));
         }
       }
     }
@@ -1254,8 +1263,10 @@ namespace {
       auto bounds = get_original_child_bounds(
         context, originals, id, child, BoundsType::GEOMETRY, following);
       if(bounds && group->m_stack) {
-        *bounds = expand_by_padding(find_original_group(context, originals,
-          find_original(context, originals, child)), *bounds,
+        auto item = find_original(context, originals, child);
+        *bounds = get_item_bounds(
+          find_original_group(context, originals, item),
+          get_original_transform(context, originals, *item), *bounds,
           group->m_stack->m_orientation);
       }
       return bounds;
@@ -1819,6 +1830,17 @@ namespace {
     return NodeId();
   }
 
+  bool is_swapped(
+      const Document& document, const NodeId& left, const NodeId& right) {
+    auto has_state = [&] (const NodeId& id, const NodeId& tree) {
+      auto node = document.find(id);
+      auto role = node ? get_instance_role(*node) : nullptr;
+      return role && std::ranges::contains(
+        role->m_states, tree, &ComponentState::m_tree);
+    };
+    return has_state(left, right) || has_state(right, left);
+  }
+
   std::optional<MarginPlan> make_margin_plan(
       const Context& context, const Originals& originals, const NodeId& id) {
     auto record = find_original(context, originals, id);
@@ -1843,7 +1865,8 @@ namespace {
       if(auto original = find_original(context, originals, child)) {
         if(auto parent = find_original(context, originals, original->m_parent);
             parent && parent->get_group() &&
-            context.m_document->find(original->m_parent)) {
+            context.m_document->find(original->m_parent) &&
+            !is_swapped(*context.m_document, id, original->m_parent)) {
           is_stacked = static_cast<bool>(parent->get_group()->m_stack);
         }
       }

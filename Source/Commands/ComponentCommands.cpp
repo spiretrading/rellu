@@ -646,7 +646,8 @@ namespace {
           const NodeId& canonical, bool is_switched) {
         keeps_overrides = keeps_overrides && !m_role.m_is_main;
         is_switched = is_switched && !m_role.m_is_main;
-        m_is_kept = is_switched &&
+        auto is_carried = keeps_overrides && !is_switched;
+        auto is_kept = is_switched &&
           has_own_changes(*m_document, m_instance, !canonical.is_nil(),
             m_sources->get_finder());
         auto new_state = state;
@@ -686,7 +687,7 @@ namespace {
         collect(*m_document, m_instance, nodes);
         nodes.erase(nodes.begin());
         auto added = std::unordered_set<NodeId>();
-        if(keeps_overrides) {
+        if(is_carried) {
           added.insert(m_role.m_overrides.m_added.begin(),
             m_role.m_overrides.m_added.end());
         }
@@ -697,8 +698,11 @@ namespace {
             continue;
           }
           auto master = to_master(mirrored->second);
+          if(is_kept) {
+            continue;
+          }
           m_old.try_emplace(master, id);
-          if(keeps_overrides) {
+          if(is_carried) {
             if(auto names = find_names(id); !names.empty()) {
               if(std::ranges::contains(names, MARGIN_PROPERTY)) {
                 m_margins.emplace(id, get_item_margin(*m_document, id));
@@ -711,7 +715,7 @@ namespace {
           }
         }
         for(auto& removed : m_role.m_overrides.m_removed) {
-          if(keeps_overrides) {
+          if(is_carried) {
             auto owner = m_role.m_overrides.m_owners.find(removed);
             m_removed.emplace(to_master(removed),
               owner == m_role.m_overrides.m_owners.end() ?
@@ -727,26 +731,19 @@ namespace {
         }
         auto subtree = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
         m_interactions = m_transaction->find_interactions(subtree);
-        auto active = m_is_kept ?
+        auto active = is_kept ?
           take_children(*m_document, m_instance) : std::vector<Layer>();
         auto children =
           std::vector<NodeId>(m_document->get(m_instance).m_children);
         for(auto& child : children) {
-          if(m_is_kept || !added.contains(child)) {
+          if(!added.contains(child)) {
             m_transaction->remove(child);
           }
         }
         drop_kept(*m_document, m_interactions);
         auto overflow = m_role.m_overflow;
-        if(m_is_kept) {
+        if(is_kept) {
           role.m_states.push_back(store(std::move(active)));
-          std::erase_if(children, [&] (const auto& child) {
-            return !added.contains(child);
-          });
-          for(auto& child : children) {
-            clone_subtree(*m_document, *m_transaction, child, m_instance,
-              m_document->get(m_instance).m_children.size(), m_renamed);
-          }
         }
         m_role = role;
         m_role.m_sync_map.clear();
@@ -754,15 +751,8 @@ namespace {
         m_role.m_overrides.m_removed.clear();
         m_role.m_overrides.m_reordered.clear();
         m_role.m_overrides.m_owners.clear();
-        if(!keeps_overrides) {
+        if(!is_carried) {
           m_role.m_overrides = Overrides();
-        } else if(m_is_kept) {
-          auto layers = std::exchange(m_role.m_overrides.m_added, {});
-          for(auto& layer : layers) {
-            if(auto copy = m_renamed.find(layer); copy != m_renamed.end()) {
-              m_role.m_overrides.m_added.push_back(copy->second);
-            }
-          }
         } else {
           std::erase_if(m_role.m_overrides.m_added, [&] (const auto& id) {
             return !m_document->find(id);
@@ -794,16 +784,15 @@ namespace {
             keep_owner(source, owner);
           }
           for(auto& [layer, owner] : role.m_overrides.m_owners) {
-            auto copy = m_renamed.find(layer);
-            auto& id = copy == m_renamed.end() ? layer : copy->second;
-            if(std::ranges::contains(m_role.m_overrides.m_added, id)) {
-              keep_owner(id, owner);
+            if(std::ranges::contains(m_role.m_overrides.m_added, layer)) {
+              keep_owner(layer, owner);
             }
           }
           if(!root_names.empty()) {
             m_role.m_overrides.m_properties.emplace(m_instance, root_names);
           }
         }
+        auto group = *m_document->get(m_instance).get_group();
         if(auto values = resolve_node(*m_document, tree)) {
           auto root = m_document->get(m_instance);
           if(is_switched) {
@@ -815,18 +804,9 @@ namespace {
               root.m_header != m_document->get(m_instance).m_header) {
             m_transaction->replace_header(root.m_header);
           }
+          take_layout(group, *root.get_group(), *values);
         }
-        auto group = *m_document->get(m_instance).get_group();
         group.m_component_instance = m_role;
-        if(m_is_kept && group.m_stack) {
-          auto& spacing = group.m_stack->m_spacing;
-          for(auto& [layer, copy] : m_renamed) {
-            if(auto margin = spacing.extract(layer)) {
-              margin.key() = copy;
-              spacing.insert(std::move(margin));
-            }
-          }
-        }
         keep_margins(m_instance, group);
         m_transaction->replace_payload(m_instance, std::move(group));
         for(auto& interaction : m_interactions) {
@@ -834,9 +814,8 @@ namespace {
             m_transaction->add_interaction(interaction);
           }
         }
-        if(m_is_kept) {
-          copy_interactions();
-          share_overrides();
+        if(is_kept) {
+          drop_stored_names();
         }
       }
 
@@ -857,18 +836,13 @@ namespace {
       std::unordered_set<NodeId> m_overridden;
       std::unordered_map<NodeId, NodeId> m_removed;
       std::unordered_set<NodeId> m_opened;
-      bool m_is_kept = false;
-      std::unordered_map<NodeId, NodeId> m_renamed;
       std::vector<Interaction> m_interactions;
       std::vector<std::map<NodeId, std::vector<std::string>>> m_nested_names;
       std::unordered_map<NodeId, NodeId> m_built;
 
       void keep_owner(const NodeId& layer, const NodeId& owner) {
         auto& owners = m_role.m_overrides.m_owners;
-        if(auto copy = m_renamed.find(owner); copy != m_renamed.end()) {
-          owners.emplace(layer, copy->second);
-        } else if(owner == m_instance ||
-            !m_is_kept && m_document->find(owner)) {
+        if(owner == m_instance || m_document->find(owner)) {
           owners.emplace(layer, owner);
         }
       }
@@ -914,66 +888,11 @@ namespace {
         return is_opened;
       }
 
-      void copy_interactions() {
-        auto inherited =
-          std::unordered_map<NodeId, std::map<InteractionId, InteractionId>>();
-        auto find_id = [&] (const Interaction& interaction,
-            const NodeId& copy) {
-          auto& owner = interaction.m_owner;
-          auto role = get_instance_role(m_document->get(owner));
-          if(!role) {
-            return generate_node_id();
-          }
-          auto entry = inherited.find(owner);
-          if(entry == inherited.end()) {
-            entry = inherited.emplace(
-              owner, std::map<InteractionId, InteractionId>()).first;
-            auto& component = get_component(*m_document, role->m_component);
-            auto trees = std::unordered_set<NodeId>({component.m_master});
-            for(auto& state : component.m_states) {
-              trees.insert(state.m_tree);
-            }
-            for(auto& source : m_transaction->find_interactions(trees)) {
-              entry->second.emplace(derive_inherited_id(source.m_id, owner),
-                derive_inherited_id(source.m_id, copy));
-            }
-          }
-          auto id = entry->second.find(interaction.m_id);
-          return id == entry->second.end() ? generate_node_id() : id->second;
-        };
-        for(auto& interaction : m_interactions) {
-          auto copy = m_renamed.find(interaction.m_owner);
-          if(copy == m_renamed.end() || !m_document->find(copy->second)) {
-            continue;
-          }
-          auto copied = interaction;
-          copied.m_id = find_id(interaction, copy->second);
-          copied.m_owner = copy->second;
-          m_transaction->add_interaction(std::move(copied));
-        }
-      }
-
-      void share_overrides() {
+      void drop_stored_names() {
         auto& stored = m_role.m_states.back().m_overrides;
-        auto share = [&] (Overrides& overrides) {
-          auto is_changed = false;
-          for(auto& [layer, copy] : m_renamed) {
-            auto names = overrides.m_properties.find(layer);
-            if(names != overrides.m_properties.end()) {
-              auto shared = names->second;
-              is_changed |= overrides.m_properties.emplace(
-                copy, std::move(shared)).second;
-            }
-            if(std::ranges::contains(overrides.m_added, layer)) {
-              overrides.m_added.push_back(copy);
-              is_changed = true;
-            }
-          }
-          return drop_names(stored, overrides) || is_changed;
-        };
         edit_outer_overrides(
           *m_document, *m_transaction, m_instance, [&] (auto& overrides, bool) {
-            return share(overrides);
+            return drop_names(stored, overrides);
           });
       }
 
@@ -1003,6 +922,30 @@ namespace {
             return;
           }
         }
+      }
+
+      void take_layout(
+          Group& group, const Group& root, const Node& source) const {
+        auto spacing = std::map<NodeId, double>();
+        if(group.m_stack) {
+          for(auto& [layer, margin] : group.m_stack->m_spacing) {
+            if(std::ranges::contains(m_role.m_overrides.m_added, layer)) {
+              spacing.emplace(layer, margin);
+            }
+          }
+        }
+        group.m_stack = root.m_stack;
+        group.m_padding = root.m_padding;
+        auto source_group = source.get_group();
+        if(!group.m_stack || !source_group || !source_group->m_stack) {
+          return;
+        }
+        for(auto& [layer, margin] : source_group->m_stack->m_spacing) {
+          if(auto built = m_built.find(layer); built != m_built.end()) {
+            spacing.emplace(built->second, margin);
+          }
+        }
+        group.m_stack->m_spacing = std::move(spacing);
       }
 
       void keep_margins(const NodeId& id, Group& group) const {
@@ -1059,20 +1002,9 @@ namespace {
         auto id = generate_node_id();
         auto previous = NodeId();
         if(auto old = m_old.find(master); old != m_old.end() &&
-            !m_renamed.contains(old->second) &&
-            (m_is_kept || !m_document->find(old->second))) {
+            !m_document->find(old->second)) {
           previous = old->second;
-          if(!m_is_kept) {
-            id = previous;
-          }
-        }
-        if(!previous.is_nil()) {
-          m_renamed.emplace(previous, id);
-          if(auto margin = m_margins.find(previous);
-              margin != m_margins.end()) {
-            auto value = margin->second;
-            m_margins.emplace(id, value);
-          }
+          id = previous;
         }
         auto& parent_payload = m_document->get(parent).m_payload;
         auto rendered = find_rendered_node(*m_document, source);

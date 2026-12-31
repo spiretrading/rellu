@@ -2006,6 +2006,9 @@ TEST_SUITE("PropertyInspector") {
     fixture.click(1);
     REQUIRE(fixture.get_state() == 1);
     REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    change();
+    REQUIRE(fixture.is_overridden(0));
     REQUIRE(fixture.is_overridden(1));
     history.execute(
       std::make_unique<ResetOverridesCommand>(std::vector{instance}));
