@@ -11188,6 +11188,74 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_ending_in_gap") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto transaction = Transaction(document);
+    auto row = transaction.append(parts.m_artboard,
+      make_header("Row", make_translation(20, 100)), Group());
+    transaction.append(
+      row, make_header("Plate"), make_rectangle_shape(75, 20));
+    auto cell = transaction.append(row, make_header("Cell"), Group());
+    transaction.append(cell, make_header("Face"), make_rectangle_shape(20, 20));
+    auto dot = transaction.append(cell,
+      make_header("Dot", make_translation(5, 5)), make_rectangle_shape(4, 4));
+    transaction.commit();
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{cell}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(35, 35)));
+    auto component = make_component(history, row);
+    auto plain = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto wide = add_instance(history, component, parts.m_artboard, 20, 300);
+    auto start = *get_world_bounds(document, wide);
+    edit(history, wide, std::make_unique<TransformCommand>(std::vector{wide},
+      make_rect_mapping(start, Rect(start.m_x, start.m_y, 115, 35)),
+      "Resize", TransformMode::RESIZE, ResizeRule::RESPONSIVE,
+      estimate_text_bounds));
+    auto roots = std::vector{row, plain, wide};
+    auto get_boxes = [&] {
+      auto boxes = std::vector<Rect>();
+      for(auto& root : roots) {
+        boxes.push_back(*get_world_bounds(document, root));
+        for(auto& child : document.get(root).m_children) {
+          boxes.push_back(*get_world_bounds(document, child));
+        }
+      }
+      return boxes;
+    };
+    auto boxes = get_boxes();
+    REQUIRE(boxes[0].get_size() == Size(75, 35));
+    REQUIRE(boxes[6].get_size() == Size(115, 35));
+    auto require_size = [] (const Size& size, double width) {
+      REQUIRE(size.m_width == doctest::Approx(width));
+      REQUIRE(size.m_height == doctest::Approx(35));
+    };
+    auto require_kept = [&] {
+      REQUIRE(get_boxes() == boxes);
+      require_size(
+        document.get_resources().m_components.at(component).m_size, 75);
+      require_size(get_role(document, row).m_size, 75);
+      require_size(get_role(document, plain).m_size, 75);
+      require_size(get_role(document, wide).m_size, 115);
+    };
+    require_kept();
+    history.execute(
+      std::make_unique<TranslateCommand>(std::vector{dot}, Point(3, 2)));
+    require_kept();
+    edit(history, dot, make_fill(dot, make_color(0, 255, 0)));
+    require_kept();
+    auto copied_dot = document.get(document.get(document.get(
+      plain).m_children.back()).m_children.front()).m_children.back();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{copied_dot}, Point(1, 1)));
+    require_kept();
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    require_kept();
+  }
+
   TEST_CASE("repeat_grid_instance_edits") {
     auto document = Document();
     auto parts = build_parts(document);
