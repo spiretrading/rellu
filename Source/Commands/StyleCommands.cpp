@@ -22,12 +22,12 @@ namespace {
 
   NodeId find_outermost_compound(const Document& document, const NodeId& id) {
     auto compound = NodeId();
-    for(auto current = id; !current.is_nil();
-        current = document.get(current).m_parent) {
-      auto node = find_rendered_node(document, current);
-      auto shape = node ? node->get_shape() : nullptr;
+    for(auto node = document.find(id); node;
+        node = document.find(node->m_parent)) {
+      auto rendered = find_rendered_node(document, node->get_id());
+      auto shape = rendered ? rendered->get_shape() : nullptr;
       if(shape && std::holds_alternative<CompoundShape>(shape->m_geometry)) {
-        compound = current;
+        compound = node->get_id();
       }
     }
     return compound;
@@ -52,17 +52,7 @@ namespace {
     for(auto& id : nodes) {
       collect_styled(document, id, visited, styled);
     }
-    auto compounds = std::unordered_set<NodeId>();
-    auto targets = std::vector<NodeId>();
-    for(auto& id : styled) {
-      auto compound = find_outermost_compound(document, id);
-      if(compound.is_nil()) {
-        targets.push_back(id);
-      } else if(compounds.insert(compound).second) {
-        append_compound(document, transaction, compound, targets);
-      }
-    }
-    return targets;
+    return extend_to_compounds(document, transaction, styled);
   }
 
   template<typename T>
@@ -91,6 +81,21 @@ namespace {
     assign(stroke.m_is_enabled, edit.m_is_enabled);
     style.m_stroke = std::move(stroke);
   }
+}
+
+std::vector<NodeId> Rellu::extend_to_compounds(const Document& document,
+    Transaction& transaction, const std::vector<NodeId>& nodes) {
+  auto compounds = std::unordered_set<NodeId>();
+  auto targets = std::vector<NodeId>();
+  for(auto& id : nodes) {
+    auto compound = find_outermost_compound(document, id);
+    if(compound.is_nil()) {
+      targets.push_back(id);
+    } else if(compounds.insert(compound).second) {
+      append_compound(document, transaction, compound, targets);
+    }
+  }
+  return targets;
 }
 
 SetFillCommand::SetFillCommand(std::vector<NodeId> nodes, Fill fill) noexcept

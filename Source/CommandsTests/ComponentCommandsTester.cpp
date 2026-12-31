@@ -16713,6 +16713,16 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fills(parts.m_group) == main);
     history.undo();
     REQUIRE(get_fills(instance) == main);
+    combined = document.get_children(instance).front();
+    edit(history, combined,
+      std::make_unique<SetOpacityCommand>(std::vector{combined}, 0.5));
+    for(auto& id : document.get_children(combined)) {
+      REQUIRE(resolve_node(document, id).m_header.m_opacity == 0.5);
+    }
+    for(auto& id : document.get_children(
+        document.get_children(parts.m_group).front())) {
+      REQUIRE(document.get(id).m_header.m_opacity == 1);
+    }
   }
 
   TEST_CASE("boolean_look_in_copy") {

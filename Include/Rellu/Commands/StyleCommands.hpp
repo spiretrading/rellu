@@ -11,6 +11,18 @@
 namespace Rellu {
 
   /**
+   * Returns the layers a change of the look of layers reaches: the layers
+   * themselves, and in place of each boolean group and each layer within one,
+   * the outermost such group and all layers within it. References to be
+   * changed among those become layers of their own.
+   * @param document The document holding the layers.
+   * @param transaction The transaction changing the document.
+   * @param nodes The layers whose look is changed.
+   */
+  std::vector<NodeId> extend_to_compounds(const Document& document,
+    Transaction& transaction, const std::vector<NodeId>& nodes);
+
+  /**
    * Sets the fill of shapes other than lines and of text, and the background
    * of artboards, labelled Change Fill unless given another label. A group's
    * fill is set on the shapes and text within it. A boolean group and its
