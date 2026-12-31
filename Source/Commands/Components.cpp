@@ -9265,7 +9265,7 @@ namespace {
       Point find_shift(const NodeId& id, Point corner,
           const TextMeasurer& measurer) const {
         if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
-            has_mirrored_layer(id)) {
+            is_padded(id) && has_mirrored_layer(id)) {
           return Point(0, 0);
         }
         auto bounds =
