@@ -5,7 +5,9 @@
 #include <span>
 #include <variant>
 #include "Rellu/Commands/Bounds.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/Locks.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
@@ -19,20 +21,6 @@ namespace {
   constexpr auto SYMMETRY_TOLERANCE = 1e-3;
   constexpr auto LINE_WIDTH = 1.0;
   constexpr auto FLATNESS = 0.25;
-
-  bool is_locked(const Document& document, const NodeId& id) {
-    auto node = document.find(id);
-    while(node) {
-      if(node->m_header.m_is_locked) {
-        return true;
-      }
-      if(node->m_parent.is_nil()) {
-        return false;
-      }
-      node = document.find(node->m_parent);
-    }
-    return false;
-  }
 
   Point get_handle(const Anchor& anchor, HandleSide side) {
     if(side == HandleSide::IN) {
@@ -73,8 +61,8 @@ namespace {
 }
 
 bool Rellu::is_point_editable(const Document& document, const NodeId& id) {
-  auto node = document.find(id);
-  if(!node || !node->m_header.m_is_visible || is_locked(document, id)) {
+  auto node = find_rendered_node(document, id);
+  if(!node || !node->m_header.m_is_visible || is_locked_node(document, id)) {
     return false;
   }
   auto shape = node->get_shape();
@@ -86,7 +74,8 @@ std::optional<EditablePath> Rellu::load_path(
   if(!is_point_editable(document, id)) {
     return std::nullopt;
   }
-  auto& geometry = document.get(id).get_shape()->m_geometry;
+  auto& geometry =
+    find_rendered_node(document, id)->get_shape()->m_geometry;
   auto path = EditablePath();
   path.m_node = id;
   path.m_contours = to_contours(to_path(geometry));

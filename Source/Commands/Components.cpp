@@ -3084,6 +3084,17 @@ namespace {
         return fitted;
       }
 
+      std::vector<NodeId> find_converted(const ChangeSet& changes) const {
+        auto converted = std::vector<NodeId>();
+        for(auto& change : changes.m_modified) {
+          if(is_set(change.m_mask, ChangeMask::GEOMETRY) &&
+              is_converted(change.m_id) && !is_followed(change.m_id)) {
+            converted.push_back(change.m_id);
+          }
+        }
+        return converted;
+      }
+
       void keep_own_paddings(bool is_kept) {
         m_is_padding_kept = is_kept;
       }
@@ -3099,6 +3110,7 @@ namespace {
         renumber_copies(changes);
         keep_sources(changes);
         unlink_moved(changes);
+        auto converted = unlink_converted(changes);
         detach_duplicates(changes);
         follow_states(changes);
         note_sources(changes);
@@ -3108,6 +3120,9 @@ namespace {
           }
         }
         auto edits = changes.m_modified;
+        for(auto& parent : converted) {
+          edits.emplace_back(parent, ChangeMask::CHILDREN);
+        }
         std::ranges::stable_partition(edits, [&] (const auto& change) {
           return is_set(change.m_mask, ChangeMask::ROLES) &&
             was_resized(change.m_id);
@@ -4504,6 +4519,30 @@ namespace {
             unlink(change.m_id, std::map<NodeId, NodeId>());
           }
         }
+      }
+
+      bool is_converted(const NodeId& id) const {
+        auto node = m_document->find(id);
+        auto shape = node ? node->get_shape() : nullptr;
+        if(!shape || !std::holds_alternative<PathShape>(shape->m_geometry)) {
+          return false;
+        }
+        auto scope = find_scope(id);
+        auto source = scope ? find_rendered_node(
+          *m_document, get_source(*scope, id)) : nullptr;
+        auto source_shape = source ? source->get_shape() : nullptr;
+        return source_shape &&
+          !std::holds_alternative<PathShape>(source_shape->m_geometry) &&
+          !std::holds_alternative<CompoundShape>(source_shape->m_geometry);
+      }
+
+      std::vector<NodeId> unlink_converted(const ChangeSet& changes) {
+        auto parents = std::vector<NodeId>();
+        for(auto& id : find_converted(changes)) {
+          unlink(id, std::map<NodeId, NodeId>());
+          parents.push_back(m_document->get(id).m_parent);
+        }
+        return parents;
       }
 
       void unlink(const NodeId& id, const std::map<NodeId, NodeId>& sources) {
@@ -10684,7 +10723,11 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   auto placements = std::vector<NodeId>();
   auto backgrounds = std::vector<NodeId>();
   auto is_padding_followed = false;
+  auto is_reshaped = false;
   for(auto& change : changes.m_modified) {
+    if(is_set(change.m_mask, ChangeMask::GEOMETRY)) {
+      is_reshaped = true;
+    }
     if(is_repeated(change.m_id)) {
       repeated.m_modified.push_back(change);
     } else if(is_set(change.m_mask, ChangeMask::CHILDREN) &&
@@ -10704,6 +10747,13 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     }
     if(is_fitted_background(document, change) && !is_repeated(change.m_id)) {
       backgrounds.push_back(change.m_id);
+    }
+  }
+  if(is_reshaped) {
+    for(auto& id : Refresh(document, nullptr).find_converted(changes)) {
+      if(!is_repeated(id)) {
+        repeated.m_modified.push_back(NodeChange(id, ChangeMask::GEOMETRY));
+      }
     }
   }
   if(!backgrounds.empty()) {

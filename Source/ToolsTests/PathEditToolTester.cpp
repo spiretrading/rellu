@@ -2,6 +2,9 @@
 #include <variant>
 #include <vector>
 #include <doctest/doctest.h>
+#include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Geometry/Contour.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
@@ -438,6 +441,103 @@ TEST_SUITE("PathEditTool") {
       std::vector{setup.m_rectangle, setup.m_ellipse});
     click(tools, Point(150, 150));
     REQUIRE(tools.get_tool_name() == "select");
+  }
+
+  TEST_CASE("copy_of_component") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto& editor = setup.m_editor;
+    auto& tools = setup.m_tools;
+    auto shape = make_rectangle_shape(100, 50);
+    shape.m_style.m_stroke = Stroke(make_color(0, 0, 0), 2);
+    auto is_linked = false;
+    SUBCASE("path") {
+      is_linked = true;
+      auto path = Path();
+      path.move_to(Point(0, 0));
+      path.line_to(Point(100, 0));
+      path.line_to(Point(50, 50));
+      path.close();
+      shape.m_geometry = PathShape(Shared(std::move(path)));
+    }
+    SUBCASE("rectangle") {}
+    SUBCASE("ellipse") {
+      shape.m_geometry = EllipseShape(Point(50, 25), 50, 25);
+    }
+    SUBCASE("polygon") {
+      shape.m_geometry = PolygonShape(3, Size(100, 50));
+    }
+    SUBCASE("line") {
+      shape.m_geometry = LineShape(Point(0, 0), Point(100, 50));
+    }
+    auto transaction = Transaction(document);
+    auto source = transaction.append(
+      setup.m_artboard, make_header("Shape", make_translation(50, 250)), shape);
+    transaction.commit();
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{setup.m_rectangle, source}))).get_component();
+    auto insert = [&] (Point position) {
+      return static_cast<const InsertInstanceCommand&>(*editor.execute(
+        std::make_unique<InsertInstanceCommand>(component, setup.m_artboard,
+          make_translation(position.m_x, position.m_y)))).get_instance();
+    };
+    auto instance = insert(Point(200, 50));
+    auto copy = document.get_children(instance).back();
+    auto other = document.get_children(instance).front();
+    auto sibling = document.get_children(insert(Point(400, 50))).back();
+    REQUIRE(document.get(copy).get_reference());
+    auto get_start = [&] (const NodeId& id) {
+      auto& geometry =
+        find_rendered_node(document, id)->get_shape()->m_geometry;
+      return get_world_transform(document, id).map(
+        to_contours(to_path(geometry)).front().m_anchors.front().m_point);
+    };
+    auto get_opacity = [&] (const NodeId& id) {
+      return find_rendered_header(document, id)->m_opacity;
+    };
+    auto before = take_snapshot(document);
+    auto count = editor.get_history().get_undo_count();
+    editor.get_context().enclose(std::vector{copy});
+    editor.get_selection().select(copy);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Return, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    REQUIRE(setup.get_tool().get_node(tools.get_context()) == copy);
+    REQUIRE(!tools.draw().is_empty());
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    REQUIRE(tools.get_tool_name() == "select");
+    auto start = get_start(copy);
+    double_click(tools, start);
+    REQUIRE(tools.get_tool_name() == "path_edit");
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(editor.get_history().get_undo_count() == count);
+    auto main_start = get_start(source);
+    auto sibling_start = get_start(sibling);
+    drag(tools, start, start + Point(-20, 30), Qt::ControlModifier);
+    REQUIRE(setup.get_tool().get_node(tools.get_context()) == copy);
+    REQUIRE(setup.is_path(copy));
+    REQUIRE(get_start(copy) == start + Point(-20, 30));
+    REQUIRE(get_start(source) == main_start);
+    REQUIRE(get_start(sibling) == sibling_start);
+    REQUIRE(document.get(sibling).get_reference());
+    REQUIRE(find_mirrored_node(document, copy).is_nil() != is_linked);
+    REQUIRE(editor.get_history().get_undo_count() == count + 1);
+    auto after = take_snapshot(document);
+    REQUIRE(editor.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(editor.redo());
+    REQUIRE(take_snapshot(document) == after);
+    REQUIRE(tools.key_press(KeyEvent(Qt::Key_Escape, Qt::NoModifier)));
+    editor.execute(std::make_unique<SetOpacityCommand>(
+      std::vector{source, setup.m_rectangle}, 0.5));
+    REQUIRE(get_opacity(sibling) == 0.5);
+    REQUIRE(get_opacity(other) == 0.5);
+    REQUIRE(get_opacity(copy) == (is_linked ? 0.5 : 1));
+    editor.get_context().enclose(std::vector{source});
+    setup.edit(source);
+    drag(tools, main_start, main_start + Point(-5, -5), Qt::ControlModifier);
+    REQUIRE(get_start(source) == main_start + Point(-5, -5));
+    REQUIRE(get_start(copy) == start + Point(-20, 30));
   }
 
   TEST_CASE("snapping") {

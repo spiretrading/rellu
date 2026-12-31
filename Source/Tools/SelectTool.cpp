@@ -269,7 +269,8 @@ namespace {
     if(!path) {
       return false;
     }
-    auto& shape = *context.get_document().get(id).get_shape();
+    auto& shape =
+      *find_rendered_node(context.get_document(), id)->get_shape();
     auto reach = SelectTool::HIT_TOLERANCE;
     auto& stroke = shape.m_style.m_stroke;
     if(stroke && stroke->m_is_enabled) {

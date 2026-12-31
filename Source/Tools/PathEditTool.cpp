@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <utility>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 
@@ -380,10 +381,10 @@ void PathEditTool::draw(
   if(hover) {
     if(auto position = find_new_anchor(context, *path, *hover)) {
       auto width = 0.0;
-      if(auto shape = context.get_document().get(path->m_node).get_shape();
-          shape && shape->m_style.m_stroke &&
-            shape->m_style.m_stroke->m_is_enabled) {
-        width = shape->m_style.m_stroke->m_width;
+      auto& stroke = find_rendered_node(context.get_document(),
+        path->m_node)->get_shape()->m_style.m_stroke;
+      if(stroke && stroke->m_is_enabled) {
+        width = stroke->m_width;
       }
       draw_new_anchor(position->m_position.m_point,
         width / 2 * context.get_zoom(), overlay);

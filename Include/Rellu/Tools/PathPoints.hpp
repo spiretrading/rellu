@@ -68,7 +68,7 @@ namespace Rellu {
 
   /**
    * Tests whether the points of a node can be edited: a visible, unlocked
-   * shape other than a compound shape.
+   * shape other than a compound shape, also one a component's copy shows.
    * @param document The document holding the node.
    * @param id The node's id.
    */
