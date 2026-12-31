@@ -2398,6 +2398,278 @@ TEST_SUITE("ComponentRoundTrip") {
     require_round_trip(reopened);
   }
 
+  TEST_CASE("cells_of_grid_in_copies_after_deleting_text") {
+    for(auto i = 0; i != 32; ++i) {
+      auto is_tagged = i % 2 == 1;
+      auto is_tag_first = i / 2 % 2 == 1;
+      auto is_copied_first = i / 4 % 2 == 1;
+      CAPTURE(is_tagged);
+      CAPTURE(is_tag_first);
+      CAPTURE(is_copied_first);
+      auto draft = Document();
+      auto drafter = Editor(draft);
+      auto tag = NodeId();
+      auto bar = NodeId();
+      auto list = NodeId();
+      auto room = NodeId();
+      {
+        auto transaction = Transaction(draft);
+        tag = transaction.append(
+          NodeId(), make_header("Tag", make_translation(0, 300)), Group());
+        transaction.append(tag, make_header("Plate"),
+          make_rectangle(40, 20, make_color(255, 0, 0)));
+        bar = transaction.append(NodeId(), make_header("Bar"), Group());
+        transaction.append(bar, make_header("Frame"),
+          make_rectangle(500, 40, make_color(255, 255, 255)));
+        list = transaction.append(
+          bar, make_header("List", make_translation(30, 5)), Group());
+        room = transaction.append(
+          NodeId(), make_header("Room", make_translation(0, 100)), Group());
+        transaction.append(room, make_header("Floor"),
+          make_rectangle(540, 80, make_color(0, 255, 0)));
+        transaction.commit();
+      }
+      auto make = [&] (NodeId& group) {
+        auto& made = static_cast<const MakeComponentCommand&>(*drafter.execute(
+          std::make_unique<MakeComponentCommand>(std::vector{group})));
+        group = made.get_main();
+        return made.get_component();
+      };
+      auto tag_component = make(tag);
+      auto add_tag = [&] {
+        auto offset = make_translation(is_tag_first ? 0 : 80, 0);
+        if(is_tagged) {
+          drafter.execute(std::make_unique<InsertInstanceCommand>(
+            tag_component, list, offset));
+        } else {
+          drafter.execute(std::make_unique<InsertNodeCommand>("Rectangle", list,
+            make_header("Mark", offset),
+            make_rectangle(40, 20, make_color(255, 0, 0))));
+        }
+      };
+      if(is_tag_first) {
+        add_tag();
+      }
+      auto box = NodeId();
+      {
+        auto transaction = Transaction(draft);
+        box = transaction.append(list,
+          make_header("Box", make_translation(is_tag_first ? 46 : 0, 0)),
+          Group());
+        transaction.append(
+          box, make_header("Value", make_translation(0, 14)), make_label(u"1"));
+        transaction.append(box, make_header("Caret", make_translation(46, 0)),
+          make_rectangle(26, 20, make_color(0, 0, 255)));
+        transaction.commit();
+      }
+      if(!is_tag_first) {
+        add_tag();
+      }
+      drafter.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
+      auto component = make(bar);
+      auto copy = NodeId();
+      auto add_copies = [&] {
+        insert(drafter, component, room);
+        copy = insert(drafter, make(room), NodeId());
+      };
+      if(is_copied_first) {
+        add_copies();
+      }
+      auto grid = static_cast<const RepeatGridCommand&>(*drafter.execute(
+        std::make_unique<RepeatGridCommand>(
+          std::vector{draft.get(bar).m_children.back()}))).get_grid();
+      auto get_data = [] (const Document& document, const NodeId& grid) {
+        return *find_rendered_node(document, grid)->get_group()->m_repeat_grid;
+      };
+      auto cell = get_data(draft, grid).m_cell_size;
+      drafter.execute(std::make_unique<ResizeRepeatGridCommand>(
+        grid, Size(3 * cell.m_width + 60, cell.m_height)));
+      REQUIRE(draft.get(grid).m_children.size() == 3);
+      auto items = draft.get(draft.get(grid).m_children[1]).m_children;
+      box = *std::ranges::find_if(items, [&] (const auto& item) {
+        return draft.get(item).m_header.m_name == "Box";
+      });
+      auto value = draft.get(box).m_children.front();
+      auto get_copies = [&] (const Document& document) {
+        auto copies = std::vector<NodeId>();
+        for(auto& root : {room, copy}) {
+          copies.push_back(document.get(
+            document.get(root).m_children.back()).m_children.back());
+        }
+        return copies;
+      };
+      if(!is_copied_first) {
+        execute(drafter, value, std::make_unique<EditTextCommand>(
+          value, make_label(u"12345678901234567890")));
+        REQUIRE(get_data(draft, grid).m_cell_size.m_width > cell.m_width);
+        add_copies();
+        for(auto index : {0, 1}) {
+          auto item = get_copies(draft)[index];
+          for(auto position : {1, is_tag_first ? 0 : 1, 1}) {
+            item = draft.get(item).m_children[position];
+          }
+          execute(drafter, item,
+            std::make_unique<SetOpacityCommand>(std::vector{item}, 0.5));
+        }
+      }
+      auto document = Document();
+      import_xd(XdPackage(write_xd(draft)), document);
+      auto editor = Editor(document);
+      auto require_data = [&] (
+          const Document& document, const RepeatGrid& data) {
+        REQUIRE(get_data(document, grid) == data);
+        for(auto& copy : get_copies(document)) {
+          REQUIRE(get_data(document, copy) == data);
+        }
+      };
+      auto before = get_data(document, grid);
+      require_data(document, before);
+      execute(editor, value,
+        std::make_unique<DeleteCommand>(std::vector{value}));
+      auto after = get_data(document, grid);
+      REQUIRE(after.m_cell_size.m_width < cell.m_width);
+      REQUIRE(after.m_cell_size.m_width + after.m_column_spacing ==
+        doctest::Approx(before.m_cell_size.m_width + before.m_column_spacing));
+      require_data(document, after);
+      REQUIRE(editor.undo());
+      require_data(document, before);
+      REQUIRE(editor.redo());
+      require_data(document, after);
+      require_round_trip(document);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_data(reopened, after);
+      auto require_gap = [&] (Document& document, Editor& editor) {
+        for(auto index : {0, 1}) {
+          auto copy = get_copies(document)[index];
+          execute(editor, copy, std::make_unique<SetRepeatGridSpacingCommand>(
+            std::vector{copy}, Orientation::HORIZONTAL, 40));
+          copy = get_copies(document)[index];
+          auto& cells = document.get(copy).m_children;
+          REQUIRE(get_world_transform(document, cells[1]).m_tx -
+            get_world_transform(document, cells[0]).m_tx ==
+              doctest::Approx(after.m_cell_size.m_width + 40));
+          REQUIRE(editor.undo());
+          require_data(document, after);
+        }
+      };
+      require_gap(document, editor);
+      auto reopened_editor = Editor(reopened);
+      require_gap(reopened, reopened_editor);
+    }
+  }
+
+  TEST_CASE("cells_of_grid_in_group_of_copy_after_hiding_layer") {
+    auto draft = Document();
+    auto drafter = Editor(draft);
+    auto main = NodeId();
+    auto item = NodeId();
+    auto edge = NodeId();
+    {
+      auto transaction = Transaction(draft);
+      main = transaction.append(NodeId(), make_header("Bar"), Group());
+      transaction.append(main, make_header("Frame"),
+        make_rectangle(500, 40, make_color(255, 255, 255)));
+      auto panel = transaction.append(main, make_header("Panel"), Group());
+      item = transaction.append(panel, make_header("Item"), Group());
+      auto icon = transaction.append(item, make_header("Icon"), Group());
+      transaction.append(
+        icon, make_header("Plate"), make_rectangle(40, 20, Color()));
+      edge = transaction.append(icon, make_header("Edge",
+        make_translation(50, 0)), make_rectangle(20, 20, Color()));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*drafter.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{main})));
+    main = made.get_main();
+    auto copy = insert(drafter, made.get_component(), NodeId());
+    auto copied_panel = draft.get(copy).m_children.back();
+    auto document = Document();
+    import_xd(XdPackage(write_xd(draft)), document);
+    auto editor = Editor(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{item}))).get_grid();
+    editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(250, 20)));
+    REQUIRE(document.get(grid).m_children.size() == 3);
+    auto get_data = [] (const Document& document, const NodeId& grid) {
+      return *find_rendered_node(document, grid)->get_group()->m_repeat_grid;
+    };
+    auto get_copied_data = [&] (const Document& document) {
+      return get_data(document, document.get(copied_panel).m_children.back());
+    };
+    auto before = get_data(document, grid);
+    REQUIRE(get_copied_data(document) == before);
+    execute(editor, edge, std::make_unique<SetVisibilityCommand>(
+      std::vector{edge}, false));
+    auto after = get_data(document, grid);
+    REQUIRE(after.m_cell_size == Size(40, 20));
+    REQUIRE(get_copied_data(document) == after);
+    REQUIRE(editor.undo());
+    REQUIRE(get_copied_data(document) == before);
+    REQUIRE(editor.redo());
+    REQUIRE(get_copied_data(document) == after);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_copied_data(reopened) == after);
+  }
+
+  TEST_CASE("hidden_cells_of_grid_in_copy_after_deleting_layer") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto main = NodeId();
+    auto item = NodeId();
+    auto edge = NodeId();
+    {
+      auto transaction = Transaction(document);
+      main = transaction.append(NodeId(), make_header("Bar"), Group());
+      transaction.append(main, make_header("Frame"),
+        make_rectangle(500, 40, make_color(255, 255, 255)));
+      item = transaction.append(main, make_header("Item"), Group());
+      transaction.append(
+        item, make_header("Plate"), make_rectangle(40, 20, Color()));
+      edge = transaction.append(item, make_header("Edge",
+        make_translation(50, 0)), make_rectangle(20, 20, Color()));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{main})));
+    main = made.get_main();
+    auto component = made.get_component();
+    auto grid = static_cast<const RepeatGridCommand&>(*editor.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{item}))).get_grid();
+    editor.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(250, 20)));
+    REQUIRE(document.get(grid).m_children.size() == 3);
+    auto copy = insert(editor, component, NodeId());
+    for(auto position : {0, 1, 2}) {
+      auto cell = document.get(
+        document.get(copy).m_children.back()).m_children[position];
+      execute(editor, cell, std::make_unique<SetVisibilityCommand>(
+        std::vector{cell}, false));
+    }
+    auto get_data = [] (const Document& document, const NodeId& grid) {
+      return *find_rendered_node(document, grid)->get_group()->m_repeat_grid;
+    };
+    auto get_copied_data = [&] (const Document& document) {
+      return get_data(document, document.get(copy).m_children.back());
+    };
+    auto before = get_data(document, grid);
+    REQUIRE(get_copied_data(document) == before);
+    execute(editor, edge, std::make_unique<DeleteCommand>(std::vector{edge}));
+    auto after = get_data(document, grid);
+    REQUIRE(after.m_cell_size == Size(40, 20));
+    REQUIRE(get_copied_data(document) == after);
+    REQUIRE(editor.undo());
+    REQUIRE(get_copied_data(document) == before);
+    REQUIRE(editor.redo());
+    REQUIRE(get_copied_data(document) == after);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(get_copied_data(reopened) == after);
+  }
+
   TEST_CASE("nested_own_changes_in_another_state") {
     auto document = Document();
     auto editor = Editor(document);

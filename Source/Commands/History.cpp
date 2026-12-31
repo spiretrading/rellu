@@ -258,6 +258,7 @@ void History::release_settling() {
     release_sizes();
     if(is_extended && m_document->get_undo_count() == get_depth()) {
       finish(std::vector<NodeId>(layouts.begin(), layouts.end()));
+      measure_grids();
       settle(std::move(nodes));
     }
     m_changes = ChangeSet();
@@ -305,10 +306,12 @@ void History::release_layout() {
     options.m_floating = nodes;
     options.m_is_detached = is_detached;
     options.m_is_released = true;
-    if(refresh_layouts(*m_document, changes, options)) {
+    auto stacks = std::unordered_set<NodeId>();
+    if(refresh_layouts(*m_document, changes, options, stacks, m_grids)) {
       refresh_compounds(*m_document,
         std::exchange(m_changes, ChangeSet()), m_filter, m_outliner);
     }
+    measure_grids();
     m_changes = ChangeSet();
   }
   if(m_document->get_undo_count() < get_depth()) {
@@ -640,8 +643,9 @@ void History::follow_component_layouts(
   }
   padded.merge(fitted);
   m_layout.m_padded = std::move(padded);
+  auto ignored = std::unordered_set<NodeId>();
   auto is_laid_out = !pushed.m_modified.empty() &&
-    refresh_layouts(*m_document, pushed, m_layout);
+    refresh_layouts(*m_document, pushed, m_layout, ignored, m_grids);
   m_layout.m_padded.clear();
   if(is_laid_out) {
     auto again = std::exchange(m_changes, ChangeSet());
@@ -663,6 +667,7 @@ bool History::refresh(bool is_merged) {
   auto guard = Guard(m_is_applying);
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
+  m_grids.clear();
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);
   auto reshaped = std::unordered_set<NodeId>();
@@ -694,7 +699,7 @@ bool History::refresh(bool is_merged) {
   auto stacks = std::unordered_set<NodeId>();
   auto is_laid_out = with_placed([&] (const auto& changes) {
     if(reshaped.empty()) {
-      return refresh_layouts(*m_document, changes, m_layout, stacks);
+      return refresh_layouts(*m_document, changes, m_layout, stacks, m_grids);
     }
     auto arranged = changes;
     for(auto& id : reshaped) {
@@ -702,7 +707,7 @@ bool History::refresh(bool is_merged) {
       add_stacks(*m_document, id, m_layout.m_padded);
     }
     auto is_arranged =
-      refresh_layouts(*m_document, arranged, m_layout, stacks);
+      refresh_layouts(*m_document, arranged, m_layout, stacks, m_grids);
     m_layout.m_padded.clear();
     return is_arranged;
   });
@@ -735,7 +740,7 @@ bool History::refresh(bool is_merged) {
     }
     refresh_compounds(*m_document, placed, m_filter, m_outliner);
     stacks.clear();
-    if(refresh_layouts(*m_document, placed, m_layout, stacks)) {
+    if(refresh_layouts(*m_document, placed, m_layout, stacks, m_grids)) {
       auto laid_out = std::exchange(m_changes, ChangeSet());
       if(is_reverted()) {
         return false;
@@ -777,6 +782,7 @@ bool History::refresh(bool is_merged) {
   });
   auto nodes = get_settled_nodes(*m_document, changes);
   if(m_settle_hold) {
+    measure_grids();
     m_pending_layouts.insert(layouts.begin(), layouts.end());
     for(auto& id : nodes) {
       if(std::find(m_pending.begin(), m_pending.end(), id) ==
@@ -787,6 +793,7 @@ bool History::refresh(bool is_merged) {
     return false;
   }
   finish(layouts);
+  measure_grids();
   if(is_reverted()) {
     return false;
   }
@@ -844,7 +851,7 @@ void History::finish(const std::vector<NodeId>& layouts) {
   }
   auto changes = std::exchange(m_changes, ChangeSet());
   auto stacks = std::unordered_set<NodeId>();
-  if(refresh_layouts(*m_document, changes, m_layout, stacks)) {
+  if(refresh_layouts(*m_document, changes, m_layout, stacks, m_grids)) {
     append(changes, std::exchange(m_changes, ChangeSet()));
   }
   auto padded = std::unordered_set<NodeId>();
@@ -852,6 +859,14 @@ void History::finish(const std::vector<NodeId>& layouts) {
   refresh_component_layouts(*m_document, changes, m_layout.m_measurer,
     m_layout.m_edited, stacks, padded, fitted);
   m_changes = ChangeSet();
+}
+
+void History::measure_grids() {
+  auto grids = std::exchange(m_grids, {});
+  if(!grids.empty()) {
+    refresh_cell_sizes(*m_document, grids, m_layout.m_measurer);
+    m_changes = ChangeSet();
+  }
 }
 
 bool History::settle(std::vector<NodeId> nodes) {

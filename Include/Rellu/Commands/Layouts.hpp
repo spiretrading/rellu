@@ -2,6 +2,7 @@
 #define RELLU_COMMANDS_LAYOUTS_HPP
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "Rellu/Commands/Bounds.hpp"
@@ -278,10 +279,28 @@ namespace Rellu {
    * @param options The settings to lay out with.
    * @param stacks The stacks laid out because their own content changed are
    *        added to this set.
+   * @param grids The repeat grids whose cells were measured are added to this
+   *        map, with whether their cell size changed.
    * @return <code>true</code> iff a layout or a stack margin changed.
    */
   bool refresh_layouts(Document& document, const ChangeSet& changes,
-    const LayoutOptions& options, std::unordered_set<NodeId>& stacks);
+    const LayoutOptions& options, std::unordered_set<NodeId>& stacks,
+    std::unordered_map<NodeId, bool>& grids);
+
+  /**
+   * Gives repeat grids the cell sizes their cells have at the end of an edit,
+   * keeping the distances between the cells, as part of the most recent
+   * revision. The repeat grids of copies linked to one whose cell size changed
+   * are measured too.
+   * @param document The document changed.
+   * @param grids The repeat grids whose cells the edit changed, with whether
+   *        their cell size changed.
+   * @param measurer The function measuring text.
+   * @return <code>true</code> iff a repeat grid changed.
+   */
+  bool refresh_cell_sizes(Document& document,
+    const std::unordered_map<NodeId, bool>& grids,
+    const TextMeasurer& measurer);
 
   /**
    * Returns whether a change to a layer in a cell of a repeat grid reaches

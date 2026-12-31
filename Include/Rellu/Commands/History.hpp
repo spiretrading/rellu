@@ -290,6 +290,7 @@ namespace Rellu {
         m_measured;
       LayoutOptions m_layout;
       std::vector<NodeId> m_kept;
+      std::unordered_map<NodeId, bool> m_grids;
       std::vector<NodeId> m_placed;
       BoundsCache m_bounds_cache;
       std::size_t m_hold;
@@ -324,6 +325,7 @@ namespace Rellu {
       void release_sizes();
       bool settle(std::vector<NodeId> nodes);
       void finish(const std::vector<NodeId>& layouts);
+      void measure_grids();
       void on_change(const ChangeSet& changes);
   };
 }

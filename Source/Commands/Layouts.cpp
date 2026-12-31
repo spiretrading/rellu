@@ -159,6 +159,7 @@ namespace {
     std::shared_ptr<Originals> m_originals = std::make_shared<Originals>();
     const std::unordered_set<ComponentId>* m_components = nullptr;
     bool m_is_followed = false;
+    std::unordered_map<NodeId, bool>* m_grids = nullptr;
   };
 
   struct Baseline {
@@ -926,6 +927,36 @@ namespace {
     return false;
   }
 
+  bool measure_grid(
+      Context& context, const NodeId& id, const OriginalCell& original) {
+    auto& document = *context.m_document;
+    auto& node = document.get(id);
+    auto size = get_cell_extent(node.m_children, [&] (const auto& cell) {
+      return get_bounds(document, cell, get_transform(document, cell),
+        BoundsType::DRAW, *context.m_measurer);
+    });
+    if(!size) {
+      return false;
+    }
+    auto grid = *node.get_group()->m_repeat_grid;
+    auto& cell_size = original.m_grid.m_cell_size;
+    size = Size(
+      cell_size.m_width + size->m_width - original.m_extent.m_width,
+      cell_size.m_height + size->m_height - original.m_extent.m_height);
+    if(is_near(size->m_width, grid.m_cell_size.m_width) &&
+        is_near(size->m_height, grid.m_cell_size.m_height)) {
+      return false;
+    }
+    grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
+    grid.m_row_spacing -= size->m_height - grid.m_cell_size.m_height;
+    grid.m_cell_size = *size;
+    auto payload = *node.get_group();
+    payload.m_repeat_grid = grid;
+    context.m_transaction->replace_payload(id, std::move(payload));
+    context.m_is_changed = true;
+    return true;
+  }
+
   void arrange_grid(Context& context, const NodeId& id, bool is_measured,
       const std::optional<OriginalCell>& original) {
     auto& document = *context.m_document;
@@ -956,29 +987,11 @@ namespace {
           column * pitch.m_width, row * pitch.m_height) * base);
       }
     }
-    if(!is_measured || !original) {
-      return;
-    }
-    auto size = get_cell_extent(cells, [&] (const auto& cell) {
-      return get_bounds(document, cell, get_transform(document, cell),
-        BoundsType::DRAW, *context.m_measurer);
-    });
-    if(!size) {
-      return;
-    }
-    auto& cell_size = original->m_grid.m_cell_size;
-    size = Size(
-      cell_size.m_width + size->m_width - original->m_extent.m_width,
-      cell_size.m_height + size->m_height - original->m_extent.m_height);
-    if(!is_near(size->m_width, grid.m_cell_size.m_width) ||
-        !is_near(size->m_height, grid.m_cell_size.m_height)) {
-      grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
-      grid.m_row_spacing -= size->m_height - grid.m_cell_size.m_height;
-      grid.m_cell_size = *size;
-      auto payload = *document.get(id).get_group();
-      payload.m_repeat_grid = grid;
-      context.m_transaction->replace_payload(id, std::move(payload));
-      context.m_is_changed = true;
+    if(is_measured && original) {
+      auto is_resized = measure_grid(context, id, *original);
+      if(context.m_grids) {
+        (*context.m_grids)[id] |= is_resized;
+      }
     }
   }
 
@@ -1110,22 +1123,23 @@ namespace {
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
     }
+    auto is_cell = depth == 0 && type == BoundsType::DRAW;
     if(following != Following::DEEP && !originals.m_dirty.contains(id) &&
         !get_pass_originals(context).m_dirty.contains(id) &&
         (following == Following::NONE ||
           !is_recorded(context, originals, id))) {
-      if(!is_shown(document, id)) {
+      if(!is_cell && !is_shown(document, id)) {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
         type, *context.m_measurer);
     }
     auto record = find_original(context, originals, id);
-    if(!record || !record->m_header.m_is_visible) {
+    if(!record || !is_cell && !record->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto source = find_original_source(context, originals, record);
-    if(!source || !source->m_header.m_is_visible) {
+    if(!source || !is_cell && !source->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto matrix =
@@ -1962,11 +1976,12 @@ namespace {
 
   std::optional<Size> get_original_extent(const Context& context,
       const Originals& originals, const NodeId& id,
-      const std::vector<NodeId>& cells) {
+      const std::vector<NodeId>& cells, Following following) {
     auto& pass = get_pass_originals(context);
     auto changed = std::vector<std::size_t>();
     for(auto i = std::size_t(0); i != cells.size(); ++i) {
-      if(originals.m_dirty.contains(cells[i]) ||
+      if(following == Following::DEEP ||
+          originals.m_dirty.contains(cells[i]) ||
           pass.m_dirty.contains(cells[i])) {
         changed.push_back(i);
       }
@@ -1979,19 +1994,20 @@ namespace {
       [&] (const Context& context, std::size_t i) {
         auto& cell = cells[changed[i]];
         bounds.find(cell)->second = get_original_child_bounds(
-          context, originals, id, cell, BoundsType::DRAW);
+          context, originals, id, cell, BoundsType::DRAW, following);
       });
     return get_cell_extent(cells, [&] (const auto& cell) {
       if(auto entry = bounds.find(cell); entry != bounds.end()) {
         return entry->second;
       }
       return get_original_child_bounds(
-        context, originals, id, cell, BoundsType::DRAW);
+        context, originals, id, cell, BoundsType::DRAW, following);
     });
   }
 
   std::optional<OriginalCell> get_original_cell(const Context& context,
-      const Originals& originals, const NodeId& id) {
+      const Originals& originals, const NodeId& id,
+      Following following = Following::NONE) {
     auto record = find_original(context, originals, id);
     auto source = find_original_source(context, originals, record);
     auto group = source ? source->get_group() : nullptr;
@@ -2005,7 +2021,7 @@ namespace {
       return std::nullopt;
     }
     auto extent = get_original_extent(
-      context, originals, record->get_id(), record->m_children);
+      context, originals, record->get_id(), record->m_children, following);
     if(!extent) {
       return std::nullopt;
     }
@@ -4336,10 +4352,103 @@ bool Rellu::refresh_backgrounds(Document& document,
   return true;
 }
 
+namespace {
+  std::unordered_map<NodeId, NodeId> find_linked_grids(
+      const Document& document, const std::unordered_map<NodeId, bool>& grids) {
+    auto linked = std::vector<NodeId>();
+    auto states = std::unordered_map<NodeId, const SyncMap*>();
+    for(auto& component : document.get_resources().m_components) {
+      for(auto& state : component.second.m_states) {
+        states.emplace(state.m_tree, &state.m_sync_map);
+      }
+    }
+    document.get_nodes().for_each([&] (const Node& node) {
+      auto group = node.get_group();
+      if(!group) {
+        return;
+      }
+      if(group->m_repeat_grid && !grids.contains(node.get_id())) {
+        linked.push_back(node.get_id());
+      }
+      if(auto role = get_instance_role(node)) {
+        for(auto& state : role->m_states) {
+          states.emplace(state.m_tree, &state.m_sync_map);
+        }
+      }
+    });
+    auto sources = std::unordered_map<NodeId, NodeId>();
+    for(auto& id : linked) {
+      auto source = find_mirror(document, id);
+      if(source.is_nil()) {
+        auto root = id;
+        while(!document.get(root).m_parent.is_nil()) {
+          root = document.get(root).m_parent;
+        }
+        if(auto state = states.find(root); state != states.end()) {
+          if(auto entry = state->second->find(id);
+              entry != state->second->end()) {
+            source = entry->second;
+          }
+        }
+      }
+      if(!source.is_nil()) {
+        sources.emplace(id, source);
+      }
+    }
+    return sources;
+  }
+}
+
+bool Rellu::refresh_cell_sizes(Document& document,
+    const std::unordered_map<NodeId, bool>& grids,
+    const TextMeasurer& measurer) {
+  auto originals = make_originals(document);
+  auto transaction = Transaction(document, TransactionPurpose::AMEND);
+  auto context = Context(&document, &transaction, &measurer, false);
+  auto measure = [&] (const NodeId& id) {
+    auto node = document.find(id);
+    auto group = node ? node->get_group() : nullptr;
+    if(!group || !group->m_repeat_grid) {
+      return false;
+    }
+    auto original =
+      get_original_cell(context, originals, id, Following::DEEP);
+    return original && measure_grid(context, id, *original);
+  };
+  auto resized = std::unordered_set<NodeId>();
+  for(auto& grid : grids) {
+    if(measure(grid.first) || grid.second) {
+      resized.insert(grid.first);
+    }
+  }
+  if(!resized.empty()) {
+    auto sources = find_linked_grids(document, grids);
+    auto count = std::size_t(0);
+    while(count != sources.size()) {
+      count = sources.size();
+      std::erase_if(sources, [&] (const auto& entry) {
+        if(!resized.contains(entry.second)) {
+          return false;
+        }
+        if(measure(entry.first)) {
+          resized.insert(entry.first);
+        }
+        return true;
+      });
+    }
+  }
+  if(!context.m_is_changed) {
+    return false;
+  }
+  transaction.amend();
+  return true;
+}
+
 bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     const LayoutOptions& options) {
   auto stacks = std::unordered_set<NodeId>();
-  return refresh_layouts(document, changes, options, stacks);
+  auto grids = std::unordered_map<NodeId, bool>();
+  return refresh_layouts(document, changes, options, stacks, grids);
 }
 
 namespace {
@@ -4412,6 +4521,7 @@ namespace {
 
   bool refresh_layouts(Document& document, const ChangeSet& changes,
       const LayoutOptions& options, std::unordered_set<NodeId>& stacks,
+      std::unordered_map<NodeId, bool>& grids,
       const std::vector<NodeId>& cleared, const Analysis& analysis) {
     if(analysis.m_entries.empty() && cleared.empty()) {
       return false;
@@ -4424,6 +4534,7 @@ namespace {
     auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
+    context.m_grids = &grids;
     try {
       for(auto& id : cleared) {
         auto header = document.get(id).m_header;
@@ -4585,7 +4696,8 @@ namespace {
 }
 
 bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
-    const LayoutOptions& options, std::unordered_set<NodeId>& stacks) {
+    const LayoutOptions& options, std::unordered_set<NodeId>& stacks,
+    std::unordered_map<NodeId, bool>& grids) {
   if(changes.m_inserted.empty() && changes.m_moved.empty() &&
       changes.m_modified.empty()) {
     return false;
@@ -4617,7 +4729,8 @@ bool Rellu::refresh_layouts(Document& document, const ChangeSet& changes,
     analysis = analyze(document, changes, options);
   }
   auto is_changed =
-    refresh_layouts(document, changes, options, stacks, cleared, analysis);
+    refresh_layouts(
+      document, changes, options, stacks, grids, cleared, analysis);
   restore_references(document, shown);
   return is_changed;
 }
