@@ -13981,6 +13981,66 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("own_spacing_kept_by_nested_instance_switched_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto host = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      for(auto i = 2; i >= 0; --i) {
+        transaction.append(row, make_header("Item",
+          make_translation(25 * i, 0)), make_rectangle_shape(20, 20));
+      }
+      host = transaction.append(parts.m_artboard,
+        make_header("Host", make_translation(20, 300)), Group());
+      transaction.append(host, make_header("Foot", make_translation(0, 30)),
+        make_rectangle_shape(100, 5));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto inner = make_component(history, row);
+    auto state = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        inner, "Hover State", StateKind::HOVER))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{row}, inner));
+    auto nested = add_instance(history, inner, host, 0, 0);
+    auto outer = make_component(history, host);
+    auto plain = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto copy = add_instance(history, outer, parts.m_artboard, 200, 100);
+    auto find_items = [&] (const NodeId& root) {
+      return document.get(document.get(root).m_children.back()).m_children;
+    };
+    auto get_places = [&] (const NodeId& root) {
+      auto places = std::vector<double>();
+      for(auto& item : find_items(root)) {
+        places.push_back(get_transform(document, item).m_tx);
+      }
+      return places;
+    };
+    auto item = find_items(copy).back();
+    edit(history, item, std::make_unique<SetStackSpacingCommand>(
+      document.get(item).m_parent, item, 15, estimate_text_bounds));
+    REQUIRE(get_places(plain) == std::vector<double>({50, 25, 0}));
+    REQUIRE(get_places(copy) == std::vector<double>({60, 35, 0}));
+    for(auto i = 0; i != 2; ++i) {
+      for(auto& shown : {state, StateId(inner)}) {
+        edit(history, nested, std::make_unique<SetInstanceStateCommand>(
+          std::vector{nested}, shown));
+      }
+      REQUIRE(get_places(plain) == std::vector<double>({50, 25, 0}));
+      REQUIRE(get_places(copy) == std::vector<double>({60, 35, 0}));
+      REQUIRE(get_item_margin(document, find_items(copy).back()) == 15.0);
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
