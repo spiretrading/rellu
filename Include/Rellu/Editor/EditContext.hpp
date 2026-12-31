@@ -118,6 +118,20 @@ namespace Rellu {
       void enclose(const std::vector<NodeId>& nodes);
 
       /**
+       * Returns the container that a node made around others belongs to.
+       * @param nodes The nodes to wrap.
+       * @return The container's id, or nil for the top level.
+       */
+      NodeId find_wrapper_container(const std::vector<NodeId>& nodes) const;
+
+      /**
+       * Enters the container an undoable step records, leaving every
+       * container when it can not be entered.
+       * @param container The container, or nil for the top level.
+       */
+      void restore_container(const NodeId& container);
+
+      /**
        * Sets the active artboard.
        * @param artboard The artboard, or nil for none.
        */

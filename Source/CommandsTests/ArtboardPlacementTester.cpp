@@ -72,6 +72,41 @@ TEST_SUITE("ArtboardPlacement") {
       Rect(0, 0, 100, 100)) == Rect(0, 190, 100, 100));
   }
 
+  TEST_CASE("main_component") {
+    auto document = Document();
+    auto first = add_artboard(document, "First", Rect(0, 0, 100, 100));
+    auto view = Rect(0, 0, 1000, 1000);
+    auto bounds = Rect(-5, -5, 50, 20);
+    REQUIRE(place_main_component(document, first, {}, view, bounds) ==
+      Point(175, 5));
+    REQUIRE(place_main_component(document, NodeId(), {}, view, bounds) ==
+      Point(175, 5));
+    REQUIRE(place_main_component(document, first,
+      {Rect(300, -10, 40, 40), Rect(180, -10, 40, 40)}, view, bounds) ==
+      Point(415, 5));
+    REQUIRE(place_main_component(document, first, {},
+      Rect(2000, 0, 1000, 2000), bounds) == Point(2480, 995));
+    REQUIRE(place_main_component(document, first, {Rect(2400, 1000, 200, 50)},
+      Rect(2000, 0, 1000, 2000), bounds) == Point(2480, 1145));
+    add_artboard(document, "Second", Rect(170, 0, 100, 100));
+    REQUIRE(place_main_component(document, first, {}, Rect(0, 0, 150, 150),
+      bounds) == Point(5, 195));
+    REQUIRE(place_main_component(document, first, {Rect(20, 180, 10, 40)},
+      Rect(0, 0, 150, 150), bounds) == Point(5, 315));
+  }
+
+  TEST_CASE("main_component_past_canvas") {
+    auto document = Document();
+    auto bounds = Rect(0, 0, 50, 20);
+    auto corner = add_artboard(
+      document, "Corner", Rect(24800, 24800, 150, 100));
+    REQUIRE(place_main_component(document, corner, {},
+      Rect(24000, 24000, 1000, 1000), bounds) == Point(0, 0));
+    auto edge = add_artboard(document, "Edge", Rect(24800, 0, 150, 100));
+    REQUIRE(place_main_component(document, edge, {},
+      Rect(24000, 0, 1000, 1000), bounds) == Point(24800, 190));
+  }
+
   TEST_CASE("clicked") {
     auto document = Document();
     auto view = Rect(0, 0, 1000, 800);

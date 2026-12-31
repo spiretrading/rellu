@@ -42,7 +42,10 @@ namespace Rellu {
    * a segment adds a point. While no path is drawn, the open ends of the
    * last contour of each visible, unlocked path in the container
    * find_drawing_parent finds under the pointer are shown, filled while
-   * hovered, and clicking one selects that path and continues it. Every
+   * hovered, and clicking one selects that path and continues it. The first
+   * point of a last contour that is closed is such an end too: clicking it
+   * opens the contour, removing the segment closing it and centering the
+   * path's stroke, and continues it from its last point. Every
    * point is one undoable step, labelled as Adobe XD labels it: Draw Path,
    * Add Anchor Point, Close Path or Convert Point Type, continuing a path
    * is one labelled Extend Path, and abandoning the tool keeps the points

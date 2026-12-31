@@ -109,8 +109,9 @@ namespace Rellu {
   /**
    * Combines shapes, text and groups into a new compound shape, as Adobe
    * XD's boolean operations do, labelled after the operation. The compound
-   * shape takes the place of the topmost node with the style of the first
-   * shape or text found from the bottom-most node down through groups,
+   * shape goes where find_wrapper_placement places it for the bottom-most
+   * node, with the style of the first shape or text found from that node
+   * down through groups,
    * holds the nodes as its operands, each keeping where it appears on the
    * canvas, and stores the result of combining their outlines, a group's
    * being the union of its children's. It is named after the operation with
@@ -135,12 +136,14 @@ namespace Rellu {
 
       std::string get_label() const override;
       void apply(const Document& document, Transaction& transaction) override;
+      void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
 
     private:
       std::vector<NodeId> m_nodes;
       CompoundOperation m_operation;
       TextOutliner m_outliner;
+      std::optional<NodeId> m_container;
       NodeId m_compound;
   };
 

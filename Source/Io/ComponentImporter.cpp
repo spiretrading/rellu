@@ -328,6 +328,36 @@ namespace {
     }
   }
 
+  void import_masks(XdNode& node, const QJsonObject& ux) {
+    auto shapes = ux.value("clipPathResources"_L1).toObject().value(
+      "children"_L1).toArray();
+    for(auto value : shapes) {
+      auto shape = value.toObject();
+      auto properties = shape.value("meta"_L1).toObject().value(
+        "ux"_L1).toObject().value("symbolOverrides"_L1).toObject().value(
+        "propertyNames"_L1).toArray();
+      if(properties.isEmpty()) {
+        continue;
+      }
+      auto id = to_node_id(shape.value("id"_L1).toString());
+      auto names = std::vector<std::string>();
+      for(auto name : properties) {
+        names.push_back(name.toString().toStdString());
+      }
+      auto is_nearest = true;
+      for(auto current = &node; current; current = current->m_parent) {
+        if(auto scope = current->m_states.find<OverrideScope>();
+            scope && (is_nearest || !scope->m_is_main)) {
+          scope->m_overrides.m_properties.insert_or_assign(id, names);
+          is_nearest = false;
+        }
+        if(current->m_parent && is_added(*current)) {
+          break;
+        }
+      }
+    }
+  }
+
   void import_descendant(XdNode& node, XdObject& ux) {
     if(!ux.contains("symbolOverrides"_L1)) {
       return;
@@ -415,6 +445,7 @@ void Rellu::add_component_importer(XdImporter& importer) {
     } else {
       import_descendant(node, *ux);
     }
+    import_masks(node, ux->get_json());
   });
   importer.add_finisher([] (XdNode& node) {
     auto& import = *node.m_import;

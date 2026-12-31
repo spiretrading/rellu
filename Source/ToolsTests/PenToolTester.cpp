@@ -439,6 +439,66 @@ TEST_SUITE("PenTool") {
     REQUIRE(setup.m_document.get_children(setup.m_artboard).size() == 1);
   }
 
+  TEST_CASE("closed_continuation") {
+    auto setup = Setup();
+    auto& tools = setup.m_tools;
+    auto& document = setup.m_document;
+    auto& history = setup.m_editor.get_history();
+    auto id = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto outline = Path();
+      outline.move_to(Point(50, 50));
+      outline.line_to(Point(150, 50));
+      outline.cubic_to(Point(150, 80), Point(180, 150), Point(150, 150));
+      outline.line_to(Point(50, 50));
+      outline.close();
+      auto shape = Shape(PathShape(
+        Shared(std::move(outline)), FillRule::NON_ZERO),
+        make_default_path_style());
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::INSIDE;
+      id = transaction.append(
+        setup.m_artboard, make_header("Outline"), std::move(shape));
+      transaction.commit();
+    }
+    auto closed = *document.get(id).get_shape();
+    auto count = history.get_undo_count();
+    tools.move(make_event(Point(250, 150), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::PEN);
+    tools.move(make_event(Point(150, 150), Qt::NoButton, Qt::NoButton));
+    REQUIRE(tools.get_cursor().m_kind == CursorKind::PEN_EXTEND);
+    click(tools, Point(150, 150));
+    REQUIRE(setup.get_drawn() == id);
+    REQUIRE(setup.get_pen().get_path(tools.get_context()) == id);
+    REQUIRE(history.get_undo_count() == count + 1);
+    REQUIRE(history.get_undo_label() == "Extend Path");
+    auto contours = setup.get_contours(id);
+    REQUIRE(contours.size() == 1);
+    REQUIRE(!contours.front().m_is_closed);
+    REQUIRE(contours.front().m_anchors.size() == 3);
+    REQUIRE(contours.front().m_anchors[0] == make_anchor(Point(50, 50)));
+    REQUIRE(contours.front().m_anchors[2].m_point == Point(150, 150));
+    REQUIRE(document.get(id).get_shape()->m_style.m_stroke->m_alignment ==
+      StrokeAlignment::CENTER);
+    click(tools, Point(150, 250));
+    auto anchors = setup.get_contours(id).front().m_anchors;
+    REQUIRE(anchors.size() == 4);
+    REQUIRE(anchors[2].m_out == Point(120, 150));
+    REQUIRE(anchors[3].m_point == Point(50, 150));
+    click(tools, Point(150, 150));
+    REQUIRE(setup.get_contours(id).front().m_is_closed);
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(setup.m_editor.undo());
+    REQUIRE(*document.get(id).get_shape() == closed);
+    REQUIRE(document.get_children(setup.m_artboard).size() == 1);
+    tools.set_tool("select");
+    tools.set_tool("pen");
+    setup.m_editor.get_selection().select(id);
+    click(tools, Point(150, 150));
+    REQUIRE(!setup.get_contours(id).front().m_is_closed);
+  }
+
   TEST_CASE("added_point") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

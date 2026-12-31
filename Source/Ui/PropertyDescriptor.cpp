@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "Rellu/Commands/ArtboardCommands.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
@@ -294,7 +295,18 @@ namespace {
       }
       states.push_back(to_qstring(state.m_name));
     }
-    add(section, "state", "State", Choice(index, states));
+    auto& state = add(section, "state", "State", Choice(index, states));
+    if(!instance.m_is_main) {
+      auto overridden = get_overridden_states(document, node.get_id());
+      auto add_mark = [&] (const auto& id) {
+        add(state, std::to_string(state.m_children.size()), "Overridden",
+          std::ranges::contains(overridden, id));
+      };
+      add_mark(definition.m_default_state);
+      for(auto& state : definition.m_states) {
+        add_mark(state.m_id);
+      }
+    }
     if(instance.m_is_main) {
       add(section, "main", "Main Component", true).m_is_read_only = true;
     }

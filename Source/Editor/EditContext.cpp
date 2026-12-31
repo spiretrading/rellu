@@ -217,6 +217,40 @@ void EditContext::enclose(const std::vector<NodeId>& nodes) {
   m_signal();
 }
 
+NodeId EditContext::find_wrapper_container(
+    const std::vector<NodeId>& nodes) const {
+  auto container = m_container;
+  if(container.is_nil() || nodes.empty()) {
+    return container;
+  }
+  auto id = nodes.front();
+  while(auto node = m_document->find(id)) {
+    if(node->m_parent == m_container) {
+      return container;
+    }
+    id = node->m_parent;
+    auto parent = m_document->find(id);
+    if(!parent) {
+      break;
+    }
+    if(!parent->get_reference()) {
+      container = m_container;
+    } else if(container == m_container &&
+        std::ranges::all_of(nodes, [&] (const auto& node) {
+          return is_ancestor(*m_document, id, node);
+        })) {
+      container = id;
+    }
+  }
+  return m_container;
+}
+
+void EditContext::restore_container(const NodeId& container) {
+  if(!enter(container)) {
+    enclose({});
+  }
+}
+
 void EditContext::set_artboard(const NodeId& artboard) {
   if(artboard == m_artboard) {
     return;

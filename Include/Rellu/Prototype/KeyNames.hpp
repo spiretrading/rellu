@@ -56,6 +56,17 @@ namespace Rellu {
   std::string to_key_name(int key, std::u16string_view text);
 
   /**
+   * Returns what Adobe XD records a key as besides the keys of its trigger:
+   * the character the key produces, Esc's included, or the name of a key
+   * without one or with a symbol for a name.
+   * @param key The key, a Qt::Key.
+   * @param text The characters the key produces, in UTF-16.
+   * @return The key as recorded, or empty for a modifier or a key without a
+   *         name.
+   */
+  std::string to_printed_key(int key, std::u16string_view text);
+
+  /**
    * Makes the chord of a key press.
    * @param key The key, a Qt::Key.
    * @param modifiers The modifier keys held.

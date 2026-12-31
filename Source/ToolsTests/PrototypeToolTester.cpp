@@ -307,6 +307,10 @@ TEST_SUITE("PrototypeTool") {
     REQUIRE(label);
     REQUIRE(label->get_top_left() == Point(100, 43));
     REQUIRE(label->m_height == 28);
+    REQUIRE(tool.find_flow_label(tools.get_context(), label->get_center()) ==
+      boards.m_first);
+    REQUIRE(tool.find_flow_label(
+      tools.get_context(), Point(100, 75)).is_nil());
     selection.clear();
     click(tools, label->get_center());
     REQUIRE(selection.get_nodes() ==

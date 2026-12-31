@@ -24,6 +24,12 @@ void CompositeCommand::apply(
   }
 }
 
+void CompositeCommand::set_container(const NodeId& container) {
+  for(auto& command : m_commands) {
+    command->set_container(container);
+  }
+}
+
 std::optional<std::vector<NodeId>> CompositeCommand::get_selection() const {
   for(auto i = m_commands.rbegin(); i != m_commands.rend(); ++i) {
     if(auto selection = (*i)->get_selection()) {

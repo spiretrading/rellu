@@ -28,6 +28,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <QWidget>
@@ -48,6 +50,7 @@
 #include "Rellu/Ui/PropertyInspector.hpp"
 #include "Rellu/Ui/TextMeasurement.hpp"
 #include "Rellu/Ui/TextPropertyEditors.hpp"
+#include "Rellu/Ui/Theme.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
 #include "FocusWindow.hpp"
 #include "LayoutChecks.hpp"
@@ -231,6 +234,15 @@ namespace {
       return static_cast<int>(std::ranges::find_if(rows, [] (auto row) {
         return row->property("selected").toBool();
       }) - rows.begin());
+    }
+
+    bool is_overridden(int index) const {
+      auto icon = get_rows()[index]->findChild<QLabel*>("state_icon")->
+        pixmap().toImage();
+      auto center = QPoint(icon.width() / 2, icon.height() / 2);
+      auto edge = QPoint(center.x(), center.y() - 3 * icon.height() / 14);
+      return icon.pixelColor(center).alpha() == 255 &&
+        icon.pixelColor(edge).alpha() == 0;
     }
 
     QLineEdit* find_editor() const {
@@ -1857,6 +1869,88 @@ TEST_SUITE("PropertyInspector") {
     fixture.m_editor.get_selection().select(fixture.m_ids.m_instance);
     QApplication::processEvents();
     REQUIRE(!fixture.open_menu(1));
+  }
+
+  TEST_CASE("state_overrides") {
+    auto fixture = StateFixture();
+    auto& history = fixture.m_editor.get_history();
+    {
+      auto transaction = Transaction(fixture.m_document);
+      auto component = fixture.m_document.get_resources().m_components.at(
+        fixture.m_ids.m_component);
+      component.m_size = Size(80, 30);
+      transaction.replace_component(std::move(component));
+      transaction.commit();
+    }
+    fixture.add_state();
+    press(Qt::Key_Escape);
+    REQUIRE(!fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    auto command = history.execute(std::make_unique<InsertInstanceCommand>(
+      fixture.m_ids.m_component, fixture.m_ids.m_artboard, Matrix()));
+    auto instance =
+      static_cast<const InsertInstanceCommand&>(*command).get_instance();
+    fixture.m_editor.get_selection().select(instance);
+    QApplication::processEvents();
+    REQUIRE(!fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    auto change = [&] {
+      auto child = fixture.m_document.get(instance).m_children.front();
+      history.execute(
+        std::make_unique<SetOpacityCommand>(std::vector{child}, 0.5));
+      QApplication::processEvents();
+    };
+    change();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    fixture.click(1);
+    REQUIRE(fixture.get_state() == 1);
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(fixture.is_overridden(1));
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{instance}));
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+    REQUIRE(history.undo());
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(fixture.is_overridden(1));
+    REQUIRE(history.redo());
+    QApplication::processEvents();
+    REQUIRE(fixture.is_overridden(0));
+    REQUIRE(!fixture.is_overridden(1));
+  }
+
+  TEST_CASE("state_hover") {
+    auto& application = static_cast<QApplication&>(*QApplication::instance());
+    auto style = application.style()->name();
+    auto style_sheet = application.styleSheet();
+    apply_theme(application);
+    {
+      auto fixture = StateFixture();
+      fixture.add_state();
+      press(Qt::Key_Escape);
+      auto get_color = [&] (int index) {
+        auto row = fixture.get_rows()[index];
+        row->setAttribute(Qt::WA_UnderMouse, true);
+        auto color = row->grab().toImage().pixelColor(1, 1);
+        row->setAttribute(Qt::WA_UnderMouse, false);
+        return color;
+      };
+      REQUIRE(fixture.get_state() == 1);
+      REQUIRE(get_color(0) == QColor(0xEE, 0xF9, 0xFF));
+      REQUIRE(get_color(1) == QColor(0xE0, 0xF0, 0xFA));
+      fixture.click(0);
+      REQUIRE(get_color(0) == QColor(0xE0, 0xF0, 0xFA));
+      REQUIRE(get_color(1) == QColor(0xEE, 0xF9, 0xFF));
+      auto row = fixture.get_rows()[1];
+      REQUIRE(row->testAttribute(Qt::WA_Hover));
+      row->setEnabled(false);
+      REQUIRE(get_color(1) != QColor(0xEE, 0xF9, 0xFF));
+    }
+    application.setStyleSheet(style_sheet);
+    QApplication::setStyle(QStyleFactory::create(style));
   }
 
   TEST_CASE("instance_component_section") {

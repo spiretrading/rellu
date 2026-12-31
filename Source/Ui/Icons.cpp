@@ -1054,6 +1054,15 @@ namespace {
       case Glyph::MAIN_STATE:
         fill(painter, color, make_diamond(7.7));
         break;
+      case Glyph::INSTANCE_STATE:
+      case Glyph::OVERRIDDEN_STATE:
+        paint_two_tone(painter, color, make_diamond(8.5), 0);
+        if(glyph == Glyph::OVERRIDDEN_STATE) {
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(color);
+          painter.drawEllipse(QPointF(12, 12), 2.5, 2.5);
+        }
+        break;
       case Glyph::STACK_VERTICAL:
         stroke_rect(painter, color, QRectF(5.5, 4.5, 6, 6));
         stroke_rect(painter, color, QRectF(5.5, 13.5, 6, 6));

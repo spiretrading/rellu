@@ -42,6 +42,20 @@ TEST_SUITE("KeyNames") {
     REQUIRE(to_key_name(Qt::Key_Exclam, u"!") == "!");
   }
 
+  TEST_CASE("printed_keys") {
+    REQUIRE(to_printed_key(Qt::Key_A, u"a") == "a");
+    REQUIRE(to_printed_key(Qt::Key_A, u"A") == "A");
+    REQUIRE(to_printed_key(Qt::Key_A, u"") == "A");
+    REQUIRE(to_printed_key(Qt::Key_5, u"5") == "5");
+    REQUIRE(to_printed_key(Qt::Key_K, u"\x0b") == "\x0b");
+    REQUIRE(to_printed_key(Qt::Key_Escape, u"\x1b") == "\x1b");
+    REQUIRE(to_printed_key(Qt::Key_Return, u"\r") == "\xE2\x86\xA9");
+    REQUIRE(to_printed_key(Qt::Key_Space, u" ") == "\xE2\x90\xA3");
+    REQUIRE(to_printed_key(Qt::Key_Down, u"") == "\xE2\x86\x93");
+    REQUIRE(to_printed_key(Qt::Key_F5, u"") == "F5");
+    REQUIRE(to_printed_key(Qt::Key_Shift, u"").empty());
+  }
+
   TEST_CASE("key_press") {
     REQUIRE(make_key_chord(Qt::Key_K,
       Qt::ControlModifier | Qt::ShiftModifier, u"\x0b") ==

@@ -127,6 +127,18 @@ std::string Rellu::to_key_name(int key, std::u16string_view text) {
   return characters.toUpper().toStdString();
 }
 
+std::string Rellu::to_printed_key(int key, std::u16string_view text) {
+  if(key == Qt::Key_Escape) {
+    return "\x1B";
+  }
+  auto name = to_key_name(key, text);
+  if(name.empty() || text.empty() || key == Qt::Key_Space ||
+      key >= Qt::Key_Escape) {
+    return name;
+  }
+  return QString::fromStdU16String(std::u16string(text)).toStdString();
+}
+
 KeyChord Rellu::make_key_chord(
     int key, Qt::KeyboardModifiers modifiers, std::u16string_view text) {
   auto chord = KeyChord();

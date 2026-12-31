@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <QString>
@@ -13,6 +15,7 @@
 #include "Rellu/Io/XdGenerator.hpp"
 #include "Rellu/Io/XdValues.hpp"
 #include "Rellu/Localization/Localization.hpp"
+#include "Parallel.hpp"
 
 using namespace Rellu;
 
@@ -607,6 +610,9 @@ namespace {
         properties.set("keysGamepadDevice", "keyboard");
       }
       properties.set("keysGamepad", key->m_keys);
+      if(!key->m_printed_key.empty()) {
+        properties.set("keysGamepadPrintedBaseKey", key->m_printed_key);
+      }
     }
     auto set_animation = [&] (const Animation& animation) {
       properties.set("transition", to_name(animation.m_transition));
@@ -786,23 +792,6 @@ namespace {
     set("symbolPaddingLeft", overflow.m_left);
   }
 
-  XdValue make_sync_map(const SyncMap& sync_map) {
-    auto json = XdValue::make_object();
-    auto& members = json.get_members();
-    members.reserve(sync_map.size());
-    auto indices = std::unordered_map<NodeId, std::size_t>();
-    indices.reserve(sync_map.size());
-    for(auto& entry : sync_map) {
-      auto index = indices.try_emplace(entry.second, members.size());
-      if(index.second) {
-        members.push_back(XdMember(to_id(entry.second), to_id(entry.first)));
-      } else {
-        members[index.first->second].m_value = to_id(entry.first);
-      }
-    }
-    return json;
-  }
-
   bool is_number(std::string_view text) {
     return !text.empty() && std::all_of(text.begin(), text.end(),
       [] (auto c) {
@@ -925,7 +914,7 @@ namespace {
     return {};
   }
 
-  XdValue make_mask_shape(const MaskShape& shape) {
+  XdValue make_mask_shape(const MaskShape& shape, const Overrides* scope) {
     auto json = XdValue::make_object();
     json.set("type", "shape");
     if(!shape.m_name.empty()) {
@@ -940,6 +929,18 @@ namespace {
       if(!ux.get_members().empty()) {
         json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
       }
+    }
+    if(scope && scope->m_properties.contains(shape.m_id)) {
+      auto meta = json.find("meta");
+      if(!meta) {
+        meta = &json.set("meta", XdValue::make_object());
+      }
+      auto ux = meta->find("ux");
+      if(!ux) {
+        ux = &meta->set("ux", XdValue::make_object());
+      }
+      ux->set("symbolOverrides", make_overrides(*scope, shape.m_id,
+        [] (const auto&) { return false; }));
     }
     if(!shape.m_id.is_nil()) {
       json.set("id", to_id(shape.m_id));
@@ -1091,9 +1092,12 @@ XdGenerator::XdGenerator(const Document& document, XdTextLayout layout)
       m_states.emplace(state.m_tree, StateInfo(&state, entry.first));
     }
   }
+  auto links = std::vector<Link>();
   document.get_nodes().for_each([&] (const Node& node) {
     if(auto group = node.get_group()) {
       if(auto& instance = group->m_component_instance) {
+        links.push_back(Link(&instance->m_sync_map,
+          instance->m_is_main ? nullptr : &instance->m_overrides));
         for(auto& state : instance->m_states) {
           m_states.emplace(state.m_tree,
             StateInfo(&state, instance->m_component));
@@ -1101,6 +1105,11 @@ XdGenerator::XdGenerator(const Document& document, XdTextLayout layout)
       }
     }
   });
+  for(auto& state : m_states) {
+    links.push_back(Link(&state.second.m_state->m_sync_map,
+      &state.second.m_state->m_overrides));
+  }
+  find_repeated(links);
   for(auto& interaction : document.get_prototype().m_interactions) {
     m_interactions[interaction.m_owner].push_back(&interaction);
   }
@@ -1489,6 +1498,108 @@ void XdGenerator::find_inherited() {
   }
 }
 
+void XdGenerator::find_repeated(const std::vector<Link>& links) {
+  auto mutex = std::mutex();
+  parallel_for(links.size(), [&] (auto i) {
+    auto& link = links[i];
+    auto entries = std::vector<std::pair<NodeId, NodeId>>();
+    entries.reserve(link.m_sync_map->size());
+    for(auto& entry : *link.m_sync_map) {
+      entries.emplace_back(entry.second, entry.first);
+    }
+    std::sort(entries.begin(), entries.end());
+    auto is_same = [] (const auto& left, const auto& right) {
+      return left.first == right.first;
+    };
+    auto begin = std::adjacent_find(entries.begin(), entries.end(), is_same);
+    while(begin != entries.end()) {
+      auto end = std::find_if(begin, entries.end(), [&] (const auto& entry) {
+        return entry.first != begin->first;
+      });
+      auto layers = std::vector<NodeId>();
+      std::transform(begin, end, std::back_inserter(layers),
+        [] (const auto& entry) { return entry.second; });
+      auto lock = std::lock_guard(mutex);
+      unlink_repeated(link, std::move(layers));
+      begin = std::adjacent_find(end, entries.end(), is_same);
+    }
+  });
+  for(auto& link : links) {
+    auto repeated = m_repeated.find(link.m_sync_map);
+    if(repeated == m_repeated.end() || !link.m_overrides) {
+      continue;
+    }
+    for(auto& id : repeated->second) {
+      auto node = m_document->find(id);
+      if(node && !node->get_reference() &&
+          !repeated->second.contains(node->m_parent) &&
+          find_scope(*node) == link.m_overrides &&
+          !std::ranges::contains(link.m_overrides->m_added, id)) {
+        m_unlinked[node->m_parent].push_back(id);
+      }
+    }
+  }
+  for(auto& unlinked : m_unlinked) {
+    std::ranges::sort(unlinked.second);
+  }
+}
+
+std::vector<std::size_t> XdGenerator::find_position(const NodeId& id) const {
+  auto position = std::vector<std::size_t>();
+  auto node = m_document->find(id);
+  while(node) {
+    auto parent = m_document->find(node->m_parent);
+    if(parent) {
+      position.push_back(static_cast<std::size_t>(
+        std::ranges::find(parent->m_children, node->get_id()) -
+        parent->m_children.begin()));
+    }
+    node = parent;
+  }
+  std::ranges::reverse(position);
+  return position;
+}
+
+void XdGenerator::unlink_repeated(
+    const Link& link, std::vector<NodeId> layers) {
+  auto get_rank = [&] (const auto& id) {
+    auto node = m_document->find(id);
+    return std::tuple(
+      !node, node && node->get_reference(), find_position(id));
+  };
+  auto linked = std::ranges::min_element(layers, {}, get_rank);
+  layers.erase(linked);
+  m_repeated[link.m_sync_map].insert(layers.begin(), layers.end());
+}
+
+XdValue XdGenerator::make_sync_map(const SyncMap& sync_map) const {
+  auto json = XdValue::make_object();
+  auto& members = json.get_members();
+  members.reserve(sync_map.size());
+  auto repeated = m_repeated.find(&sync_map);
+  for(auto& entry : sync_map) {
+    if(repeated == m_repeated.end() ||
+        !repeated->second.contains(entry.first)) {
+      members.push_back(XdMember(to_id(entry.second), to_id(entry.first)));
+    }
+  }
+  return json;
+}
+
+void XdGenerator::add_unlinked(const NodeId& id, XdValue& overrides) const {
+  auto unlinked = m_unlinked.find(id);
+  if(unlinked == m_unlinked.end()) {
+    return;
+  }
+  auto added = overrides.find("addedGuids");
+  if(!added) {
+    added = &overrides.set("addedGuids", XdValue::make_array());
+  }
+  for(auto& layer : unlinked->second) {
+    added->append(to_id(layer));
+  }
+}
+
 bool XdGenerator::is_in_scope(const Node& node) const {
   if(auto group = node.get_group(); group && group->m_component_instance) {
     return true;
@@ -1620,6 +1731,7 @@ XdValue XdGenerator::make_ux(const Node& node) const {
     ux.set("stateId", to_id(info.m_state->m_id));
     auto overrides = make_overrides(info.m_state->m_overrides, id,
       make_root_recorder(info.m_state->m_overrides));
+    add_unlinked(id, overrides);
     if(!overrides.get_members().empty()) {
       ux.set("symbolOverrides", std::move(overrides));
     }
@@ -1648,6 +1760,7 @@ XdValue XdGenerator::make_ux(const Node& node) const {
     ux.set("syncMap", make_sync_map(instance.m_sync_map));
     auto overrides = make_overrides(
       instance.m_overrides, id, make_root_recorder(instance.m_overrides));
+    add_unlinked(id, overrides);
     if(!overrides.get_members().empty()) {
       ux.set("symbolOverrides", std::move(overrides));
     }
@@ -1662,6 +1775,7 @@ XdValue XdGenerator::make_ux(const Node& node) const {
       auto owner = scope->m_owners.find(entry);
       return owner != scope->m_owners.end() && owner->second == id;
     });
+    add_unlinked(id, overrides);
     if(!overrides.get_members().empty()) {
       ux.set("symbolOverrides", std::move(overrides));
     }
@@ -1671,8 +1785,10 @@ XdValue XdGenerator::make_ux(const Node& node) const {
       auto& clip = ux.set("clipPathResources", XdValue::make_object());
       clip.set("type", "clipPath");
       auto& children = clip.set("children", XdValue::make_array());
+      auto scope = group->m_component_instance ?
+        &group->m_component_instance->m_overrides : find_scope(node);
       for(auto& shape : group->m_mask->m_shapes) {
-        children.append(make_mask_shape(shape));
+        children.append(make_mask_shape(shape, scope));
       }
     }
     if(auto& grid = group->m_repeat_grid) {
