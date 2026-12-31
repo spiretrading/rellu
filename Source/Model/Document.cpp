@@ -47,8 +47,7 @@ namespace {
   }
 }
 
-const std::unordered_map<NodeId, const Node*>&
-    Document::Revision::index() const {
+const IdMap<const Node*>& Document::Revision::index() const {
   m_index.reserve(m_nodes.size());
   for(; m_indexed_count != m_nodes.size(); ++m_indexed_count) {
     auto& entry = m_nodes[m_indexed_count];
@@ -160,9 +159,8 @@ const std::vector<std::pair<NodeId, std::shared_ptr<const Node>>>&
   return m_undo.back().m_nodes;
 }
 
-const std::unordered_map<NodeId, const Node*>&
-    Document::index_original_records() const {
-  static const auto EMPTY = std::unordered_map<NodeId, const Node*>();
+const IdMap<const Node*>& Document::index_original_records() const {
+  static const auto EMPTY = IdMap<const Node*>();
   if(m_undo.empty()) {
     return EMPTY;
   }
