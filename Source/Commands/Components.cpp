@@ -3747,9 +3747,13 @@ namespace {
         auto unplaced = IdSet();
         auto inserted =
           IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
+        auto parents = IdSet();
         for(auto& id : changes.m_inserted) {
           note_placement(id, unplaced);
-          note_expanded(id, inserted, measurer, unplaced);
+          if(auto layer = m_document->find(id);
+              layer && parents.insert(layer->m_parent)) {
+            note_expanded(layer->m_parent, inserted, measurer, unplaced);
+          }
           if(auto node = m_document->find(id);
               node && node->get_group() && is_plain(*node) &&
               std::ranges::any_of(node->m_children, [&] (const auto& child) {
@@ -9087,10 +9091,8 @@ namespace {
         }
       }
 
-      void note_expanded(const NodeId& id, const IdSet& inserted,
+      void note_expanded(const NodeId& root, const IdSet& inserted,
           const TextMeasurer& measurer, IdSet& unplaced) {
-        auto layer = m_document->find(id);
-        auto root = layer ? layer->m_parent : NodeId();
         auto node = m_document->find(root);
         auto group = node ? node->get_group() : nullptr;
         if(!group || !group->m_padding || !group->m_padding->m_has_background ||
