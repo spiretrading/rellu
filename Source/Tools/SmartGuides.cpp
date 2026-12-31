@@ -19,6 +19,7 @@ namespace {
   constexpr auto SCREEN_TOLERANCE = 1e-6;
   constexpr auto LINE_TOLERANCE = 0.001;
   constexpr auto LINE_THRESHOLD = 4.0;
+  constexpr auto ALIGNMENT_DISTANCE = 0.5;
   constexpr auto MAXIMUM_LABELS = std::size_t(256);
   constexpr auto OBJECTS_PER_BIN = std::size_t(4);
   constexpr auto MAXIMUM_BINS = std::size_t(4096);
@@ -804,6 +805,19 @@ void SmartGuides::place(const Rect& bounds) {
   if(!m_is_active || m_line_end) {
     return;
   }
+  show(bounds, false);
+}
+
+void SmartGuides::show_alignment(const Rect& bounds) {
+  clear_guides();
+  if(!m_is_active) {
+    return;
+  }
+  prepare();
+  auto initial = -ALIGNMENT_DISTANCE * m_context->get_zoom();
+  m_snap = snap_objects(bounds, false, [&] (std::size_t target) {
+    return is_on_screen(target);
+  }, Suppress::NONE, initial, initial);
   show(bounds, false);
 }
 

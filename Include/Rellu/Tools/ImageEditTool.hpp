@@ -50,6 +50,12 @@ namespace Rellu {
       /** The distance in document units a nudge with Shift moves. */
       static constexpr auto LARGE_NUDGE = 10.0;
 
+      /**
+       * The milliseconds after an arrow key during which the guides showing
+       * what the image lines up with stay shown.
+       */
+      static constexpr auto NUDGE_DISPLAY_DELAY = 800;
+
       /** The smallest scale given to an image. */
       static constexpr auto MINIMUM_SCALE = 0.001;
 
@@ -60,7 +66,7 @@ namespace Rellu {
       static constexpr auto GHOST_SIZE = 2048;
 
       /** Constructs an ImageEditTool. */
-      ImageEditTool() noexcept;
+      ImageEditTool();
 
       /**
        * Returns the box framing the whole image, or none if the selection
@@ -113,6 +119,8 @@ namespace Rellu {
       Point m_press;
       Point m_press_document;
       bool m_is_applied;
+      int m_nudge_count;
+      std::shared_ptr<int> m_token;
       mutable std::shared_ptr<const ImageSource> m_ghost_source;
       mutable std::shared_ptr<const QImage> m_ghost;
 
@@ -123,6 +131,7 @@ namespace Rellu {
       void drag_image(ToolContext& context, const PointerEvent& event);
       void drag_handle(ToolContext& context, const PointerEvent& event);
       void nudge(ToolContext& context, int key, bool is_large);
+      void show_guides(ToolContext& context, const Rect& bounds);
       void apply(ToolContext& context, const Placement& placement,
         const Rect& frame, std::string label);
       void finish(ToolContext& context);

@@ -185,12 +185,14 @@ bool Rellu::is_image_editable(const Document& document, const NodeId& id) {
   return true;
 }
 
-ImageEditTool::ImageEditTool() noexcept
+ImageEditTool::ImageEditTool()
   : m_gesture(Gesture::NONE),
     m_angle(0),
     m_press(0, 0),
     m_press_document(0, 0),
-    m_is_applied(false) {}
+    m_is_applied(false),
+    m_nudge_count(0),
+    m_token(std::make_shared<int>(0)) {}
 
 std::optional<SelectionBox> ImageEditTool::get_box(
     const ToolContext& context) const {
@@ -522,9 +524,23 @@ void ImageEditTool::nudge(ToolContext& context, int key, bool is_large) {
   } else {
     delta.m_y = step;
   }
-  apply(context, *placement, translate(placement->m_frame,
-    map_vector(*inverse, delta)), get_nudge_label(key));
+  auto frame = translate(placement->m_frame, map_vector(*inverse, delta));
+  apply(context, *placement, frame, get_nudge_label(key));
   m_is_applied = false;
+  show_guides(context, placement->m_transform.map(frame));
+}
+
+void ImageEditTool::show_guides(ToolContext& context, const Rect& bounds) {
+  auto& snap = context.get_snap_service();
+  snap.begin_within(m_target->m_node);
+  snap.show_alignment(bounds);
+  auto count = ++m_nudge_count;
+  context.schedule(NUDGE_DISPLAY_DELAY,
+    [this, &context, token = std::weak_ptr<int>(m_token), count] {
+      if(token.lock() && count == m_nudge_count) {
+        finish(context);
+      }
+    });
 }
 
 void ImageEditTool::apply(ToolContext& context, const Placement& placement,
@@ -560,13 +576,14 @@ void ImageEditTool::apply(ToolContext& context, const Placement& placement,
 }
 
 void ImageEditTool::finish(ToolContext& context) {
+  ++m_nudge_count;
+  context.get_snap_service().end();
   if(m_gesture == Gesture::NONE) {
     return;
   }
   if(m_is_applied) {
     context.get_editor().get_history().seal();
   }
-  context.get_snap_service().end();
   m_gesture = Gesture::NONE;
   m_base = std::nullopt;
   m_handle = std::nullopt;

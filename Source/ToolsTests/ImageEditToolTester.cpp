@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Tools/ImageEditTool.hpp"
+#include "Rellu/Tools/SmartGuides.hpp"
 #include "Rellu/Tools/ToolManager.hpp"
 #include "../CommandsTests/Fixture.hpp"
 
@@ -383,6 +385,50 @@ TEST_SUITE("ImageEditTool") {
     setup.type(Qt::Key_Right);
     REQUIRE(get_world_transform(setup.m_document, setup.m_photo) ==
       make_translation(151, 150));
+  }
+
+  TEST_CASE("nudge_guides") {
+    auto setup = Setup();
+    auto& context = setup.m_tools.get_context();
+    auto& guides = dynamic_cast<SmartGuides&>(context.get_snap_service());
+    auto tasks = std::vector<std::function<void ()>>();
+    context.set_scheduler([&] (auto milliseconds, auto task) {
+      REQUIRE(milliseconds == ImageEditTool::NUDGE_DISPLAY_DELAY);
+      tasks.push_back(task);
+    });
+    setup.edit(setup.m_photo);
+    setup.type(Qt::Key_Right);
+    REQUIRE(guides.get_lines() ==
+      std::vector{GuideLine(Point(150, 175), Point(251, 175))});
+    require_near(setup.get_fill().m_offset, Point(0.01, 0));
+    setup.type(Qt::Key_Up);
+    REQUIRE(guides.get_lines().empty());
+    setup.type(Qt::Key_Left);
+    REQUIRE(guides.get_lines().size() == 3);
+    require_near(setup.get_fill().m_offset, Point(0, -0.01));
+    REQUIRE(tasks.size() == 3);
+    tasks[0]();
+    REQUIRE(guides.get_lines().size() == 3);
+    tasks[2]();
+    REQUIRE(guides.get_lines().empty());
+    setup.type(Qt::Key_Down);
+    REQUIRE(guides.get_lines().size() == 4);
+    setup.m_tools.press(
+      make_event(Point(200, 175), Qt::LeftButton, Qt::LeftButton));
+    REQUIRE(guides.get_lines().empty());
+    tasks[3]();
+    setup.m_tools.move(
+      make_event(Point(210, 177), Qt::NoButton, Qt::LeftButton));
+    REQUIRE(guides.get_lines().size() == 1);
+    setup.m_tools.release(
+      make_event(Point(210, 177), Qt::LeftButton, Qt::NoButton));
+    REQUIRE(guides.get_lines().empty());
+    REQUIRE(setup.m_editor.undo());
+    setup.type(Qt::Key_Down);
+    setup.type(Qt::Key_Up);
+    REQUIRE(guides.get_lines().size() == 4);
+    setup.type(Qt::Key_Escape);
+    REQUIRE(guides.get_lines().empty());
   }
 
   TEST_CASE("rotated_shape") {

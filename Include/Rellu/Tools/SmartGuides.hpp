@@ -213,6 +213,7 @@ namespace Rellu {
         const std::optional<Size>& aspect,
         Qt::KeyboardModifiers modifiers) override;
       void place(const Rect& bounds) override;
+      void show_alignment(const Rect& bounds) override;
       bool is_grid_snapped() const override;
       void end() override;
       void measure(const std::optional<Rect>& selection, const Rect& target,

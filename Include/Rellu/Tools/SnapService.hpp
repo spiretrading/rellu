@@ -155,6 +155,13 @@ namespace Rellu {
       virtual void place(const Rect& bounds);
 
       /**
+       * Shows the guides for what a box that is not dragged lines up with,
+       * as after an arrow key moved it.
+       * @param bounds The box in document space.
+       */
+      virtual void show_alignment(const Rect& bounds);
+
+      /**
        * Returns <code>true</code> iff the point snap_point adjusted most
        * recently snapped to an artboard's layout or square grid along
        * either axis.
@@ -214,6 +221,8 @@ namespace Rellu {
   }
 
   inline void SnapService::place(const Rect& bounds) {}
+
+  inline void SnapService::show_alignment(const Rect& bounds) {}
 
   inline bool SnapService::is_grid_snapped() const {
     return false;
