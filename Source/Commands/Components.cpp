@@ -1312,20 +1312,24 @@ namespace {
     }
   }
 
+  void collect_mask_ids(const Document& document, const NodeId& id,
+      std::unordered_set<NodeId>& ids) {
+    auto& node = document.get(id);
+    if(auto group = node.get_group(); group && group->m_mask) {
+      for(auto& shape : group->m_mask->m_shapes) {
+        ids.insert(shape.m_id);
+        ids.insert_range(get_ids(shape.m_layers));
+      }
+    }
+    for(auto& child : node.m_children) {
+      collect_mask_ids(document, child, ids);
+    }
+  }
+
   std::unordered_set<NodeId> find_mask_ids(
       const Document& document, const NodeId& root) {
     auto ids = std::unordered_set<NodeId>();
-    auto nodes = std::vector<NodeId>();
-    collect_subtree(document, root, nodes);
-    for(auto& id : nodes) {
-      auto group = document.get(id).get_group();
-      if(group && group->m_mask) {
-        for(auto& shape : group->m_mask->m_shapes) {
-          ids.insert(shape.m_id);
-          ids.insert_range(get_ids(shape.m_layers));
-        }
-      }
-    }
+    collect_mask_ids(document, root, ids);
     return ids;
   }
 
@@ -2452,6 +2456,14 @@ namespace {
     private:
       SyncMap m_sources;
       std::unordered_map<NodeId, std::optional<NodeId>> m_changes;
+  };
+
+  using ChildrenBySource = std::unordered_map<NodeId, NodeId>;
+
+  struct Counterparts {
+    std::mutex m_mutex;
+    std::unordered_map<NodeId, std::shared_ptr<const ChildrenBySource>>
+      m_parents;
   };
 
   struct KnownSources {
@@ -4236,6 +4248,7 @@ namespace {
       mutable std::mutex m_scanned_mutex;
       mutable std::optional<std::pair<std::uint64_t, std::vector<NodeId>>>
         m_scanned;
+      std::unique_ptr<Counterparts> m_counterparts;
       mutable std::once_flag m_owners_flag;
       mutable std::unordered_map<NodeId, NodeId> m_owners;
       std::unordered_map<NodeId, SourceTable> m_known_sources;
@@ -5015,7 +5028,10 @@ namespace {
             find_entries(*context).m_removed.insert(entry.second);
           }
         }
-        for(auto& node : find_unconformed_nodes(ids, expanded)) {
+        m_counterparts = std::make_unique<Counterparts>();
+        auto nodes = find_unconformed_nodes(ids, expanded);
+        m_counterparts.reset();
+        for(auto& node : nodes) {
           auto& id = node.m_id;
           for(auto& outer : node.m_outers) {
             find_entries(outer).m_removed.insert(id);
@@ -5967,12 +5983,36 @@ namespace {
         if(!host) {
           return NodeId();
         }
+        if(m_counterparts && parent->m_children.size() >= PARALLEL_SOURCES) {
+          auto children = find_children_by_source(*host, *parent);
+          auto child = children->find(source);
+          return child == children->end() ? NodeId() : child->second;
+        }
         for(auto& child : parent->m_children) {
           if(get_source(*host, child) == source) {
             return child;
           }
         }
         return NodeId();
+      }
+
+      std::shared_ptr<const ChildrenBySource> find_children_by_source(
+          const Context& host, const Node& parent) const {
+        {
+          auto lock = std::lock_guard(m_counterparts->m_mutex);
+          if(auto entry = m_counterparts->m_parents.find(parent.get_id());
+              entry != m_counterparts->m_parents.end()) {
+            return entry->second;
+          }
+        }
+        auto children = std::make_shared<ChildrenBySource>();
+        children->reserve(parent.m_children.size());
+        for(auto& child : parent.m_children) {
+          children->emplace(get_source(host, child), child);
+        }
+        auto lock = std::lock_guard(m_counterparts->m_mutex);
+        return m_counterparts->m_parents.emplace(
+          parent.get_id(), std::move(children)).first->second;
       }
 
       NodeId reveal_source(const Context& context, const NodeId& id) {
@@ -7571,6 +7611,7 @@ namespace {
         auto children = m_document->get(id).m_children;
         auto is_changed = false;
         auto left = std::vector<NodeId>();
+        auto is_left = std::unordered_set<NodeId>();
         auto claimed = std::unordered_set<NodeId>();
         for(auto& child : children) {
           auto child_source = get_source(context, child);
@@ -7619,7 +7660,9 @@ namespace {
               unlink(*scope, instances, ids);
             }
             record_nested(parent, ChangeMask::CHILDREN);
-            left.push_back(parent);
+            if(is_left.insert(parent).second) {
+              left.push_back(parent);
+            }
             is_changed = true;
           }
         }
@@ -10040,16 +10083,17 @@ namespace {
         auto is_own = [&] (const auto& child) {
           return !m_document->get(child).get_reference();
         };
-        auto find = [&] (auto child) {
-          if(children.size() < PARALLEL_LOOKUPS) {
-            return std::find_if(child, children.end(), is_own);
+        if(children.size() < PARALLEL_LOOKUPS) {
+          std::ranges::for_each(children | std::views::filter(is_own), f);
+          return;
+        }
+        auto owned = std::vector<char>(children.size());
+        std::transform(std::execution::par, children.begin(), children.end(),
+          owned.begin(), is_own);
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          if(owned[i]) {
+            f(children[i]);
           }
-          return std::find_if(
-            std::execution::par, child, children.end(), is_own);
-        };
-        for(auto child = find(children.begin()); child != children.end();
-            child = find(child + 1)) {
-          f(*child);
         }
       }
 

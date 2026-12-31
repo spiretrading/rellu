@@ -11891,14 +11891,19 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("repeat_grid_reset_in_nested_main") {
-    for(auto is_reordered : {false, true}) {
+    for(auto [height, is_reordered] : {std::pair(80, false),
+        std::pair(80, true), std::pair(1200, false), std::pair(1200, true)}) {
+      CAPTURE(height);
       CAPTURE(is_reordered);
       auto grid = GridCopy(false);
       auto& document = grid.m_document;
       auto& history = grid.m_history;
+      history.execute(std::make_unique<ResizeRepeatGridCommand>(
+        document.get(grid.m_main).m_children.back(), Size(350, height)));
       auto get_cells = [&] (const NodeId& root) {
         return document.get(document.get(root).m_children.back()).m_children;
       };
+      REQUIRE((get_cells(grid.m_copy).size() > 32) == (height == 1200));
       auto artboard = document.get(grid.m_main).m_parent;
       history.execute(make_instance_edit(document, std::vector{grid.m_copy},
         std::make_unique<GroupCommand>(std::vector{grid.m_copy})));
