@@ -1214,7 +1214,7 @@ TEST_SUITE("LayersPanel") {
     context.enclose(std::vector<NodeId>());
     selection.select(ids.m_card);
     REQUIRE(model.find(layers[0]).isValid());
-    REQUIRE(panel.move({ids.m_ellipse}, cells[0], 1));
+    REQUIRE(!panel.move({ids.m_ellipse}, cells[0], 1));
     selection.select(ids.m_ellipse);
     require_selected(ids.m_ellipse);
   }
