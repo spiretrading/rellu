@@ -15855,7 +15855,7 @@ TEST_SUITE("ComponentCommands") {
       auto command = commands[i]();
       command->set_container(NodeId());
       auto before = take_snapshot(document);
-      auto is_grouped = dynamic_cast<const GroupCommand*>(command.get());
+      auto is_moved = dynamic_cast<const ReparentCommand*>(command.get());
       history.execute(make_instance_edit(document, nodes, std::move(command)));
       REQUIRE(document.find(nested));
       REQUIRE(find_artboard(document, nested) == parts.m_artboard);
@@ -15865,7 +15865,7 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(get_world_bounds(document, nested) == bounds);
       REQUIRE(document.get(parts.m_group).m_children.size() == count - 1);
       REQUIRE(document.get(copy).m_children.size() ==
-        (is_grouped ? count : count - 1));
+        (is_moved ? count - 1 : count));
       require_xd_form(document);
       auto dots = document.get(icon).m_children.back();
       history.execute(std::make_unique<InsertNodeCommand>("Rectangle",
@@ -16056,6 +16056,98 @@ TEST_SUITE("ComponentCommands") {
     history.execute(std::move(entered));
     REQUIRE(document.get_children(parts.m_group).size() == 1);
     REQUIRE(document.get_children(instance).size() == 1);
+  }
+
+  TEST_CASE("layers_wrapped_out_of_unedited_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto dot = NodeId();
+    auto mark = NodeId();
+    {
+      auto transaction = Transaction(document);
+      dot = transaction.append(parts.m_group,
+        make_header("Dot", make_translation(70, 5)),
+        make_rectangle_shape(10, 10));
+      mark = transaction.append(parts.m_group,
+        make_header("Mark", make_translation(75, 8)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto wide = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto bounds = *get_world_bounds(document, wide);
+    edit(history, wide, std::make_unique<TransformCommand>(std::vector{wide},
+      make_rect_mapping(bounds,
+        Rect(bounds.m_x, bounds.m_y, 200, bounds.m_height)), "Resize",
+      TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    auto master = document.get_resources().m_components.at(component).m_master;
+    auto get_layers = [&] {
+      auto layers = std::vector<std::pair<std::string, Rect>>();
+      for(auto& id : {master, instance, wide}) {
+        for(auto& child : document.get_children(id)) {
+          layers.emplace_back(resolve_node(document, child).m_header.m_name,
+            *get_world_bounds(document, child));
+        }
+      }
+      return layers;
+    };
+    auto layers = get_layers();
+    auto children = document.get_children(parts.m_group);
+    auto require_wrapped = [&] (auto make_command) {
+      auto before = take_snapshot(document);
+      auto command = make_command();
+      command->set_container(NodeId());
+      auto wrapper =
+        history.execute(std::move(command))->get_selection()->front();
+      auto after = take_snapshot(document);
+      REQUIRE(document.get(wrapper).m_parent == parts.m_artboard);
+      REQUIRE(document.get_children(parts.m_group) ==
+        std::vector{parts.m_rectangle, parts.m_label});
+      REQUIRE(get_layers() == layers);
+      require_xd_form(document);
+      history.undo();
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(document.get_children(parts.m_group) == children);
+      history.redo();
+      REQUIRE(take_snapshot(document) == after);
+      history.undo();
+      auto entered = make_command();
+      entered->set_container(parts.m_group);
+      history.execute(std::move(entered));
+      REQUIRE(document.get_children(parts.m_group).size() == 3);
+      REQUIRE(document.get_children(instance).size() == 3);
+      history.undo();
+    };
+    auto nodes = std::vector{dot, mark};
+    SUBCASE("mask") {
+      require_wrapped([&] {
+        return std::make_unique<MaskCommand>(nodes, mark, estimate_text_bounds);
+      });
+    }
+    SUBCASE("repeat_grid") {
+      require_wrapped([&] {
+        return std::make_unique<RepeatGridCommand>(nodes, estimate_text_bounds);
+      });
+    }
+    SUBCASE("boolean") {
+      require_wrapped([&] {
+        return std::make_unique<BooleanCommand>(nodes, CompoundOperation::UNION);
+      });
+    }
+    SUBCASE("scroll_group") {
+      require_wrapped([&] {
+        return std::make_unique<ScrollGroupCommand>(
+          nodes, ScrollDirection::VERTICAL, estimate_text_bounds);
+      });
+    }
+    SUBCASE("component") {
+      require_wrapped([&] {
+        return std::make_unique<MakeComponentCommand>(
+          nodes, estimate_text_bounds);
+      });
+    }
   }
 
   TEST_CASE("nested_instance_moved_within_instance") {

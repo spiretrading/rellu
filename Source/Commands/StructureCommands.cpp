@@ -43,22 +43,6 @@ namespace {
     return false;
   }
 
-  std::vector<NodeId> find_left_mains(const Document& document,
-      const std::vector<NodeId>& nodes, const NodeId& destination) {
-    auto mains = std::vector<NodeId>();
-    for(auto& id : nodes) {
-      auto instance = find_instance(document, document.get(id).m_parent);
-      if(!instance.is_nil() &&
-          get_instance_role(document.get(instance))->m_is_main &&
-          instance != destination &&
-          !is_ancestor(document, instance, destination) &&
-          std::ranges::find(mains, instance) == mains.end()) {
-        mains.push_back(instance);
-      }
-    }
-    return mains;
-  }
-
   void place_after(Transaction& transaction, std::vector<NodeId>& children,
       const NodeId& parent, const NodeId& id, const NodeId& predecessor) {
     auto position = std::find(children.begin(), children.end(), id);
@@ -600,6 +584,22 @@ WrapperPlacement Rellu::find_wrapper_placement(const Document& document,
   return WrapperPlacement(parent, index);
 }
 
+std::vector<NodeId> Rellu::find_left_mains(const Document& document,
+    const std::vector<NodeId>& nodes, const NodeId& destination) {
+  auto mains = std::vector<NodeId>();
+  for(auto& id : nodes) {
+    auto instance = find_instance(document, document.get(id).m_parent);
+    if(!instance.is_nil() &&
+        get_instance_role(document.get(instance))->m_is_main &&
+        instance != destination &&
+        !is_ancestor(document, instance, destination) &&
+        std::ranges::find(mains, instance) == mains.end()) {
+      mains.push_back(instance);
+    }
+  }
+  return mains;
+}
+
 GroupCommand::GroupCommand(std::vector<NodeId> nodes, TextMeasurer measurer)
   : GroupCommand(std::move(nodes), std::string(), std::move(measurer)) {}
 
@@ -701,6 +701,7 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   }
   group.apply(document, transaction);
   m_group = group.get_group();
+  m_unedited_mains = group.get_unedited_mains();
   auto& mask_node = *find_rendered_node(document, m_mask);
   auto& source = *mask_node.get_shape();
   auto shape = MaskShape();
@@ -727,6 +728,10 @@ void MaskCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> MaskCommand::get_selection() const {
   return std::vector{m_group};
+}
+
+std::vector<NodeId> MaskCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 std::unique_ptr<Command> Rellu::make_mask_command(const Document& document,

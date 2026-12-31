@@ -633,6 +633,8 @@ void BooleanCommand::apply(
   }
   auto [parent, index] = find_wrapper_placement(
     document, nodes, m_container, WrapperLevel::BOTTOMMOST);
+  m_unedited_mains = m_container ?
+    find_left_mains(document, nodes, parent) : std::vector<NodeId>();
   if(!invert(get_world_transform(document, parent))) {
     throw std::invalid_argument("The container's transform is singular.");
   }
@@ -677,6 +679,10 @@ void BooleanCommand::set_container(const NodeId& container) {
 
 std::optional<std::vector<NodeId>> BooleanCommand::get_selection() const {
   return std::vector{m_compound};
+}
+
+std::vector<NodeId> BooleanCommand::get_unedited_mains() const {
+  return m_unedited_mains;
 }
 
 SetCompoundOperationCommand::SetCompoundOperationCommand(

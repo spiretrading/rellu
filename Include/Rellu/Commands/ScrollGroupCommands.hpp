@@ -47,6 +47,7 @@ namespace Rellu {
       void apply(const Document& document, Transaction& transaction) override;
       void set_container(const NodeId& container) override;
       std::optional<std::vector<NodeId>> get_selection() const override;
+      std::vector<NodeId> get_unedited_mains() const override;
 
     private:
       std::vector<NodeId> m_nodes;
@@ -55,6 +56,7 @@ namespace Rellu {
       std::optional<NodeId> m_container;
       NodeId m_group;
       std::optional<std::vector<NodeId>> m_selection;
+      std::vector<NodeId> m_unedited_mains;
   };
 
   /**
