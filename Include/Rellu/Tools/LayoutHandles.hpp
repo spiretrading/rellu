@@ -1,6 +1,7 @@
 #ifndef RELLU_TOOLS_LAYOUT_HANDLES_HPP
 #define RELLU_TOOLS_LAYOUT_HANDLES_HPP
 #include <array>
+#include <memory>
 #include <optional>
 #include <vector>
 #include "Rellu/Geometry/Point.hpp"
@@ -21,7 +22,10 @@ namespace Rellu {
    * pink, lined along its sides and dragged to change that spacing, and
    * while one is dragged every gap between its columns, or between its
    * rows, is filled and labelled with the spacing above the grid or left
-   * of it. Only the first gap between columns or rows is shown when they
+   * of it. While the context has the padding hint enabled, those gaps are
+   * filled and labelled as well while the grid's width or height is dragged
+   * and for a moment after, until a gap is hovered, and dragging a gap
+   * dismisses the hint. Only the first gap between columns or rows is shown when they
    * lie too close together for its label. The gaps between the items of
    * the stack entered, and of a stack selected alone while an activation
    * key is held, are dragged to change the spacing after the item before
@@ -58,6 +62,12 @@ namespace Rellu {
        * moves before it drags the handle.
        */
       static constexpr auto DRAG_THRESHOLD = 3.0;
+
+      /**
+       * The milliseconds after a repeat grid is resized that its gaps stay
+       * pointed out.
+       */
+      static constexpr auto HINT_DURATION = 2000;
 
       /** Constructs a LayoutHandles without a gesture in progress. */
       LayoutHandles();
@@ -199,6 +209,10 @@ namespace Rellu {
         int m_index;
         NodeId m_node;
       };
+      struct Hint {
+        Target m_target;
+        int m_count;
+      };
       NodeId m_node;
       NodeId m_item;
       Target m_target;
@@ -219,9 +233,12 @@ namespace Rellu {
       NodeId m_moved;
       Rect m_reference;
       mutable std::array<bool, 4> m_modified;
+      std::shared_ptr<Hint> m_hint;
 
       std::optional<Target> find(const ToolContext& context, Point position,
         bool is_handle_hit) const;
+      static bool is_grid_gap(Part part);
+      void clear_hint();
       bool is_entered(const ToolContext& context, const NodeId& id) const;
       std::optional<Rect> get_gap(const ToolContext& context,
         const Target& target, bool is_widened = true) const;

@@ -92,6 +92,7 @@ namespace {
   const auto LAST_PROPERTIES_KEY = QString("last_text_properties");
   const auto GROUP_DELETION_KEY =
     QString("assets/delete_nested_group_contents_dismissed");
+  const auto PADDING_HINT_KEY = QString("tools/padding_hint_dismissed");
   const auto CONVERSION_KEY =
     QString("components/converted_main_dismissed");
   const auto RECENT_SEARCHES_KEY = QString("assets/recent_searches");
@@ -617,6 +618,10 @@ void MainWindow::changeEvent(QEvent* event) {
     check_language(load_language());
     m_assets->set_group_deletion_confirmed(
       !QSettings().value(GROUP_DELETION_KEY, false).toBool());
+    if(auto tools = m_view->get_tools()) {
+      tools->get_context().set_padding_hint_enabled(
+        !QSettings().value(PADDING_HINT_KEY, false).toBool());
+    }
     m_assets->set_recent_searches(
       QSettings().value(RECENT_SEARCHES_KEY).toStringList());
     load_asset_settings(*m_assets);
@@ -1939,6 +1944,11 @@ void MainWindow::install(
     tools->get_context().set_rich_text_face_finder(
       make_rich_text_face_finder(get_default_font_library()));
     tools->get_context().set_rich_text_encoder(get_rich_text_encoder());
+    tools->get_context().set_padding_hint_enabled(
+      !QSettings().value(PADDING_HINT_KEY, false).toBool());
+    tools->get_context().set_padding_hint_handler([] {
+      QSettings().setValue(PADDING_HINT_KEY, true);
+    });
     m_guide_actions->set_settings(m_guide_actions->get_settings());
     m_grid_actions->set_settings(m_grid_actions->get_settings());
     m_tool_subscription = tools->subscribe_tool([this] {

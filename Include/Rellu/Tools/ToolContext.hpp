@@ -299,6 +299,31 @@ namespace Rellu {
        */
       void set_focused_padding(std::optional<PaddingSide> side);
 
+      /**
+       * Returns whether the gaps of a repeat grid are pointed out while it is
+       * resized.
+       */
+      bool is_padding_hint_enabled() const;
+
+      /**
+       * Sets whether the gaps of a repeat grid are pointed out while it is
+       * resized, off unless set.
+       * @param is_enabled Whether the gaps are pointed out.
+       */
+      void set_padding_hint_enabled(bool is_enabled);
+
+      /**
+       * Sets the function called once the gaps no longer need pointing out.
+       * @param handler The function.
+       */
+      void set_padding_hint_handler(std::function<void ()> handler);
+
+      /**
+       * Stops pointing out the gaps of a repeat grid for good, as when the
+       * user drags one.
+       */
+      void dismiss_padding_hint();
+
       /** Returns <code>true</code> iff the view is zooming. */
       bool is_zooming() const;
 
@@ -333,6 +358,8 @@ namespace Rellu {
       GridSettings m_grid_settings;
       std::optional<GuideReference> m_dragged_guide;
       std::optional<PaddingSide> m_focused_padding;
+      bool m_is_padding_hint_enabled;
+      std::function<void ()> m_padding_hint_handler;
       bool m_is_zooming;
       Subscription m_subscription;
 
