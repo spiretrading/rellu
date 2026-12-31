@@ -7483,6 +7483,48 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("emptied_copy_in_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tag = NodeId();
+    auto list = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tag = transaction.append(parts.m_artboard,
+        make_header("Tag", make_translation(200, 0)), Group());
+      for(auto offset : {0, 30}) {
+        transaction.append(tag, make_header("Mark",
+          make_translation(offset, 0)), make_rectangle_shape(20, 20));
+      }
+      list = transaction.append(parts.m_artboard,
+        make_header("List", make_translation(20, 100)), Group());
+      last = transaction.append(list,
+        make_header("Last", make_translation(0, 70)),
+        make_rectangle_shape(50, 20));
+      transaction.append(
+        list, make_header("First"), make_rectangle_shape(50, 30));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, tag);
+    auto copy = add_instance(history, component, list, 0, 40);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+    REQUIRE(get_transform(document, last) == make_translation(0, 70));
+    auto marks = document.get(copy).m_children;
+    history.execute(
+      std::make_unique<SetVisibilityCommand>(marks, false));
+    REQUIRE(get_transform(document, last) == make_translation(0, 50));
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{marks.front()}, true));
+    REQUIRE(get_transform(document, last) == make_translation(0, 70));
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(get_transform(document, last) == make_translation(0, 70));
+  }
+
   TEST_CASE("changed_copies_in_stack") {
     auto document = Document();
     auto parts = build_parts(document);

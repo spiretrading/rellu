@@ -258,13 +258,15 @@ namespace {
 
   bool can_be_blank(const Group* group) {
     return group && !group->m_mask && !group->m_scroll_group &&
-      !group->m_repeat_grid && !group->m_component_instance;
+      !group->m_repeat_grid;
   }
 
   bool is_blank(const Document& document, const NodeId& id) {
     auto rendered = find_rendered_node(document, id);
     if(!rendered || !can_be_blank(rendered->get_group())) {
       return false;
+    } else if(rendered->get_group()->m_component_instance) {
+      return true;
     }
     auto& own = document.get(id).m_children;
     return std::ranges::any_of(own.empty() ? rendered->m_children : own,
@@ -1204,6 +1206,8 @@ namespace {
     if(!source || !is_original_shown(context, originals, id) ||
         !can_be_blank(source->get_group())) {
       return false;
+    } else if(source->get_group()->m_component_instance) {
+      return true;
     }
     return std::ranges::any_of(
       record->m_children.empty() ? source->m_children : record->m_children,
