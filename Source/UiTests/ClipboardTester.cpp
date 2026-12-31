@@ -3585,14 +3585,25 @@ TEST_SUITE("Clipboard") {
       fill.m_image.get_bytes().data()), NodeId::SIZE) == digest);
   }
 
-  TEST_CASE("image_in_repeat_grid_cell") {
+  TEST_CASE("content_in_repeat_grid_cell") {
     auto document = Document();
     auto ids = build_test_document(document);
     auto grid = NodeId();
     auto cells = std::vector<NodeId>();
     auto tiles = std::vector<NodeId>();
+    auto groups = std::vector<NodeId>();
+    auto left = NodeId();
+    auto right = NodeId();
     {
       auto transaction = Transaction(document);
+      auto place = make_header("Left");
+      place.m_transform = make_translation(300, 20);
+      left = transaction.append(
+        ids.m_artboard, place, make_rectangle_shape(10, 10));
+      place = make_header("Right");
+      place.m_transform = make_translation(320, 30);
+      right = transaction.append(
+        ids.m_artboard, place, make_rectangle_shape(10, 10));
       auto group = Group();
       group.m_repeat_grid =
         RepeatGrid(Size(40, 30), 10, 10, 2, 1, Size(90, 30));
@@ -3605,6 +3616,12 @@ TEST_SUITE("Clipboard") {
         cells.push_back(transaction.append(grid, cell, Group()));
         tiles.push_back(transaction.append(
           cells.back(), make_header("Tile"), make_rectangle_shape(40, 30)));
+        groups.push_back(transaction.append(
+          cells.back(), make_header("Group"), Group()));
+        auto dot = make_header("Dot");
+        dot.m_transform = make_translation(0, 10);
+        transaction.append(
+          groups.back(), dot, make_rectangle_shape(20, 10));
       }
       transaction.commit();
     }
@@ -3641,6 +3658,38 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(picture).m_parent == ids.m_artboard);
     REQUIRE(*get_world_bounds(document, picture) ==
       Rect(tile.m_x + 144, tile.m_y + 44, 12, 12));
+    REQUIRE(editor.undo());
+    REQUIRE(clipboard.copy(document, {left, right}));
+    auto require_layers = [&] (
+        const NodeId& container, const Rect& view, Point place) {
+      paste(container, view);
+      auto& nodes = editor.get_selection().get_nodes();
+      REQUIRE(nodes.size() == 2);
+      for(auto& node : nodes) {
+        REQUIRE(document.get(node).m_parent ==
+          (view.intersects(tile) ? container : ids.m_artboard));
+      }
+      REQUIRE(document.get(cells[0]).m_children.size() ==
+        document.get(cells[1]).m_children.size());
+      REQUIRE(document.get(groups[0]).m_children.size() ==
+        document.get(groups[1]).m_children.size());
+      REQUIRE(*get_world_bounds(document, nodes[0]) ==
+        Rect(place.m_x, place.m_y, 10, 10));
+      REQUIRE(*get_world_bounds(document, nodes[1]) ==
+        Rect(place.m_x + 20, place.m_y + 10, 10, 10));
+      REQUIRE(editor.undo());
+    };
+    auto middle = Point(tile.m_x + 5, tile.m_y + 5);
+    require_layers(
+      cells[1], Rect(artboard.m_x, artboard.m_y, 400, 400), middle);
+    require_layers(
+      cells[1], Rect(tile.m_x + 20, tile.m_y - 100, 200, 200), middle);
+    require_layers(groups[1], Rect(artboard.m_x, artboard.m_y, 400, 400),
+      Point(tile.m_x - 5, tile.m_y + 5));
+    require_layers(cells[1], Rect(tile.m_x + 100, tile.m_y, 100, 100),
+      Point(tile.m_x + 135, tile.m_y + 40));
+    require_layers(cells[1], Rect(artboard.m_x + 290, artboard.m_y, 100, 100),
+      Point(artboard.m_x + 300, artboard.m_y + 20));
   }
 
   TEST_CASE("image_appearance") {
