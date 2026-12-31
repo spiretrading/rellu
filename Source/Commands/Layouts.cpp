@@ -2666,6 +2666,119 @@ namespace {
     const Originals& originals, CellSync& sync, const NodeId& source,
     const NodeId& target, int depth);
 
+  void adopt_own_fill(
+      Context& context, const ImageFill& fill, const NodeId& copy) {
+    auto& document = *context.m_document;
+    auto& transaction = *context.m_transaction;
+    set_property_overridden(document, transaction, copy, "fill", true);
+    auto shape = *document.get(copy).get_shape();
+    shape.m_style.m_fill = fill;
+    transaction.replace_payload(copy, Box<Shape>(std::move(shape)));
+    context.m_is_changed = true;
+  }
+
+  void adopt_own_text(Context& context, const Text& own,
+      const std::string& name, const NodeId& copy) {
+    auto& document = *context.m_document;
+    auto& transaction = *context.m_transaction;
+    set_property_overridden(document, transaction, copy, "text", true);
+    auto text = *document.get(copy).get_text();
+    if(text.m_runs != own.m_runs) {
+      set_property_overridden(
+        document, transaction, copy, "rangedStyles", true);
+    }
+    text.m_content = own.m_content;
+    text.m_runs = own.m_runs;
+    text.m_layout = own.m_layout;
+    transaction.replace_payload(copy, Box<Text>(std::move(text)));
+    auto header = document.get(copy).m_header;
+    if(!header.m_has_custom_name && header.m_name != name) {
+      header.m_name = name;
+      transaction.replace_header(std::move(header));
+    }
+    context.m_is_changed = true;
+  }
+
+  void adopt_own_content(Context& context, const Node& former,
+      const NodeId& counterpart, const NodeId& copy) {
+    auto own = *find_rendered_node(*context.m_document, counterpart);
+    auto& shown = *find_rendered_node(*context.m_document, copy);
+    if(auto text = own.get_text()) {
+      if(*text->m_content != *former.get_text()->m_content &&
+          *text->m_content != *shown.get_text()->m_content) {
+        adopt_own_text(context, *text, own.m_header.m_name, copy);
+      }
+    } else if(auto shape = own.get_shape()) {
+      auto& fill = shape->m_style.m_fill;
+      if(is_image(fill) && fill != former.get_shape()->m_style.m_fill &&
+          is_image(shown.get_shape()->m_style.m_fill) &&
+          fill != shown.get_shape()->m_style.m_fill) {
+        adopt_own_fill(context, std::get<ImageFill>(fill), copy);
+      }
+    }
+  }
+
+  void collect_leaves(const Document& document, const NodeId& id,
+      std::vector<NodeId>& leaves) {
+    auto& children = document.get(id).m_children;
+    if(children.empty()) {
+      leaves.push_back(id);
+    }
+    for(auto& child : children) {
+      collect_leaves(document, child, leaves);
+    }
+  }
+
+  void collect_former_leaves(const Context& context,
+      const Originals& originals, const NodeId& id,
+      std::vector<const Node*>& leaves) {
+    auto record = find_original(context, originals, id);
+    if(!record || record->m_children.empty()) {
+      leaves.push_back(find_original_source(context, originals, record));
+      return;
+    }
+    for(auto& child : record->m_children) {
+      collect_former_leaves(context, originals, child, leaves);
+    }
+  }
+
+  void adopt_own_contents(Context& context, const Originals& originals,
+      const std::vector<std::pair<NodeId, NodeId>>& lost,
+      const std::vector<std::pair<NodeId, NodeId>>& clones) {
+    auto& document = *context.m_document;
+    auto copies = std::vector<NodeId>();
+    for(auto& clone : clones) {
+      if(is_instance(document.get(clone.first))) {
+        collect_leaves(document, clone.second, copies);
+      }
+    }
+    if(lost.empty() || copies.empty()) {
+      return;
+    }
+    auto former = std::vector<const Node*>();
+    auto counterparts = std::vector<NodeId>();
+    for(auto& [source, counterpart] : lost) {
+      collect_former_leaves(context, originals, source, former);
+      collect_leaves(document, counterpart, counterparts);
+    }
+    if(former.size() != copies.size() ||
+        counterparts.size() != copies.size()) {
+      return;
+    }
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      auto own = find_rendered_node(document, counterparts[i]);
+      auto shown = find_rendered_node(document, copies[i]);
+      if(!former[i] || !own || !shown ||
+          own->get_kind() != former[i]->get_kind() ||
+          own->get_kind() != shown->get_kind()) {
+        return;
+      }
+    }
+    for(auto i = std::size_t(0); i != copies.size(); ++i) {
+      adopt_own_content(context, *former[i], counterparts[i], copies[i]);
+    }
+  }
+
   void adopt_counterparts(Context& context, const Analysis& analysis,
       const Originals& originals, CellSync& sync, const NodeId& source,
       const NodeId& copy, int depth) {
@@ -2861,6 +2974,13 @@ namespace {
         }
       }
     }
+    auto lost = std::vector<std::pair<NodeId, NodeId>>();
+    for(auto i = std::size_t(0); i != previous.size(); ++i) {
+      if(!is_kept[i] && document.find(counterparts[i])) {
+        lost.emplace_back(previous[i], counterparts[i]);
+      }
+    }
+    adopt_own_contents(context, originals, lost, clones);
     for(auto i = std::size_t(0); i != previous.size(); ++i) {
       if(is_kept[i] || !document.find(counterparts[i])) {
         continue;

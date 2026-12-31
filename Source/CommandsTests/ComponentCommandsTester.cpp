@@ -10487,6 +10487,71 @@ TEST_SUITE("ComponentCommands") {
     require_texts({u"Three", u"Four", u"One"});
   }
 
+  TEST_CASE("own_text_of_cells_when_component_is_made_in_one") {
+    for(auto is_in_main : {false, true}) {
+      auto document = Document();
+      auto row = build_row(document);
+      auto cell = document.get(row).m_children.back();
+      auto history = History(document);
+      auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{cell})));
+      history.execute(std::make_unique<ResizeRepeatGridCommand>(
+        made.get_grid(), Size(350, 80)));
+      auto get_labels = [&] (const NodeId& root) {
+        auto labels = std::vector<NodeId>();
+        auto grid = document.get(root).m_children.back();
+        for(auto label : document.get(grid).m_children) {
+          while(!document.get(label).m_children.empty()) {
+            label = document.get(label).m_children.back();
+          }
+          labels.push_back(label);
+        }
+        return labels;
+      };
+      auto roots = std::vector<NodeId>();
+      auto labels = get_labels(row);
+      REQUIRE(labels.size() >= 3);
+      for(auto i = std::size_t(1); i != labels.size(); ++i) {
+        auto content = i == 1 ? std::u16string(u"Second") : u"Last";
+        history.execute(
+          std::make_unique<EditTextCommand>(labels[i], make_text(content)));
+      }
+      if(is_in_main) {
+        auto component = make_component(history, row);
+        roots.push_back(document.get_resources().m_components.at(
+          component).m_master);
+        roots.push_back(add_instance(
+          history, component, document.get(row).m_parent, 20, 300));
+      }
+      roots.push_back(row);
+      auto require_texts = [&] {
+        for(auto& root : roots) {
+          auto labels = get_labels(root);
+          for(auto i = std::size_t(0); i != labels.size(); ++i) {
+            REQUIRE(*resolve_node(document, labels[i]).get_text()->m_content ==
+              (i == 0 ? u"One" : i == 1 ? u"Second" : u"Last"));
+          }
+        }
+      };
+      require_texts();
+      auto first = document.get(document.get(
+        get_labels(row).front()).m_parent).m_children;
+      history.execute(make_instance_edit(document, first,
+        std::make_unique<MakeComponentCommand>(first)));
+      require_texts();
+      require_xd_form(document);
+      for(auto& root : roots) {
+        for(auto& label : get_labels(root)) {
+          REQUIRE(!find_instance(document, label).is_nil());
+        }
+      }
+      REQUIRE(history.undo());
+      require_texts();
+      REQUIRE(history.redo());
+      require_texts();
+    }
+  }
+
   TEST_CASE("repeat_grid_structure_in_copy") {
     using Make =
       std::function<std::unique_ptr<Command> (const std::vector<NodeId>&)>;
