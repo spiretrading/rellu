@@ -15713,8 +15713,10 @@ TEST_SUITE("ComponentCommands") {
         materialize_reference(document, transaction, child);
       }
       auto payload = *document.get(nested).get_group();
-      for(auto& entry : payload.m_component_instance->m_sync_map) {
-        entry.second = generate_node_id();
+      auto& sync_map = payload.m_component_instance->m_sync_map;
+      auto sources = sync_map;
+      for(auto& entry : sources) {
+        sync_map.insert_or_assign(entry.first, generate_node_id());
       }
       transaction.replace_payload(nested, payload);
       transaction.commit();
