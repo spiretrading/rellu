@@ -107,6 +107,17 @@ Rect Rellu::get_fitted_region(Point center, double zoom, Size size) {
   return Rect(center.m_x - width / 2, center.m_y - height / 2, width, height);
 }
 
+std::optional<Point> Rellu::find_scroll_center(
+    const Rect& region, const Rect& visible) {
+  if(region.get_left() >= visible.get_left() &&
+      region.get_top() >= visible.get_top() &&
+      region.get_right() <= visible.get_right() &&
+      region.get_bottom() <= visible.get_bottom()) {
+    return std::nullopt;
+  }
+  return region.get_center();
+}
+
 bool Rellu::is_settled(
     bool is_restored_expanded, bool is_expanded, Size size, Size area) {
   return !is_restored_expanded || (is_expanded &&
