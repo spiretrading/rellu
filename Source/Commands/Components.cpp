@@ -12263,6 +12263,7 @@ bool Rellu::refresh_component_sizes(Document& document,
     auto original = baseline.find(id);
     auto group = original ? original->get_group() : nullptr;
     if(!group || !group->m_padding || !node.get_group()->m_padding ||
+        !document.is_on_canvas(find_root(document, id)) ||
         !find_instance(document, node.m_parent).is_nil() || visited.contains(
           get_source_tree(document, *get_instance_role(node)))) {
       return false;

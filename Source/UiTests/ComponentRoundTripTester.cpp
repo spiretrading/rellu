@@ -11,6 +11,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -4125,6 +4126,61 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_place(document, copy, placed);
     }
+  }
+
+  TEST_CASE("padding_raised_in_nested_component") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto panel = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      panel = transaction.append(NodeId(), make_header("Panel"), Group());
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      card = transaction.append(
+        panel, make_header("Card", make_translation(20, 30)), group);
+      transaction.append(card, make_header("Box"),
+        make_rectangle(60, 30, make_color(255, 255, 255)));
+      transaction.append(card, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Line"),
+        make_rectangle(200, 5, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto nested = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(
+        std::vector{card}))).get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        nested, panel, make_translation(100, 30)))).get_instance();
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto copy = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, NodeId(), make_translation(0, 300)))).get_instance();
+    auto index = get_index(document, instance);
+    execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
+      std::vector{instance}, PaddingSide::LEFT, 16, estimate_text_bounds));
+    execute(editor, instance, std::make_unique<SetPaddingValueCommand>(
+      std::vector{instance}, PaddingSide::TOP, 9, estimate_text_bounds));
+    auto& master =
+      document.get_resources().m_components.at(component).m_master;
+    auto place = get_transform(document, instance);
+    for(auto& tree : {main, master, copy}) {
+      auto layer = document.get_children(tree)[index];
+      REQUIRE(get_transform(document, layer) == place);
+      auto children = document.get_children(layer);
+      auto expected = document.get_children(instance);
+      REQUIRE(children.size() == expected.size());
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        REQUIRE(get_transform(document, children[i]) ==
+          get_transform(document, expected[i]));
+      }
+    }
+    require_round_trip(document);
   }
 
   TEST_CASE("background_rotated_in_main") {
