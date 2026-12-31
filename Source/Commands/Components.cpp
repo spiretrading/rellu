@@ -2462,6 +2462,14 @@ namespace {
       std::unordered_map<NodeId, std::optional<NodeId>> m_changes;
   };
 
+  using ChildrenBySource = std::unordered_map<NodeId, NodeId>;
+
+  struct Counterparts {
+    std::mutex m_mutex;
+    std::unordered_map<NodeId, std::shared_ptr<const ChildrenBySource>>
+      m_parents;
+  };
+
   struct KnownSources {
     SourceTable m_sources;
     bool m_is_stable;
@@ -4244,6 +4252,7 @@ namespace {
       mutable std::mutex m_scanned_mutex;
       mutable std::optional<std::pair<std::uint64_t, std::vector<NodeId>>>
         m_scanned;
+      std::unique_ptr<Counterparts> m_counterparts;
       mutable std::once_flag m_owners_flag;
       mutable std::unordered_map<NodeId, NodeId> m_owners;
       std::unordered_map<NodeId, SourceTable> m_known_sources;
@@ -5023,7 +5032,10 @@ namespace {
             find_entries(*context).m_removed.insert(entry.second);
           }
         }
-        for(auto& node : find_unconformed_nodes(ids, expanded)) {
+        m_counterparts = std::make_unique<Counterparts>();
+        auto nodes = find_unconformed_nodes(ids, expanded);
+        m_counterparts.reset();
+        for(auto& node : nodes) {
           auto& id = node.m_id;
           for(auto& outer : node.m_outers) {
             find_entries(outer).m_removed.insert(id);
@@ -5975,12 +5987,36 @@ namespace {
         if(!host) {
           return NodeId();
         }
+        if(m_counterparts && parent->m_children.size() >= PARALLEL_SOURCES) {
+          auto children = find_children_by_source(*host, *parent);
+          auto child = children->find(source);
+          return child == children->end() ? NodeId() : child->second;
+        }
         for(auto& child : parent->m_children) {
           if(get_source(*host, child) == source) {
             return child;
           }
         }
         return NodeId();
+      }
+
+      std::shared_ptr<const ChildrenBySource> find_children_by_source(
+          const Context& host, const Node& parent) const {
+        {
+          auto lock = std::lock_guard(m_counterparts->m_mutex);
+          if(auto entry = m_counterparts->m_parents.find(parent.get_id());
+              entry != m_counterparts->m_parents.end()) {
+            return entry->second;
+          }
+        }
+        auto children = std::make_shared<ChildrenBySource>();
+        children->reserve(parent.m_children.size());
+        for(auto& child : parent.m_children) {
+          children->emplace(get_source(host, child), child);
+        }
+        auto lock = std::lock_guard(m_counterparts->m_mutex);
+        return m_counterparts->m_parents.emplace(
+          parent.get_id(), std::move(children)).first->second;
       }
 
       NodeId reveal_source(const Context& context, const NodeId& id) {
