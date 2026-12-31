@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <iterator>
 #include <stdexcept>
+#include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -186,6 +187,41 @@ TEST_SUITE("Transaction") {
     transaction.replace_payload(sample.m_stack, group);
     REQUIRE(!document.get(sample.m_stack).get_group()->m_stack);
     transaction.commit();
+  }
+
+  TEST_CASE("edit_instance") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto before = take_snapshot(document);
+    auto original = document.get(sample.m_instance);
+    auto get_role = [&] () -> auto& {
+      return *document.get(sample.m_instance).get_group()->
+        m_component_instance;
+    };
+    auto transaction = Transaction(document);
+    transaction.edit_instance(sample.m_instance, [&] (auto& role) {
+      role.m_overrides.m_properties[sample.m_instance].push_back("fill");
+    });
+    transaction.edit_instance(sample.m_instance, [&] (auto& role) {
+      role.m_overrides.m_properties[sample.m_instance].push_back("width");
+      role.m_size = Size(3, 4);
+    });
+    REQUIRE(get_role().m_overrides.m_properties.at(sample.m_instance) ==
+      std::vector<std::string>({"fill", "width"}));
+    REQUIRE(get_role().m_size == Size(3, 4));
+    REQUIRE(!original.get_group()->m_component_instance->m_overrides.
+      m_properties.contains(sample.m_instance));
+    REQUIRE_THROWS_AS(transaction.edit_instance(
+      sample.m_rectangle, [] (auto&) {}), std::invalid_argument);
+    REQUIRE_THROWS_AS(transaction.edit_instance(
+      generate_node_id(), [] (auto&) {}), std::invalid_argument);
+    REQUIRE(transaction.commit());
+    auto after = take_snapshot(document);
+    REQUIRE(document.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.redo());
+    REQUIRE(take_snapshot(document) == after);
+    REQUIRE(get_role().m_size == Size(3, 4));
   }
 
   TEST_CASE("replace_node") {

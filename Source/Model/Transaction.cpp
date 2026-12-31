@@ -724,6 +724,21 @@ void Transaction::replace_payload(const NodeId& id, Payload payload) {
   nodes.edit_slot(slot).m_payload = std::move(payload);
 }
 
+void Transaction::edit_instance(const NodeId& id,
+    const std::function<void (ComponentInstance&)>& edit) {
+  check_open();
+  auto& nodes = m_document->m_nodes;
+  auto slot = find_slot(id);
+  auto group = slot == NodeStore::NONE ?
+    nullptr : nodes.m_slots[slot].m_record->get_group();
+  if(!group || !group->m_component_instance) {
+    throw make_error("Not an instance of a component", id);
+  }
+  touch(slot);
+  m_document->modify(id);
+  edit(*std::get<Group>(nodes.edit_slot(slot).m_payload).m_component_instance);
+}
+
 void Transaction::replace_node(NodeHeader header, Payload payload) {
   check_open();
   auto& nodes = m_document->m_nodes;
