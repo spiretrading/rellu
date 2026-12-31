@@ -117,6 +117,7 @@ namespace {
   constexpr auto BOOLEAN_BUTTON_WIDTH = 33;
   constexpr auto BOOLEAN_ICON_SIZE = 23;
   constexpr auto BOOLEAN_RIGHT_MARGIN = 10;
+  constexpr auto BOOLEAN_ROW_GAP = 7;
   constexpr auto PIN_BOX_SIZE = 72;
   constexpr auto PIN_BOX_RADIUS = 3.0;
   constexpr auto PIN_INSET = 8.0;
@@ -1790,6 +1791,12 @@ namespace {
     }
     row_layout->addWidget(grid_button);
     row_layout->addStretch(1);
+    auto is_split = get_language() != Language::ENGLISH;
+    if(is_split) {
+      layout.addWidget(row);
+      layout.addSpacing(BOOLEAN_ROW_GAP - layout.spacing());
+      row = make_row(row_layout, 0);
+    }
     auto buttons = std::make_shared<std::vector<QToolButton*>>();
     for(auto [glyph, tip, action] : {
         std::tuple(Glyph::BOOLEAN_ADD, "Add", "object.path.add"),
@@ -1806,9 +1813,13 @@ namespace {
       buttons->push_back(button);
     }
     row_layout->setSpacing(0);
-    auto margins = layout.contentsMargins();
-    margins.setRight(BOOLEAN_RIGHT_MARGIN);
-    layout.setContentsMargins(margins);
+    if(is_split) {
+      row_layout->addStretch(1);
+    } else {
+      auto margins = layout.contentsMargins();
+      margins.setRight(BOOLEAN_RIGHT_MARGIN);
+      layout.setContentsMargins(margins);
+    }
     if(binding.m_find("boolean.operation")) {
       binding.m_register("boolean.operation", row, false,
         [=] (const PropertyDescriptor& property) {

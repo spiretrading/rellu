@@ -674,6 +674,34 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(right - left <= 8);
   }
 
+  TEST_CASE("boolean_rows") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto get_offset = [&] (Language language) {
+      set_language(language);
+      auto inspector = PropertyInspector();
+      inspector.set_document(&document);
+      inspector.set_current(ids.m_background);
+      inspector.resize(PropertyInspector::WIDTH - 2, 1200);
+      inspector.show();
+      QCoreApplication::processEvents();
+      set_language(Language::ENGLISH);
+      auto buttons =
+        inspector.find_section("boolean")->findChildren<QToolButton*>();
+      REQUIRE(buttons.size() == 5);
+      auto top = [&] (int index) {
+        return buttons[index]->mapTo(&inspector, QPoint(0, 0)).y();
+      };
+      REQUIRE(top(4) == top(1));
+      return buttons[1]->mapTo(&inspector, QPoint(0, 0)) -
+        buttons[0]->mapTo(&inspector, QPoint(0, 0));
+    };
+    REQUIRE(get_offset(Language::ENGLISH).x() > 100);
+    REQUIRE(std::abs(get_offset(Language::ENGLISH).y()) < 10);
+    REQUIRE(get_offset(Language::SPANISH) == QPoint(0, 33));
+    REQUIRE(get_offset(Language::JAPANESE) == QPoint(0, 33));
+  }
+
   TEST_CASE("repeat_grid_button") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -822,9 +850,10 @@ TEST_SUITE("PropertyInspector") {
         for(auto button : inspector.findChildren<QToolButton*>()) {
           if(button->isVisibleTo(&inspector) && !button->text().isEmpty() &&
               button->sizeHint().width() > button->width() &&
-              button->toolTip() != button->text()) {
+              (button->property("repeat_grid").toBool() ||
+                button->toolTip() != button->text())) {
             failures.push_back(std::string(get_code(language)) + ": " +
-              button->text().toStdString() + " elided without a tooltip");
+              button->text().toStdString() + " elided");
           }
         }
       }
