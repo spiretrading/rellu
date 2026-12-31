@@ -106,6 +106,34 @@ namespace {
     return SnapAxes::BOTH;
   }
 
+  Point cover(
+      const Rect& frame, Handle handle, Point point, bool is_centered) {
+    auto extend = [&] (double value, double start, double length,
+        double ratio, bool is_start) {
+      auto anchor = start + length / 2;
+      auto reach = length / 2;
+      if(!is_centered) {
+        anchor = is_start ? start + length : start;
+        reach = length;
+      }
+      auto offset = value - anchor;
+      return anchor +
+        std::copysign(std::max(std::abs(offset), ratio * reach), offset);
+    };
+    auto axes = get_axes(handle);
+    auto center = frame.get_center();
+    if(axes == SnapAxes::HORIZONTAL && frame.m_height > 0) {
+      auto ratio = 2 * std::abs(point.m_y - center.m_y) / frame.m_height;
+      point.m_x = extend(
+        point.m_x, frame.m_x, frame.m_width, ratio, is_left(handle));
+    } else if(axes == SnapAxes::VERTICAL && frame.m_width > 0) {
+      auto ratio = 2 * std::abs(point.m_x - center.m_x) / frame.m_width;
+      point.m_y = extend(
+        point.m_y, frame.m_y, frame.m_height, ratio, is_top(handle));
+    }
+    return point;
+  }
+
   std::optional<Handle> find_frame_handle(
       const ToolContext& context, const SelectionBox& box, Point position) {
     for(auto handle : HANDLES) {
@@ -455,8 +483,12 @@ void ImageEditTool::drag_handle(
     point = snap.snap_point(point,
       is_placed ? get_axes(*m_handle) : SnapAxes::BOTH, event.m_modifiers);
   }
-  auto frame = resize(m_base->m_frame, *m_handle, inverse->map(point),
-    is_proportional, is_centered, true, 0);
+  auto end = inverse->map(point);
+  if(is_proportional) {
+    end = cover(m_base->m_frame, *m_handle, end, is_centered);
+  }
+  auto frame = resize(m_base->m_frame, *m_handle, end, is_proportional,
+    is_centered, true, 0);
   if(is_box_snapped && frame.m_width != 0 && frame.m_height != 0) {
     frame = snap_frame(context, frame, *m_handle,
       Point(transform.m_tx, transform.m_ty), is_proportional, is_centered,
