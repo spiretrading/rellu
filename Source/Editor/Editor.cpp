@@ -118,8 +118,7 @@ void Editor::update_selection() {
 
 const Command* Editor::execute(std::unique_ptr<Command> command) {
   if(command) {
-    command->set_container(
-      m_context.find_wrapper_container(m_selection.get_nodes()));
+    command->set_container(m_context.get_container());
   }
   command = make_instance_edit(
     *m_document, m_selection.get_nodes(), std::move(command));

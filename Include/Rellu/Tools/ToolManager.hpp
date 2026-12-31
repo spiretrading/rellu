@@ -31,8 +31,8 @@ namespace Rellu {
    * context's scheduler, and the pointer's last move is replayed after each
    * step so that the gesture follows the pointer.
    * Tools are registered by name; the select,
-   * rectangle, ellipse, polygon, line, pen, path_edit, artboard, zoom, text
-   * and prototype tools are registered from the start.
+   * rectangle, ellipse, polygon, line, pen, path_edit, image_edit, artboard,
+   * zoom, text and prototype tools are registered from the start.
    */
   class ToolManager {
     public:
@@ -170,6 +170,7 @@ namespace Rellu {
       ToolManager(const ToolManager&) = delete;
       ToolManager& operator =(const ToolManager&) = delete;
       bool replay(const KeyEvent& event);
+      void update_tool();
       void take_request();
       bool is_auto_panned() const;
       void auto_pan();

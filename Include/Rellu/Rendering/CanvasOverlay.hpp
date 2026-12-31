@@ -5,6 +5,7 @@
 #include <vector>
 #include <QImage>
 #include "Rellu/Geometry/Color.hpp"
+#include "Rellu/Geometry/Matrix.hpp"
 #include "Rellu/Geometry/Point.hpp"
 #include "Rellu/Geometry/Size.hpp"
 
@@ -69,6 +70,13 @@ namespace Rellu {
      * whole pixels, or none to draw it one of its pixels per pixel.
      */
     std::optional<Size> m_size;
+
+    /**
+     * The transform from the image's pixels to logical units, drawing the
+     * image smoothly wherever it leads in place of the position and size,
+     * or none.
+     */
+    std::optional<Matrix> m_transform;
   };
 
   /** What is drawn over the canvas in screen space, images below shapes. */

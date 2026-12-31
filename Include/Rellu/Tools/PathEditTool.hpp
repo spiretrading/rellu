@@ -19,7 +19,8 @@ namespace Rellu {
    * as the arrow keys moving a selected handle do. The point or handle
    * dragged snaps through the context's snap service. Clicking a segment adds a
    * point, a double click on a point toggles it between corner and smooth,
-   * Delete removes the selected points and the arrow keys nudge them. The
+   * Delete removes the selected points, Delete with Alt opens a closed path
+   * at its first point and the arrow keys nudge the selected points. The
    * first edit of a rectangle, ellipse, polygon or line converts it to a
    * path. Enter, Escape or a click away from the shape returns to the tool
    * named select, as does a change of the selection. Each edit is one
@@ -113,6 +114,7 @@ namespace Rellu {
       void update_handle(ToolContext& context, const PointerEvent& event);
       void update_marquee(ToolContext& context, const PointerEvent& event);
       void click_away(ToolContext& context);
+      bool open(ToolContext& context);
       void remove_selection(ToolContext& context);
       void finish(ToolContext& context);
       std::vector<AnchorIndex> get_handle_anchors() const;

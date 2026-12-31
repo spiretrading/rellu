@@ -1424,7 +1424,7 @@ void MainWindow::select_tool(const std::string& name) {
 void MainWindow::update_tool() {
   if(auto tools = m_view->get_tools()) {
     if(auto& name = tools->get_tool_name();
-        name == "prototype" || name == "path_edit") {
+        name == "prototype" || name == "path_edit" || name == "image_edit") {
       m_toolbar->set_tool("select");
     } else {
       m_toolbar->set_tool(tools->get_tool_name());

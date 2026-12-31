@@ -8,10 +8,12 @@
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
+#include "Rellu/Geometry/Contour.hpp"
 #include "Rellu/Io/XdImporters.hpp"
 #include "Rellu/Io/XdPackage.hpp"
 #include "Rellu/Io/XdWriter.hpp"
 #include "Rellu/Model/DocumentComparison.hpp"
+#include "Rellu/Tools/ToolManager.hpp"
 #include "Rellu/Ui/EditActions.hpp"
 #include "Rellu/Ui/XdMenus.hpp"
 #include "TestDocument.hpp"
@@ -158,5 +160,48 @@ TEST_SUITE("PathCommands") {
     auto rewritten = Document();
     import_xd(XdPackage(write_xd(imported)), rewritten);
     REQUIRE(filter(find_differences(imported, rewritten)).empty());
+  }
+
+  TEST_CASE("saving_opened_path") {
+    auto document = Document();
+    auto shapes = build_shapes(document);
+    auto id = shapes.m_top;
+    {
+      auto transaction = Transaction(document);
+      auto outline = Path();
+      outline.move_to(Point(0, 0));
+      outline.line_to(Point(60, 0));
+      outline.line_to(Point(60, 40));
+      outline.close();
+      auto shape =
+        Shape(PathShape(Shared(outline)), make_default_path_style());
+      shape.m_style.m_stroke->m_alignment = StrokeAlignment::INSIDE;
+      transaction.replace_payload(id, shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto click = [&] (Point position) {
+      tools.press(PointerEvent(
+        position, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+      tools.release(PointerEvent(
+        position, Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    };
+    tools.set_tool("pen");
+    click(Point(20, 20));
+    click(Point(120, 180));
+    tools.cancel();
+    auto reopened = Document();
+    auto report = import_xd(XdPackage(write_xd(document)), reopened);
+    REQUIRE(report.m_warnings.empty());
+    auto& shape = *reopened.get(id).get_shape();
+    auto contours = to_contours(to_path(shape.m_geometry));
+    REQUIRE(contours.size() == 1);
+    REQUIRE(!contours.front().m_is_closed);
+    REQUIRE(contours.front().m_anchors == std::vector({
+      make_anchor(Point(0, 0)), make_anchor(Point(60, 0)),
+      make_anchor(Point(60, 40)), make_anchor(Point(100, 160))}));
+    REQUIRE(shape.m_style.m_stroke->m_alignment == StrokeAlignment::CENTER);
+    REQUIRE(filter(find_differences(document, reopened)).empty());
   }
 }

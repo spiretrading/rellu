@@ -48,6 +48,7 @@ namespace Rellu {
         std::unique_ptr<QRhiTexture> m_texture;
         std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
         bool m_is_used;
+        bool m_is_smooth;
       };
       QRhi* m_rhi;
       QRhiTexture* m_texture;
@@ -65,6 +66,7 @@ namespace Rellu {
       std::size_t m_image_capacity;
       std::uint32_t m_uniform_stride;
       std::unique_ptr<QRhiSampler> m_sampler;
+      std::unique_ptr<QRhiSampler> m_smooth_sampler;
       std::unique_ptr<QRhiTexture> m_blank;
       std::unique_ptr<QRhiShaderResourceBindings> m_shape_bindings;
       std::unique_ptr<QRhiShaderResourceBindings> m_image_layout;

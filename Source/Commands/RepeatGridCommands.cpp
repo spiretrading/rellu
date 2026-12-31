@@ -295,6 +295,12 @@ bool Rellu::is_repeat_grid(const Document& document, const NodeId& id) {
   return node && node->get_group() && node->get_group()->m_repeat_grid;
 }
 
+bool Rellu::is_shown_as_repeat_grid(
+    const Document& document, const NodeId& id) {
+  auto node = find_rendered_node(document, id);
+  return node && node->get_group() && node->get_group()->m_repeat_grid;
+}
+
 std::int64_t Rellu::count_cell_layers(
     const Document& document, const NodeId& grid) {
   auto& cells = document.get(grid).m_children;

@@ -10,6 +10,7 @@
 #include "Rellu/Tools/ArtboardTool.hpp"
 #include "Rellu/Tools/ArtboardViewport.hpp"
 #include "Rellu/Tools/AutoPan.hpp"
+#include "Rellu/Tools/ImageEditTool.hpp"
 #include "Rellu/Tools/PathEditTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
 #include "Rellu/Tools/PrototypeTool.hpp"
@@ -72,6 +73,7 @@ ToolManager::ToolManager(Editor& editor, TextMeasurer measurer)
   add_tool("line", std::make_unique<ShapeTool>(ShapeKind::LINE));
   add_tool("pen", std::make_unique<PenTool>());
   add_tool("path_edit", std::make_unique<PathEditTool>());
+  add_tool("image_edit", std::make_unique<ImageEditTool>());
   add_tool("artboard", std::make_unique<ArtboardTool>());
   add_tool("zoom", std::make_unique<ZoomTool>());
   add_tool("text", std::make_unique<TextTool>(get_default_font_library()));
@@ -82,14 +84,17 @@ ToolManager::ToolManager(Editor& editor, TextMeasurer measurer)
     editor.get_document().subscribe([this] (const auto&) {
       m_hit_tester.set_revealed(m_editor->get_context().get_scroll_group());
       m_context.update_titles();
+      update_tool();
       m_signal();
     });
   m_selection_subscription = editor.get_selection().subscribe([this] {
+    update_tool();
     m_signal();
   });
   m_hit_tester.set_revealed(editor.get_context().get_scroll_group());
   m_context_subscription = editor.get_context().subscribe([this] {
     m_hit_tester.set_revealed(m_editor->get_context().get_scroll_group());
+    update_tool();
     m_signal();
   });
 }
@@ -162,6 +167,10 @@ void ToolManager::press(const PointerEvent& event) {
   }
   m_tool->press(m_context, event);
   take_request();
+  if(m_context.take_passed_event()) {
+    m_tool->press(m_context, event);
+    take_request();
+  }
   m_signal();
   auto_pan();
 }
@@ -195,6 +204,10 @@ void ToolManager::double_click(const PointerEvent& event) {
   m_has_move = true;
   m_tool->double_click(m_context, event);
   take_request();
+  if(m_context.take_passed_event()) {
+    m_tool->press(m_context, event);
+    take_request();
+  }
   m_signal();
 }
 
@@ -210,6 +223,10 @@ bool ToolManager::key_press(const KeyEvent& event) {
   }
   auto is_used = m_tool->key_press(m_context, event);
   take_request();
+  if(m_context.take_passed_event()) {
+    is_used = m_tool->key_press(m_context, event);
+    take_request();
+  }
   m_signal();
   return is_used;
 }
@@ -320,6 +337,12 @@ void ToolManager::auto_pan() {
       replayed.m_button = Qt::NoButton;
       move(replayed);
     });
+}
+
+void ToolManager::update_tool() {
+  if(!m_tool->is_busy() && m_tool->update(m_context)) {
+    take_request();
+  }
 }
 
 void ToolManager::take_request() {

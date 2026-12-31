@@ -29,6 +29,14 @@ namespace Rellu {
   bool is_repeat_grid(const Document& document, const NodeId& id);
 
   /**
+   * Tests whether a node is or shows, as in a component's copy, a repeat
+   * grid.
+   * @param document The document holding the node.
+   * @param id The node's id.
+   */
+  bool is_shown_as_repeat_grid(const Document& document, const NodeId& id);
+
+  /**
    * Counts the layers created by adding a cell to a repeat grid, those
    * created in its copies in other cells and component instances included.
    * @param document The document holding the grid.

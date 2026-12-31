@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include "Rellu/Commands/ArtboardPlacement.hpp"
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 
 using namespace Rellu;
@@ -90,6 +91,7 @@ void InsertNodeCommand::apply(
       NodeId(), get_artboard_index(document), m_header, m_payload);
     return;
   }
+  materialize_reference(document, transaction, m_parent);
   transaction.append(m_parent, m_header, m_payload);
 }
 

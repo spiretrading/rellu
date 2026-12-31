@@ -7,7 +7,6 @@
 #include "Rellu/Commands/CompositeCommand.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
-#include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
 #include "Rellu/Tools/PenTool.hpp"
@@ -17,7 +16,6 @@ using namespace Rellu;
 namespace {
   constexpr auto ANGLE_STEP = 15.0;
   constexpr auto LINKED_TOLERANCE = 6.0;
-  constexpr auto OVERLAP_TOLERANCE = 0.1;
 
   bool is_shift(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ShiftModifier);
@@ -91,32 +89,25 @@ namespace {
   }
 
   bool is_extendable(const EditablePath& path, const AnchorIndex& index) {
-    auto& contour = path.m_contours[index.m_contour];
-    if(contour.m_is_closed) {
-      return index.m_anchor == 0 &&
-        index.m_contour + 1 == path.m_contours.size();
+    if(index.m_contour + 1 != path.m_contours.size()) {
+      return false;
     }
-    return index.m_anchor == 0 ||
+    auto& contour = path.m_contours[index.m_contour];
+    if(index.m_anchor == 0) {
+      return contour.m_is_closed || path.m_contours.size() == 1 ||
+        contour.m_anchors.size() == 1;
+    }
+    return !contour.m_is_closed &&
       index.m_anchor + 1 == contour.m_anchors.size();
   }
 
-  void open(Contour& contour) {
-    auto& anchors = contour.m_anchors;
-    auto start = anchors.front().m_point;
-    contour.m_is_closed = false;
-    anchors.front().m_in = start;
-    while(anchors.size() > 2 && std::abs(
-        anchors.back().m_point.m_x - start.m_x) <= OVERLAP_TOLERANCE &&
-        std::abs(anchors.back().m_point.m_y - start.m_y) <=
-          OVERLAP_TOLERANCE) {
-      anchors.pop_back();
+  Anchor make_tail(Contour contour, bool is_reversed) {
+    if(is_reversed) {
+      reverse(contour);
     }
-    auto& tail = anchors.back();
-    if(anchors.size() == 1) {
-      tail.m_out = tail.m_point;
-    } else {
-      tail.m_out = tail.m_point * 2 - tail.m_in;
-    }
+    auto tail = contour.m_anchors.back();
+    tail.m_out = tail.m_point * 2 - tail.m_in;
+    return tail;
   }
 
   struct PathEnd {
@@ -146,11 +137,13 @@ namespace {
       }
       auto add = [&] (std::size_t anchor) {
         auto index = AnchorIndex(contour, anchor);
-        ends.push_back(PathEnd(id, index,
-          context.get_view().map(get_anchor(*path, index).m_point)));
+        if(is_extendable(*path, index)) {
+          ends.push_back(PathEnd(id, index,
+            context.get_view().map(get_anchor(*path, index).m_point)));
+        }
       };
       add(0);
-      if(anchors.size() > 1 && !path->m_contours.back().m_is_closed) {
+      if(anchors.size() > 1) {
         add(anchors.size() - 1);
       }
     }
@@ -594,21 +587,14 @@ void PenTool::extend(ToolContext& context, const EditablePath& path,
   auto& editor = context.get_editor();
   if(path.m_contours[index.m_contour].m_is_closed) {
     auto opened = path;
-    open(opened.m_contours[index.m_contour]);
-    auto alignment = StrokeEdit();
-    alignment.m_alignment = StrokeAlignment::CENTER;
-    auto commands = std::vector<std::unique_ptr<Command>>();
-    commands.push_back(std::make_unique<SetStrokeCommand>(
-      std::vector{path.m_node}, alignment));
-    commands.push_back(make_path_command("Extend Path", opened));
+    auto command = open_path("Extend Path", opened);
     editor.get_selection().select(path.m_node);
-    editor.execute(std::make_unique<CompositeCommand>(
-      "Extend Path", std::move(commands)));
+    editor.execute(std::move(command));
     m_is_drawing = true;
     m_node = path.m_node;
     m_contour = index.m_contour;
     m_is_reversed = false;
-    m_tail = opened.m_contours[index.m_contour].m_anchors.back();
+    m_tail = make_tail(opened.m_contours[index.m_contour], m_is_reversed);
     return;
   }
   m_is_drawing = true;
@@ -616,6 +602,7 @@ void PenTool::extend(ToolContext& context, const EditablePath& path,
   m_contour = index.m_contour;
   m_is_reversed = index.m_anchor == 0 &&
     path.m_contours[index.m_contour].m_anchors.size() > 1;
+  m_tail = make_tail(path.m_contours[index.m_contour], m_is_reversed);
   editor.get_selection().select(path.m_node);
   editor.get_history().record("Extend Path", nullptr, nullptr);
 }

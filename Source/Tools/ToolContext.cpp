@@ -19,6 +19,7 @@ ToolContext::ToolContext(
       m_rich_text_encoder(encode_known_code_page),
       m_scale(1),
       m_size(0, 0),
+      m_is_event_passed(false),
       m_revision(0),
       m_is_padding_hint_enabled(false),
       m_is_zooming(false) {
@@ -184,6 +185,14 @@ std::optional<std::string> ToolContext::take_tool_request() {
   return std::exchange(m_tool_request, std::nullopt);
 }
 
+void ToolContext::pass_event() {
+  m_is_event_passed = true;
+}
+
+bool ToolContext::take_passed_event() {
+  return std::exchange(m_is_event_passed, false);
+}
+
 void ToolContext::hand_anchors(
     const NodeId& node, std::vector<AnchorIndex> anchors) {
   m_handed_path = node;
@@ -207,7 +216,7 @@ bool ToolContext::cancel_editing() {
     auto container = edit.get_container();
     edit.exit();
     if(auto node = get_document().find(container); node &&
-        is_repeat_grid(get_document(), node->m_parent) &&
+        is_shown_as_repeat_grid(get_document(), node->m_parent) &&
         edit.get_container() == node->m_parent) {
       container = node->m_parent;
       edit.exit();

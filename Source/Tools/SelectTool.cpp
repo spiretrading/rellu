@@ -18,6 +18,7 @@
 #include "Rellu/Geometry/Polyline.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
+#include "Rellu/Tools/ImageEditTool.hpp"
 #include "Rellu/Tools/PathPoints.hpp"
 #include "Rellu/Tools/SelectTool.hpp"
 #include "Rellu/Tools/TextTool.hpp"
@@ -121,15 +122,6 @@ namespace {
 
   bool is_control(Qt::KeyboardModifiers modifiers) {
     return modifiers.testFlag(Qt::ControlModifier);
-  }
-
-  bool is_enterable(const Node& node) {
-    if(node.get_group()) {
-      return true;
-    } else if(auto shape = node.get_shape()) {
-      return std::holds_alternative<CompoundShape>(shape->m_geometry);
-    }
-    return false;
   }
 
   bool is_artboard(const Document& document, const NodeId& id) {
@@ -269,6 +261,28 @@ namespace {
     return std::make_unique<TransformCommand>(std::vector{id},
       world * make_rect_mapping(*local, resized) * *inverse, label,
       TransformMode::RESIZE, ResizeRule::RESPONSIVE, measurer);
+  }
+
+  bool is_on_outline(
+      const ToolContext& context, const NodeId& id, Point position) {
+    auto path = load_path(context.get_document(), id);
+    if(!path) {
+      return false;
+    }
+    auto& shape =
+      *find_rendered_node(context.get_document(), id)->get_shape();
+    auto reach = SelectTool::HIT_TOLERANCE;
+    auto& stroke = shape.m_style.m_stroke;
+    if(stroke && stroke->m_is_enabled) {
+      auto width = stroke->m_width;
+      if(stroke->m_alignment == StrokeAlignment::CENTER) {
+        width /= 2;
+      }
+      reach += width * context.get_zoom();
+    } else if(!std::holds_alternative<PathShape>(shape.m_geometry)) {
+      return false;
+    }
+    return static_cast<bool>(find_segment(context, *path, position, reach));
   }
 
   std::string get_nudge_label(Point direction) {
@@ -889,20 +903,25 @@ void SelectTool::double_click(
     context.request_tool("text");
     return;
   }
+  if(is_image_editable(document, target) && !(target == hit &&
+      is_on_outline(context, target, event.m_position))) {
+    editor.get_selection().select(target);
+    context.request_tool("image_edit");
+    return;
+  }
   if(target == hit && is_point_editable(document, target)) {
     editor.get_selection().select(target);
     context.request_tool("path_edit");
     return;
   }
-  if(!node || !is_enterable(*node) || target == hit) {
+  if(!is_enterable(document, target) || target == hit) {
     return;
   }
   if(!edit.enter(target)) {
     return;
   }
   auto inner = edit.resolve(hit);
-  if(is_repeat_grid(document, target) && inner != hit &&
-      document.find(inner) && is_enterable(document.get(inner)) &&
+  if(is_shown_as_repeat_grid(document, target) && inner != hit &&
       edit.enter(inner)) {
     inner = edit.resolve(hit);
   }
@@ -966,6 +985,10 @@ bool SelectTool::key_press(ToolContext& context, const KeyEvent& event) {
         return true;
       }
       return false;
+    } else if(is_image_editable(document, target)) {
+      editor.get_selection().select(target);
+      context.request_tool("image_edit");
+      return true;
     } else if(!is_point_editable(document, target)) {
       return false;
     }
@@ -1235,10 +1258,7 @@ NodeId SelectTool::resolve_target(ToolContext& context, const NodeId& hit,
   if(is_control(modifiers)) {
     if(is_entering) {
       auto node = document.find(hit);
-      auto parent = node ? document.find(node->m_parent) : nullptr;
-      if(parent && is_enterable(*parent)) {
-        edit.enter(parent->get_id());
-      } else {
+      if(!node || !edit.enter(node->m_parent)) {
         while(!edit.get_container().is_nil()) {
           edit.exit();
         }

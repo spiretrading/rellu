@@ -224,6 +224,17 @@ namespace Rellu {
       std::optional<std::string> take_tool_request();
 
       /**
+       * Hands the press or key press being handled to the tool requested.
+       */
+      void pass_event();
+
+      /**
+       * Returns and clears whether the event being handled goes to the tool
+       * requested.
+       */
+      bool take_passed_event();
+
+      /**
        * Hands the anchors to select to the next tool editing a path's
        * points.
        * @param node The path.
@@ -351,6 +362,7 @@ namespace Rellu {
       Scheduler m_scheduler;
       std::vector<NodeId> m_floating;
       std::optional<std::string> m_tool_request;
+      bool m_is_event_passed;
       NodeId m_handed_path;
       std::vector<AnchorIndex> m_handed_anchors;
       std::uint64_t m_revision;
