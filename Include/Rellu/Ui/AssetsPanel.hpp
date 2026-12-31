@@ -818,6 +818,8 @@ namespace Rellu {
       Editor* m_editor;
       ActionRegistry* m_actions;
       Subscription m_subscription;
+      Subscription m_selection_subscription;
+      QTimer m_action_timer;
       std::vector<std::vector<QString>> m_entries;
       std::vector<SwatchId> m_swatches;
       std::vector<CharacterStyleId> m_character_styles;
@@ -886,6 +888,7 @@ namespace Rellu {
 
       void attach(Document* document);
       void rebuild();
+      void update_actions();
       void add_section(AssetSection section, const QString& title);
       void add_missing_fonts();
       void update_missing_fonts();

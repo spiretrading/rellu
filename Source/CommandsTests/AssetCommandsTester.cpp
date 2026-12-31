@@ -384,6 +384,8 @@ TEST_SUITE("AssetCommands") {
     auto scene = build_scene(document);
     auto history = History(document);
     REQUIRE(!make_add_colors_command(document, std::vector{scene.m_mask}));
+    REQUIRE(!has_new_colors(document, std::vector{scene.m_mask}));
+    REQUIRE(has_new_colors(document, std::vector{scene.m_loose}));
     require_undoable(history, make_add_colors_command(
       document, std::vector{scene.m_rectangle, scene.m_loose}));
     REQUIRE(history.get_undo_label() == "Add Colors to Assets");
@@ -395,6 +397,7 @@ TEST_SUITE("AssetCommands") {
       std::vector{AssetEntry(std::string(), swatches[1].m_id),
         AssetEntry(std::string(), swatches[0].m_id)});
     REQUIRE(!make_add_colors_command(document, std::vector{scene.m_loose}));
+    REQUIRE(!has_new_colors(document, std::vector{scene.m_loose}));
     auto registry = CommandRegistry();
     add_asset_commands(registry);
     REQUIRE(registry.contains("object.add_color"));
@@ -465,6 +468,9 @@ TEST_SUITE("AssetCommands") {
     auto history = History(document);
     auto& text = *document.get(scene.m_text).get_text();
     REQUIRE(!find_character_style(document.get_resources(), text));
+    REQUIRE(has_new_character_styles(document, std::vector{scene.m_group}));
+    REQUIRE(!has_new_character_styles(
+      document, std::vector{scene.m_rectangle}));
     require_undoable(history, make_add_character_styles_command(
       document, std::vector{scene.m_group}));
     REQUIRE(history.get_undo_label() == "Add Character Style to Assets");
@@ -475,6 +481,7 @@ TEST_SUITE("AssetCommands") {
       *document.get(scene.m_text).get_text())->m_id == styles.front().m_id);
     REQUIRE(!make_add_character_styles_command(
       document, std::vector{scene.m_text}));
+    REQUIRE(!has_new_character_styles(document, std::vector{scene.m_text}));
   }
 
   TEST_CASE("used_assets") {

@@ -613,6 +613,22 @@ namespace Rellu {
     const Document& document, const std::vector<NodeId>& nodes);
 
   /**
+   * Tests whether make_add_colors_command has a color to add.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes.
+   */
+  bool has_new_colors(
+    const Document& document, const std::vector<NodeId>& nodes);
+
+  /**
+   * Tests whether make_add_character_styles_command has a style to add.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes.
+   */
+  bool has_new_character_styles(
+    const Document& document, const std::vector<NodeId>& nodes);
+
+  /**
    * Adds the commands object.add_color and object.add_character_style.
    * @param registry The registry to add to.
    */

@@ -171,6 +171,7 @@ namespace {
   constexpr auto NO_RESULT_ICON_SIZE = 100;
   constexpr auto RECENT_SEARCH_DELAY = std::chrono::milliseconds(3000);
   constexpr auto STORED_RECENT_SEARCHES = 15;
+  constexpr auto ACTION_DELAY = std::chrono::milliseconds(100);
   constexpr auto MISSING_FONT_DELAY = std::chrono::milliseconds(2000);
   constexpr auto REPLACER_WIDTH = 271;
   constexpr auto REPLACER_HEIGHT = 218;
@@ -2190,6 +2191,11 @@ AssetsPanel::AssetsPanel(QWidget* parent)
       m_is_missing_fonts_collapsed(true) {
   setObjectName("assets_panel");
   setFocusPolicy(Qt::ClickFocus);
+  m_action_timer.setSingleShot(true);
+  m_action_timer.setInterval(ACTION_DELAY);
+  QObject::connect(&m_action_timer, &QTimer::timeout, this, [this] {
+    update_actions();
+  });
   m_missing_font_timer.setSingleShot(true);
   m_missing_font_timer.setInterval(MISSING_FONT_DELAY);
   QObject::connect(&m_missing_font_timer, &QTimer::timeout, this, [this] {
@@ -2381,6 +2387,7 @@ Document* AssetsPanel::get_document() const {
 }
 
 void AssetsPanel::set_document(Document* document) {
+  m_selection_subscription.release();
   m_editor = nullptr;
   attach(document);
   rebuild();
@@ -2396,7 +2403,13 @@ void AssetsPanel::set_actions(ActionRegistry* actions) {
 }
 
 void AssetsPanel::set_editor(Editor* editor) {
+  m_selection_subscription.release();
   m_editor = editor;
+  if(m_editor) {
+    m_selection_subscription = m_editor->get_selection().subscribe([this] {
+      m_action_timer.start();
+    });
+  }
   attach(editor ? &editor->get_document() : nullptr);
   rebuild();
 }
@@ -3302,6 +3315,8 @@ bool AssetsPanel::event(QEvent* event) {
       event->accept();
       return true;
     }
+  } else if(event->type() == QEvent::Show) {
+    m_action_timer.start();
   }
   return QWidget::event(event);
 }
@@ -3967,6 +3982,7 @@ void AssetsPanel::attach(Document* document) {
     m_missing_fonts = find_missing_fonts(*m_document, m_font_styles);
     m_subscription = m_document->subscribe([this] (const auto& changes) {
       invalidate_thumbnails(changes);
+      m_action_timer.start();
       if(!m_missing_font_timer.isActive() && is_text_changed(changes)) {
         m_missing_font_timer.start();
       }
@@ -3979,7 +3995,20 @@ void AssetsPanel::attach(Document* document) {
   }
 }
 
+void AssetsPanel::update_actions() {
+  if(!m_actions || !m_editor || !isVisible()) {
+    return;
+  }
+  for(auto section : {AssetSection::COLORS, AssetSection::CHARACTER_STYLES}) {
+    auto name = get_add_action(section).first;
+    if(m_actions->find(name)) {
+      m_actions->validate(std::string_view(name));
+    }
+  }
+}
+
 void AssetsPanel::rebuild() {
+  m_action_timer.start();
   for(auto& entries : m_entries) {
     entries.clear();
   }

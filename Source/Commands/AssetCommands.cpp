@@ -601,42 +601,44 @@ namespace {
     }
   }
 
-  void collect_sources(const Document& document, const NodeId& id,
-      std::unordered_set<NodeId>& visited, std::vector<const Node*>& leaves) {
+  bool visit_sources(const Document& document, const NodeId& id,
+      std::unordered_set<NodeId>& visited, auto& visitor) {
     auto node = document.find(id);
     if(!node || !visited.insert(id).second) {
-      return;
+      return true;
     }
     auto children = node;
     if(node->get_reference()) {
       auto resolution = resolve_reference(document.get_nodes(), id);
       if(!resolution) {
-        return;
+        return true;
       }
       node = document.find(resolution->m_source);
       children = document.find(resolution->m_child_source);
       if(!node || !children) {
-        return;
+        return true;
       }
     }
-    if(node->get_shape() || node->get_text() || node->get_artboard()) {
-      leaves.push_back(node);
+    if((node->get_shape() || node->get_text() || node->get_artboard()) &&
+        !visitor(*node)) {
+      return false;
     }
     if(node->get_group() || node->get_artboard()) {
       for(auto& child : children->m_children) {
-        collect_sources(document, child, visited, leaves);
+        if(!visit_sources(document, child, visited, visitor)) {
+          return false;
+        }
       }
     }
+    return true;
   }
 
-  std::vector<const Node*> collect_sources(
-      const Document& document, const std::vector<NodeId>& nodes) {
+  bool visit_sources(const Document& document,
+      const std::vector<NodeId>& nodes, auto visitor) {
     auto visited = std::unordered_set<NodeId>();
-    auto leaves = std::vector<const Node*>();
-    for(auto& id : nodes) {
-      collect_sources(document, id, visited, leaves);
-    }
-    return leaves;
+    return std::all_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
+      return visit_sources(document, id, visited, visitor);
+    });
   }
 
   std::vector<TextStyle> get_run_styles(const Text& text) {
@@ -1006,54 +1008,95 @@ void ApplySwatchCommand::apply(
   }
 }
 
+namespace {
+  bool is_same_color(const ColorSwatch& left, const ColorSwatch& right) {
+    return left.m_color == right.m_color &&
+      left.m_gradient == right.m_gradient &&
+      left.m_gradient_kind == right.m_gradient_kind;
+  }
+
+  bool is_same_style(const CharacterStyle& left, const CharacterStyle& right) {
+    return left.m_style == right.m_style &&
+      left.m_line_height == right.m_line_height &&
+      left.m_paragraph_spacing == right.m_paragraph_spacing;
+  }
+
+  bool visit_new_colors(const Document& document,
+      const std::vector<NodeId>& nodes, auto visitor) {
+    auto& existing = document.get_resources().m_swatches;
+    auto visit = [&] (ColorSwatch swatch) {
+      return std::any_of(existing.begin(), existing.end(),
+        [&] (const auto& other) {
+          return is_same_color(other, swatch);
+        }) || visitor(std::move(swatch));
+    };
+    auto visit_fill = [&] (const Fill& fill) {
+      if(auto solid = std::get_if<SolidFill>(&fill)) {
+        return visit(ColorSwatch(SwatchId(), std::string(), solid->m_color));
+      } else if(auto gradient = std::get_if<GradientFill>(&fill); gradient &&
+          !gradient->m_stops.empty() &&
+          !std::holds_alternative<AngularGradient>(gradient->m_geometry)) {
+        auto swatch = ColorSwatch(SwatchId(), std::string(),
+          gradient->m_stops.front().m_color, gradient->m_stops);
+        swatch.m_gradient_kind = get_swatch_gradient(gradient->m_geometry);
+        return visit(std::move(swatch));
+      }
+      return true;
+    };
+    return visit_sources(document, nodes, [&] (const auto& leaf) {
+      if(auto artboard = leaf.get_artboard()) {
+        return visit_fill(artboard->m_background);
+      }
+      auto text = leaf.get_text();
+      auto& style = text ? text->m_style : leaf.get_shape()->m_style;
+      if(text) {
+        for(auto& run : get_run_styles(*text)) {
+          if(!visit(ColorSwatch(SwatchId(), std::string(), run.m_color))) {
+            return false;
+          }
+        }
+      } else if(!visit_fill(style.m_fill)) {
+        return false;
+      }
+      return !style.m_stroke || !style.m_stroke->m_is_enabled ||
+        visit(ColorSwatch(SwatchId(), std::string(), style.m_stroke->m_color));
+    });
+  }
+
+  bool visit_new_styles(const Document& document,
+      const std::vector<NodeId>& nodes, auto visitor) {
+    auto& existing = document.get_resources().m_character_styles;
+    return visit_sources(document, nodes, [&] (const auto& leaf) {
+      auto text = leaf.get_text();
+      if(!text) {
+        return true;
+      }
+      for(auto& run : get_run_styles(*text)) {
+        auto style = make_character_style(*text);
+        style.m_style = run;
+        if(std::none_of(existing.begin(), existing.end(),
+            [&] (const auto& other) {
+              return is_same_style(other, style);
+            }) && !visitor(std::move(style))) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+}
+
 std::unique_ptr<Command> Rellu::make_add_colors_command(
     const Document& document, const std::vector<NodeId>& nodes) {
-  auto leaves = collect_sources(document, nodes);
-  auto& existing = document.get_resources().m_swatches;
   auto swatches = std::vector<ColorSwatch>();
-  auto add = [&] (ColorSwatch swatch) {
-    auto is_same = [&] (const ColorSwatch& other) {
-      return other.m_color == swatch.m_color &&
-        other.m_gradient == swatch.m_gradient &&
-        other.m_gradient_kind == swatch.m_gradient_kind;
-    };
-    if(std::none_of(existing.begin(), existing.end(), is_same) &&
-        std::none_of(swatches.begin(), swatches.end(), is_same)) {
+  visit_new_colors(document, nodes, [&] (ColorSwatch swatch) {
+    if(std::none_of(swatches.begin(), swatches.end(), [&] (const auto& other) {
+        return is_same_color(other, swatch);
+      })) {
       swatches.push_back(std::move(swatch));
     }
-  };
-  auto add_fill = [&] (const Fill& fill) {
-    if(auto solid = std::get_if<SolidFill>(&fill)) {
-      add(ColorSwatch(SwatchId(), std::string(), solid->m_color));
-    } else if(auto gradient = std::get_if<GradientFill>(&fill); gradient &&
-        !gradient->m_stops.empty() &&
-        !std::holds_alternative<AngularGradient>(gradient->m_geometry)) {
-      auto swatch = ColorSwatch(SwatchId(), std::string(),
-        gradient->m_stops.front().m_color, gradient->m_stops);
-      swatch.m_gradient_kind = get_swatch_gradient(gradient->m_geometry);
-      add(std::move(swatch));
-    }
-  };
-  for(auto leaf : leaves) {
-    auto style = leaf->get_shape() ? &leaf->get_shape()->m_style :
-      leaf->get_text() ? &leaf->get_text()->m_style : nullptr;
-    if(auto artboard = leaf->get_artboard()) {
-      add_fill(artboard->m_background);
-    }
-    if(!style) {
-      continue;
-    }
-    if(auto text = leaf->get_text()) {
-      for(auto& run : get_run_styles(*text)) {
-        add(ColorSwatch(SwatchId(), std::string(), run.m_color));
-      }
-    } else {
-      add_fill(style->m_fill);
-    }
-    if(style->m_stroke && style->m_stroke->m_is_enabled) {
-      add(ColorSwatch(SwatchId(), std::string(), style->m_stroke->m_color));
-    }
-  }
+    return true;
+  });
   if(swatches.empty()) {
     return nullptr;
   }
@@ -1068,28 +1111,15 @@ std::unique_ptr<Command> Rellu::make_add_colors_command(
 
 std::unique_ptr<Command> Rellu::make_add_character_styles_command(
     const Document& document, const std::vector<NodeId>& nodes) {
-  auto leaves = collect_sources(document, nodes);
-  auto& existing = document.get_resources().m_character_styles;
   auto styles = std::vector<CharacterStyle>();
-  for(auto leaf : leaves) {
-    auto text = leaf->get_text();
-    if(!text) {
-      continue;
+  visit_new_styles(document, nodes, [&] (CharacterStyle style) {
+    if(std::none_of(styles.begin(), styles.end(), [&] (const auto& other) {
+        return is_same_style(other, style);
+      })) {
+      styles.push_back(std::move(style));
     }
-    for(auto& run : get_run_styles(*text)) {
-      auto style = make_character_style(*text);
-      style.m_style = run;
-      auto is_same = [&] (const CharacterStyle& other) {
-        return other.m_style == style.m_style &&
-          other.m_line_height == style.m_line_height &&
-          other.m_paragraph_spacing == style.m_paragraph_spacing;
-      };
-      if(std::none_of(existing.begin(), existing.end(), is_same) &&
-          std::none_of(styles.begin(), styles.end(), is_same)) {
-        styles.push_back(std::move(style));
-      }
-    }
-  }
+    return true;
+  });
   if(styles.empty()) {
     return nullptr;
   }
@@ -1677,6 +1707,20 @@ void RenameAssetGroupCommand::apply(
 
 bool RenameAssetGroupCommand::is_selection_edit() const {
   return false;
+}
+
+bool Rellu::has_new_colors(
+    const Document& document, const std::vector<NodeId>& nodes) {
+  return !visit_new_colors(document, nodes, [] (const auto&) {
+    return false;
+  });
+}
+
+bool Rellu::has_new_character_styles(
+    const Document& document, const std::vector<NodeId>& nodes) {
+  return !visit_new_styles(document, nodes, [] (const auto&) {
+    return false;
+  });
 }
 
 void Rellu::add_asset_commands(CommandRegistry& registry) {

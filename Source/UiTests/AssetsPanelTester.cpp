@@ -25,10 +25,13 @@
 #include <QPixmap>
 #include <QToolButton>
 #include "Rellu/Commands/AssetCommands.hpp"
+#include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Ui/AssetsPanel.hpp"
 #include "Rellu/Ui/DisplayColors.hpp"
+#include "Rellu/Ui/EditActions.hpp"
+#include "Rellu/Ui/XdMenus.hpp"
 #include "TestDocument.hpp"
 
 using namespace Rellu;
@@ -1063,6 +1066,55 @@ TEST_SUITE("AssetsPanel") {
     REQUIRE(make->isEnabled());
     make->click();
     REQUIRE(triggered == 1);
+  }
+
+  TEST_CASE("add_actions_follow_selection") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto owner = QWidget();
+    auto actions = ActionRegistry(owner);
+    add_xd_menus(actions);
+    auto commands = CommandRegistry();
+    add_standard_commands(commands);
+    add_asset_commands(commands);
+    auto edit_actions = EditActions(actions, commands);
+    edit_actions.set_editor(&editor);
+    auto panel = AssetsPanel();
+    panel.set_editor(&editor);
+    panel.set_actions(&actions);
+    panel.show();
+    auto is_enabled = [&] (const QString& tip) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      for(auto button : panel.findChildren<QToolButton*>()) {
+        if(button->toolTip().startsWith(tip)) {
+          return button->isEnabled();
+        }
+      }
+      return false;
+    };
+    auto wait = [&] (const QString& tip, bool is_expected) {
+      auto start = std::chrono::steady_clock::now();
+      while(is_enabled(tip) != is_expected &&
+          std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+      }
+      return is_enabled(tip) == is_expected;
+    };
+    REQUIRE(!is_enabled("Add color from selection"));
+    REQUIRE(!is_enabled("Add character style from selection"));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(wait("Add color from selection", true));
+    REQUIRE(!is_enabled("Add character style from selection"));
+    editor.get_selection().select(ids.m_label);
+    REQUIRE(wait("Add character style from selection", true));
+    editor.get_selection().clear();
+    REQUIRE(wait("Add color from selection", false));
+    REQUIRE(wait("Add character style from selection", false));
+    editor.get_selection().select(ids.m_background);
+    REQUIRE(wait("Add color from selection", true));
+    REQUIRE(actions.trigger("object.add_color"));
+    REQUIRE(wait("Add color from selection", false));
   }
 
   TEST_CASE("overlay_scroll_bar") {
