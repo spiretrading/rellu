@@ -192,6 +192,14 @@ namespace {
     Size m_overflow;
   };
 
+  bool has_fitted_background(const Group& group) {
+    if(group.m_stack) {
+      return group.m_stack->m_has_background;
+    }
+    return group.m_padding && group.m_padding->m_has_background &&
+      group.m_padding->m_is_content_aware;
+  }
+
   Size subtract(Size left, Size right) {
     return Size(left.m_width - right.m_width, left.m_height - right.m_height);
   }
@@ -3369,7 +3377,7 @@ namespace {
             for(auto& copy : get_materialized_copies(dependent, background)) {
               auto node = m_document->find(copy);
               if(node && !node->get_reference() && was_own(copy) &&
-                  is_padded(node->m_parent) &&
+                  is_fitted(node->m_parent) &&
                   !has_own_layout(dependent, copy, source) &&
                   fitted.insert(node->m_parent).second) {
                 backgrounds.push_back(copy);
@@ -3389,6 +3397,7 @@ namespace {
       }
 
       void run(const ChangeSet& changes, const TextMeasurer& measurer) {
+        m_measurer = &measurer;
         m_removed.insert(changes.m_removed.begin(), changes.m_removed.end());
         demote_nested_mains(changes);
         deduplicate_mains(changes);
@@ -3907,6 +3916,7 @@ namespace {
         m_recorded_cells;
       std::optional<Context> m_stored;
       bool m_is_deferring = false;
+      const TextMeasurer* m_measurer = nullptr;
       std::map<NodeId, std::pair<Context, std::vector<Structure>>>
         m_structures;
       std::unordered_set<NodeId> m_created;
@@ -7757,13 +7767,19 @@ namespace {
         };
         if(is_background(source) && (is_rotated(values->m_header.m_transform) ||
             previous && is_rotated(previous->m_header.m_transform))) {
+          auto is_framed = is_in_other_frame(context, id, source);
           if(is_resized(context, id) || has_own_bounds(context) &&
               has_own_layout(context, id, *values) ||
-              is_in_other_frame(context, id, source)) {
+              is_framed && !is_in_padding(id)) {
             return std::nullopt;
           }
-          auto transform =
+          auto followed = is_framed ?
+            follow_framed(id, source, values->m_header.m_transform) :
             follow_stacked(id, source, values->m_header.m_transform);
+          if(!followed) {
+            return std::nullopt;
+          }
+          auto transform = *followed;
           if(reference.m_transform == transform) {
             return std::nullopt;
           }
@@ -7973,6 +7989,14 @@ namespace {
         return group && !group->m_stack && group->m_padding &&
           group->m_padding->m_has_background &&
           group->m_padding->m_is_content_aware;
+      }
+
+      bool is_fitted(const NodeId& id) const {
+        auto resolution = resolve_reference(m_document->get_nodes(), id);
+        auto source =
+          m_document->find(resolution ? resolution->m_source : id);
+        auto group = source ? source->get_group() : nullptr;
+        return group && has_fitted_background(*group);
       }
 
       template<typename F>
@@ -8312,6 +8336,10 @@ namespace {
         if(m_kept_places.contains(id)) {
           mask = mask & static_cast<ChangeMask>(
             ~static_cast<std::uint32_t>(ChangeMask::TRANSFORM));
+        }
+        if(is_set(mask, ChangeMask::ROLES)) {
+          resize_unlinked(context, id, source);
+          node = m_document->find(id);
         }
         auto is_changed = false;
         auto previous =
@@ -9088,6 +9116,23 @@ namespace {
         collect_subtree(*m_document, id, nodes);
         for(auto& node : nodes) {
           note_placed(node);
+        }
+      }
+
+      void resize_unlinked(const Context& context, const NodeId& id,
+          const NodeId& source) {
+        auto& node = m_document->get(id);
+        if(!m_measurer || id == context.m_root || node.get_reference() ||
+            node.m_children.empty() || !get_instance_role(node) ||
+            !was_resized(source) || std::ranges::any_of(node.m_children,
+              [&] (const auto& child) {
+                return m_document->find(get_source(context, child));
+              })) {
+          return;
+        }
+        auto values = resolve(*m_document, source);
+        if(values && !has_own_layout(context, id, *values)) {
+          fit_nested(id, *values, *m_measurer);
         }
       }
 
@@ -11282,9 +11327,7 @@ namespace {
     auto node = document.find(change.m_id);
     auto parent = node ? document.find(node->m_parent) : nullptr;
     auto group = parent ? parent->get_group() : nullptr;
-    return group && !group->m_stack && group->m_padding &&
-      group->m_padding->m_has_background &&
-      group->m_padding->m_is_content_aware &&
+    return group && has_fitted_background(*group) &&
       parent->m_children.front() == change.m_id &&
       is_definition(document, find_root(document, change.m_id));
   }

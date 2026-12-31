@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -4106,6 +4107,65 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_place(document, copy, placed);
     }
+  }
+
+  TEST_CASE("background_rotated_in_main") {
+    auto document = Document();
+    auto panel = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_padding = Padding(Margins(5, 10, 5, 10), true, true);
+      panel = transaction.append(NodeId(), make_header("Panel"), payload);
+      transaction.append(panel, make_header("Plate"),
+        make_rectangle(60, 30, make_color(255, 0, 0)));
+      transaction.append(panel, make_header("Dot", make_translation(10, 5)),
+        make_rectangle(40, 20, make_color(0, 0, 0)));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{panel})));
+    auto component = made.get_component();
+    auto main = made.get_main();
+    auto plain = insert(editor, component, NodeId());
+    auto filled = insert(editor, component, NodeId());
+    auto fill = find_layer(document, filled, "Plate");
+    execute(editor, fill, std::make_unique<SetFillCommand>(
+      std::vector{fill}, SolidFill(make_color(0, 255, 0))));
+    auto state = static_cast<const AddStateCommand&>(*editor.execute(
+      std::make_unique<AddStateCommand>(
+        component, "On", StateKind::NEW))).get_state();
+    auto shown = find_layer(document, main, "Plate");
+    execute(editor, shown, std::make_unique<SetFillCommand>(
+      std::vector{shown}, SolidFill(make_color(0, 0, 255))));
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, StateId()));
+    auto tree = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    auto before = Document();
+    import_xd(XdPackage(write_xd(document)), before);
+    auto plate = find_layer(document, main, "Plate");
+    execute(editor, plate,
+      make_rotate_command(std::vector{plate}, 0.4, Point(30, 15)));
+    auto padding =
+      find_rendered_node(document, main)->get_group()->m_padding->m_padding;
+    REQUIRE(padding.m_top == doctest::Approx(
+      30 * std::sin(0.4) + 15 * std::cos(0.4) - 10));
+    for(auto& copy : {plain, filled, tree}) {
+      REQUIRE(get_transform(document, find_layer(document, copy, "Plate")) ==
+        get_transform(document, plate));
+      REQUIRE(find_rendered_node(document, copy)->get_group()->m_padding->
+        m_padding == padding);
+    }
+    require_round_trip(document);
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{plain}, state));
+    REQUIRE(get_transform(document, find_layer(document, plain, "Plate")) ==
+      get_transform(document, plate));
+    REQUIRE(editor.undo());
+    REQUIRE(editor.undo());
+    require_same_file(document, before);
   }
 
   TEST_CASE("ungrouped") {

@@ -5786,6 +5786,10 @@ TEST_SUITE("ComponentCommands") {
       std::vector{box}, true, estimate_text_bounds));
     auto component = make_component(history, tab);
     auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto filled = add_instance(history, component, parts.m_artboard, 400, 0);
+    auto fill = document.get(document.get(filled).m_children.front()).
+      m_children.front();
+    edit(history, fill, make_fill(fill, make_color(255, 0, 0)));
     auto copy_box = document.get(instance).m_children.front();
     auto copies = document.get(copy_box).m_children;
     {
@@ -5802,13 +5806,31 @@ TEST_SUITE("ComponentCommands") {
       }
       transaction.commit();
     }
-    auto copy_world = get_world_transform(document, copies[0]);
     auto bounds = *get_world_bounds(document, background);
-    history.execute(std::make_unique<TransformCommand>(
+    require_undoable(history, std::make_unique<TransformCommand>(
       std::vector{background}, make_rotation(std::numbers::pi / 8,
         bounds.get_center()), "Rotate", TransformMode::DRAG,
       ResizeRule::RESPONSIVE, estimate_text_bounds));
-    REQUIRE(get_world_transform(document, copies[0]) == copy_world);
+    REQUIRE(get_transform(document, background).m_b != 0);
+    auto& sources = document.get(box).m_children;
+    for(auto& root : {instance, filled}) {
+      CAPTURE(root == filled);
+      auto offset = get_world_transform(document, root) *
+        *invert(get_world_transform(document, tab));
+      auto& layers =
+        document.get(document.get(root).m_children.front()).m_children;
+      REQUIRE(get_transform(document, layers.front()).m_b != 0);
+      for(auto i = std::size_t(0); i != layers.size(); ++i) {
+        CAPTURE(i);
+        auto source =
+          offset.map(*get_world_bounds(document, sources[i]));
+        auto copy = *get_world_bounds(document, layers[i]);
+        REQUIRE(copy.m_x == doctest::Approx(source.m_x));
+        REQUIRE(copy.m_y == doctest::Approx(source.m_y));
+        REQUIRE(copy.m_width == doctest::Approx(source.m_width));
+        REQUIRE(copy.m_height == doctest::Approx(source.m_height));
+      }
+    }
   }
 
   TEST_CASE("moved_background_in_own_frame") {
@@ -15602,5 +15624,113 @@ TEST_SUITE("ComponentCommands") {
       std::vector{get_card(5)}, StateId()));
     require_cells(StateId(), 1);
     require_xd_form(document);
+  }
+
+  TEST_CASE("own_stack_background_follows_items_changed_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::VERTICAL);
+      payload.m_stack->m_has_background = true;
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), payload);
+      transaction.append(
+        menu, make_header("Plate"), make_rectangle_shape(60, 30));
+      transaction.append(menu, make_header("Second", make_translation(0, 20)),
+        make_rectangle_shape(60, 10));
+      auto first = transaction.append(
+        menu, make_header("First"), make_rectangle_shape(60, 10));
+      payload.m_stack->m_spacing = {{first, 10}};
+      transaction.replace_payload(menu, payload);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto filled = add_instance(history, component, parts.m_artboard, 300, 100);
+    auto own = document.get(copy).m_children.front();
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, own);
+      transaction.commit();
+    }
+    edit(history, own, make_fill(own, make_color(255, 0, 0)));
+    auto fill = document.get(filled).m_children.front();
+    edit(history, fill, make_fill(fill, make_color(0, 255, 0)));
+    auto require_plates = [&] (double width, double height) {
+      for(auto& root : {menu, copy, filled}) {
+        auto bounds = *get_world_bounds(
+          document, document.get(root).m_children.front());
+        REQUIRE(bounds.m_width == doctest::Approx(width));
+        REQUIRE(bounds.m_height == doctest::Approx(height));
+      }
+    };
+    require_plates(60, 30);
+    auto item = document.get(menu).m_children.back();
+    require_undoable(history, make_bounds_command(
+      document, item, Rect(0, 0, 75, 14), estimate_text_bounds));
+    require_plates(75, 34);
+    require_xd_form(document);
+  }
+
+  TEST_CASE("nested_instance_with_outdated_links_resized_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto chip = NodeId();
+    auto card = NodeId();
+    {
+      auto transaction = Transaction(document);
+      chip = transaction.append(
+        parts.m_artboard, make_header("Chip"), Group());
+      transaction.append(
+        chip, make_header("Base"), make_rectangle_shape(40, 20));
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(100, 0)), Group());
+      transaction.append(
+        card, make_header("Edge"), make_rectangle_shape(200, 100));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, chip);
+    add_instance(history, inner, card, 10, 10);
+    auto outer = make_component(history, card);
+    auto state = static_cast<const AddStateCommand&>(*history.execute(
+      std::make_unique<AddStateCommand>(
+        outer, "Second", StateKind::NEW))).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
+    auto tree =
+      document.get_resources().m_components.at(outer).m_states.front().m_tree;
+    auto nested = document.get(tree).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      for(auto& child : document.get(nested).m_children) {
+        materialize_reference(document, transaction, child);
+      }
+      auto payload = *document.get(nested).get_group();
+      for(auto& entry : payload.m_component_instance->m_sync_map) {
+        entry.second = generate_node_id();
+      }
+      transaction.replace_payload(nested, payload);
+      transaction.commit();
+    }
+    auto source = document.get(card).m_children.back();
+    require_undoable(history, make_bounds_command(
+      document, source, Rect(0, 0, 60, 30), estimate_text_bounds));
+    auto require_size = [&] (const NodeId& id) {
+      auto bounds = *get_world_bounds(document, id);
+      REQUIRE(bounds.m_width == doctest::Approx(60));
+      REQUIRE(bounds.m_height == doctest::Approx(30));
+    };
+    require_size(source);
+    require_size(nested);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, state));
+    require_size(document.get(card).m_children.back());
   }
 }

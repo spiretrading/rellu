@@ -1,3 +1,4 @@
+#include <cmath>
 #include <numbers>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/AlignCommands.hpp"
@@ -931,7 +932,16 @@ TEST_SUITE("Layouts") {
       std::vector{background}, make_rotation(std::numbers::pi / 8,
         Point(25, 14)), "Rotate", TransformMode::DRAG,
       ResizeRule::RESPONSIVE, estimate_text_bounds));
-    REQUIRE(get_padding().m_padding == Margins(8, 8, 0, 8));
+    auto cosine = std::cos(std::numbers::pi / 8);
+    auto sine = std::sin(std::numbers::pi / 8);
+    auto width = 50 * cosine + 28 * sine;
+    auto height = 50 * sine + 28 * cosine;
+    auto padding = get_padding().m_padding;
+    REQUIRE(padding.m_left == doctest::Approx(width / 2 - 17));
+    REQUIRE(padding.m_right == doctest::Approx(width / 2 - 17));
+    REQUIRE(padding.m_top == doctest::Approx(height / 2 - 6));
+    REQUIRE(padding.m_bottom == doctest::Approx(height / 2 - 14));
+    REQUIRE(get_padding().m_has_background);
   }
 
   TEST_CASE("stack_background") {
