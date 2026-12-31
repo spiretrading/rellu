@@ -2058,11 +2058,6 @@ TEST_SUITE("ComponentRoundTrip") {
       REQUIRE(editor.redo());
       require_boxes(document, expected);
       require_grids(document);
-      if(is_label) {
-        widened[5].m_x = 20 * 56 / 36.0;
-      } else if(!is_bar && !is_pinned) {
-        widened[5].m_x = 40;
-      }
       resize(80, 100);
       if(!is_bar) {
         require_boxes(document, widened);

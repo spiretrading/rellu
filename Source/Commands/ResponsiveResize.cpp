@@ -634,6 +634,30 @@ namespace {
     return bounds;
   }
 
+  std::optional<Constraints> infer_from_main(
+      Context& context, const NodeId& id, int depth) {
+    auto& document = *context.m_document;
+    auto constraints = get_stored(document, id);
+    auto source = find_mirrored_node(document, id);
+    if(constraints.m_is_custom || depth > MAXIMUM_DEPTH ||
+        !document.find(source) || document.get(source).m_parent.is_nil()) {
+      return std::nullopt;
+    }
+    if(auto inferred = infer_from_main(context, source, depth + 1)) {
+      return inferred;
+    }
+    auto& parent = document.get(source).m_parent;
+    auto is_top = document.get(parent).m_parent.is_nil() ||
+      is_instance(resolve(document, parent));
+    auto frame =
+      is_top ? get_content_frame(context, parent) : get_local(context, parent);
+    auto bounds = get_placement(context, source);
+    if(!frame || !bounds) {
+      return std::nullopt;
+    }
+    return compute(document, source, *bounds, *frame);
+  }
+
   void reset_descendants(Context& context, const NodeId& id, int depth) {
     if(depth > MAXIMUM_DEPTH) {
       return;
@@ -681,7 +705,8 @@ namespace {
       return;
     }
     auto& document = *context.m_document;
-    auto constraints = compute(document, id, bounds, frame);
+    auto constraints = infer_from_main(context, id, 0).value_or(
+      compute(document, id, bounds, frame));
     store(context, id, constraints);
     if(is_unconstrained(resolve(document, id))) {
       reset_descendants(context, id, depth + 1);
@@ -1656,7 +1681,8 @@ Constraints Rellu::infer_constraints(const Document& document,
   if(!frame || !bounds) {
     return stored;
   }
-  return compute(document, id, *bounds, *frame);
+  return infer_from_main(context, id, 0).value_or(
+    compute(document, id, *bounds, *frame));
 }
 
 Constraints Rellu::infer_constraints(const Document& document,
