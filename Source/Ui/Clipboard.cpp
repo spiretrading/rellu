@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -846,6 +847,12 @@ struct Clipboard::Content {
     NodeId m_state;
   };
 
+  struct InheritedState {
+    NodeId m_instance;
+    NodeId m_source;
+    StateId m_state;
+  };
+
   std::vector<Tree> m_trees;
   std::vector<std::vector<Entry>> m_states;
   std::vector<Component> m_components;
@@ -1094,12 +1101,16 @@ struct Clipboard::Content {
   }
 
   static void duplicate(const Document& document,
-      const std::vector<NodeId>& roots, Document& copy) {
+      const std::vector<NodeId>& roots,
+      const std::vector<InheritedState>& inherited, Document& copy) {
     auto& resources = document.get_resources().m_components;
     auto components = std::unordered_set<ComponentId>();
     auto trees = std::vector<NodeId>();
     auto visited = std::unordered_set<NodeId>();
     auto pending = roots;
+    for(auto& state : inherited) {
+      pending.push_back(get_root(document, state.m_source));
+    }
     while(!pending.empty()) {
       auto id = pending.back();
       pending.pop_back();
@@ -1306,10 +1317,133 @@ struct Clipboard::Content {
     }
   }
 
+  static StateId get_shown_state(
+      const Component& component, const ComponentInstance& role) {
+    return role.m_state.is_nil() ? component.m_default_state : role.m_state;
+  }
+
+  static bool is_changed(const Overrides& overrides, const NodeId& root) {
+    return !overrides.m_added.empty() || !overrides.m_removed.empty() ||
+      !overrides.m_reordered.empty() ||
+      std::ranges::any_of(overrides.m_properties, [&] (const auto& entry) {
+        return entry.first != root;
+      });
+  }
+
+  static std::vector<InheritedState> find_inherited_states(
+      const Document& document, const std::vector<NodeId>& roots) {
+    auto& components = document.get_resources().m_components;
+    auto inherited = std::vector<InheritedState>();
+    auto finder = std::optional<SourceFinder>();
+    for(auto& root : roots) {
+      auto hosts = std::vector<NodeId>();
+      auto host = find_instance(document, document.get(root).m_parent);
+      while(!host.is_nil() && !find_role(document, host)->m_is_main) {
+        hosts.push_back(host);
+        host = find_instance(document, document.get(host).m_parent);
+      }
+      if(hosts.empty()) {
+        continue;
+      }
+      auto instances = std::vector<NodeId>();
+      auto states = std::unordered_map<NodeId, std::vector<StateId>>();
+      auto pending = std::vector<NodeId>({root});
+      while(!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        if(auto role = find_role(document, id);
+            role && components.contains(role->m_component)) {
+          instances.push_back(id);
+          auto& held = states[id];
+          held.push_back(
+            get_shown_state(components.at(role->m_component), *role));
+          for(auto& state : role->m_states) {
+            held.push_back(state.m_id);
+          }
+        }
+        auto& children = document.get(id).m_children;
+        pending.insert(pending.end(), children.begin(), children.end());
+      }
+      if(instances.empty()) {
+        continue;
+      }
+      if(!finder) {
+        finder.emplace(document);
+      }
+      for(auto& host : hosts | std::views::reverse) {
+        for(auto& entry : finder->find(host, instances)) {
+          auto source = find_rendered_node(document, entry.second);
+          auto role = source ? get_instance_role(*source) : nullptr;
+          auto& component = find_role(document, entry.first)->m_component;
+          if(!role || role->m_component != component) {
+            continue;
+          }
+          auto& held = states.at(entry.first);
+          auto add = [&] (const StateId& state, const Overrides& overrides,
+              const NodeId& tree) {
+            if(!std::ranges::contains(held, state) &&
+                is_changed(overrides, tree)) {
+              held.push_back(state);
+              inherited.push_back(
+                InheritedState(entry.first, source->get_id(), state));
+            }
+          };
+          add(get_shown_state(components.at(component), *role),
+            role->m_overrides, source->get_id());
+          for(auto& state : role->m_states) {
+            if(document.find(state.m_tree)) {
+              add(state.m_id, state.m_overrides, state.m_tree);
+            }
+          }
+        }
+      }
+    }
+    return inherited;
+  }
+
+  static void add_inherited_states(const Document& document,
+      Transaction& transaction, const std::vector<InheritedState>& states) {
+    for(auto& inherited : states) {
+      auto source = Node(document.get(inherited.m_source));
+      auto& role = *get_instance_role(source);
+      auto stored = std::ranges::find(
+        role.m_states, inherited.m_state, &ComponentState::m_id);
+      auto state = ComponentState();
+      if(stored != role.m_states.end()) {
+        state = *stored;
+      } else {
+        state.m_id = inherited.m_state;
+        state.m_name = source.m_header.m_name;
+        state.m_tree = inherited.m_source;
+        state.m_sync_map = role.m_sync_map;
+        state.m_overrides = role.m_overrides;
+        state.m_size = role.m_size;
+        state.m_overflow = role.m_overflow;
+      }
+      auto mapping = Mapping();
+      auto tree = clone_tree(document, transaction, state.m_tree, mapping);
+      remap(state.m_tree, mapping);
+      remap(state.m_sync_map, mapping);
+      remap(state.m_overrides, mapping);
+      auto header = document.get(tree).m_header;
+      header.m_transform =
+        document.get(inherited.m_instance).m_header.m_transform;
+      transaction.replace_header(std::move(header));
+      auto group = *document.get(tree).get_group();
+      group.m_component_instance = std::nullopt;
+      transaction.replace_payload(tree, std::move(group));
+      auto instance = *document.get(inherited.m_instance).get_group();
+      instance.m_component_instance->m_states.push_back(std::move(state));
+      transaction.replace_payload(inherited.m_instance, std::move(instance));
+    }
+  }
+
   static void detach(const Document& document,
-      const std::vector<NodeId>& roots, Document& scratch) {
-    duplicate(document, roots, scratch);
+      const std::vector<NodeId>& roots,
+      const std::vector<InheritedState>& states, Document& scratch) {
+    duplicate(document, roots, states, scratch);
     auto transaction = Transaction(scratch);
+    add_inherited_states(scratch, transaction, states);
     for(auto i = 0; i != MAXIMUM_LINKS; ++i) {
       auto strays = find_strays(scratch, roots);
       if(strays.empty()) {
@@ -1352,9 +1486,10 @@ struct Clipboard::Content {
       content->m_sources.insert(
         document.get(stray.m_reference).get_reference()->m_source);
     }
-    if(!content->m_sources.empty()) {
+    auto states = find_inherited_states(document, roots);
+    if(!content->m_sources.empty() || !states.empty()) {
       scratch = std::make_unique<Document>();
-      detach(document, roots, *scratch);
+      detach(document, roots, states, *scratch);
       content->m_detached = collect_content(*scratch, roots, measurer);
     }
     return content;
@@ -2890,7 +3025,7 @@ bool Clipboard::copy(const Document& document,
       return document.get(id).get_reference();
     })) {
     auto scratch = Document();
-    Content::duplicate(document, roots, scratch);
+    Content::duplicate(document, roots, {}, scratch);
     auto transaction = Transaction(scratch);
     for(auto& root : roots) {
       materialize_reference(scratch, transaction, root);
