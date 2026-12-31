@@ -258,6 +258,17 @@ namespace {
     transaction.replace_payload(id, std::move(payload));
   }
 
+  void materialize_operand(const Document& document,
+      Transaction& transaction, const NodeId& id) {
+    if(auto& node = document.get(id); node.get_reference() &&
+        !find_instance(document, node.m_parent).is_nil()) {
+      materialize_reference(document, transaction, id);
+    }
+    for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+      materialize_operand(document, transaction, child);
+    }
+  }
+
   void apply_look(const Document& document, Transaction& transaction,
       const NodeId& id, const NodeHeader& source, const Style& style) {
     auto children = document.get(id).m_children;
@@ -617,6 +628,9 @@ void BooleanCommand::apply(
     }
   }
   sort_by_z_order(document, nodes);
+  for(auto& id : nodes) {
+    materialize_operand(document, transaction, id);
+  }
   auto [parent, index] = find_wrapper_placement(
     document, nodes, m_container, WrapperLevel::BOTTOMMOST);
   if(!invert(get_world_transform(document, parent))) {

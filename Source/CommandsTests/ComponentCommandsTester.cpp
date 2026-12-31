@@ -16623,6 +16623,67 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_fills(instance) == main);
   }
 
+  TEST_CASE("boolean_look_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      dot = transaction.append(
+        parts.m_group, make_header("Dot"), make_rectangle_shape(90, 10));
+      auto shape = make_rectangle_shape(10, 60);
+      shape.m_style.m_fill = SolidFill(make_color(10, 20, 30));
+      auto header = make_header("Bar");
+      header.m_opacity = 0.5;
+      transaction.insert(parts.m_group, 0, header, shape);
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto other = add_instance(history, component, parts.m_artboard, 200, 90);
+    history.execute(std::make_unique<BooleanCommand>(
+      std::vector{parts.m_rectangle, dot}, CompoundOperation::UNION));
+    auto get_looks = [&] (const NodeId& id) {
+      auto looks = std::vector<std::pair<Color, double>>();
+      auto visit = [&] (this auto& self, const NodeId& layer) -> void {
+        auto node = resolve_node(document, layer);
+        if(node.get_shape()) {
+          looks.emplace_back(
+            get_fill(document, layer), node.m_header.m_opacity);
+        }
+        for(auto& child : document.get_children(layer)) {
+          self(child);
+        }
+      };
+      visit(id);
+      return looks;
+    };
+    auto main = get_looks(parts.m_group);
+    auto layers = document.get_children(instance);
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, layers[1]);
+      transaction.commit();
+    }
+    for(auto& id : std::vector(document.get(layers[1]).m_children)) {
+      if(!document.get(id).get_reference()) {
+        refer(document, id);
+      }
+    }
+    history.execute(make_instance_edit(document, {layers[0], layers[1]},
+      std::make_unique<BooleanCommand>(
+        std::vector{layers[0], layers[1]}, CompoundOperation::UNION)));
+    auto compound = document.get_children(instance).front();
+    auto looks = get_looks(compound);
+    REQUIRE(looks.size() == 5);
+    REQUIRE(looks ==
+      std::vector(5, std::pair(make_color(10, 20, 30), 0.5)));
+    REQUIRE(get_looks(other) == main);
+    REQUIRE(get_looks(parts.m_group) == main);
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_added_to_nested_instance_combined_in_main") {
     auto document = Document();
     auto parts = build_parts(document);
