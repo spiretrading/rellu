@@ -14,6 +14,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -1744,7 +1745,10 @@ namespace {
     std::unordered_map<NodeId, NodeId> m_sources;
   };
 
-  using SourceRecords = std::map<NodeId, SourceRecord>;
+  struct SourceRecords {
+    std::map<NodeId, SourceRecord> m_entries;
+    std::set<NodeId> m_pending;
+  };
 
   bool is_definition(const Document& document, const NodeId& root) {
     if(document.is_on_canvas(root)) {
@@ -1808,11 +1812,8 @@ namespace {
 
   void record_sources(const Document& document, Transaction& transaction,
       SourceRecords& records) {
-    for(auto& entry : records) {
-      auto& record = entry.second;
-      if(record.m_sources.empty()) {
-        continue;
-      }
+    for(auto& root : std::exchange(records.m_pending, std::set<NodeId>())) {
+      auto& record = records.m_entries.at(root);
       auto edit = [&] (auto& sync_map) {
         for(auto& source : record.m_sources) {
           sync_map.insert_or_assign(source.first, source.second);
@@ -1831,11 +1832,21 @@ namespace {
     }
   }
 
-  std::unordered_map<NodeId, NodeId>& get_sources(const Document& document,
-      const NodeId& parent, const Tree& tree, SourceRecords& records) {
+  SourceRecord& get_record(const Document& document, const NodeId& parent,
+      const Tree& tree, SourceRecords& records) {
     auto instance = find_instance(document, parent);
     auto& root = instance.is_nil() ? tree.m_root : instance;
-    return records.try_emplace(root, instance, tree).first->second.m_sources;
+    return records.m_entries.try_emplace(
+      root, instance, tree).first->second;
+  }
+
+  void add_source(SourceRecords& records, SourceRecord& record,
+      const NodeId& id, const NodeId& source) {
+    if(record.m_sources.empty()) {
+      records.m_pending.insert(record.m_instance.is_nil() ?
+        record.m_tree.m_root : record.m_instance);
+    }
+    record.m_sources.emplace(id, source);
   }
 
   void expand_references(const Document& document, Transaction& transaction,
@@ -1843,7 +1854,7 @@ namespace {
 
   void expand_reference(const Document& document, Transaction& transaction,
       const NodeId& id, const Tree& tree,
-      std::unordered_map<NodeId, NodeId>& sources, SourceRecords& records) {
+      SourceRecord& record, SourceRecords& records) {
     auto node = document.find(id);
     if(!node || !node->get_reference()) {
       return;
@@ -1871,21 +1882,21 @@ namespace {
       for(auto& source : mirrored) {
         auto header = NodeHeader();
         header.m_id = generate_node_id();
-        sources.emplace(header.m_id, source);
+        add_source(records, record, header.m_id, source);
         transaction.append(id, std::move(header), Reference(source));
       }
     }
     for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
-      expand_reference(document, transaction, child, tree, sources, records);
+      expand_reference(document, transaction, child, tree, record, records);
     }
   }
 
   void expand_references(const Document& document, Transaction& transaction,
       const NodeId& parent, const Tree& tree, const std::vector<NodeId>& ids,
       SourceRecords& records) {
-    auto& sources = get_sources(document, parent, tree, records);
+    auto& record = get_record(document, parent, tree, records);
     for(auto& id : std::vector<NodeId>(ids)) {
-      expand_reference(document, transaction, id, tree, sources, records);
+      expand_reference(document, transaction, id, tree, record, records);
     }
   }
 
@@ -2015,7 +2026,10 @@ std::vector<NodeId> Rellu::materialize_reference(
   if(!children.empty()) {
     auto tree = find_tree(document, id);
     auto records = SourceRecords();
-    get_sources(document, id, tree, records) = std::move(mapping);
+    auto& record = get_record(document, id, tree, records);
+    for(auto& entry : mapping) {
+      add_source(records, record, entry.first, entry.second);
+    }
     record_sources(document, transaction, records);
     expand_references(document, transaction, id, tree, children);
   }
