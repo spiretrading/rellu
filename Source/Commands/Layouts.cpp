@@ -1556,10 +1556,6 @@ namespace {
     if(node.get_reference() || node.m_children.size() < 2) {
       return NodeId();
     }
-    auto transform = get_transform(document, node.m_children.front());
-    if(transform.m_b != 0 || transform.m_c != 0) {
-      return NodeId();
-    }
     auto main = find_followed_main(document, options, node.m_children.front());
     if(main.is_nil() || !std::all_of(
         node.m_children.begin() + 1, node.m_children.end(),
@@ -1609,10 +1605,7 @@ namespace {
       return false;
     }
     auto& background = node.m_children.front();
-    auto transform = get_transform(document, background);
-    if(transform.m_b != 0 || transform.m_c != 0) {
-      return false;
-    } else if(is_nested_copy(document, id)) {
+    if(is_nested_copy(document, id)) {
       return false;
     }
     auto record = find_original(context, originals, id);

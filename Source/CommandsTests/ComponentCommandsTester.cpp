@@ -5613,6 +5613,10 @@ TEST_SUITE("ComponentCommands") {
       std::vector{box}, true, estimate_text_bounds));
     auto component = make_component(history, tab);
     auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto filled = add_instance(history, component, parts.m_artboard, 400, 0);
+    auto fill = document.get(document.get(filled).m_children.front()).
+      m_children.front();
+    edit(history, fill, make_fill(fill, make_color(255, 0, 0)));
     auto copy_box = document.get(instance).m_children.front();
     auto copies = document.get(copy_box).m_children;
     {
@@ -5629,13 +5633,31 @@ TEST_SUITE("ComponentCommands") {
       }
       transaction.commit();
     }
-    auto copy_world = get_world_transform(document, copies[0]);
     auto bounds = *get_world_bounds(document, background);
-    history.execute(std::make_unique<TransformCommand>(
+    require_undoable(history, std::make_unique<TransformCommand>(
       std::vector{background}, make_rotation(std::numbers::pi / 8,
         bounds.get_center()), "Rotate", TransformMode::DRAG,
       ResizeRule::RESPONSIVE, estimate_text_bounds));
-    REQUIRE(get_world_transform(document, copies[0]) == copy_world);
+    REQUIRE(get_transform(document, background).m_b != 0);
+    auto& sources = document.get(box).m_children;
+    for(auto& root : {instance, filled}) {
+      CAPTURE(root == filled);
+      auto offset = get_world_transform(document, root) *
+        *invert(get_world_transform(document, tab));
+      auto& layers =
+        document.get(document.get(root).m_children.front()).m_children;
+      REQUIRE(get_transform(document, layers.front()).m_b != 0);
+      for(auto i = std::size_t(0); i != layers.size(); ++i) {
+        CAPTURE(i);
+        auto source =
+          offset.map(*get_world_bounds(document, sources[i]));
+        auto copy = *get_world_bounds(document, layers[i]);
+        REQUIRE(copy.m_x == doctest::Approx(source.m_x));
+        REQUIRE(copy.m_y == doctest::Approx(source.m_y));
+        REQUIRE(copy.m_width == doctest::Approx(source.m_width));
+        REQUIRE(copy.m_height == doctest::Approx(source.m_height));
+      }
+    }
   }
 
   TEST_CASE("moved_background_in_own_frame") {

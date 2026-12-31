@@ -7100,13 +7100,19 @@ namespace {
         };
         if(is_background(source) && (is_rotated(values->m_header.m_transform) ||
             previous && is_rotated(previous->m_header.m_transform))) {
+          auto is_framed = is_in_other_frame(context, id, source);
           if(is_resized(context, id) || has_own_bounds(context) &&
               has_own_layout(context, id, *values) ||
-              is_in_other_frame(context, id, source)) {
+              is_framed && !is_in_padding(id)) {
             return std::nullopt;
           }
-          auto transform =
+          auto followed = is_framed ?
+            follow_framed(id, source, values->m_header.m_transform) :
             follow_stacked(id, source, values->m_header.m_transform);
+          if(!followed) {
+            return std::nullopt;
+          }
+          auto transform = *followed;
           if(reference.m_transform == transform) {
             return std::nullopt;
           }
