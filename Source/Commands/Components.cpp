@@ -9847,15 +9847,22 @@ namespace {
         }
       }
 
-      std::optional<Node> find_released_mask(const Context& context,
-          const NodeId& id, const NodeId& source) const {
+      std::vector<NodeId> find_masks(const NodeId& id) const {
+        auto masks = std::vector<NodeId>();
         for(auto& child : m_document->get(id).m_children) {
-          auto& node = m_document->get(child);
-          auto group = node.get_group();
-          if(!group || !group->m_mask) {
-            continue;
+          auto group = m_document->get(child).get_group();
+          if(group && group->m_mask) {
+            masks.push_back(child);
           }
-          for(auto& shape : group->m_mask->m_shapes) {
+        }
+        return masks;
+      }
+
+      std::optional<Node> find_released_mask(const Context& context,
+          const std::vector<NodeId>& masks, const NodeId& source) const {
+        for(auto& mask : masks) {
+          auto& node = m_document->get(mask);
+          for(auto& shape : node.get_group()->m_mask->m_shapes) {
             if(!m_document->find(shape.m_id) &&
                 find_mapped_source(context, shape.m_id) == source) {
               auto released = make_node(shape);
@@ -10805,6 +10812,7 @@ namespace {
         auto former_cells = std::shared_ptr<FormerCells>();
         auto is_sought = false;
         auto cloned = std::vector<ClonedCell>();
+        auto masks = std::optional<std::vector<NodeId>>();
         auto previous = NodeId();
         auto position = std::size_t(0);
         auto is_shifted = false;
@@ -10834,6 +10842,7 @@ namespace {
           auto is_moved = get_copies(context, child).size() == 1;
           auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, child, index);
+          auto is_referenced = false;
           if(handed_place && !copy.is_nil()) {
             set_place(copy, handed_place->m_transform);
             if(handed_place->m_is_moved) {
@@ -10871,7 +10880,10 @@ namespace {
             clear_shown(context, id, child);
             if(can_contain(
                 m_document->get(id).m_payload, NodeKind::REFERENCE)) {
-              auto released = find_released_mask(context, id, child);
+              if(!masks) {
+                masks = find_masks(id);
+              }
+              auto released = find_released_mask(context, *masks, child);
               auto header = NodeHeader();
               header.m_id =
                 released ? released->get_id() : generate_node_id();
@@ -10880,6 +10892,8 @@ namespace {
               add_copy(context, copy, child);
               if(released) {
                 keep_released(context, copy, *released);
+              } else {
+                is_referenced = !is_moved;
               }
             } else {
               auto mapping = std::unordered_map<NodeId, NodeId>();
@@ -10893,6 +10907,9 @@ namespace {
           if(is_moved && !is_cloned && !m_created.contains(id) &&
               !m_created.contains(copy)) {
             resync(context, copy);
+          }
+          if(!is_referenced) {
+            masks = std::nullopt;
           }
           previous = copy;
           position = index;

@@ -3632,6 +3632,64 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("masks_ungrouped_together_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto clips = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != 3; ++i) {
+        auto shape = MaskShape();
+        shape.m_id = generate_node_id();
+        shape.m_name = "Window " + std::to_string(i);
+        shape.m_geometry = make_rectangle_shape(30, 20).m_geometry;
+        auto group = Group();
+        group.m_mask = Mask(std::vector{shape});
+        clips.push_back(transaction.append(parts.m_group,
+          make_header("Clip", make_translation(40 * i, 5)), group));
+        transaction.append(clips.back(),
+          make_header("Dot " + std::to_string(i)), make_rectangle_shape(4, 4));
+      }
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto copies = std::vector{
+      add_instance(history, component, parts.m_artboard, 200, 20),
+      add_instance(history, component, parts.m_artboard, 200, 120)};
+    history.seal();
+    auto start = take_snapshot(document);
+    history.execute(std::make_unique<UngroupCommand>(
+      std::vector{clips[0], clips[1]}, "Ungroup Mask", estimate_text_bounds));
+    auto get_layers = [&] (const NodeId& id) {
+      auto layers = std::vector<std::pair<std::string, Matrix>>();
+      for(auto& child : document.get(id).m_children) {
+        auto& layer = resolve_node(document, child);
+        layers.emplace_back(
+          layer.m_header.m_name, layer.m_header.m_transform);
+      }
+      return layers;
+    };
+    auto layers = get_layers(parts.m_group);
+    REQUIRE(layers.size() == 7);
+    auto& masters = get_role(document, parts.m_group).m_sync_map;
+    for(auto& copy : copies) {
+      REQUIRE(get_layers(copy) == layers);
+      auto& children = document.get(copy).m_children;
+      auto& mains = document.get(parts.m_group).m_children;
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        REQUIRE(get_role(document, copy).m_sync_map.at(children[i]) ==
+          masters.at(mains[i]));
+      }
+    }
+    require_xd_form(document);
+    auto end = take_snapshot(document);
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == start);
+    REQUIRE(history.redo());
+    REQUIRE(take_snapshot(document) == end);
+  }
+
   TEST_CASE("strayed_layer_in_resized_copy_kept_as_another_changes") {
     for(auto& change : std::vector<std::string>{"group", "delete", "move"}) {
       CAPTURE(change);
