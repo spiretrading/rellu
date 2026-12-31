@@ -200,7 +200,7 @@ TEST_SUITE("LayoutProperties") {
     inspector.set_editor(&editor);
     editor.get_selection().select(board.m_stack);
     REQUIRE(inspector.find_field("layout.stack"));
-    REQUIRE(inspector.find_field("layout.padding"));
+    REQUIRE(inspector.find_display("layout.padding"));
     auto line =
       qobject_cast<QLineEdit*>(inspector.find_field("layout.stack.spacing"));
     REQUIRE(line);
@@ -343,6 +343,34 @@ TEST_SUITE("LayoutProperties") {
       PropertyValue(true));
     REQUIRE(get_property(document, board.m_stack,
       "layout.padding.all").m_value == PropertyValue(0.0));
+  }
+
+  TEST_CASE("stack_padding") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{board.m_stack}, Orientation::VERTICAL, estimate_text_bounds));
+    auto& stack = *document.get(board.m_stack).get_group()->m_stack;
+    REQUIRE(!stack.m_has_background);
+    auto require_padding = [&] (double top, bool is_editable) {
+      auto& padding = get_property(document, board.m_stack, "layout.padding");
+      REQUIRE(padding.m_value == PropertyValue(true));
+      REQUIRE(padding.m_is_read_only);
+      auto& all = get_property(document, board.m_stack, "layout.padding.all");
+      REQUIRE(all.m_value == PropertyValue(top));
+      REQUIRE(all.m_is_read_only == !is_editable);
+    };
+    require_padding(0, false);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(board.m_stack).get_group();
+      group.m_stack->m_has_background = true;
+      group.m_stack->m_padding = Margins(8, 8, 8, 8);
+      transaction.replace_payload(board.m_stack, group);
+      transaction.commit();
+    }
+    require_padding(8, true);
   }
 
   TEST_CASE("padding_mode") {
