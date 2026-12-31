@@ -13929,6 +13929,58 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_wider_than_own_text_in_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto make_label = [] (const std::u16string& content) {
+      auto text = make_text(content);
+      text.m_frame = PositionedFrame();
+      return text;
+    };
+    auto row = NodeId();
+    auto label = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      auto text = make_label(u"Name");
+      auto bounds = estimate_text_bounds(text);
+      transaction.append(row,
+        make_header("Box", make_translation(bounds.m_width + 18, 0)),
+        make_rectangle_shape(20, 20));
+      label = transaction.append(row,
+        make_header("Label", make_translation(-bounds.m_x, -bounds.m_y)),
+        text);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, row);
+    auto get_place = [&] (const NodeId& root) {
+      return
+        get_transform(document, document.get(root).m_children.front()).m_tx;
+    };
+    auto copies = std::vector<NodeId>();
+    for(auto& content :
+        std::vector<std::u16string>({u"Na", u"A much longer name"})) {
+      auto copy = add_instance(history, component, parts.m_artboard, 200,
+        100 * static_cast<double>(copies.size()));
+      auto text = document.get(copy).m_children.back();
+      edit(history, text,
+        std::make_unique<EditTextCommand>(text, make_label(content)));
+      REQUIRE(get_place(copy) != doctest::Approx(get_place(row)));
+      copies.push_back(copy);
+    }
+    require_undoable(history, std::make_unique<RepeatGridCommand>(
+      std::vector{label}, estimate_text_bounds));
+    for(auto& copy : copies) {
+      REQUIRE(get_place(copy) == doctest::Approx(get_place(row)));
+    }
+    require_xd_form(document);
+  }
+
   TEST_CASE("layers_wrapped_beside_own_layer_of_copy") {
     struct Setup {
       bool m_is_replaced;
