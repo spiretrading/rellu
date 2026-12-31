@@ -374,14 +374,13 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
       m_tools->get_context().set_zooming(m_is_zooming);
     }
     auto overlay = m_tools ? m_tools->draw() : CanvasOverlay();
-    auto outside = std::vector<OverlayShape>();
     for(auto& region : get_outside_regions(
         get_renderer().get_view(), Size(width(), height()))) {
       auto shape = OverlayShape();
       shape.m_center = region.get_center();
       shape.m_size = region.get_size();
       shape.m_fill = OUTSIDE_CANVAS_COLOR;
-      outside.push_back(shape);
+      overlay.m_backdrop.push_back(shape);
     }
     auto outlines = CanvasOverlay();
     auto selection = std::vector<NodeId>();
@@ -390,10 +389,8 @@ void DocumentView::render(QRhiCommandBuffer* buffer) {
     }
     draw_artboard_outlines(*m_document, get_renderer().get_view(),
       devicePixelRatio(), selection, outlines);
-    outside.insert(
-      outside.end(), outlines.m_shapes.begin(), outlines.m_shapes.end());
-    overlay.m_shapes.insert(
-      overlay.m_shapes.begin(), outside.begin(), outside.end());
+    overlay.m_backdrop.insert(overlay.m_backdrop.end(),
+      outlines.m_shapes.begin(), outlines.m_shapes.end());
     get_renderer().set_overlay(std::move(overlay));
   }
   set_color_managed(m_document &&

@@ -205,8 +205,12 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
   }
   auto size = m_size;
   auto vertices = std::vector<float>();
-  vertices.reserve(
-    overlay.m_shapes.size() * VERTICES_PER_SHAPE * VERTEX_FLOATS);
+  vertices.reserve((overlay.m_backdrop.size() + overlay.m_shapes.size()) *
+    VERTICES_PER_SHAPE * VERTEX_FLOATS);
+  for(auto& shape : overlay.m_backdrop) {
+    add_shape(vertices, shape, scale);
+  }
+  auto backdrop_count = vertices.size() / VERTEX_FLOATS;
   for(auto& shape : overlay.m_shapes) {
     add_shape(vertices, shape, scale);
   }
@@ -325,6 +329,20 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
   });
   buffer.beginPass(m_target.get(), QColor(0, 0, 0, 0),
     QRhiDepthStencilClearValue(1, 0), batch);
+  auto draw_shapes = [&] (std::size_t start, std::size_t end) {
+    if(start == end) {
+      return;
+    }
+    buffer.setGraphicsPipeline(m_shape_pipeline.get());
+    buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
+      static_cast<float>(size.height())));
+    buffer.setShaderResources(m_shape_bindings.get());
+    auto input = QRhiCommandBuffer::VertexInput(m_vertices.get(), 0);
+    buffer.setVertexInput(0, 1, &input);
+    buffer.draw(static_cast<quint32>(end - start), 1,
+      static_cast<quint32>(start));
+  };
+  draw_shapes(0, backdrop_count);
   if(!images.empty()) {
     buffer.setGraphicsPipeline(m_image_pipeline.get());
     buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
@@ -339,15 +357,7 @@ void OverlayRenderer::render(QRhiCommandBuffer& buffer,
       buffer.draw(4);
     }
   }
-  if(byte_count != 0) {
-    buffer.setGraphicsPipeline(m_shape_pipeline.get());
-    buffer.setViewport(QRhiViewport(0, 0, static_cast<float>(size.width()),
-      static_cast<float>(size.height())));
-    buffer.setShaderResources(m_shape_bindings.get());
-    auto input = QRhiCommandBuffer::VertexInput(m_vertices.get(), 0);
-    buffer.setVertexInput(0, 1, &input);
-    buffer.draw(static_cast<quint32>(vertices.size() / VERTEX_FLOATS));
-  }
+  draw_shapes(backdrop_count, vertices.size() / VERTEX_FLOATS);
   buffer.endPass();
 }
 

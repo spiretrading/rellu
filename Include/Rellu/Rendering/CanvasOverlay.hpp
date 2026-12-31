@@ -82,10 +82,13 @@ namespace Rellu {
   /** What is drawn over the canvas in screen space, images below shapes. */
   struct CanvasOverlay {
 
+    /** The shapes beneath the images in drawing order. */
+    std::vector<OverlayShape> m_backdrop;
+
     /** The images in drawing order. */
     std::vector<OverlayImage> m_images;
 
-    /** The shapes in drawing order. */
+    /** The shapes above the images in drawing order. */
     std::vector<OverlayShape> m_shapes;
 
     /** Returns <code>true</code> iff there is nothing to draw. */
@@ -103,7 +106,7 @@ namespace Rellu {
     Point start, Point end, double width, Color color);
 
   inline bool CanvasOverlay::is_empty() const {
-    return m_images.empty() && m_shapes.empty();
+    return m_backdrop.empty() && m_images.empty() && m_shapes.empty();
   }
 }
 
