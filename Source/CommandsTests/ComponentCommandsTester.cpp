@@ -19947,4 +19947,87 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
   }
+
+  TEST_CASE("layers_with_own_size_converted_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto frame = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.append(
+        parts.m_group, make_header("Sheet"), make_rectangle_shape(200, 200));
+      frame = transaction.append(parts.m_group,
+        make_header("Frame", make_translation(10, 50)),
+        make_rectangle_shape(40, 20));
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(0, 0), Point(60, 0));
+      line = transaction.append(
+        parts.m_group, make_header("Line", make_translation(10, 80)), shape);
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "Open", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, StateId()));
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto sized = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_layer = [&] (const NodeId& copy, const NodeId& source) {
+      for(auto& id : document.get(copy).m_children) {
+        if(find_rendered_node(document, id)->m_header.m_name ==
+            document.get(source).m_header.m_name) {
+          return id;
+        }
+      }
+      return NodeId();
+    };
+    auto resize = [&] (const NodeId& copy) {
+      history.execute(make_bounds_command(
+        document, get_layer(copy, frame), Rect(0, 0, 90, 50)));
+      history.execute(make_bounds_command(
+        document, get_layer(copy, line), Rect(40, 0, 20, 0)));
+    };
+    resize(sized);
+    auto opened = add_instance(history, component, parts.m_artboard, 200, 200);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, state));
+    resize(opened);
+    auto get_bounds = [&] (const NodeId& copy, const NodeId& source) {
+      return get_local_bounds(document, get_layer(copy, source))->m_width;
+    };
+    auto require_sizes = [&] (double width, double length, bool is_path) {
+      REQUIRE(get_bounds(plain, frame) == width);
+      REQUIRE(get_bounds(plain, line) == length);
+      for(auto& copy : {sized, opened}) {
+        REQUIRE(get_bounds(copy, frame) == 90);
+        REQUIRE(get_bounds(copy, line) == 20);
+      }
+      for(auto& copy : {plain, sized, opened}) {
+        for(auto& source : {frame, line}) {
+          REQUIRE(std::holds_alternative<PathShape>(find_rendered_node(
+            document, get_layer(copy, source))->get_shape()->m_geometry) ==
+            is_path);
+        }
+      }
+    };
+    require_sizes(40, 60, false);
+    history.execute(
+      std::make_unique<ConvertToPathCommand>(std::vector{frame, line}));
+    require_sizes(40, 60, true);
+    REQUIRE(history.undo());
+    require_sizes(40, 60, false);
+    REQUIRE(history.redo());
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, StateId()));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, state));
+    require_sizes(40, 60, true);
+    auto path = to_editable_path(RectangleShape(Rect(0, 0, 70, 20)));
+    history.execute(std::make_unique<SetPathCommand>(
+      "Edit Path", frame, PathShape(Shared(path), FillRule::NON_ZERO)));
+    require_sizes(70, 60, true);
+  }
 }
