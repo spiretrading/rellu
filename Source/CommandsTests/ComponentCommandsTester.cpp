@@ -8393,6 +8393,58 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("resized_content_of_padded_main_beside_copies_in_stack") {
+    for(auto orientation :
+        {Orientation::HORIZONTAL, Orientation::VERTICAL}) {
+      CAPTURE(orientation);
+      auto is_horizontal = orientation == Orientation::HORIZONTAL;
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto row = NodeId();
+      auto key = NodeId();
+      auto label = NodeId();
+      {
+        auto transaction = Transaction(document);
+        row = transaction.append(parts.m_artboard,
+          make_header("Row", make_translation(40, 40)), Group());
+        key = transaction.append(row, make_header("Key"), Group());
+        transaction.append(
+          key, make_header("Background"), make_rectangle_shape(60, 60));
+        label = transaction.append(key, make_header("Label",
+          make_translation(10, 10)), make_rectangle_shape(40, 40));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      history.execute(std::make_unique<SetPaddingCommand>(
+        std::vector{key}, true, estimate_text_bounds));
+      auto component = make_component(history, key);
+      auto keys = std::vector{key};
+      for(auto i = 1; i != 3; ++i) {
+        auto place = is_horizontal ? Point(80 * i, 0) : Point(0, 80 * i);
+        keys.push_back(
+          add_instance(history, component, row, place.m_x, place.m_y));
+      }
+      edit(history, row, std::make_unique<SetStackCommand>(
+        std::vector{row}, orientation, estimate_text_bounds));
+      auto require_places = [&] (double extent) {
+        for(auto i = std::size_t(0); i != keys.size(); ++i) {
+          auto start = 40 + i * (extent + 20);
+          REQUIRE(*get_world_bounds(document, keys[i]) == (is_horizontal ?
+            Rect(start, 40, extent, 60) : Rect(40, start, 60, extent)));
+        }
+      };
+      require_places(60);
+      edit(history, label, make_bounds_command(document, label,
+        is_horizontal ? Rect(0, 0, 70, 40) : Rect(0, 0, 40, 70)));
+      require_places(90);
+      REQUIRE(history.undo());
+      require_places(60);
+      REQUIRE(history.redo());
+      require_places(90);
+    }
+  }
+
   TEST_CASE("emptied_copy_in_stack") {
     auto document = Document();
     auto parts = build_parts(document);
