@@ -9037,6 +9037,92 @@ TEST_SUITE("ComponentCommands") {
       document.get(instance).m_children, spacing.begin()->first));
   }
 
+  TEST_CASE("layer_of_own_place_in_state_moved_out_of_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tab = transaction.append(parts.m_artboard,
+        make_header("Tab", make_translation(20, 100)), Group());
+      transaction.append(tab, make_header("Plate"),
+        make_rectangle_shape(240, 80));
+      auto box = transaction.append(
+        tab, make_header("Box", make_translation(30, 20)), Group());
+      transaction.append(box, make_header("Case"),
+        make_rectangle_shape(160, 50));
+      transaction.append(box,
+        make_header("Label", make_translation(10, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.append(box,
+        make_header("Line", make_translation(90, 5)),
+        make_rectangle_shape(40, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, tab);
+    auto copy = add_instance(history, component, parts.m_artboard, 20, 200);
+    auto command = history.execute(std::make_unique<AddStateCommand>(
+      component, "Hover State", StateKind::HOVER));
+    auto state = static_cast<const AddStateCommand&>(*command).get_state();
+    auto set_state = [&] (const auto& instance, const auto& state) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{instance}, state));
+    };
+    set_state(tab, state);
+    auto find_layer = [&] (const auto& instance, const std::string& name) {
+      auto visit = [&] (this auto& self, const NodeId& id) -> NodeId {
+        if(find_rendered_node(document, id)->m_header.m_name == name) {
+          return id;
+        }
+        for(auto& child : document.get_children(id)) {
+          if(auto layer = self(child); !layer.is_nil()) {
+            return layer;
+          }
+        }
+        return NodeId();
+      };
+      return visit(instance);
+    };
+    auto own_label = find_layer(tab, "Label");
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{own_label}, Point(12, 6), "Move"));
+    auto own_line = find_layer(tab, "Line");
+    history.execute(make_bounds_command(
+      document, own_line, Rect(0, 0, 55, 20), estimate_text_bounds));
+    auto hover = add_instance(history, component, parts.m_artboard, 20, 300);
+    set_state(hover, state);
+    set_state(tab, StateId());
+    auto get_place = [&] (const auto& instance, const auto& name) {
+      return *get_world_bounds(document, find_layer(instance, name));
+    };
+    auto require_places = [&] {
+      REQUIRE(get_place(tab, "Label") == Rect(60, 125, 40, 20));
+      REQUIRE(get_place(tab, "Line") == Rect(140, 125, 40, 20));
+      REQUIRE(get_place(copy, "Label") == Rect(60, 225, 40, 20));
+      REQUIRE(get_place(copy, "Line") == Rect(140, 225, 40, 20));
+      REQUIRE(get_place(hover, "Label") == Rect(72, 331, 40, 20));
+      REQUIRE(get_place(hover, "Line") == Rect(140, 325, 55, 20));
+    };
+    require_places();
+    auto transform =
+      get_transform(document, find_layer(hover, "Label"));
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{find_layer(tab, "Label")}, tab, 2));
+    history.execute(std::make_unique<ReparentCommand>(
+      std::vector{find_layer(tab, "Line")}, tab, 2));
+    REQUIRE(document.get(find_layer(hover, "Label")).m_parent == hover);
+    require_places();
+    set_state(tab, state);
+    REQUIRE(get_place(tab, "Label") == Rect(72, 131, 40, 20));
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    require_places();
+    REQUIRE(get_transform(document, find_layer(hover, "Label")) == transform);
+  }
+
   TEST_CASE("layer_of_own_width_moved_out_of_group") {
     for(auto offset : {0, 7}) {
       CAPTURE(offset);

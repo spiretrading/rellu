@@ -10655,7 +10655,10 @@ namespace {
       }
 
       void resync(const Context& context, const NodeId& id) {
-        if(context.m_kind != ContextKind::INSTANCE &&
+        if(context.m_kind == ContextKind::STATE) {
+          keep_own_place(context, id);
+          return;
+        } else if(context.m_kind != ContextKind::INSTANCE &&
             context.m_kind != ContextKind::COPY) {
           return;
         }
@@ -10740,6 +10743,19 @@ namespace {
         if(inverse) {
           set_place(id, *inverse * find_former_frame(context,
             former->m_parent) * find_former_transform(id));
+        }
+      }
+
+      void keep_own_place(const Context& context, const NodeId& id) {
+        auto source = get_source(context, id);
+        if(source.is_nil()) {
+          return;
+        }
+        auto overridden = get_overridden(context, id);
+        if(contains(overridden, "transform") ||
+            contains(overridden, "rotation")) {
+          hold_place(context, id, source);
+          m_kept_places.insert(id);
         }
       }
 
