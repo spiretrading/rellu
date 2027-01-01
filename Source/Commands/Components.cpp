@@ -3573,9 +3573,13 @@ namespace {
             collect_synced(*m_document, job.m_context.m_root, nodes);
             std::ranges::copy_if(nodes, std::back_inserter(job.m_extended),
               [&] (const auto& id) {
-                return !stacks.contains(id) &&
-                  holds_own_item(job.m_context, id) &&
-                  stacks.contains(get_source(job.m_context, id));
+                if(stacks.contains(id)) {
+                  return false;
+                }
+                auto source = get_source(job.m_context, id);
+                return stacks.contains(source) &&
+                  (holds_own_item(job.m_context, id) ||
+                    is_visible(id) && !is_visible(source));
               });
           });
         auto extended = std::unordered_set<NodeId>();
@@ -3583,6 +3587,11 @@ namespace {
           extended.insert(job.m_extended.begin(), job.m_extended.end());
         }
         return extended;
+      }
+
+      bool is_visible(const NodeId& id) const {
+        auto node = resolve(*m_document, id);
+        return node && node->m_header.m_is_visible;
       }
 
       bool holds_own_item(const Context& context, const NodeId& stack) const {

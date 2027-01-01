@@ -15520,6 +15520,72 @@ TEST_SUITE("ComponentCommands") {
     require_places(9);
   }
 
+  TEST_CASE("changed_item_of_hidden_stack_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      list = transaction.append(card, make_header("List"), payload);
+      transaction.append(list, make_header("Last", make_translation(100, 0)),
+        make_rectangle_shape(40, 24));
+      item = transaction.append(list,
+        make_header("Item", make_translation(50, 0)),
+        make_rectangle_shape(40, 24));
+      auto first = transaction.append(
+        list, make_header("First"), make_rectangle_shape(40, 24));
+      payload.m_stack->m_spacing.emplace(item, 10);
+      payload.m_stack->m_spacing.emplace(first, 10);
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{list}, false));
+    auto shown = add_instance(history, component, parts.m_artboard, 300, 0);
+    edit(history, shown, std::make_unique<SetVisibilityCommand>(
+      std::vector{document.get(shown).m_children.front()}, true));
+    auto hidden = add_instance(history, component, parts.m_artboard, 600, 0);
+    auto get_place = [&] (const NodeId& root) {
+      auto& stack = document.get(root).m_children.front();
+      return get_transform(
+        document, document.get(stack).m_children.front()).m_tx;
+    };
+    auto bounds = *get_world_bounds(document, item);
+    history.execute(make_bounds_command(document, item,
+      Rect(bounds.m_x, bounds.m_y, 60, 24), estimate_text_bounds));
+    auto require_places = [&] (double hidden_place, double shown_place) {
+      REQUIRE(get_place(card) == doctest::Approx(hidden_place));
+      REQUIRE(get_place(hidden) == doctest::Approx(hidden_place));
+      REQUIRE(get_place(shown) == doctest::Approx(shown_place));
+    };
+    require_places(100, 120);
+    REQUIRE(history.undo());
+    require_places(100, 100);
+    REQUIRE(history.redo());
+    require_places(100, 120);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{item}, false));
+    require_places(100, 50);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{item}, true));
+    require_places(100, 120);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{item}));
+    require_places(100, 50);
+    REQUIRE(history.undo());
+    require_places(100, 120);
+  }
+
   TEST_CASE("spacing_beside_item_changed_by_copy") {
     for(auto is_hidden : {false, true}) {
       CAPTURE(is_hidden);

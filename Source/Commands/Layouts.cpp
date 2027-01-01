@@ -1444,8 +1444,12 @@ namespace {
     auto followed = std::unordered_map<NodeId, Rect>();
     auto order = std::vector<NodeId>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
-      auto bounds = measure(*i, Following::NONE);
-      auto original = is_fitted ? measure(*i, Following::DEEP) :
+      auto is_toggled = group->m_stack && is_shown(*context.m_document, *i) !=
+        is_original_shown(context, originals, *i);
+      auto bounds =
+        measure(*i, is_toggled ? Following::DEEP : Following::NONE);
+      auto original = is_toggled ? bounds :
+        is_fitted ? measure(*i, Following::DEEP) :
         is_recorded(context, originals, *i) ?
           measure(*i, Following::DIRECT) : bounds;
       if(bounds) {
