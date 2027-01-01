@@ -2,7 +2,7 @@
 #define RELLU_UI_LAYERS_PANEL_HPP
 #include <cstddef>
 #include <functional>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 #include <QAbstractProxyModel>
 #include <QLabel>
@@ -254,7 +254,7 @@ namespace Rellu {
       bool m_is_filtered;
       bool m_is_pasteboard_open;
       bool m_is_results_stale;
-      std::unordered_set<NodeId> m_matches;
+      std::unordered_map<NodeId, int> m_matches;
       CurrentHandler m_current_handler;
       CurrentHandler m_activation_handler;
       ReleaseHandler m_release_handler;

@@ -431,6 +431,12 @@ TEST_SUITE("LayersModel") {
     REQUIRE(!model.find(generate_node_id()).isValid());
     REQUIRE(!model.find(NodeId()).isValid());
     REQUIRE(model.get_id(QModelIndex()).is_nil());
+    auto indexes = model.find(std::vector<NodeId>({ids.m_label,
+      ids.m_master_shape, NodeId(), LayersModel::PASTEBOARD, ids.m_loose,
+      generate_node_id(), ids.m_label}));
+    REQUIRE(indexes == std::vector<QModelIndex>({model.find(ids.m_label),
+      QModelIndex(), QModelIndex(), model.find(LayersModel::PASTEBOARD),
+      model.find(ids.m_loose), QModelIndex(), model.find(ids.m_label)}));
   }
 
   TEST_CASE("toggle_tool_tips") {

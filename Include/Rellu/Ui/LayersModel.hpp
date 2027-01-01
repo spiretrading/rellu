@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <QAbstractItemModel>
 #include <QMimeData>
@@ -190,6 +191,14 @@ namespace Rellu {
        */
       QModelIndex find(const NodeId& id, int column = NAME);
 
+      /**
+       * Returns the indexes of several nodes on the canvas.
+       * @param ids The ids of the nodes.
+       * @return The index of each node's name, in the same order, each an
+       *         invalid index if its node has none.
+       */
+      std::vector<QModelIndex> find(const std::vector<NodeId>& ids);
+
       QModelIndex index(int row, int column,
         const QModelIndex& parent = QModelIndex()) const override;
       QModelIndex parent(const QModelIndex& index) const override;
@@ -221,6 +230,11 @@ namespace Rellu {
         std::vector<NodeId> m_child_ids;
         std::vector<Item*> m_children;
       };
+      struct Positions {
+        std::unordered_set<NodeId> m_canvas;
+        std::unordered_map<const Item*, std::unordered_map<NodeId, int>>
+          m_rows;
+      };
       Document* m_document;
       RenameHandler m_rename_handler;
       MoveHandler m_move_handler;
@@ -234,6 +248,7 @@ namespace Rellu {
       LayersModel& operator =(const LayersModel&) = delete;
       Item* get_item(const QModelIndex& index) const;
       Item* find_item(const NodeId& id) const;
+      QModelIndex find(const NodeId& id, int column, Positions* positions);
       NodeId get_container(const NodeId& id) const;
       NodeId get_row(const NodeId& id) const;
       bool has_pasteboard() const;

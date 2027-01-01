@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QPersistentModelIndex>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
@@ -467,6 +468,97 @@ namespace {
       }
   };
 
+  class RowSelectionModel : public QItemSelectionModel {
+    public:
+      using QItemSelectionModel::QItemSelectionModel;
+      using QItemSelectionModel::select;
+
+      void select(
+          const QItemSelection& selection, SelectionFlags command) override {
+        if(!model() || !command.testFlag(Rows)) {
+          QItemSelectionModel::select(selection, command);
+          return;
+        }
+        auto rows = QItemSelection();
+        rows.reserve(selection.size());
+        for(auto& range : selection) {
+          auto parent = range.parent();
+          rows.select(model()->index(range.top(), 0, parent),
+            model()->index(range.bottom(), model()->columnCount(parent) - 1,
+              parent));
+        }
+        if(has_overlap(rows)) {
+          QItemSelectionModel::select(selection, command);
+          return;
+        }
+        command.setFlag(Rows, false);
+        auto previous = this->selection();
+        if(!command.testAnyFlags(Clear | Current) ||
+            previous.size() * rows.size() <= MAXIMUM_COMPARISONS) {
+          QItemSelectionModel::select(rows, command);
+          return;
+        }
+        {
+          auto blocker = QSignalBlocker(this);
+          QItemSelectionModel::select(QItemSelection(), command);
+          QItemSelectionModel::select(rows, command);
+        }
+        auto current = this->selection();
+        if(get_spans(current) != get_spans(previous)) {
+          Q_EMIT selectionChanged(current, previous);
+        }
+      }
+
+    private:
+      static constexpr auto MAXIMUM_COMPARISONS = 4096;
+      struct Span {
+        QModelIndex m_parent;
+        int m_top;
+        int m_bottom;
+
+        bool operator ==(const Span&) const = default;
+      };
+
+      static std::vector<Span> sort_spans(const QItemSelection& selection) {
+        auto spans = std::vector<Span>();
+        spans.reserve(selection.size());
+        for(auto& range : selection) {
+          if(range.isValid()) {
+            spans.emplace_back(range.parent(), range.top(), range.bottom());
+          }
+        }
+        std::ranges::sort(spans, [] (const auto& left, const auto& right) {
+          if(left.m_parent == right.m_parent) {
+            return left.m_top < right.m_top;
+          }
+          return left.m_parent < right.m_parent;
+        });
+        return spans;
+      }
+
+      static std::vector<Span> get_spans(const QItemSelection& selection) {
+        auto spans = std::vector<Span>();
+        for(auto& span : sort_spans(selection)) {
+          if(!spans.empty() && spans.back().m_parent == span.m_parent &&
+              spans.back().m_bottom + 1 == span.m_top) {
+            spans.back().m_bottom = span.m_bottom;
+          } else {
+            spans.push_back(span);
+          }
+        }
+        return spans;
+      }
+
+      static bool has_overlap(const QItemSelection& selection) {
+        auto spans = sort_spans(selection);
+        return std::ranges::adjacent_find(spans,
+          [] (const auto& left, const auto& right) {
+            return left.m_parent == right.m_parent &&
+              right.m_top <= left.m_bottom;
+          }) != spans.end();
+      }
+  };
+
   QModelIndexList get_selected_rows(const QItemSelectionModel& selection) {
     auto rows = QModelIndexList();
     auto& model = *selection.model();
@@ -588,6 +680,12 @@ namespace {
     return static_cast<ResultsModel&>(model);
   }
 
+  void set_row_selection(QTreeView& view) {
+    auto previous = view.selectionModel();
+    view.setSelectionModel(new RowSelectionModel(view.model(), &view));
+    delete previous;
+  }
+
   std::vector<NodeId> combine_rows(const Document& document,
       const Selection& selection, const std::vector<NodeId>& rows,
       const NodeId& current) {
@@ -702,8 +800,10 @@ LayersPanel::LayersPanel(QWidget* parent)
   m_results_model->setSourceModel(m_model);
   m_view->setObjectName("layers");
   m_view->setModel(m_model);
+  set_row_selection(*m_view);
   m_results->setObjectName("layers");
   m_results->setModel(m_results_model);
+  set_row_selection(*m_results);
   for(auto view : {m_view, m_results}) {
     auto delegate = new StateDelegate(view);
     view->setItemDelegate(delegate);
@@ -1123,10 +1223,11 @@ void LayersPanel::update_results() {
       return;
     }
     rows.push_back(ResultsModel::Row(QPersistentModelIndex(), label));
-    for(auto& id : matches) {
-      m_matches.insert(id);
-      rows.push_back(ResultsModel::Row(
-        QPersistentModelIndex(m_model->find(id)), QString()));
+    auto indexes = m_model->find(matches);
+    for(auto i = std::size_t(0); i != matches.size(); ++i) {
+      m_matches.emplace(matches[i], static_cast<int>(rows.size()));
+      rows.push_back(
+        ResultsModel::Row(QPersistentModelIndex(indexes[i]), QString()));
     }
   };
   auto artboards = std::vector<NodeId>();
@@ -1163,16 +1264,16 @@ void LayersPanel::select_results() {
   }
   auto items = QItemSelection();
   for(auto& id : ids) {
-    if(m_matches.contains(id)) {
-      auto index = m_results_model->mapFromSource(m_model->find(id));
+    if(auto match = m_matches.find(id); match != m_matches.end()) {
+      auto index = m_results_model->index(match->second, LayersModel::NAME);
       items.select(index, index);
     }
   }
   auto model = m_results->selectionModel();
   model->select(items,
     QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-  if(m_matches.contains(primary)) {
-    auto index = m_results_model->mapFromSource(m_model->find(primary));
+  if(auto match = m_matches.find(primary); match != m_matches.end()) {
+    auto index = m_results_model->index(match->second, LayersModel::NAME);
     model->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
     m_results->scrollTo(index);
   }
@@ -1392,8 +1493,7 @@ QModelIndex LayersPanel::select_rows() {
   auto items = QItemSelection();
   auto first = QModelIndex();
   auto last = QModelIndex();
-  for(auto& id : selection.get_nodes()) {
-    auto index = m_model->find(id);
+  for(auto& index : m_model->find(selection.get_nodes())) {
     if(!index.isValid()) {
       continue;
     }
@@ -1459,9 +1559,11 @@ void LayersPanel::on_change(const ChangeSet& changes) {
     }
   }
   auto selected = std::unordered_set<NodeId>();
-  for(auto& id : m_editor->get_selection().get_nodes()) {
-    if(m_model->find(id).isValid()) {
-      selected.insert(id);
+  auto& nodes = m_editor->get_selection().get_nodes();
+  auto indexes = m_model->find(nodes);
+  for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+    if(indexes[i].isValid()) {
+      selected.insert(nodes[i]);
     }
   }
   if(shown != selected) {
