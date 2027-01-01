@@ -5,6 +5,7 @@
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/History.hpp"
+#include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
@@ -381,6 +382,8 @@ const Command* History::execute(std::unique_ptr<Command> command) {
     auto guard = Guard(m_is_applying);
     auto transaction = Transaction(*m_document);
     command->apply(*m_document, transaction);
+    record_added_constraints(
+      *m_document, transaction, m_layout.m_measurer);
     auto recording = Guard(m_is_recording);
     return transaction.commit();
   }();
@@ -422,6 +425,8 @@ const Command* History::merge(std::unique_ptr<Command> command) {
       auto transaction = Transaction(
         *m_document, TransactionPurpose::AMEND);
       command->apply(*m_document, transaction);
+      record_added_constraints(
+        *m_document, transaction, m_layout.m_measurer);
       auto recording = Guard(m_is_recording);
       return transaction.amend();
     } catch(...) {

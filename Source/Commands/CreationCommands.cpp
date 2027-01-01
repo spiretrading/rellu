@@ -76,8 +76,12 @@ void InsertNodeCommand::apply(
     if(node->m_parent != m_parent) {
       throw std::invalid_argument("The node has another parent.");
     }
-    if(node->m_header != m_header) {
-      transaction.replace_header(m_header);
+    auto header = m_header;
+    if(!header.m_constraints.m_is_custom) {
+      header.m_constraints = node->m_header.m_constraints;
+    }
+    if(node->m_header != header) {
+      transaction.replace_header(std::move(header));
     }
     if(node->m_payload != m_payload) {
       transaction.replace_payload(m_header.m_id, m_payload);

@@ -638,6 +638,15 @@ TEST_SUITE("ShapeTool") {
     auto& node = get_drawn(editor);
     REQUIRE(node.m_parent == component);
     REQUIRE(document.get(component).m_children.back() == node.get_id());
+    tools.set_tool("rectangle");
+    drag(tools, Point(152, 155), Point(190, 190));
+    auto constraints = Constraints();
+    constraints.m_is_custom = true;
+    constraints.m_left = true;
+    constraints.m_top = true;
+    constraints.m_width = true;
+    constraints.m_height = true;
+    REQUIRE(get_drawn(editor).m_header.m_constraints == constraints);
   }
 
   TEST_CASE("entered_repeat_grid") {

@@ -68,6 +68,19 @@ namespace Rellu {
     const NodeId& id, const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
+   * Returns the constraints Adobe XD stores on a shape drawn in a container:
+   * those of an empty shape where drawing starts within a main component,
+   * none elsewhere.
+   * @param document The document drawn in.
+   * @param parent The container, or nil for the canvas.
+   * @param start The point drawing starts from, in document coordinates.
+   * @param measurer The function measuring text.
+   */
+  Constraints infer_drawn_constraints(const Document& document,
+    const NodeId& parent, Point start,
+    const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
    * Records the constraints of a node's descendants as Adobe XD does before
    * resizing the node.
    * @param document The document holding the node.
@@ -77,6 +90,17 @@ namespace Rellu {
    */
   void record_constraints(const Document& document, Transaction& transaction,
     const NodeId& id, const TextMeasurer& measurer = estimate_text_bounds);
+
+  /**
+   * Records the constraints of the layers of each main component that a
+   * transaction added layers to, as Adobe XD does.
+   * @param document The document holding the main components.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param measurer The function measuring text.
+   */
+  void record_added_constraints(const Document& document,
+    Transaction& transaction,
+    const TextMeasurer& measurer = estimate_text_bounds);
 
   /**
    * Remembers the bounds that resizing measures in a document, reusing each

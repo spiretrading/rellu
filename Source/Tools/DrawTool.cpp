@@ -6,6 +6,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Tools/DrawTool.hpp"
 #include "Rellu/Tools/SelectionBox.hpp"
 
@@ -313,6 +314,8 @@ void DrawTool::update(ToolContext& context, const PointerEvent& event) {
     m_parent = find_parent(context, m_start);
     m_parent_transform =
       get_world_transform(context.get_document(), m_parent);
+    m_header->m_constraints = infer_drawn_constraints(context.get_document(),
+      m_parent, m_start, context.get_text_measurer());
     m_is_held = hold_drawn_layout(context, m_parent, m_header->m_id);
   }
   auto end = snap_end(
