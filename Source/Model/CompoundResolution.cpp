@@ -35,7 +35,7 @@ namespace {
     } else if(outlines.size() == 1) {
       return std::move(outlines.front());
     }
-    return combine(outlines, BooleanOperation::ADD, tolerance);
+    return combine_curves(outlines, BooleanOperation::ADD, tolerance);
   }
 
   Path clip(const Path& outline, const Mask& mask, double tolerance) {
@@ -45,8 +45,8 @@ namespace {
       regions.push_back(
         transform(to_path(shape.m_geometry), shape.m_transform));
     }
-    auto region = combine(regions, BooleanOperation::ADD, tolerance);
-    return combine(std::vector{outline, std::move(region)},
+    auto region = combine_curves(regions, BooleanOperation::ADD, tolerance);
+    return combine_curves(std::vector{outline, std::move(region)},
       BooleanOperation::INTERSECT, tolerance);
   }
 
@@ -150,6 +150,6 @@ std::optional<Path> Rellu::combine_operands(const NodeStore& nodes,
     }
     operands.push_back(std::move(*outline));
   }
-  return combine(
+  return combine_curves(
     operands, to_boolean_operation(geometry->m_operation), tolerance);
 }

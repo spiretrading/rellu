@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <doctest/doctest.h>
 #include "Rellu/Model/CompoundResolution.hpp"
@@ -136,6 +137,32 @@ TEST_SUITE("CompoundResolution") {
     REQUIRE(is_near(get_bounds(
       *combine_operands(nodes, document.get(outer), TOLERANCE, nested)),
       Rect(5, 5, 3, 3)));
+  }
+
+  TEST_CASE("curved_operands") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto compound = transaction.append(NodeId(), make_header("Compound"),
+      make_compound(CompoundOperation::SUBTRACT));
+    transaction.append(compound, make_header("Base"),
+      make_rectangle_shape(40, 40));
+    auto group = transaction.append(
+      compound, make_header("Group", make_translation(5, 5)), Group());
+    auto circle = Shape();
+    circle.m_geometry = EllipseShape(Point(5, 5), 5, 5);
+    transaction.append(group, make_header("Left"), circle);
+    transaction.append(
+      group, make_header("Right", make_translation(15, 0)), circle);
+    transaction.commit();
+    auto result = combine_operands(
+      document.get_nodes(), document.get(compound), TOLERANCE);
+    REQUIRE(result);
+    auto count = [&] (SegmentType type) {
+      return std::ranges::count(
+        result->get_segments(), type, &Segment::m_type);
+    };
+    REQUIRE(count(SegmentType::MOVE) == 3);
+    REQUIRE(count(SegmentType::CUBIC) == 8);
   }
 
   TEST_CASE("unsupported_operands") {

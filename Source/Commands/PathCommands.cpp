@@ -100,7 +100,7 @@ namespace {
         operands.push_back(std::move(*outline));
       }
     }
-    return combine(operands, to_boolean(operation), TOLERANCE);
+    return combine_curves(operands, to_boolean(operation), TOLERANCE);
   }
 
   std::vector<NodeId> get_operands(

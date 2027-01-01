@@ -62,6 +62,22 @@ namespace Rellu {
    */
   Path combine(std::span<const Path> operands, BooleanOperation operation,
     double tolerance);
+
+  /**
+   * Combines the regions a sequence of paths fill like combine, keeping the
+   * parts of the operands' curves that bound the result.
+   * @param operands The paths to combine, each under its own fill rule and
+   *        treating every subpath as closed.
+   * @param operation The operation to apply.
+   * @param tolerance The maximum distance, which must be positive, between
+   *        the exact result and its approximation.
+   * @return A Path of the form combine returns whose subpaths hold lines and
+   *         cubic Bezier curves. Subpaths with curves start where Adobe XD
+   *         starts them: outer boundaries at their lowest point, holes at
+   *         their highest.
+   */
+  Path combine_curves(std::span<const Path> operands,
+    BooleanOperation operation, double tolerance);
 }
 
 #endif

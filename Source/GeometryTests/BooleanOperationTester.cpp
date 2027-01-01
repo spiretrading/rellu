@@ -59,6 +59,39 @@ namespace {
     path.set_fill_rule(rule);
     return path;
   }
+
+  double get_deviation(const Path& path, const Path& reference) {
+    auto deviation = 0.0;
+    auto polylines = flatten(reference, 0.001);
+    for(auto& polyline : flatten(path, 0.001)) {
+      for(auto& point : polyline.m_points) {
+        auto nearest = std::numeric_limits<double>::infinity();
+        for(auto& other : polylines) {
+          auto& points = other.m_points;
+          for(auto i = std::size_t(0); i != points.size(); ++i) {
+            auto& start = points[i];
+            auto chord = points[(i + 1) % points.size()] - start;
+            auto t = dot(point - start, chord) /
+              std::max(dot(chord, chord), 1e-12);
+            nearest = std::min(nearest,
+              distance(point, start + std::clamp(t, 0.0, 1.0) * chord));
+          }
+        }
+        deviation = std::max(deviation, nearest);
+      }
+    }
+    return deviation;
+  }
+
+  std::size_t count(const Path& path, SegmentType type) {
+    return std::ranges::count(path.get_segments(), type, &Segment::m_type);
+  }
+
+  void require_matching(const Path& curves, const Path& polygon) {
+    REQUIRE(get_deviation(curves, polygon) < 0.03);
+    REQUIRE(get_deviation(polygon, curves) < 0.03);
+    REQUIRE(std::abs(get_area(curves) - get_area(polygon)) < 1);
+  }
 }
 
 TEST_SUITE("BooleanOperation") {
@@ -494,5 +527,139 @@ TEST_SUITE("BooleanOperation") {
       REQUIRE(flatten(result, tolerance).size() ==
         flatten(expected, tolerance).size());
     }
+  }
+
+  TEST_CASE("curves_of_separate_operands") {
+    auto operands = std::array{make_circle(Point(20, 20), 20),
+      make_circle(Point(80, 20), 10)};
+    auto result = combine_curves(operands, BooleanOperation::ADD, 0.01);
+    REQUIRE(result.get_fill_rule() == FillRule::NON_ZERO);
+    REQUIRE(count(result, SegmentType::MOVE) == 2);
+    REQUIRE(count(result, SegmentType::CUBIC) == 8);
+    REQUIRE(count(result, SegmentType::LINE) == 0);
+    auto starts = std::vector<Point>();
+    for(auto& segment : result.get_segments()) {
+      if(segment.m_type == SegmentType::MOVE) {
+        starts.push_back(segment.m_points[0]);
+      } else if(segment.m_type == SegmentType::CUBIC) {
+        auto is_kept = std::ranges::any_of(operands, [&] (const auto& path) {
+          return std::ranges::any_of(path.get_segments(),
+            [&] (const auto& source) {
+              return source.m_points == segment.m_points;
+            });
+        });
+        REQUIRE(is_kept);
+      }
+    }
+    REQUIRE(std::ranges::contains(starts, Point(20, 40)));
+    REQUIRE(std::ranges::contains(starts, Point(80, 30)));
+  }
+
+  TEST_CASE("curves_of_overlapping_circles") {
+    auto operands =
+      std::array{make_circle(Point(0, 0), 10), make_circle(Point(12, 0), 10)};
+    auto crossing = Point(6, 8);
+    for(auto operation : {BooleanOperation::ADD, BooleanOperation::SUBTRACT,
+        BooleanOperation::INTERSECT, BooleanOperation::EXCLUDE}) {
+      auto result = combine_curves(operands, operation, 0.01);
+      require_matching(result, combine(operands, operation, 0.01));
+      REQUIRE(count(result, SegmentType::LINE) == 0);
+      REQUIRE(count(result, SegmentType::CUBIC) <= 12);
+      auto is_crossing = std::ranges::any_of(result.get_segments(),
+        [&] (const auto& segment) {
+          return segment.m_type == SegmentType::CUBIC &&
+            distance(segment.m_points[2], crossing) < 0.005;
+        });
+      REQUIRE(is_crossing);
+    }
+  }
+
+  TEST_CASE("curves_and_lines") {
+    auto circle = make_circle(Point(0, 0), 10);
+    auto operands = std::array{circle, make_rectangle(Rect(0, 0, 20, 20))};
+    auto result = combine_curves(operands, BooleanOperation::SUBTRACT, 0.01);
+    require_matching(
+      result, combine(operands, BooleanOperation::SUBTRACT, 0.01));
+    REQUIRE(count(result, SegmentType::CUBIC) == 3);
+    REQUIRE(count(result, SegmentType::LINE) == 2);
+    REQUIRE(result.get_segments().front().m_points[0] == Point(0, 10));
+  }
+
+  TEST_CASE("curves_of_hole") {
+    auto operands = std::array{make_rectangle(Rect(0, 0, 40, 40)),
+      make_circle(Point(20, 20), 10)};
+    auto result = combine_curves(operands, BooleanOperation::SUBTRACT, 0.01);
+    require_matching(
+      result, combine(operands, BooleanOperation::SUBTRACT, 0.01));
+    REQUIRE(count(result, SegmentType::CUBIC) == 4);
+    REQUIRE(get_area(result) ==
+      doctest::Approx(1600 - 100 * std::numbers::pi).epsilon(0.001));
+    auto starts = std::vector<Point>();
+    for(auto& segment : result.get_segments()) {
+      if(segment.m_type == SegmentType::MOVE) {
+        starts.push_back(segment.m_points[0]);
+      }
+    }
+    REQUIRE(starts.size() == 2);
+    REQUIRE(std::ranges::contains(starts, Point(20, 10)));
+  }
+
+  TEST_CASE("curves_of_transformed_operands") {
+    auto slant = make_rotation(0.5) * make_scale(2, 0.75);
+    auto free = Path();
+    free.move_to(Point(-5, -12));
+    free.quadratic_to(Point(25, -10), Point(5, 14));
+    free.cubic_to(Point(-5, 20), Point(-20, 5), Point(-5, -12));
+    free.close();
+    auto operands = std::array{
+      transform(make_ellipse(Point(2, 1), 12, 7), slant),
+      transform(make_rectangle(Rect(-6, -6, 30, 14),
+        CornerRadii(4, 4, 4, 4)), make_rotation(-0.3)), free};
+    for(auto operation : {BooleanOperation::ADD, BooleanOperation::SUBTRACT,
+        BooleanOperation::INTERSECT, BooleanOperation::EXCLUDE}) {
+      auto result = combine_curves(operands, operation, 0.01);
+      require_matching(result, combine(operands, operation, 0.01));
+      REQUIRE(count(result, SegmentType::LINE) <= 16);
+      REQUIRE(count(result, SegmentType::CUBIC) <= 40);
+    }
+  }
+
+  TEST_CASE("curves_of_touching_operands") {
+    auto circle = make_circle(Point(20, 20), 20);
+    auto check = [&] (const Path& other, BooleanOperation operation,
+        std::size_t maximum) {
+      auto operands = std::array{circle, other};
+      auto result = combine_curves(operands, operation, 0.01);
+      require_matching(result, combine(operands, operation, 0.01));
+      REQUIRE(count(result, SegmentType::CUBIC) <= maximum);
+      REQUIRE(count(result, SegmentType::LINE) <= 8);
+    };
+    check(circle, BooleanOperation::ADD, 4);
+    check(make_rectangle(Rect(40, 0, 20, 40)), BooleanOperation::ADD, 8);
+    check(make_rectangle(Rect(20, 0, 30, 40)), BooleanOperation::ADD, 4);
+    check(make_circle(Point(60, 20), 20), BooleanOperation::ADD, 10);
+    check(make_circle(Point(20, 30), 10), BooleanOperation::SUBTRACT, 10);
+    check(transform(make_circle(Point(0, 0), 20), make_translation(20, 20) *
+      make_rotation(0.7)), BooleanOperation::ADD, 24);
+  }
+
+  TEST_CASE("curves_of_nested_operands") {
+    auto inner = combine_curves(std::array{make_circle(Point(20, 20), 20),
+      make_circle(Point(45, 20), 20)}, BooleanOperation::ADD, 0.01);
+    auto operands = std::array{inner, make_rectangle(Rect(0, 20, 65, 30))};
+    auto result = combine_curves(operands, BooleanOperation::SUBTRACT, 0.01);
+    require_matching(
+      result, combine(operands, BooleanOperation::SUBTRACT, 0.01));
+    REQUIRE(count(result, SegmentType::CUBIC) == 4);
+    REQUIRE(count(result, SegmentType::LINE) == 1);
+  }
+
+  TEST_CASE("curves_of_straight_operands") {
+    auto operands = std::array{make_rectangle(Rect(0, 0, 10, 10)),
+      make_rectangle(Rect(5, 5, 10, 10))};
+    REQUIRE(combine_curves(operands, BooleanOperation::EXCLUDE, 0.01) ==
+      combine(operands, BooleanOperation::EXCLUDE, 0.01));
+    REQUIRE(combine_curves(std::span<const Path>(), BooleanOperation::ADD,
+      0.01).is_empty());
   }
 }
