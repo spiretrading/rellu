@@ -15739,6 +15739,413 @@ TEST_SUITE("ComponentCommands") {
     require_places(9);
   }
 
+  TEST_CASE("changed_item_of_hidden_stack_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      list = transaction.append(card, make_header("List"), payload);
+      transaction.append(list, make_header("Last", make_translation(100, 0)),
+        make_rectangle_shape(40, 24));
+      item = transaction.append(list,
+        make_header("Item", make_translation(50, 0)),
+        make_rectangle_shape(40, 24));
+      auto first = transaction.append(
+        list, make_header("First"), make_rectangle_shape(40, 24));
+      payload.m_stack->m_spacing.emplace(item, 10);
+      payload.m_stack->m_spacing.emplace(first, 10);
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{list}, false));
+    auto shown = add_instance(history, component, parts.m_artboard, 300, 0);
+    edit(history, shown, std::make_unique<SetVisibilityCommand>(
+      std::vector{document.get(shown).m_children.front()}, true));
+    auto hidden = add_instance(history, component, parts.m_artboard, 600, 0);
+    auto get_place = [&] (const NodeId& root) {
+      auto& stack = document.get(root).m_children.front();
+      return get_transform(
+        document, document.get(stack).m_children.front()).m_tx;
+    };
+    auto bounds = *get_world_bounds(document, item);
+    history.execute(make_bounds_command(document, item,
+      Rect(bounds.m_x, bounds.m_y, 60, 24), estimate_text_bounds));
+    auto require_places = [&] (double hidden_place, double shown_place) {
+      REQUIRE(get_place(card) == doctest::Approx(hidden_place));
+      REQUIRE(get_place(hidden) == doctest::Approx(hidden_place));
+      REQUIRE(get_place(shown) == doctest::Approx(shown_place));
+    };
+    require_places(100, 120);
+    REQUIRE(history.undo());
+    require_places(100, 100);
+    REQUIRE(history.redo());
+    require_places(100, 120);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{item}, false));
+    require_places(100, 50);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{item}, true));
+    require_places(100, 120);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{item}));
+    require_places(100, 50);
+    REQUIRE(history.undo());
+    require_places(100, 120);
+  }
+
+  TEST_CASE("spacing_beside_item_changed_by_copy") {
+    for(auto is_hidden : {false, true}) {
+      CAPTURE(is_hidden);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::HORIZONTAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 2; i >= 0; --i) {
+          auto item = transaction.append(list,
+            make_header("Item", make_translation(50 * i, 0)),
+            make_rectangle_shape(40, 24));
+          if(i != 2) {
+            payload.m_stack->m_spacing.emplace(item, 10);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{list}, !is_hidden));
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto stack = document.get(copy).m_children.front();
+      edit(history, copy, std::make_unique<SetOpacityCommand>(
+        std::vector{document.get(stack).m_children[1]}, 0.5));
+      edit(history, copy, std::make_unique<SetVisibilityCommand>(
+        std::vector{stack}, true));
+      auto require_places = [&] (double gap) {
+        auto& children = document.get(stack).m_children;
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          REQUIRE(get_transform(document, children[i]).m_tx ==
+            doctest::Approx((40 + gap) * (2 - static_cast<double>(i))));
+        }
+      };
+      history.execute(std::make_unique<SetStackSpacingCommand>(
+        std::vector{list}, 25, estimate_text_bounds));
+      require_places(25);
+      REQUIRE(history.undo());
+      require_places(10);
+      REQUIRE(history.redo());
+      require_places(25);
+    }
+  }
+
+  TEST_CASE("spacing_beside_item_moved_by_copy") {
+    for(auto index = std::size_t(0); index != 3; ++index) {
+      CAPTURE(index);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::HORIZONTAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 2; i >= 0; --i) {
+          auto item = transaction.append(list,
+            make_header("Item", make_translation(50 * i, 0)),
+            make_rectangle_shape(40, 24));
+          if(i != 2) {
+            payload.m_stack->m_spacing.emplace(item, 10);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto stack = document.get(copy).m_children.front();
+      edit(history, copy, std::make_unique<TranslateCommand>(
+        std::vector{document.get(stack).m_children[index]}, Point(5, 0)));
+      auto require_places = [&] (double gap) {
+        auto& children = document.get(stack).m_children;
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          REQUIRE(get_transform(document, children[i]).m_tx ==
+            doctest::Approx((40 + gap) * (2 - static_cast<double>(i))));
+        }
+      };
+      require_places(10);
+      history.execute(std::make_unique<SetStackSpacingCommand>(
+        std::vector{list}, 25, estimate_text_bounds));
+      require_places(25);
+      REQUIRE(history.undo());
+      require_places(10);
+      REQUIRE(history.redo());
+      require_places(25);
+    }
+  }
+
+  TEST_CASE("last_item_shown_in_nested_copy_of_hidden_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      list = transaction.append(card, make_header("List"), payload);
+      for(auto i = 2; i >= 0; --i) {
+        auto item = transaction.append(list,
+          make_header("Item", make_translation(50 * i, 0)),
+          make_rectangle_shape(40, 24));
+        if(i == 2) {
+          last = item;
+        } else {
+          payload.m_stack->m_spacing.emplace(item, 10);
+        }
+      }
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{last}, false));
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{list}, false));
+    auto inner = add_instance(history, component, parts.m_artboard, 300, 0);
+    auto outer = make_component(history, inner);
+    auto copy = document.get(add_instance(
+      history, outer, parts.m_artboard, 0, 300)).m_children.front();
+    auto stack = document.get(copy).m_children.front();
+    history.execute(make_instance_edit(document, std::vector{stack},
+      std::make_unique<SetVisibilityCommand>(std::vector{stack}, true)));
+    auto require_places = [&] {
+      auto& children = document.get(stack).m_children;
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        REQUIRE(get_transform(document, children[i]).m_tx ==
+          doctest::Approx(50 * (2 - static_cast<double>(i))));
+      }
+    };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{last}, true));
+    require_places();
+    REQUIRE(history.undo());
+    REQUIRE(history.redo());
+    require_places();
+  }
+
+  TEST_CASE("stack_item_with_all_contents_hidden") {
+    for(auto is_grid : {false, true}) {
+      CAPTURE(is_grid);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      auto child = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        list = transaction.append(card, make_header("List"), Group());
+        transaction.append(list, make_header("Last", make_translation(0, 70)),
+          make_rectangle_shape(50, 20));
+        auto payload = Group();
+        if(!is_grid) {
+          payload.m_scroll_group =
+            ScrollGroup(ScrollDirection::VERTICAL, Size(20, 20));
+        }
+        auto box = transaction.append(
+          list, make_header("Box", make_translation(0, 40)), payload);
+        child = transaction.append(
+          box, make_header("Child"), make_rectangle_shape(20, 20));
+        transaction.append(
+          list, make_header("First"), make_rectangle_shape(50, 30));
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      if(is_grid) {
+        history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{child}));
+      }
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto get_place = [&] (const NodeId& root) {
+        auto& stack = document.get(root).m_children.front();
+        return get_transform(
+          document, document.get(stack).m_children.front()).m_ty;
+      };
+      auto get_height = [&] (const NodeId& root) {
+        return document.get(
+          root).get_group()->m_component_instance->m_size.m_height;
+      };
+      auto place = get_place(card);
+      auto height = get_height(card);
+      auto first = document.get(list).m_children.back();
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{child}, false));
+      REQUIRE(get_place(card) == doctest::Approx(place));
+      REQUIRE(get_place(copy) == doctest::Approx(place));
+      REQUIRE(get_height(card) == doctest::Approx(height));
+      REQUIRE(get_height(copy) == doctest::Approx(height));
+      auto bounds = *get_world_bounds(document, first);
+      history.execute(make_bounds_command(document, first,
+        Rect(bounds.m_x, bounds.m_y, 50, 45), estimate_text_bounds));
+      REQUIRE(get_place(card) == doctest::Approx(place + 15));
+      REQUIRE(get_place(copy) == doctest::Approx(place + 15));
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{child}, true));
+      REQUIRE(get_place(card) == doctest::Approx(place + 15));
+      while(history.undo()) {}
+      while(history.redo()) {}
+      REQUIRE(get_place(copy) == doctest::Approx(place + 15));
+    }
+  }
+
+  TEST_CASE("last_item_changed_by_copy_moves_up") {
+    for(auto index = std::size_t(0); index != 2; ++index) {
+      CAPTURE(index);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      auto items = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::VERTICAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 2; i >= 0; --i) {
+          items.push_back(transaction.append(list,
+            make_header("Item", make_translation(0, 30 * i)),
+            make_rectangle_shape(30, 20)));
+          if(i != 2) {
+            payload.m_stack->m_spacing.emplace(items.back(), 10);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto copy_list = document.get(copy).m_children.front();
+      auto item = document.get(copy_list).m_children[index];
+      edit(history, copy, std::make_unique<SetOpacityCommand>(
+        std::vector{item}, 0.5));
+      auto require_places = [&] {
+        for(auto& root : {list, copy_list}) {
+          auto& children = document.get(root).m_children;
+          for(auto i = std::size_t(0); i != children.size(); ++i) {
+            REQUIRE(get_transform(document, children[i]).m_ty ==
+              doctest::Approx(30 * (2 - static_cast<double>(i))));
+          }
+        }
+      };
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[0]}, Point(0, -33)));
+      REQUIRE(document.get(list).m_children ==
+        std::vector{items[1], items[0], items[2]});
+      REQUIRE(document.get(copy_list).m_children[1 - index] == item);
+      require_places();
+      REQUIRE(history.undo());
+      require_places();
+      REQUIRE(history.redo());
+      require_places();
+    }
+  }
+
+  TEST_CASE("item_moved_sideways_by_copy_follows_new_order") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::VERTICAL);
+      list = transaction.append(card, make_header("List"), payload);
+      for(auto i = 4; i >= 0; --i) {
+        items.push_back(transaction.append(list,
+          make_header("Item", make_translation(0, 30 * i)),
+          make_rectangle_shape(30, 20)));
+        if(i != 4) {
+          payload.m_stack->m_spacing.emplace(items.back(), 10);
+        }
+      }
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+    auto copy_list = document.get(copy).m_children.front();
+    auto item = document.get(copy_list).m_children[2];
+    edit(history, copy, std::make_unique<TranslateCommand>(
+      std::vector{item}, Point(40, 0)));
+    history.execute(std::make_unique<AlignCommand>(
+      std::vector{items[0], items[2]}, ObjectAlignment::MIDDLE,
+      estimate_text_bounds));
+    REQUIRE(document.get(list).m_children == std::vector{
+      items[0], items[2], items[1], items[3], items[4]});
+    auto& children = document.get(copy_list).m_children;
+    REQUIRE(children[1] == item);
+    for(auto i = std::size_t(0); i != children.size(); ++i) {
+      REQUIRE(get_transform(document, children[i]) ==
+        make_translation(i == 1 ? 40 : 0, 30 * (4 - static_cast<double>(i))));
+    }
+  }
+
   TEST_CASE("item_moved_across_stack_beside_hidden_item") {
     auto document = Document();
     auto parts = build_parts(document);

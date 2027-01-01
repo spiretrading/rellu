@@ -3574,6 +3574,9 @@ namespace {
             }
           }
         }
+        if(!trees.empty()) {
+          index_unchanged();
+        }
         auto jobs = std::vector<Job>();
         for(auto& tree : trees) {
           for(auto& dependent : get_dependents(tree)) {
@@ -3588,9 +3591,14 @@ namespace {
             collect_synced(*m_document, job.m_context.m_root, nodes);
             std::ranges::copy_if(nodes, std::back_inserter(job.m_extended),
               [&] (const auto& id) {
-                return !stacks.contains(id) &&
-                  holds_own_item(job.m_context, id) &&
-                  stacks.contains(get_source(job.m_context, id));
+                if(stacks.contains(id)) {
+                  return false;
+                }
+                auto source = get_source(job.m_context, id);
+                return stacks.contains(source) &&
+                  (holds_own_item(job.m_context, id) ||
+                    is_visible(id) && !is_visible(source) ||
+                    has_displaced_item(job.m_context, id));
               });
           });
         auto extended = std::unordered_set<NodeId>();
@@ -3598,6 +3606,24 @@ namespace {
           extended.insert(job.m_extended.begin(), job.m_extended.end());
         }
         return extended;
+      }
+
+      bool has_displaced_item(
+          const Context& context, const NodeId& stack) const {
+        return std::ranges::any_of(
+          m_document->get(stack).m_children, [&] (const auto& child) {
+            if(m_document->get(child).get_reference()) {
+              return false;
+            }
+            auto source = get_source(context, child);
+            return !source.is_nil() && !is_placed_alike(child, source) &&
+              is_moved_along_stack(child, source);
+          });
+      }
+
+      bool is_visible(const NodeId& id) const {
+        auto node = resolve(*m_document, id);
+        return node && node->m_header.m_is_visible;
       }
 
       bool holds_own_item(const Context& context, const NodeId& stack) const {
