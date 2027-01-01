@@ -1283,7 +1283,8 @@ TEST_SUITE("ComponentCommands") {
         std::make_unique<GroupCommand>(layers)))).get_group();
     require_undoable(history, make_instance_edit(document,
       std::vector{grouped},
-      std::make_unique<DuplicateCommand>(std::vector{grouped})));
+      std::make_unique<DuplicateCommand>(
+        std::vector{grouped}, Point(10, 0))));
     auto& children = document.get(copy).m_children;
     REQUIRE(children.size() == 2);
     REQUIRE(children.front() == grouped);
@@ -8970,6 +8971,48 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(history.undo());
     REQUIRE(*get_world_bounds(document, find_item()) == place);
     REQUIRE(get_transform(document, find_item()) == transform);
+  }
+
+  TEST_CASE("duplicated_background_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    auto background = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 1, 5, 1), true, true);
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), group);
+      background = transaction.append(
+        menu, make_header("Panel"), make_rectangle_shape(128, 244));
+      transaction.append(menu, make_header("List", make_translation(1, 5)),
+        make_rectangle_shape(126, 234));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_panels = [&] {
+      auto panel = find_copy(
+        document, copy, get_master_node(document, menu, background));
+      return std::pair(*get_world_bounds(document, background),
+        *get_world_bounds(document, panel));
+    };
+    auto panels = get_panels();
+    REQUIRE(panels.first == Rect(20, 100, 128, 244));
+    REQUIRE(panels.second == Rect(200, 100, 128, 244));
+    auto original = *document.get(menu).get_group()->m_padding;
+    auto duplicate = history.execute(std::make_unique<DuplicateCommand>(
+      std::vector{background}))->get_selection()->front();
+    REQUIRE(get_panels() == panels);
+    REQUIRE(*get_world_bounds(document, duplicate) == panels.first);
+    REQUIRE(document.get(menu).get_group()->m_padding->m_padding == Margins());
+    REQUIRE(document.get(copy).m_children.size() == 3);
+    REQUIRE(history.undo());
+    REQUIRE(get_panels() == panels);
+    REQUIRE(*document.get(menu).get_group()->m_padding == original);
   }
 
   TEST_CASE("margin_overrides") {
