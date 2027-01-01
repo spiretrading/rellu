@@ -73,7 +73,7 @@ namespace {
     return has_content;
   }
 
-  Margins measure_padding(const Document& document, const NodeId& id,
+  Margins measure_insets(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     auto& children = document.get(id).m_children;
     auto background = measure(document, children.front(), measurer);
@@ -89,10 +89,17 @@ namespace {
     if(!background || !content) {
       return Margins();
     }
-    return Margins(std::max(0.0, content->get_top() - background->get_top()),
-      std::max(0.0, background->get_right() - content->get_right()),
-      std::max(0.0, background->get_bottom() - content->get_bottom()),
-      std::max(0.0, content->get_left() - background->get_left()));
+    return Margins(content->get_top() - background->get_top(),
+      background->get_right() - content->get_right(),
+      background->get_bottom() - content->get_bottom(),
+      content->get_left() - background->get_left());
+  }
+
+  Margins measure_padding(const Document& document, const NodeId& id,
+      const TextMeasurer& measurer) {
+    auto insets = measure_insets(document, id, measurer);
+    return Margins(std::max(0.0, insets.m_top), std::max(0.0, insets.m_right),
+      std::max(0.0, insets.m_bottom), std::max(0.0, insets.m_left));
   }
 
   struct Item {
@@ -338,7 +345,7 @@ namespace {
     auto group = *document.get(id).get_group();
     if(stack.m_has_background) {
       stack.m_padding = group.m_padding && group.m_padding->m_has_background ?
-        group.m_padding->m_padding : measure_padding(document, id, measurer);
+        group.m_padding->m_padding : measure_insets(document, id, measurer);
     }
     group.m_padding = std::nullopt;
     group.m_stack = std::move(stack);

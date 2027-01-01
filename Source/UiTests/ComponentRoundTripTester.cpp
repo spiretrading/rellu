@@ -4368,6 +4368,84 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(!document.find(converted));
   }
 
+  TEST_CASE("stack_background_smaller_than_content") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto box = NodeId();
+    {
+      auto transaction = Transaction(document);
+      box = transaction.append(NodeId(), make_header("Box"), Group());
+      auto button =
+        transaction.append(box, make_header("Button"), Group());
+      transaction.append(button, make_header("Arrow", make_translation(9, 5)),
+        make_rectangle(6, 6, make_color(255, 0, 0)));
+      transaction.append(button, make_header("Area"),
+        make_rectangle(25, 16, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{box})));
+    auto main = made.get_main();
+    auto copy = insert(editor, made.get_component(), NodeId());
+    auto require_boxes = [&] (const Document& document, const Rect& arrow,
+        const Rect& area) {
+      for(auto& root : {main, copy}) {
+        for(auto& [name, expected] :
+            {std::pair(std::string("Arrow"), arrow),
+              std::pair(std::string("Area"), area)}) {
+          CAPTURE(name);
+          auto layer = find_layer(document, root, name);
+          REQUIRE(*get_bounds(document, layer,
+            *invert(get_world_transform(document, root)) *
+              get_world_transform(document, layer)) == expected);
+        }
+      }
+    };
+    auto arrow = Rect(9, 5, 6, 6);
+    auto area = Rect(0, 0, 25, 16);
+    require_boxes(document, arrow, area);
+    auto button = find_layer(document, main, "Button");
+    execute(editor, button, std::make_unique<SetStackCommand>(
+      std::vector{button}, Orientation::VERTICAL, estimate_text_bounds));
+    require_boxes(document, arrow, area);
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    for(auto& root : {main, copy}) {
+      auto group = find_rendered_node(
+        reopened, find_layer(reopened, root, "Button"));
+      REQUIRE(group->get_group()->m_stack->m_padding ==
+        Margins(-5, -10, -5, -9));
+    }
+    require_boxes(reopened, arrow, area);
+    REQUIRE(join(filter(find_differences(document, reopened))) == "");
+    for(auto opened : {&document, &reopened}) {
+      auto editor = Editor(*opened);
+      auto resize = [&] (double height) {
+        auto layer = find_layer(*opened, main, "Area");
+        auto bounds = *get_bounds(
+          *opened, layer, get_world_transform(*opened, layer));
+        execute(editor, layer, std::make_unique<TransformCommand>(
+          std::vector{layer}, make_rect_mapping(bounds,
+            Rect(bounds.m_x, bounds.m_y, bounds.m_width, height)), "Resize"));
+      };
+      resize(30);
+      require_boxes(*opened, Rect(9, 5, 6, 20), Rect(0, 0, 25, 30));
+      resize(8);
+      require_boxes(*opened, Rect(9, 5, 6, 1), Rect(0, 0, 25, 8));
+      resize(16);
+      require_boxes(*opened, arrow, area);
+      auto stack = find_layer(*opened, main, "Button");
+      execute(editor, stack, std::make_unique<InsertNodeCommand>("Rectangle",
+        stack, make_header("Above"),
+        make_rectangle(25, 10, make_color(0, 255, 0))));
+      require_boxes(*opened, Rect(9, 5, 6, 26), Rect(0, 20, 25, 16));
+      for(auto i = 0; i != 4; ++i) {
+        REQUIRE(editor.undo());
+      }
+      require_boxes(*opened, arrow, area);
+    }
+  }
+
   TEST_CASE("stacks_kept_by_making_component") {
     for(auto name : {"Middle", "Stack", "Holder"}) {
       CAPTURE(name);
