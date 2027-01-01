@@ -20317,4 +20317,186 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
   }
+
+  TEST_CASE("layers_with_own_size_converted_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto frame = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.append(
+        parts.m_group, make_header("Sheet"), make_rectangle_shape(200, 200));
+      frame = transaction.append(parts.m_group,
+        make_header("Frame", make_translation(10, 50)),
+        make_rectangle_shape(40, 20));
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(0, 0), Point(60, 0));
+      line = transaction.append(
+        parts.m_group, make_header("Line", make_translation(10, 80)), shape);
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "Open", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, StateId()));
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto sized = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_layer = [&] (const NodeId& copy, const NodeId& source) {
+      for(auto& id : document.get(copy).m_children) {
+        if(find_rendered_node(document, id)->m_header.m_name ==
+            document.get(source).m_header.m_name) {
+          return id;
+        }
+      }
+      return NodeId();
+    };
+    auto resize = [&] (const NodeId& copy) {
+      history.execute(make_bounds_command(
+        document, get_layer(copy, frame), Rect(0, 0, 90, 50)));
+      history.execute(make_bounds_command(
+        document, get_layer(copy, line), Rect(40, 0, 20, 0)));
+    };
+    resize(sized);
+    auto opened = add_instance(history, component, parts.m_artboard, 200, 200);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, state));
+    resize(opened);
+    auto get_bounds = [&] (const NodeId& copy, const NodeId& source) {
+      return get_local_bounds(document, get_layer(copy, source))->m_width;
+    };
+    auto require_sizes = [&] (double width, double length, bool is_path) {
+      REQUIRE(get_bounds(plain, frame) == width);
+      REQUIRE(get_bounds(plain, line) == length);
+      for(auto& copy : {sized, opened}) {
+        REQUIRE(get_bounds(copy, frame) == 90);
+        REQUIRE(get_bounds(copy, line) == 20);
+      }
+      for(auto& copy : {plain, sized, opened}) {
+        for(auto& source : {frame, line}) {
+          REQUIRE(std::holds_alternative<PathShape>(find_rendered_node(
+            document, get_layer(copy, source))->get_shape()->m_geometry) ==
+            is_path);
+        }
+      }
+    };
+    require_sizes(40, 60, false);
+    history.execute(
+      std::make_unique<ConvertToPathCommand>(std::vector{frame, line}));
+    require_sizes(40, 60, true);
+    REQUIRE(history.undo());
+    require_sizes(40, 60, false);
+    REQUIRE(history.redo());
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, StateId()));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{opened}, state));
+    require_sizes(40, 60, true);
+    auto path = to_editable_path(RectangleShape(Rect(0, 0, 70, 20)));
+    history.execute(std::make_unique<SetPathCommand>(
+      "Edit Path", frame, PathShape(Shared(path), FillRule::NON_ZERO)));
+    require_sizes(70, 60, true);
+  }
+
+  TEST_CASE("layer_duplicated_in_main_with_wider_padding_in_nested_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Box", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(58, 14));
+      mark = transaction.append(
+        group, make_header("Mark"), make_rectangle_shape(58, 14));
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      transaction.append(
+        row, make_header("Sheet"), make_rectangle_shape(200, 60));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "Wide", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto set_state = [&] (const NodeId& copy, const StateId& state) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+    };
+    set_state(group, state);
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::ALL, 8, estimate_text_bounds));
+    set_state(group, StateId());
+    auto inner = add_instance(history, component, row, 20, 20);
+    set_state(inner, state);
+    auto outer = make_component(history, row);
+    auto copy = add_instance(history, outer, parts.m_artboard, 300, 200);
+    auto get_bounds = [&] (std::size_t layer) {
+      auto box = document.get(copy).m_children.back();
+      return *get_world_bounds(document, document.get(box).m_children[layer]);
+    };
+    auto backdrop = get_bounds(0);
+    auto place = get_bounds(1);
+    REQUIRE(backdrop.m_width == 74);
+    REQUIRE(backdrop.m_height == 30);
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{mark}));
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(1) == place);
+    REQUIRE(get_bounds(2) == place);
+    REQUIRE(history.undo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(history.redo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(2) == place);
+  }
+
+  TEST_CASE("background_around_own_place_of_nested_layer") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Window", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(100, 50));
+      transaction.append(group, make_header("Body", make_translation(0, 20)),
+        make_rectangle_shape(100, 30));
+      auto bar = transaction.append(group, make_header("Bar"), Group());
+      mark = transaction.append(bar,
+        make_header("Mark", make_translation(80, 0)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto moved = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto bar = document.get(moved).m_children.back();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{document.get(bar).m_children.front()}, Point(-10, 0)));
+    auto get_width = [&] (const NodeId& copy) {
+      return get_world_bounds(
+        document, document.get(copy).m_children.front())->m_width;
+    };
+    REQUIRE(get_width(moved) == 100);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{mark}, Point(7, 0)));
+    REQUIRE(get_width(group) == 107);
+    REQUIRE(get_width(plain) == 107);
+    REQUIRE(get_width(moved) == 100);
+  }
 }

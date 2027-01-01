@@ -32,6 +32,7 @@
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
@@ -113,6 +114,9 @@ namespace {
   constexpr auto PLACED_PROPERTIES = std::array<std::string_view, 12>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
     "startX", "startY", "endX", "endY", "pathData", "textFrame"});
+  constexpr auto SIZE_PROPERTIES = std::array<std::string_view, 8>({
+    "width", "height", "radiusX", "radiusY", "startX", "startY", "endX",
+    "endY"});
   constexpr auto ARRANGED_PROPERTIES = std::array<std::string_view, 12>({
     "constraintsDisabled", "constraintLeft", "constraintRight",
     "constraintTop", "constraintBottom", "constraintWidth",
@@ -1008,6 +1012,25 @@ namespace {
       [&] (auto name) { return contains(overridden, name); });
   }
 
+  std::optional<ShapeGeometry> find_own_path(
+      const Node& own, const Node& other, const Names& overridden) {
+    auto shape = own.get_shape();
+    auto other_shape = other.get_shape();
+    if(!shape || !other_shape ||
+        !std::holds_alternative<PathShape>(other_shape->m_geometry) ||
+        std::ranges::none_of(SIZE_PROPERTIES, [&] (auto name) {
+          return contains(overridden, name);
+        })) {
+      return std::nullopt;
+    } else if(std::holds_alternative<PathShape>(shape->m_geometry)) {
+      return shape->m_geometry;
+    } else if(!has_fine_geometry(shape->m_geometry)) {
+      return std::nullopt;
+    }
+    return PathShape(
+      Shared(to_editable_path(shape->m_geometry)), FillRule::NON_ZERO);
+  }
+
   bool is_synced(const Field& field, ChangeMask mask, bool is_root) {
     return is_set(mask, field.m_mask) &&
       !(is_root && is_set(field.m_mask, HEADER_CHANGES));
@@ -1028,6 +1051,9 @@ namespace {
       const Names& overridden, bool is_override_copy) {
     auto header = node.m_header;
     auto payload = node.m_payload;
+    auto path = is_set(mask, ChangeMask::GEOMETRY) ? is_override_copy ?
+      find_own_path(source, node, overridden) :
+      find_own_path(node, source, overridden) : std::nullopt;
     if(!is_override_copy && node.get_text() && source.get_shape() &&
         is_set(mask, ChangeMask::GEOMETRY)) {
       auto own = node;
@@ -1045,6 +1071,9 @@ namespace {
       if(is_overridden(field, overridden) == is_override_copy) {
         field.m_assign(node, source, overridden);
       }
+    }
+    if(path && node.get_shape()->m_geometry != *path) {
+      edit_shape(node)->m_geometry = std::move(*path);
     }
     if(auto text = node.get_text(); text && !node.m_header.m_has_custom_name &&
         !node.m_header.m_is_naming_disabled &&
@@ -3760,6 +3789,21 @@ namespace {
         return content == children.end() ? NodeId() : *content;
       }
 
+      bool has_placed_layer(const Context& context, const NodeId& id) const {
+        return std::ranges::any_of(
+          m_document->get(id).m_children, [&] (const auto& child) {
+            auto& node = m_document->get(child);
+            auto source = node.get_reference() ? nullptr :
+              m_document->find(get_source(context, child));
+            if(source && has_own_layout(context, child, *source)) {
+              return true;
+            }
+            auto rendered = find_rendered_node(*m_document, child);
+            return rendered && !get_instance_role(*rendered) &&
+              has_placed_layer(context, child);
+          });
+      }
+
       bool has_own_background(const Context& context, const NodeId& id,
           const NodeId& background) const {
         auto& children = m_document->get(id).m_children;
@@ -3805,8 +3849,8 @@ namespace {
             }
             for(auto& group :
                 get_materialized_copies(dependent, source.m_parent)) {
-              if(find_own_content(dependent, group, background).is_nil() ||
-                  !is_fitted(group)) {
+              if(find_own_content(dependent, group, background).is_nil() &&
+                  !has_placed_layer(dependent, group) || !is_fitted(group)) {
                 continue;
               }
               auto& copy = m_document->get(group).m_children.front();
@@ -11753,6 +11797,42 @@ namespace {
         }
       }
 
+      std::optional<Matrix> find_framed_place(const Context& context,
+          const NodeId& id, const NodeId& source, const NodeId& layer) const {
+        auto& node = m_document->get(id);
+        auto& children = node.m_children;
+        auto& source_children = m_document->get(source).m_children;
+        if(node.get_reference() || children.empty() ||
+            source_children.empty() || source_children.front() == layer ||
+            get_source(context, children.front()) != source_children.front() ||
+            !is_padded(id) || !is_padded(source)) {
+          return std::nullopt;
+        }
+        auto find_corner = [&] (const NodeId& id) {
+          auto& padding = find_rendered_node(*m_document, id)->get_group()->
+            m_padding->m_padding;
+          return get_transform(
+            *m_document, m_document->get(id).m_children.front()) *
+              make_translation(padding.m_left, padding.m_top);
+        };
+        auto inverse = Rellu::invert(find_corner(source));
+        if(!inverse) {
+          return std::nullopt;
+        }
+        auto offset = find_corner(id) * *inverse;
+        auto is_framed = std::any_of(
+          children.begin() + 1, children.end(), [&] (const auto& child) {
+            auto child_source = get_source(context, child);
+            return m_document->find(child_source) &&
+              is_near(get_transform(*m_document, child),
+                offset * get_transform(*m_document, child_source));
+          });
+        if(!is_framed || is_near(offset, Matrix())) {
+          return std::nullopt;
+        }
+        return offset * get_transform(*m_document, layer);
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -11921,8 +12001,13 @@ namespace {
               auto header = NodeHeader();
               header.m_id =
                 released ? released->m_node.get_id() : generate_node_id();
+              auto reference = Reference(child);
+              if(!released) {
+                reference.m_transform =
+                  find_framed_place(context, id, source, child);
+              }
               copy = m_transaction->insert(
-                id, index, std::move(header), Reference(child));
+                id, index, std::move(header), std::move(reference));
               add_copy(context, copy, child);
               if(released) {
                 keep_released(context, copy, released->m_node);
