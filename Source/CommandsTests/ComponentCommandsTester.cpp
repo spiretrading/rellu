@@ -1283,7 +1283,8 @@ TEST_SUITE("ComponentCommands") {
         std::make_unique<GroupCommand>(layers)))).get_group();
     require_undoable(history, make_instance_edit(document,
       std::vector{grouped},
-      std::make_unique<DuplicateCommand>(std::vector{grouped})));
+      std::make_unique<DuplicateCommand>(
+        std::vector{grouped}, Point(10, 0))));
     auto& children = document.get(copy).m_children;
     REQUIRE(children.size() == 2);
     REQUIRE(children.front() == grouped);
@@ -1370,6 +1371,91 @@ TEST_SUITE("ComponentCommands") {
       auto shown = document.get(copy).m_children.front();
       auto reset = resolve_node(document, shown).get_group()->m_repeat_grid;
       REQUIRE(reset->m_column_count == 2);
+    }
+  }
+
+  TEST_CASE("height_of_repeat_grid_of_own_width_follows_main") {
+    for(auto& [width, is_named] : {std::pair(2, false), std::pair(5, false),
+        std::pair(2, true), std::pair(5, true)}) {
+      CAPTURE(width);
+      CAPTURE(is_named);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto board = NodeId();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        board = transaction.append(parts.m_artboard,
+          make_header("Board", make_translation(20, 100)), Group());
+        card = transaction.append(board, make_header("Card"), Group());
+        transaction.append(
+          card, make_header("Box"), make_rectangle_shape(50, 30));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto& made = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{card})));
+      auto grid = made.get_grid();
+      auto resize = [&] (const NodeId& grid, int columns, int rows) {
+        auto& repeat =
+          *resolve_node(document, grid).get_group()->m_repeat_grid;
+        return std::make_unique<ResizeRepeatGridCommand>(grid, Size(
+          columns * (repeat.m_cell_size.m_width + repeat.m_column_spacing) -
+            repeat.m_column_spacing,
+          rows * (repeat.m_cell_size.m_height + repeat.m_row_spacing) -
+            repeat.m_row_spacing));
+      };
+      history.execute(resize(grid, 3, 1));
+      auto component = make_component(history, board);
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 300);
+      auto own = document.get(copy).m_children.front();
+      edit(history, own, resize(own, width, 1));
+      own = document.get(copy).m_children.front();
+      if(is_named) {
+        auto transaction = Transaction(document);
+        auto payload = *document.get(copy).get_group();
+        payload.m_component_instance->m_overrides.m_properties[own] =
+          {"columns", "width"};
+        transaction.replace_payload(copy, payload);
+        transaction.commit();
+        document.clear_history();
+      }
+      auto require_cells = [&] (int rows) {
+        auto& repeat = *document.get(own).get_group()->m_repeat_grid;
+        auto& main = *document.get(grid).get_group()->m_repeat_grid;
+        REQUIRE(repeat.m_column_count == width);
+        REQUIRE(repeat.m_row_count == rows);
+        REQUIRE(repeat.m_size.m_height == main.m_size.m_height);
+        auto& cells = document.get(own).m_children;
+        REQUIRE(static_cast<int>(cells.size()) == width * rows);
+        auto origin = *get_world_bounds(document, cells.front());
+        for(auto i = 0; i != width * rows; ++i) {
+          auto bounds = *get_world_bounds(document, cells[i]);
+          REQUIRE(bounds.m_x == doctest::Approx(origin.m_x + i % width *
+            (repeat.m_cell_size.m_width + repeat.m_column_spacing)));
+          REQUIRE(bounds.m_y == doctest::Approx(origin.m_y + i / width *
+            (repeat.m_cell_size.m_height + repeat.m_row_spacing)));
+          REQUIRE(bounds.get_size() == Size(50, 30));
+        }
+      };
+      require_cells(1);
+      history.execute(resize(grid, 3, 3));
+      require_cells(3);
+      history.execute(resize(grid, 4, 3));
+      require_cells(3);
+      REQUIRE(history.undo());
+      REQUIRE(history.undo());
+      require_cells(1);
+      REQUIRE(history.redo());
+      require_cells(3);
+      history.execute(resize(grid, 3, 2));
+      require_cells(2);
+      history.execute(std::make_unique<SetRepeatGridSpacingCommand>(
+        std::vector{grid}, Orientation::VERTICAL, 7));
+      require_cells(2);
+      REQUIRE(
+        document.get(own).get_group()->m_repeat_grid->m_row_spacing == 7);
     }
   }
 
@@ -1685,6 +1771,7 @@ TEST_SUITE("ComponentCommands") {
     auto copy =
       add_instance(history, component, parts.m_artboard, 200, 100);
     auto before = take_snapshot(document);
+    auto cell_constraints = get_constraints(inner);
     auto grid = repeat(inner);
     auto fixed = Constraints();
     fixed.m_is_custom = true;
@@ -1702,12 +1789,136 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_constraints(base) == stretched);
     REQUIRE(get_constraints(document.get(copy).m_children[1]) == stretched);
     auto cell = document.get(grid).m_children.front();
-    REQUIRE(get_constraints(cell) == Constraints());
+    REQUIRE(get_constraints(cell) == cell_constraints);
     auto nested = repeat(document.get(cell).m_children.front());
     REQUIRE(get_constraints(nested) == Constraints());
     REQUIRE(history.undo());
     REQUIRE(history.undo());
     REQUIRE(take_snapshot(document) == before);
+  }
+
+  TEST_CASE("constraints_of_layers_added_to_component") {
+    struct Board {
+      NodeId m_artboard;
+      NodeId m_main;
+      NodeId m_mark;
+      NodeId m_tag;
+      NodeId m_badge;
+      NodeId m_loose;
+      NodeId m_copy;
+      ComponentId m_other;
+    };
+    using Edit = std::function<std::unique_ptr<Command> (const Board& board)>;
+    auto edits = std::vector<Edit>();
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<InsertNodeCommand>("Draw", board.m_main,
+        make_header("Drawn", make_translation(70, 46)),
+        make_rectangle_shape(40, 20));
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<DuplicateCommand>(std::vector{board.m_tag});
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<ReparentCommand>(
+        std::vector{board.m_loose}, board.m_main, 2);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<GroupCommand>(
+        std::vector{board.m_tag, board.m_badge});
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<MaskCommand>(
+        std::vector{board.m_tag, board.m_badge}, board.m_badge);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<BooleanCommand>(
+        std::vector{board.m_tag, board.m_badge}, CompoundOperation::UNION);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<InsertInstanceCommand>(
+        board.m_other, board.m_main, make_translation(80, 40));
+    });
+    auto pinned = Constraints();
+    pinned.m_is_custom = true;
+    pinned.m_left = true;
+    pinned.m_top = true;
+    pinned.m_width = true;
+    pinned.m_height = true;
+    for(auto& edit : edits) {
+      auto document = Document();
+      auto board = Board();
+      board.m_artboard = build_parts(document).m_artboard;
+      auto other = document.get(board.m_artboard).m_children.front();
+      {
+        auto transaction = Transaction(document);
+        board.m_main = transaction.append(board.m_artboard,
+          make_header("Main", make_translation(20, 100)), Group());
+        transaction.append(
+          board.m_main, make_header("Bed"), make_rectangle_shape(200, 100));
+        board.m_mark = transaction.append(board.m_main,
+          make_header("Mark", make_translation(10, 10)),
+          make_rectangle_shape(40, 30));
+        board.m_tag = transaction.append(board.m_main,
+          make_header("Tag", make_translation(140, 10)),
+          make_rectangle_shape(40, 20));
+        board.m_badge = transaction.append(board.m_main,
+          make_header("Badge", make_translation(160, 20)),
+          make_rectangle_shape(30, 20));
+        board.m_loose = transaction.append(board.m_artboard,
+          make_header("Loose", make_translation(100, 140)),
+          make_rectangle_shape(40, 20));
+        transaction.commit();
+      }
+      auto history = History(document);
+      board.m_other = make_component(history, other);
+      auto component = make_component(history, board.m_main);
+      auto get_constraints = [&] (const NodeId& id) {
+        return resolve_node(document, id).m_header.m_constraints;
+      };
+      auto get_layers = [&] (const NodeId& root) {
+        auto layers = std::vector<NodeId>();
+        document.get_nodes().for_each([&] (const auto& node) {
+          if(node.get_id() != root &&
+              is_ancestor(document, root, node.get_id())) {
+            layers.push_back(node.get_id());
+          }
+        });
+        return layers;
+      };
+      REQUIRE(get_constraints(board.m_mark) == pinned);
+      auto master = document.get_resources().m_components.at(
+        component).m_master;
+      REQUIRE(get_constraints(document.get(master).m_children[1]) == pinned);
+      {
+        auto transaction = Transaction(document);
+        for(auto& id : get_layers(board.m_artboard)) {
+          auto header = document.get(id).m_header;
+          header.m_constraints = Constraints();
+          transaction.replace_header(header);
+        }
+        for(auto& id : get_layers(master)) {
+          auto header = document.get(id).m_header;
+          header.m_constraints = Constraints();
+          transaction.replace_header(header);
+        }
+        transaction.commit();
+      }
+      board.m_copy =
+        add_instance(history, component, board.m_artboard, 200, 200);
+      auto before = take_snapshot(document);
+      history.execute(edit(board));
+      REQUIRE(get_constraints(board.m_mark) == pinned);
+      REQUIRE(get_constraints(
+        document.get(board.m_copy).m_children[1]) == pinned);
+      for(auto& id : get_layers(board.m_main)) {
+        REQUIRE(get_constraints(id).m_is_custom);
+      }
+      auto after = take_snapshot(document);
+      REQUIRE(history.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(history.redo());
+      REQUIRE(take_snapshot(document) == after);
+    }
   }
 
   TEST_CASE("undone_gesture_sizes") {
@@ -1986,8 +2197,14 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(main.m_header.m_name == "Logo");
     REQUIRE(main.m_header.m_has_custom_name);
     REQUIRE(main.m_header.m_constraints.m_is_custom);
-    REQUIRE(!document.get(parts.m_rectangle).m_header.m_constraints.
-      m_is_custom);
+    auto stretched = Constraints();
+    stretched.m_is_custom = true;
+    stretched.m_left = true;
+    stretched.m_right = true;
+    stretched.m_top = true;
+    stretched.m_bottom = true;
+    REQUIRE(document.get(parts.m_rectangle).m_header.m_constraints ==
+      stretched);
     REQUIRE(get_role(document, made.get_main()).m_is_name_inherited);
     auto& component =
       document.get_resources().m_components.at(made.get_component());
@@ -7278,12 +7495,15 @@ TEST_SUITE("ComponentCommands") {
       return get_world_bounds(document, layers[1])->m_x -
         get_world_bounds(document, layers[2])->m_x;
     };
-    auto width = get_world_bounds(
-      document, document.get_children(tag)[1])->m_width;
-    REQUIRE(get_offset(tag) == doctest::Approx(10));
-    REQUIRE(get_offset(plain) == doctest::Approx(10));
-    REQUIRE(get_offset(wide) ==
-      doctest::Approx(10 * (110 - width) / (40 - width)));
+    auto get_width = [&] (const NodeId& id, int index) {
+      return get_world_bounds(
+        document, document.get_children(id)[index])->m_width;
+    };
+    for(auto& id : {tag, plain, wide}) {
+      REQUIRE(get_offset(id) == doctest::Approx(10));
+    }
+    REQUIRE(get_width(wide, 0) == doctest::Approx(get_width(tag, 0) + 70));
+    REQUIRE(get_width(wide, 1) == doctest::Approx(get_width(tag, 1) + 70));
     require_xd_form(document);
     history.undo();
     REQUIRE(take_snapshot(document) == before);
@@ -7447,7 +7667,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(*get_world_bounds(document, copy) == place);
     REQUIRE(get_icon(nested) == nested_place);
     REQUIRE(
-      get_world_bounds(document, nested)->get_size() == Size(119, 32));
+      get_world_bounds(document, nested)->get_size() == Size(119.5, 32));
   }
 
   TEST_CASE("duplicated_layer_keeps_record_of_own_changes") {
@@ -8815,6 +9035,107 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(spacing.begin()->second == 12);
     REQUIRE(std::ranges::contains(
       document.get(instance).m_children, spacing.begin()->first));
+  }
+
+  TEST_CASE("layer_of_own_width_moved_out_of_group") {
+    for(auto offset : {0, 7}) {
+      CAPTURE(offset);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto tab = NodeId();
+      auto holder = NodeId();
+      auto box = NodeId();
+      auto line = NodeId();
+      {
+        auto transaction = Transaction(document);
+        tab = transaction.append(parts.m_artboard,
+          make_header("Tab", make_translation(20, 100)), Group());
+        holder = transaction.append(
+          tab, make_header("Holder", make_translation(-20, 0)), Group());
+        box = transaction.append(
+          holder, make_header("Box", make_translation(5, 0)), Group());
+        transaction.append(box, make_header("Plate", make_translation(15, 0)),
+          make_rectangle_shape(50, 28));
+        line = transaction.append(box,
+          make_header("Line", make_translation(23, 26)),
+          make_rectangle_shape(34, 2));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, tab);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+      auto find_item = [&] {
+        return find_copy(
+          document, copy, get_master_node(document, tab, line));
+      };
+      if(offset != 0) {
+        auto group = find_copy(
+          document, copy, get_master_node(document, tab, holder));
+        edit(history, group, std::make_unique<TransformCommand>(
+          std::vector{group}, make_translation(offset, 0), "Move"));
+      }
+      edit(history, find_item(), make_bounds_command(document, find_item(),
+        Rect(0, 0, 42, 2), estimate_text_bounds));
+      auto require_place = [&] {
+        auto place = *get_world_bounds(document, find_item());
+        REQUIRE(place.m_x == doctest::Approx(208 + offset));
+        REQUIRE(place.m_y == doctest::Approx(126));
+        REQUIRE(place.m_width == doctest::Approx(42));
+        REQUIRE(place.m_height == doctest::Approx(2));
+      };
+      require_place();
+      auto transform = get_transform(document, find_item());
+      history.execute(
+        std::make_unique<ReparentCommand>(std::vector{line}, tab, 1));
+      REQUIRE(document.get(find_item()).m_parent == copy);
+      require_place();
+      REQUIRE(history.undo());
+      require_place();
+      REQUIRE(get_transform(document, find_item()) == transform);
+    }
+  }
+
+  TEST_CASE("duplicated_background_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    auto background = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 1, 5, 1), true, true);
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), group);
+      background = transaction.append(
+        menu, make_header("Panel"), make_rectangle_shape(128, 244));
+      transaction.append(menu, make_header("List", make_translation(1, 5)),
+        make_rectangle_shape(126, 234));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_panels = [&] {
+      auto panel = find_copy(
+        document, copy, get_master_node(document, menu, background));
+      return std::pair(*get_world_bounds(document, background),
+        *get_world_bounds(document, panel));
+    };
+    auto panels = get_panels();
+    REQUIRE(panels.first == Rect(20, 100, 128, 244));
+    REQUIRE(panels.second == Rect(200, 100, 128, 244));
+    auto original = *document.get(menu).get_group()->m_padding;
+    auto duplicate = history.execute(std::make_unique<DuplicateCommand>(
+      std::vector{background}))->get_selection()->front();
+    REQUIRE(get_panels() == panels);
+    REQUIRE(*get_world_bounds(document, duplicate) == panels.first);
+    REQUIRE(document.get(menu).get_group()->m_padding->m_padding == Margins());
+    REQUIRE(document.get(copy).m_children.size() == 3);
+    REQUIRE(history.undo());
+    REQUIRE(get_panels() == panels);
+    REQUIRE(*document.get(menu).get_group()->m_padding == original);
   }
 
   TEST_CASE("margin_overrides") {
@@ -19946,5 +20267,169 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(plain, false) == Rect(180, 100, 160, 20));
     REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
+  }
+
+  TEST_CASE("layers_with_own_size_converted_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto frame = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.append(
+        parts.m_group, make_header("Sheet"), make_rectangle_shape(200, 200));
+      frame = transaction.append(parts.m_group,
+        make_header("Frame", make_translation(10, 50)),
+        make_rectangle_shape(40, 20));
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(0, 0), Point(60, 0));
+      line = transaction.append(
+        parts.m_group, make_header("Line", make_translation(10, 80)), shape);
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto sized = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_layer = [&] (const NodeId& copy, const NodeId& source) {
+      for(auto& id : document.get(copy).m_children) {
+        if(find_rendered_node(document, id)->m_header.m_name ==
+            document.get(source).m_header.m_name) {
+          return id;
+        }
+      }
+      return NodeId();
+    };
+    history.execute(make_bounds_command(
+      document, get_layer(sized, frame), Rect(0, 0, 90, 50)));
+    history.execute(make_bounds_command(
+      document, get_layer(sized, line), Rect(40, 0, 20, 0)));
+    auto get_bounds = [&] (const NodeId& copy, const NodeId& source) {
+      return get_local_bounds(document, get_layer(copy, source))->m_width;
+    };
+    auto require_sizes = [&] (double width, double length, double own_width,
+        double own_length, bool is_path) {
+      REQUIRE(get_bounds(plain, frame) == width);
+      REQUIRE(get_bounds(plain, line) == length);
+      REQUIRE(get_bounds(sized, frame) == own_width);
+      REQUIRE(get_bounds(sized, line) == own_length);
+      for(auto& copy : {plain, sized}) {
+        for(auto& source : {frame, line}) {
+          REQUIRE(std::holds_alternative<PathShape>(find_rendered_node(
+            document, get_layer(copy, source))->get_shape()->m_geometry) ==
+            is_path);
+        }
+      }
+    };
+    require_sizes(40, 60, 90, 20, false);
+    history.execute(
+      std::make_unique<ConvertToPathCommand>(std::vector{frame, line}));
+    require_sizes(40, 60, 40, 60, true);
+    REQUIRE(history.undo());
+    require_sizes(40, 60, 90, 20, false);
+    REQUIRE(history.redo());
+    auto path = to_editable_path(RectangleShape(Rect(0, 0, 70, 20)));
+    history.execute(std::make_unique<SetPathCommand>(
+      "Edit Path", frame, PathShape(Shared(path), FillRule::NON_ZERO)));
+    require_sizes(70, 60, 70, 60, true);
+  }
+
+  TEST_CASE("layer_duplicated_in_main_with_wider_padding_in_nested_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Box", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(58, 14));
+      mark = transaction.append(
+        group, make_header("Mark"), make_rectangle_shape(58, 14));
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      transaction.append(
+        row, make_header("Sheet"), make_rectangle_shape(200, 60));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "Wide", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto set_state = [&] (const NodeId& copy, const StateId& state) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+    };
+    set_state(group, state);
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::ALL, 8, estimate_text_bounds));
+    set_state(group, StateId());
+    auto inner = add_instance(history, component, row, 20, 20);
+    set_state(inner, state);
+    auto outer = make_component(history, row);
+    auto copy = add_instance(history, outer, parts.m_artboard, 300, 200);
+    auto get_bounds = [&] (std::size_t layer) {
+      auto box = document.get(copy).m_children.back();
+      return *get_world_bounds(document, document.get(box).m_children[layer]);
+    };
+    auto backdrop = get_bounds(0);
+    auto place = get_bounds(1);
+    REQUIRE(backdrop.m_width == 74);
+    REQUIRE(backdrop.m_height == 30);
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{mark}));
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(1) == place);
+    REQUIRE(get_bounds(2) == place);
+    REQUIRE(history.undo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(history.redo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(2) == place);
+  }
+
+  TEST_CASE("background_around_own_place_of_nested_layer") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Window", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(100, 50));
+      transaction.append(group, make_header("Body", make_translation(0, 20)),
+        make_rectangle_shape(100, 30));
+      auto bar = transaction.append(group, make_header("Bar"), Group());
+      mark = transaction.append(bar,
+        make_header("Mark", make_translation(80, 0)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto moved = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto bar = document.get(moved).m_children.back();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{document.get(bar).m_children.front()}, Point(-10, 0)));
+    auto get_width = [&] (const NodeId& copy) {
+      return get_world_bounds(
+        document, document.get(copy).m_children.front())->m_width;
+    };
+    REQUIRE(get_width(moved) == 100);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{mark}, Point(7, 0)));
+    REQUIRE(get_width(group) == 107);
+    REQUIRE(get_width(plain) == 107);
+    REQUIRE(get_width(moved) == 100);
   }
 }

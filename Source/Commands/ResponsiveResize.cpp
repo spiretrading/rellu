@@ -699,6 +699,19 @@ namespace {
       scale->m_y > 0 && has_custom_operand(context, id, 0);
   }
 
+  bool is_free_in_main(const Document& document, const NodeId& id) {
+    for(auto current = id; !current.is_nil();
+        current = document.get(current).m_parent) {
+      auto group = resolve(document, current).get_group();
+      if(group && group->m_repeat_grid) {
+        return false;
+      } else if(auto role = get_instance_role(document.get(current))) {
+        return role->m_is_main;
+      }
+    }
+    return false;
+  }
+
   void record_node(Context& context, const NodeId& id, const Rect& bounds,
       const Rect& frame, int depth) {
     if(depth > MAXIMUM_DEPTH) {
@@ -1713,11 +1726,56 @@ Constraints Rellu::infer_scroll_group_constraints(const Document& document,
   return compute(document, id, *bounds, *frame);
 }
 
+Constraints Rellu::infer_drawn_constraints(const Document& document,
+    const NodeId& parent, Point start, const TextMeasurer& measurer) {
+  if(parent.is_nil() || !is_free_in_main(document, parent) ||
+      is_unconstrained(resolve(document, parent))) {
+    return Constraints();
+  }
+  auto context =
+    Context(&document, nullptr, &measurer, ResizeRule::RESPONSIVE);
+  auto frame = get_content_frame(context, parent);
+  auto inverse = invert(get_world_transform(document, parent));
+  if(!frame || !inverse) {
+    return Constraints();
+  }
+  auto position = inverse->map(start);
+  auto bounds = Rect(position.m_x, position.m_y, 0, 0);
+  auto shape = Node();
+  shape.m_payload = Shape();
+  auto constraints = infer(
+    shape, Constraints(), false, bounds, unite(*frame, bounds));
+  constraints.m_is_custom = true;
+  return constraints;
+}
+
 void Rellu::record_constraints(const Document& document,
     Transaction& transaction, const NodeId& id, const TextMeasurer& measurer) {
   auto context =
     Context(&document, &transaction, &measurer, ResizeRule::RESPONSIVE);
   record_subtree(context, id);
+}
+
+void Rellu::record_added_constraints(const Document& document,
+    Transaction& transaction, const TextMeasurer& measurer) {
+  auto inserted = std::unordered_set<NodeId>();
+  auto parents = std::vector<NodeId>();
+  for(auto& [id, original] : transaction.get_original_records()) {
+    auto node = document.find(id);
+    if(!node || original && original->m_parent == node->m_parent) {
+      continue;
+    } else if(!original) {
+      inserted.insert(id);
+    }
+    parents.push_back(node->m_parent);
+  }
+  auto recorded = std::unordered_set<NodeId>();
+  for(auto& parent : parents) {
+    if(!parent.is_nil() && !inserted.contains(parent) &&
+        recorded.insert(parent).second && is_free_in_main(document, parent)) {
+      record_constraints(document, transaction, parent, measurer);
+    }
+  }
 }
 
 struct ResizeMemo::State : Memo {};

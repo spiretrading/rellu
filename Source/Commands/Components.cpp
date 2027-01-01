@@ -3760,6 +3760,21 @@ namespace {
         return content == children.end() ? NodeId() : *content;
       }
 
+      bool has_placed_layer(const Context& context, const NodeId& id) const {
+        return std::ranges::any_of(
+          m_document->get(id).m_children, [&] (const auto& child) {
+            auto& node = m_document->get(child);
+            auto source = node.get_reference() ? nullptr :
+              m_document->find(get_source(context, child));
+            if(source && has_own_layout(context, child, *source)) {
+              return true;
+            }
+            auto rendered = find_rendered_node(*m_document, child);
+            return rendered && !get_instance_role(*rendered) &&
+              has_placed_layer(context, child);
+          });
+      }
+
       bool has_own_background(const Context& context, const NodeId& id,
           const NodeId& background) const {
         auto& children = m_document->get(id).m_children;
@@ -3805,8 +3820,8 @@ namespace {
             }
             for(auto& group :
                 get_materialized_copies(dependent, source.m_parent)) {
-              if(find_own_content(dependent, group, background).is_nil() ||
-                  !is_fitted(group)) {
+              if(find_own_content(dependent, group, background).is_nil() &&
+                  !has_placed_layer(dependent, group) || !is_fitted(group)) {
                 continue;
               }
               auto& copy = m_document->get(group).m_children.front();
@@ -9254,6 +9269,9 @@ namespace {
         if(!is_changed && is_set(mask, ChangeMask::TRANSFORM)) {
           note_kept(id, source);
         }
+        if(is_set(mask, ChangeMask::ROLES) && !is_emptied) {
+          is_changed = follow_grid(context, id, source) || is_changed;
+        }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
@@ -10653,6 +10671,43 @@ namespace {
         }
       }
 
+      Matrix find_former_frame(
+          const Context& context, const NodeId& parent) const {
+        auto frame = Matrix();
+        auto current = parent;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto former = find_former(current);
+          if(!former) {
+            former = m_document->find(current);
+          }
+          if(!former || current == context.m_root) {
+            break;
+          }
+          frame = find_former_transform(current) * frame;
+          current = former->m_parent;
+        }
+        return frame;
+      }
+
+      void hold_place(
+          const Context& context, const NodeId& id, const NodeId& source) {
+        index_unchanged();
+        auto former = find_former(id);
+        auto former_source = find_former(source);
+        auto parent = m_document->get(id).m_parent;
+        if(!former || !former_source ||
+            !m_document->find(former_source->m_parent) ||
+            !find_former(m_document->get(source).m_parent) ||
+            parent != context.m_root && !find_former(parent)) {
+          return;
+        }
+        auto inverse = Rellu::invert(find_former_frame(context, parent));
+        if(inverse) {
+          set_place(id, *inverse * find_former_frame(context,
+            former->m_parent) * find_former_transform(id));
+        }
+      }
+
       void follow_main_place(const Context& context,
           const std::vector<Context>& mains, const NodeId& id,
           const NodeId& moved, bool is_inside) {
@@ -10668,6 +10723,7 @@ namespace {
           !is_inside && values && !(id == moved && find_stack_axis(id)) &&
             has_own_layout(context, id, *values);
         if(id == moved && is_placed) {
+          hold_place(context, id, source);
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {
@@ -11400,11 +11456,58 @@ namespace {
         return m_former_cells;
       }
 
+      bool follow_grid(
+          const Context& context, const NodeId& id, const NodeId& source) {
+        auto group = m_document->get(id).get_group();
+        auto source_group = m_document->get(source).get_group();
+        if(!group || !group->m_repeat_grid || group->m_repeat_grid == (
+            source_group ? source_group->m_repeat_grid : std::nullopt) ||
+            m_document->get(id).m_children.empty() ||
+            !has_any(get_overridden(context, id), STRUCTURE_PROPERTIES)) {
+          return false;
+        }
+        auto cells = find_former_cells(source);
+        if(!cells) {
+          return false;
+        }
+        auto& former = *cells->m_former->get_group()->m_repeat_grid;
+        auto& current = *source_group->m_repeat_grid;
+        auto grid = *group->m_repeat_grid;
+        if(grid.m_cell_size != former.m_cell_size ||
+            grid.m_cell_size != current.m_cell_size) {
+          return false;
+        }
+        if(grid.m_column_count == former.m_column_count &&
+            is_near(grid.m_column_spacing, former.m_column_spacing) &&
+            is_near(grid.m_size.m_width, former.m_size.m_width)) {
+          grid.m_column_spacing = current.m_column_spacing;
+          grid.m_size.m_width = current.m_size.m_width;
+        }
+        if(grid.m_row_count == former.m_row_count &&
+            is_near(grid.m_row_spacing, former.m_row_spacing) &&
+            is_near(grid.m_size.m_height, former.m_size.m_height)) {
+          grid.m_row_spacing = current.m_row_spacing;
+          grid.m_size.m_height = current.m_size.m_height;
+        }
+        if(grid == *group->m_repeat_grid) {
+          return false;
+        }
+        auto payload = *group;
+        auto size = grid.m_size;
+        payload.m_repeat_grid->m_column_spacing = grid.m_column_spacing;
+        payload.m_repeat_grid->m_row_spacing = grid.m_row_spacing;
+        m_transaction->replace_payload(id, std::move(payload));
+        ResizeRepeatGridCommand(id, size).apply(*m_document, *m_transaction);
+        invalidate(context);
+        record_structure(context, id, source);
+        return true;
+      }
+
       std::size_t find_own_capacity(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto group = m_document->get(id).get_group();
-        if(!group || !group->m_repeat_grid || !contains(
-            get_overridden(context, id), "repeatGridStructure")) {
+        if(!group || !group->m_repeat_grid ||
+            !has_any(get_overridden(context, id), STRUCTURE_PROPERTIES)) {
           return std::numeric_limits<std::size_t>::max();
         }
         auto cells = find_former_cells(source);
@@ -11696,6 +11799,42 @@ namespace {
         }
       }
 
+      std::optional<Matrix> find_framed_place(const Context& context,
+          const NodeId& id, const NodeId& source, const NodeId& layer) const {
+        auto& node = m_document->get(id);
+        auto& children = node.m_children;
+        auto& source_children = m_document->get(source).m_children;
+        if(node.get_reference() || children.empty() ||
+            source_children.empty() || source_children.front() == layer ||
+            get_source(context, children.front()) != source_children.front() ||
+            !is_padded(id) || !is_padded(source)) {
+          return std::nullopt;
+        }
+        auto find_corner = [&] (const NodeId& id) {
+          auto& padding = find_rendered_node(*m_document, id)->get_group()->
+            m_padding->m_padding;
+          return get_transform(
+            *m_document, m_document->get(id).m_children.front()) *
+              make_translation(padding.m_left, padding.m_top);
+        };
+        auto inverse = Rellu::invert(find_corner(source));
+        if(!inverse) {
+          return std::nullopt;
+        }
+        auto offset = find_corner(id) * *inverse;
+        auto is_framed = std::any_of(
+          children.begin() + 1, children.end(), [&] (const auto& child) {
+            auto child_source = get_source(context, child);
+            return m_document->find(child_source) &&
+              is_near(get_transform(*m_document, child),
+                offset * get_transform(*m_document, child_source));
+          });
+        if(!is_framed || is_near(offset, Matrix())) {
+          return std::nullopt;
+        }
+        return offset * get_transform(*m_document, layer);
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -11864,8 +12003,13 @@ namespace {
               auto header = NodeHeader();
               header.m_id =
                 released ? released->m_node.get_id() : generate_node_id();
+              auto reference = Reference(child);
+              if(!released) {
+                reference.m_transform =
+                  find_framed_place(context, id, source, child);
+              }
               copy = m_transaction->insert(
-                id, index, std::move(header), Reference(child));
+                id, index, std::move(header), std::move(reference));
               add_copy(context, copy, child);
               if(released) {
                 keep_released(context, copy, released->m_node);
