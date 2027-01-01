@@ -19,6 +19,7 @@ namespace {
   constexpr auto MAXIMUM_BLANK_RENDERERS = std::size_t(6);
   constexpr auto BLANK_BUDGET_FACTOR = 4;
   constexpr auto PAGE_SLOTS = 8;
+  constexpr auto MAXIMUM_SPARE_PAGES = 1;
   constexpr auto MAXIMUM_PLACEHOLDERS = std::size_t(3);
   constexpr auto MINIMUM_MARGIN = 512;
   constexpr auto DEFAULT_BUDGET = std::chrono::milliseconds(10);
@@ -155,6 +156,13 @@ bool TileCache::is_view_complete() const {
 
 bool TileCache::is_complete() const {
   return m_is_complete;
+}
+
+std::size_t TileCache::get_page_count() const {
+  return static_cast<std::size_t>(std::count_if(m_pages.begin(),
+    m_pages.end(), [] (const auto& page) {
+      return page != nullptr;
+    }));
 }
 
 void TileCache::clear() {
@@ -481,7 +489,7 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
         m_renderers.push_back(std::make_unique<PathRenderer>());
         m_renderers.back()->initialize(
           *m_rhi, *m_descriptor, m_sample_count);
-        m_renderers.back()->share_images(*m_renderers.front());
+        m_renderers.back()->share(*m_renderers.front());
       }
       render_tiles(buffer, tiles, pixels, commands, extent,
         *m_renderers[used], background);
@@ -513,6 +521,9 @@ void TileCache::render(QRhiCommandBuffer& buffer, QRhiRenderTarget& target,
         recycle(tile->second.m_slot);
         epoch.m_tiles.erase(tile);
       }
+    }
+    if(m_is_complete && m_placeholders.empty()) {
+      release_pages();
     }
   }
   auto projection = m_rhi->clipSpaceCorrMatrix();
@@ -635,7 +646,7 @@ void TileCache::discard(Epoch& epoch) {
 
 void TileCache::recycle(int& slot) {
   if(slot >= 0) {
-    m_slots.push_back(slot);
+    m_slots.insert(slot);
     slot = -1;
   }
 }
@@ -774,16 +785,44 @@ int TileCache::allocate() {
     auto texture = std::unique_ptr<QRhiTexture>(
       m_rhi->newTexture(QRhiTexture::RGBA8, QSize(side, side)));
     create(*texture);
-    m_pages.push_back(std::move(texture));
+    auto vacancy = std::find(m_pages.begin(), m_pages.end(), nullptr);
+    if(vacancy == m_pages.end()) {
+      vacancy = m_pages.insert(vacancy, nullptr);
+    }
+    *vacancy = std::move(texture);
     auto count = (side / m_tile_size) * (side / m_tile_size);
-    auto page = static_cast<int>(m_pages.size()) - 1;
-    for(auto i = count; i-- > 0;) {
-      m_slots.push_back(page * PAGE_SLOTS * PAGE_SLOTS + i);
+    auto page = static_cast<int>(vacancy - m_pages.begin());
+    for(auto i = 0; i != count; ++i) {
+      m_slots.insert(page * PAGE_SLOTS * PAGE_SLOTS + i);
     }
   }
-  auto slot = m_slots.back();
-  m_slots.pop_back();
+  auto slot = *m_slots.begin();
+  m_slots.erase(m_slots.begin());
   return slot;
+}
+
+void TileCache::release_pages() {
+  constexpr auto SIZE = PAGE_SLOTS * PAGE_SLOTS;
+  auto spares = 0;
+  for(auto i = std::size_t(0); i != m_pages.size(); ++i) {
+    auto& page = m_pages[i];
+    if(!page) {
+      continue;
+    }
+    auto columns = page->pixelSize().width() / m_tile_size;
+    auto first = m_slots.lower_bound(static_cast<int>(i) * SIZE);
+    auto last = m_slots.lower_bound(static_cast<int>(i + 1) * SIZE);
+    if(std::distance(first, last) != columns * columns) {
+      continue;
+    }
+    ++spares;
+    if(spares > MAXIMUM_SPARE_PAGES) {
+      m_slots.erase(first, last);
+      m_bindings.erase(std::pair(page.get(), false));
+      m_bindings.erase(std::pair(page.get(), true));
+      page.release()->deleteLater();
+    }
+  }
 }
 
 QRhiTexture& TileCache::get_page(int slot) const {

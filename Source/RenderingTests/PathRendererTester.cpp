@@ -935,6 +935,52 @@ TEST_SUITE("PathRenderer") {
     require_pixel(image, 16, 8, Pixel({1, 1, 1, 1}), 1);
   }
 
+  TEST_CASE("sharing") {
+    auto host = TestRenderer();
+    auto offscreen = OffscreenRenderer(host);
+    auto& rhi = offscreen.get_rhi();
+    auto texture = std::unique_ptr<QRhiTexture>(rhi.newTexture(
+      QRhiTexture::RGBA8, QSize(8, 8), 1, QRhiTexture::RenderTarget));
+    REQUIRE(texture->create());
+    auto target = std::unique_ptr<QRhiTextureRenderTarget>(
+      rhi.newTextureRenderTarget(QRhiTextureRenderTargetDescription(
+        QRhiColorAttachment(texture.get()))));
+    auto descriptor = std::unique_ptr<QRhiRenderPassDescriptor>(
+      target->newCompatibleRenderPassDescriptor());
+    auto list = DrawList();
+    list.push_back(
+      fill(make_rectangle(Rect(0, 0, 4, 4)), make_color(0, 255, 0)));
+    auto first = PathRenderer();
+    first.initialize(rhi, *descriptor, 1);
+    auto second = PathRenderer();
+    second.initialize(rhi, *descriptor, 1);
+    second.share(first);
+    for(auto& size : {QSize(64, 64), QSize(4096, 4096), QSize(4096, 3072),
+        QSize(4096, 2048), QSize(64, 64)}) {
+      auto buffer = static_cast<QRhiCommandBuffer*>(nullptr);
+      REQUIRE(rhi.beginOffscreenFrame(&buffer) == QRhi::FrameOpSuccess);
+      auto results = std::array<QRhiReadbackResult, 2>();
+      auto draw = [&] (auto& renderer, auto& result) {
+        auto batch = rhi.nextResourceUpdateBatch();
+        renderer.prepare(*batch, to_sequence(list), Matrix(), size,
+          QRect(QPoint(0, 0), size));
+        renderer.render(*buffer, QColor(0, 0, 0, 0), batch);
+        auto readback = rhi.nextResourceUpdateBatch();
+        auto description =
+          QRhiReadbackDescription(&renderer.get_region_texture());
+        description.setRect(QRect(0, 0, 2, 2));
+        readback->readBackTexture(description, &result);
+        buffer->resourceUpdate(readback);
+        return &renderer.get_region_texture();
+      };
+      auto region = draw(first, results[0]);
+      REQUIRE(draw(second, results[1]) == region);
+      REQUIRE(rhi.endOffscreenFrame() == QRhi::FrameOpSuccess);
+      REQUIRE(results[0].data == results[1].data);
+      REQUIRE(static_cast<unsigned char>(results[0].data[1]) == 255);
+    }
+  }
+
   TEST_CASE("blur") {
     auto renderer = TestRenderer();
     auto layer = begin_layer();

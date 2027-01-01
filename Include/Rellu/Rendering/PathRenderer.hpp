@@ -46,13 +46,15 @@ namespace Rellu {
       void release();
 
       /**
-       * Keeps the textures of the images drawn together with another
-       * PathRenderer initialized with the same QRhi, so that an image drawn
-       * by both is uploaded once, with the batch of the first preparation
-       * drawing it, which must be submitted before the other draws it.
+       * Keeps the textures of the images drawn and the memory drawn in
+       * together with another PathRenderer initialized with the same QRhi, so
+       * that an image drawn by both is uploaded once, with the batch of the
+       * first preparation drawing it, which must be submitted before the
+       * other draws it. What either prepares must be drawn, and its region
+       * texture read, before the other prepares.
        * @param renderer The other PathRenderer.
        */
-      void share_images(const PathRenderer& renderer);
+      void share(const PathRenderer& renderer);
 
       /**
        * Rasterizes a draw list and records the uploads needed to draw it.
@@ -125,7 +127,8 @@ namespace Rellu {
       /**
        * Returns the RGBA8 texture that the most recently prepared region is
        * drawn to, whose top left as rendered is the region's top left pixel,
-       * valid until the next preparation.
+       * valid until the next preparation of this PathRenderer or one
+       * sharing with it.
        */
       QRhiTexture& get_region_texture() const;
 
@@ -143,8 +146,12 @@ namespace Rellu {
         std::unique_ptr<QRhiTextureRenderTarget> m_keeping;
         std::unique_ptr<QRhiRenderPassDescriptor> m_clearing_descriptor;
         std::unique_ptr<QRhiRenderPassDescriptor> m_keeping_descriptor;
-        bool m_is_used;
         std::uint64_t m_preparation;
+      };
+      struct SurfaceStore {
+        std::vector<std::unique_ptr<Surface>> m_entries;
+        std::uint64_t m_preparations = 0;
+        std::uint64_t m_releases = 0;
       };
       struct ImageTexture {
         std::weak_ptr<const QImage> m_image;
@@ -156,7 +163,7 @@ namespace Rellu {
         std::uint64_t m_uses = 0;
       };
       QRhi* m_rhi;
-      StripRasterizer m_rasterizer;
+      std::shared_ptr<StripRasterizer> m_rasterizer;
       StripScene m_scene;
       RenderPlan m_plan;
       QSize m_size;
@@ -184,11 +191,11 @@ namespace Rellu {
       std::unique_ptr<QRhiGraphicsPipeline> m_blur;
       std::map<std::tuple<QRhiTexture*, QRhiTexture*, PlanPipeline>,
         std::unique_ptr<QRhiShaderResourceBindings>> m_bindings;
-      std::vector<Surface> m_surfaces;
-      std::vector<int> m_assignments;
+      std::shared_ptr<SurfaceStore> m_surfaces;
+      std::uint64_t m_surface_releases;
+      std::vector<Surface*> m_assignments;
       std::shared_ptr<ImageStore> m_images;
       std::vector<std::shared_ptr<QRhiTexture>> m_image_textures;
-      std::uint64_t m_preparations;
       std::uint32_t m_uniform_stride;
       bool m_is_corners_uploaded;
 

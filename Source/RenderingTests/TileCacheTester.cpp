@@ -418,6 +418,29 @@ TEST_SUITE("TileCache") {
     REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
   }
 
+  TEST_CASE("page_release") {
+    auto drawing = make_drawing();
+    auto view = make_scale(1, 1);
+    auto fresh = Harness(drawing, 16, view);
+    fresh.render();
+    auto count = fresh.m_renderer.get_tiles().get_page_count();
+    auto tiled = Harness(drawing, 16, view);
+    for(auto scale : {1.0, 1.5, 2.0, 1.0}) {
+      tiled.m_renderer.set_view(make_scale(scale, scale));
+      tiled.render();
+    }
+    REQUIRE(tiled.m_renderer.get_tiles().get_page_count() > count + 2);
+    for(auto& offset : {Point(20, 10), Point(0, 0)}) {
+      tiled.m_renderer.invalidate(drawing->set_lists(
+        {drawing->get_lists()[0], make_foreground(offset)}));
+      REQUIRE(tiled.render() == Harness(drawing, 4096, view).render());
+      REQUIRE(tiled.m_renderer.get_tiles().get_page_count() <= count + 2);
+    }
+    tiled.m_renderer.set_view(make_scale(2, 2));
+    REQUIRE(tiled.render() ==
+      Harness(drawing, 4096, make_scale(2, 2)).render());
+  }
+
   TEST_CASE("prefetching") {
     auto drawing = make_drawing();
     auto view = make_translation(-40, -30) * make_scale(1.5, 1.5);
