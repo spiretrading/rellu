@@ -10706,6 +10706,9 @@ namespace {
         auto current = parent;
         for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
           auto former = find_former(current);
+          if(!former) {
+            former = m_document->find(current);
+          }
           if(!former || current == context.m_root) {
             break;
           }
