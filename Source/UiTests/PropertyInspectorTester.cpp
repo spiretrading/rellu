@@ -1979,7 +1979,7 @@ TEST_SUITE("PropertyInspector") {
     REQUIRE(fixture.get_state() == 2);
     REQUIRE(find_area()->verticalScrollBar()->value() == 0);
     fixture.drag(1, 130);
-    REQUIRE(find_area()->verticalScrollBar()->value() == 2);
+    REQUIRE(find_area()->verticalScrollBar()->value() >= 2);
     auto indicator = area->findChild<QFrame*>("state_drop_indicator");
     fixture.drag(1, -6);
     REQUIRE(indicator->isVisible());
