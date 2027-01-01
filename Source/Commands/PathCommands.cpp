@@ -306,6 +306,18 @@ namespace {
     }
   }
 
+  void unlink_instance(const Document& document, Transaction& transaction,
+      const NodeId& id) {
+    materialize_references(document, transaction, std::vector{id});
+    auto group = *document.get(id).get_group();
+    auto states = std::move(group.m_component_instance->m_states);
+    group.m_component_instance = std::nullopt;
+    transaction.replace_payload(id, std::move(group));
+    for(auto& state : states) {
+      transaction.remove(state.m_tree);
+    }
+  }
+
   CommandFactory make_boolean_factory(
       CompoundOperation operation, TextOutliner outliner) {
     return [=] (const auto& document, const auto& targets) ->
@@ -618,22 +630,22 @@ void Rellu::adopt_compound_look(
   auto header = compound->m_header;
   auto style = compound->get_shape()->m_style;
   auto adopt = [&] (this auto& self, const NodeId& id) -> void {
-    auto& node = document.get(id);
-    if(!node.get_group()) {
+    if(!document.get(id).get_group()) {
       apply_look(document, transaction, id, header, style);
       return;
     }
-    auto is_instance = get_instance_role(node) != nullptr;
-    auto adopted = node.m_header;
+    auto adopted = document.get(id).m_header;
     adopted.m_opacity = header.m_opacity;
     adopted.m_blend_mode = header.m_blend_mode;
-    if(adopted != node.m_header) {
+    if(get_instance_role(document.get(id))) {
+      unlink_instance(document, transaction, id);
+      adopted.m_opaque = OpaqueData();
+    }
+    if(adopted != document.get(id).m_header) {
       transaction.replace_header(std::move(adopted));
     }
-    if(!is_instance) {
-      for(auto& child : std::vector(document.get(id).m_children)) {
-        self(child);
-      }
+    for(auto& child : std::vector(document.get(id).m_children)) {
+      self(child);
     }
   };
   adopt(id);

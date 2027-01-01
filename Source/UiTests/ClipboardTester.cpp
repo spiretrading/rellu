@@ -1987,6 +1987,59 @@ TEST_SUITE("Clipboard") {
       style.m_fill);
   }
 
+  TEST_CASE("component_in_boolean_group") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto compound = document.get(
+      add_badge(document, ids.m_artboard)).m_children.front();
+    auto style = Style();
+    style.m_fill = SolidFill(make_color(1, 2, 3));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(compound).get_shape();
+      shape.m_style = style;
+      transaction.replace_payload(compound, shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto source = ids.m_instance;
+    auto depth = 1;
+    SUBCASE("instance") {}
+    SUBCASE("state") {
+      REQUIRE(editor.execute(std::make_unique<AddStateCommand>(
+        ids.m_component, "Hover", StateKind::HOVER)));
+    }
+    SUBCASE("nested") {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{source})));
+      source = editor.get_selection().get_primary();
+      depth = 2;
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {source}));
+    auto target = make_target({}, Rect(0, 0, 1000, 1000));
+    target.m_focus = ids.m_artboard;
+    target.m_container = compound;
+    auto before = take_snapshot(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto after = take_snapshot(document);
+    auto layer = editor.get_selection().get_primary();
+    REQUIRE(document.get(layer).m_parent == compound);
+    for(auto i = 0; i != depth; ++i) {
+      REQUIRE(document.get(layer).get_group());
+      REQUIRE(!get_instance_role(document.get(layer)));
+      REQUIRE(document.get(layer).m_children.size() == 1);
+      layer = document.get(layer).m_children.front();
+    }
+    REQUIRE(document.get(layer).get_shape());
+    REQUIRE(document.get(layer).get_shape()->m_style == style);
+    REQUIRE(get_instance_role(document.get(source)));
+    REQUIRE(editor.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(editor.redo());
+    REQUIRE(take_snapshot(document) == after);
+  }
+
   TEST_CASE("stack_paste_order") {
     for(auto orientation : {Orientation::VERTICAL, Orientation::HORIZONTAL}) {
       auto document = Document();
