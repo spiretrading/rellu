@@ -32,10 +32,10 @@ namespace Rellu {
 
   /**
    * Turns the stack layout of groups on, off or to another direction,
-   * labelled Stack. Turning it on groups the children that overlap along the
-   * direction, orders them by position, the first on top, and keeps the gaps
-   * between them as their spacing, so that nothing moves; the bottom children
-   * lying behind all others become the background.
+   * labelled Stack. Turning it on orders the visible children along the
+   * direction by position, the first on top, and keeps the gaps between
+   * them as their spacing, so that nothing moves; a padding background
+   * becomes the stack's.
    */
   class SetStackCommand : public Command {
     public:
@@ -275,12 +275,13 @@ namespace Rellu {
     const TextMeasurer& measurer);
 
   /**
-   * Returns the direction a group's visible children are lined up along, the
+   * Returns the direction a group's visible children are spread along, the
    * direction a stack made of them takes.
    * @param document The document holding the group.
    * @param id The group's id.
    * @param measurer The function measuring text.
-   * @return The direction in which the children can be told apart best.
+   * @return HORIZONTAL if the children's centers spread further across than
+   *         down, otherwise VERTICAL.
    */
   Orientation get_natural_orientation(const Document& document,
     const NodeId& id, const TextMeasurer& measurer);
