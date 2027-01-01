@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
@@ -479,6 +480,7 @@ void EditTextCommand::apply(
       header.m_name = *m_name;
     }
     transaction.append(m_insertion->m_parent, std::move(header), *m_text);
+    adopt_compound_look(document, transaction, m_id);
     return;
   }
   if(!node || !node->get_text()) {
@@ -589,7 +591,7 @@ bool SetTextStyleCommand::merge(const Command& command) {
   if(!style || style->m_nodes != m_nodes || style->m_range != m_range) {
     return false;
   }
-  combine(m_edit, style->m_edit);
+  ::combine(m_edit, style->m_edit);
   return true;
 }
 

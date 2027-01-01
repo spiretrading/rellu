@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <QAbstractProxyModel>
@@ -32,6 +34,7 @@
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Ui/ContextMenus.hpp"
 #include "Rellu/Ui/LayersPanel.hpp"
@@ -567,6 +570,41 @@ namespace {
 
   ResultsModel& get_results_model(QAbstractProxyModel& model) {
     return static_cast<ResultsModel&>(model);
+  }
+
+  std::vector<NodeId> combine_rows(const Document& document,
+      const Selection& selection, const std::vector<NodeId>& rows,
+      const NodeId& current) {
+    if(rows.empty()) {
+      return rows;
+    }
+    auto parent = document.get(rows.front()).m_parent;
+    if(!parent.is_nil() && !is_shown_as_repeat_grid(document, parent) &&
+        std::ranges::all_of(rows, [&] (const auto& id) {
+          return document.get(id).m_parent == parent;
+        })) {
+      return rows;
+    }
+    auto added = std::unordered_set<NodeId>(rows.begin(), rows.end());
+    auto ordered = std::vector<NodeId>();
+    for(auto& id : selection.get_nodes()) {
+      if(added.erase(id)) {
+        ordered.push_back(id);
+      }
+    }
+    if(added.empty()) {
+      return rows;
+    }
+    auto is_range = added.size() > 1;
+    if(added.erase(current)) {
+      ordered.push_back(current);
+    }
+    for(auto& id : rows) {
+      if(added.contains(id)) {
+        ordered.push_back(id);
+      }
+    }
+    return combine_selection(document, ordered, is_range);
   }
 }
 
@@ -1336,6 +1374,8 @@ void LayersPanel::synchronize() {
 QModelIndex LayersPanel::select_rows() {
   auto& selection = m_editor->get_selection();
   auto items = QItemSelection();
+  auto first = QModelIndex();
+  auto last = QModelIndex();
   for(auto& id : selection.get_nodes()) {
     auto index = m_model->find(id);
     if(!index.isValid()) {
@@ -1345,7 +1385,17 @@ QModelIndex LayersPanel::select_rows() {
         parent = parent.parent()) {
       m_view->expand(parent);
     }
-    items.select(index, index);
+    if(!last.isValid() || index.row() != last.row() + 1 ||
+        index.parent() != last.parent()) {
+      if(first.isValid()) {
+        items.select(first, last);
+      }
+      first = index;
+    }
+    last = index;
+  }
+  if(first.isValid()) {
+    items.select(first, last);
   }
   auto model = m_view->selectionModel();
   model->select(items,
@@ -1422,7 +1472,18 @@ void LayersPanel::on_selection() {
     if(primary == LayersModel::PASTEBOARD) {
       primary = NodeId();
     }
+    auto selection = combine_rows(
+      m_editor->get_document(), m_editor->get_selection(), nodes, primary);
     auto guard = Guard(m_is_synchronizing);
+    if(selection != nodes && std::unordered_set<NodeId>(
+        selection.begin(), selection.end()) !=
+        std::unordered_set<NodeId>(nodes.begin(), nodes.end())) {
+      nodes = std::move(selection);
+      m_editor->get_selection().select(nodes);
+      m_editor->get_context().enclose(nodes);
+      on_current(select_rows());
+      return;
+    }
     auto pasteboard =
       QPersistentModelIndex(m_model->find(LayersModel::PASTEBOARD));
     auto is_pasteboard_selected = nodes.empty() && pasteboard.isValid() &&

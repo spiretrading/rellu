@@ -1691,11 +1691,14 @@ class Clipboard::PasteCommand : public Command {
       if(auto frame = get_frame(document, container)) {
         region = *frame;
       }
-      if((m_content->m_is_image || m_content->m_is_sequenced) &&
-          is_in_cell(document, m_target.m_container)) {
-        container = m_target.m_container;
-        region = get_world_bounds(
-          document, container, BoundsType::GEOMETRY, get_measurer());
+      if(is_in_cell(document, m_target.m_container)) {
+        if(m_content->m_is_image || m_content->m_is_sequenced) {
+          container = m_target.m_container;
+        } else {
+          container = NodeId();
+        }
+        region = get_world_bounds(document, m_target.m_container,
+          BoundsType::GEOMETRY, get_measurer());
         if(!region || !overlaps_view(m_target.m_view, *region)) {
           placement.m_container = NodeId();
         }

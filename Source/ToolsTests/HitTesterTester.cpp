@@ -147,6 +147,31 @@ TEST_SUITE("HitTester") {
     REQUIRE(tester.hit(Point(135, 135), 0) == top);
   }
 
+  TEST_CASE("boolean_groups") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = add_artboard(transaction, Rect(0, 0, 200, 200));
+    auto shape = make_rectangle_shape(40, 40);
+    shape.m_geometry = CompoundShape(
+      CompoundOperation::SUBTRACT, Shared(make_rectangle(Rect(0, 0, 40, 40))));
+    auto compound = transaction.append(
+      artboard, make_header("Subtract", make_translation(20, 20)), shape);
+    auto bottom = add_rectangle(transaction, compound, Rect(0, 0, 60, 40));
+    auto top = add_rectangle(transaction, compound, Rect(40, 0, 20, 40));
+    transaction.commit();
+    auto tester = HitTester(document);
+    REQUIRE(tester.hit(Point(30, 30), 0) == bottom);
+    REQUIRE(tester.hit_all(Point(30, 30), 0) == std::vector{bottom});
+    REQUIRE(tester.hit(Point(70, 30), 0) == artboard);
+    REQUIRE(tester.hit(Point(61, 30), 2) == top);
+    REQUIRE(tester.hit_all(Point(61, 30), 2) == std::vector{top, bottom});
+    edit_header(document, bottom, [] (auto& header) {
+      header.m_is_locked = true;
+    });
+    REQUIRE(tester.hit(Point(30, 30), 0) == compound);
+    REQUIRE(tester.hit(Point(30, 30), 0, true) == bottom);
+  }
+
   TEST_CASE("hidden") {
     auto document = Document();
     auto transaction = Transaction(document);

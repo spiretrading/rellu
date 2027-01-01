@@ -5,6 +5,7 @@
 #include "Rellu/Commands/ArtboardPlacement.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 
 using namespace Rellu;
 
@@ -93,6 +94,7 @@ void InsertNodeCommand::apply(
   }
   materialize_reference(document, transaction, m_parent);
   transaction.append(m_parent, m_header, m_payload);
+  adopt_compound_look(document, transaction, m_header.m_id);
 }
 
 bool InsertNodeCommand::merge(const Command& command) {
