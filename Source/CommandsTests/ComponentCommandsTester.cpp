@@ -15693,6 +15693,63 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("last_item_shown_in_nested_copy_of_hidden_stack") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::HORIZONTAL);
+      list = transaction.append(card, make_header("List"), payload);
+      for(auto i = 2; i >= 0; --i) {
+        auto item = transaction.append(list,
+          make_header("Item", make_translation(50 * i, 0)),
+          make_rectangle_shape(40, 24));
+        if(i == 2) {
+          last = item;
+        } else {
+          payload.m_stack->m_spacing.emplace(item, 10);
+        }
+      }
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{last}, false));
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{list}, false));
+    auto inner = add_instance(history, component, parts.m_artboard, 300, 0);
+    auto outer = make_component(history, inner);
+    auto copy = document.get(add_instance(
+      history, outer, parts.m_artboard, 0, 300)).m_children.front();
+    auto stack = document.get(copy).m_children.front();
+    history.execute(make_instance_edit(document, std::vector{stack},
+      std::make_unique<SetVisibilityCommand>(std::vector{stack}, true)));
+    auto require_places = [&] {
+      auto& children = document.get(stack).m_children;
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        REQUIRE(get_transform(document, children[i]).m_tx ==
+          doctest::Approx(50 * (2 - static_cast<double>(i))));
+      }
+    };
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{last}, true));
+    require_places();
+    REQUIRE(history.undo());
+    REQUIRE(history.redo());
+    require_places();
+  }
+
   TEST_CASE("stack_item_with_all_contents_hidden") {
     for(auto is_grid : {false, true}) {
       CAPTURE(is_grid);
