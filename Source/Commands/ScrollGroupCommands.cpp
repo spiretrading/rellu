@@ -417,6 +417,43 @@ namespace {
     return get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
   }
 
+  bool is_divisible(const Node& node) {
+    auto group = node.get_group();
+    return group && !group->m_repeat_grid && !group->m_scroll_group &&
+      !get_instance_role(node);
+  }
+
+  Rect exclude_layers(const Document& document, const NodeId& container,
+      const NodeId& id, const Rect& target, Axes axes,
+      const TextMeasurer& measurer, int depth) {
+    auto& node = document.get(id);
+    if(depth == MAXIMUM_DEPTH || !is_divisible(node)) {
+      if(auto obstacle = get_obstacle(document, container, id, measurer)) {
+        return exclude(target, *obstacle, axes);
+      }
+      return target;
+    } else if(!node.m_header.m_is_visible) {
+      return target;
+    }
+    auto remainder = target;
+    for(auto child = node.m_children.rbegin();
+        child != node.m_children.rend(); ++child) {
+      remainder = exclude_layers(
+        document, id, *child, remainder, axes, measurer, depth + 1);
+    }
+    return remainder;
+  }
+
+  NodeId find_outermost_instance(const Document& document, const NodeId& id) {
+    auto outermost = NodeId();
+    for(auto instance = find_instance(document, id); !instance.is_nil();
+        instance = find_instance(
+          document, document.get(instance).m_parent)) {
+      outermost = instance;
+    }
+    return outermost;
+  }
+
   Rect crop_target(const Document& document, const NodeId& id,
       const Rect& bounds, Axes axes, const TextMeasurer& measurer) {
     auto target = bounds;
@@ -433,7 +470,10 @@ namespace {
           std::min(target.get_bottom(), frame.get_bottom()) - top);
       }
     }
-    auto child = id;
+    auto child = find_outermost_instance(document, id);
+    if(child.is_nil()) {
+      child = id;
+    }
     for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
       auto parent = document.get(child).m_parent;
       if(parent.is_nil() && !document.is_on_canvas(child)) {
@@ -442,9 +482,8 @@ namespace {
       auto& siblings = document.get_children(parent);
       for(auto sibling = siblings.rbegin();
           sibling != siblings.rend() && *sibling != child; ++sibling) {
-        if(auto obstacle = get_obstacle(document, parent, *sibling, measurer)) {
-          target = exclude(target, *obstacle, axes);
-        }
+        target = exclude_layers(
+          document, parent, *sibling, target, axes, measurer, 0);
       }
       if(parent.is_nil()) {
         break;
