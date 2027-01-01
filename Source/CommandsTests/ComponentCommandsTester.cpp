@@ -9199,6 +9199,56 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(*document.get(menu).get_group()->m_padding == original);
   }
 
+  TEST_CASE("grouped_background_in_main_with_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 1, 5, 1), true, true);
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), group);
+      auto background = transaction.append(menu, make_header("Panel"), Group());
+      transaction.append(
+        background, make_header("Box"), make_rectangle_shape(128, 244));
+      item = transaction.append(menu,
+        make_header("Item", make_translation(1, 5)),
+        make_rectangle_shape(126, 234));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 400, 100);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Open", StateKind::NEW));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{menu}, StateId()));
+    auto require_width = [&] (double width) {
+      auto get_child = [&] (const NodeId& id) {
+        return document.get_children(id).front();
+      };
+      for(auto& instance : {menu, copy}) {
+        auto place = *get_world_bounds(document, instance);
+        REQUIRE(*get_world_bounds(document, get_child(instance)) == place);
+        REQUIRE(*get_world_bounds(
+          document, get_child(get_child(instance))) == place);
+        REQUIRE(place.m_width == doctest::Approx(width));
+        REQUIRE(place.m_height == doctest::Approx(244));
+      }
+    };
+    require_width(128);
+    edit(history, item, make_bounds_command(
+      document, item, Rect(1, 5, 156, 234), estimate_text_bounds));
+    require_width(158);
+    REQUIRE(history.undo());
+    require_width(128);
+    REQUIRE(history.redo());
+    require_width(158);
+  }
+
   TEST_CASE("margin_overrides") {
     auto document = Document();
     auto group = NodeId();

@@ -100,6 +100,9 @@ namespace {
     const NodeId& id, const Matrix& transform, Matrix local, Matrix composed,
     const TextMeasurer& measurer);
 
+  void own_transform(const Document& document, Transaction& transaction,
+    const NodeId& id);
+
   bool is_point_text(const Node& node) {
     auto text = node.get_text();
     return text && std::holds_alternative<PositionedFrame>(text->m_frame);
@@ -296,6 +299,7 @@ namespace {
       auto transform = get_transform(document, child);
       auto composed = reflection * transform;
       if(auto inverse = invert(transform)) {
+        own_transform(document, transaction, child);
         reshape(document, transaction, child, transform,
           *inverse * reflection * transform, composed, measurer);
       } else {
@@ -359,6 +363,7 @@ namespace {
       auto transform = get_transform(document, child);
       auto composed = matrix * transform;
       if(auto inverse = invert(transform)) {
+        own_transform(document, transaction, child);
         reshape(document, transaction, child, transform,
           *inverse * matrix * transform, composed, measurer);
       } else {
