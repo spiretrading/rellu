@@ -1,4 +1,7 @@
 #include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <unordered_map>
 #include <variant>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
@@ -35,60 +38,226 @@ namespace {
     return parent && parent->get_group() && parent->get_group()->m_stack;
   }
 
-  NodeId find_boundary(const Document& document, const NodeId& id) {
-    auto current = document.get(id).m_parent;
-    while(!current.is_nil() && !is_boundary(document, current)) {
-      current = document.get(current).m_parent;
+  class SelectionBuilder {
+    public:
+      SelectionBuilder(
+        const Document& document, const std::vector<NodeId>& nodes);
+
+      bool is_appendable(const NodeId& id);
+      void add(const NodeId& id);
+      std::vector<NodeId> get_nodes() const;
+      std::size_t get_size() const;
+
+    private:
+      const Document* m_document;
+      std::vector<NodeId> m_nodes;
+      std::size_t m_first;
+      std::unordered_map<NodeId, std::size_t> m_positions;
+      std::unordered_map<NodeId, std::size_t> m_counts;
+      std::unordered_map<NodeId, NodeId> m_boundaries;
+
+      const NodeId& get_first();
+      NodeId find_boundary(const NodeId& id);
+      bool is_artboard(const NodeId& id) const;
+      bool is_sibling_cell(const NodeId& id);
+      void append(const NodeId& id);
+      void remove(const NodeId& id);
+      void remove_related(const NodeId& id);
+      void reset(const NodeId& id);
+  };
+
+  SelectionBuilder::SelectionBuilder(
+      const Document& document, const std::vector<NodeId>& nodes)
+      : m_document(&document),
+        m_first(0) {
+    for(auto& node : nodes) {
+      append(node);
+    }
+  }
+
+  bool SelectionBuilder::is_appendable(const NodeId& id) {
+    if(m_positions.empty() || m_positions.contains(id) ||
+        m_counts.contains(id)) {
+      return false;
+    }
+    auto ancestor = m_document->get(id).m_parent;
+    while(!ancestor.is_nil()) {
+      if(m_positions.contains(ancestor)) {
+        return false;
+      }
+      ancestor = m_document->get(ancestor).m_parent;
+    }
+    auto first = get_first();
+    return is_artboard(first) == is_artboard(id) &&
+      find_boundary(first) == find_boundary(id) && !is_sibling_cell(id);
+  }
+
+  void SelectionBuilder::add(const NodeId& id) {
+    if(m_positions.contains(id)) {
+      return;
+    }
+    if(m_positions.empty() || is_artboard(get_first()) != is_artboard(id)) {
+      reset(id);
+      return;
+    }
+    remove_related(id);
+    if(m_positions.empty()) {
+      append(id);
+      return;
+    }
+    auto outer = NodeId();
+    auto current = find_boundary(get_first());
+    auto boundary = find_boundary(id);
+    while(!boundary.is_nil() && boundary != current && (current.is_nil() ||
+        !is_ancestor(*m_document, boundary, current))) {
+      outer = boundary;
+      boundary = find_boundary(boundary);
+    }
+    while(current != boundary) {
+      reset(current);
+      current = find_boundary(current);
+    }
+    if(outer.is_nil()) {
+      outer = id;
+    }
+    if(is_sibling_cell(outer)) {
+      reset(m_document->get(outer).m_parent);
+    } else {
+      append(outer);
+    }
+  }
+
+  std::vector<NodeId> SelectionBuilder::get_nodes() const {
+    auto nodes = std::vector<NodeId>();
+    nodes.reserve(m_positions.size());
+    std::ranges::copy_if(m_nodes, std::back_inserter(nodes),
+      [] (const auto& node) { return !node.is_nil(); });
+    return nodes;
+  }
+
+  std::size_t SelectionBuilder::get_size() const {
+    return m_positions.size();
+  }
+
+  const NodeId& SelectionBuilder::get_first() {
+    while(m_nodes[m_first].is_nil()) {
+      ++m_first;
+    }
+    return m_nodes[m_first];
+  }
+
+  NodeId SelectionBuilder::find_boundary(const NodeId& id) {
+    auto path = std::vector<NodeId>();
+    auto current = m_document->get(id).m_parent;
+    while(!current.is_nil()) {
+      auto known = m_boundaries.find(current);
+      if(known != m_boundaries.end()) {
+        current = known->second;
+        break;
+      }
+      path.push_back(current);
+      if(is_boundary(*m_document, current)) {
+        break;
+      }
+      current = m_document->get(current).m_parent;
+    }
+    for(auto& container : path) {
+      m_boundaries.emplace(container, current);
     }
     return current;
+  }
+
+  bool SelectionBuilder::is_artboard(const NodeId& id) const {
+    return m_document->get(id).get_artboard() != nullptr;
+  }
+
+  bool SelectionBuilder::is_sibling_cell(const NodeId& id) {
+    return m_document->get(id).m_parent ==
+      m_document->get(get_first()).m_parent && is_cell(*m_document, id);
+  }
+
+  void SelectionBuilder::append(const NodeId& id) {
+    if(!m_positions.emplace(id, m_nodes.size()).second) {
+      return;
+    }
+    m_nodes.push_back(id);
+    auto ancestor = m_document->get(id).m_parent;
+    while(!ancestor.is_nil()) {
+      ++m_counts[ancestor];
+      ancestor = m_document->get(ancestor).m_parent;
+    }
+  }
+
+  void SelectionBuilder::remove(const NodeId& id) {
+    auto position = m_positions.find(id);
+    m_nodes[position->second] = NodeId();
+    m_positions.erase(position);
+    auto ancestor = m_document->get(id).m_parent;
+    while(!ancestor.is_nil()) {
+      auto count = m_counts.find(ancestor);
+      --count->second;
+      if(count->second == 0) {
+        m_counts.erase(count);
+      }
+      ancestor = m_document->get(ancestor).m_parent;
+    }
+  }
+
+  void SelectionBuilder::remove_related(const NodeId& id) {
+    auto ancestor = m_document->get(id).m_parent;
+    while(!ancestor.is_nil()) {
+      if(m_positions.contains(ancestor)) {
+        remove(ancestor);
+      }
+      ancestor = m_document->get(ancestor).m_parent;
+    }
+    auto pending = std::vector{id};
+    while(!pending.empty()) {
+      auto container = pending.back();
+      pending.pop_back();
+      if(!m_counts.contains(container)) {
+        continue;
+      }
+      for(auto& child : m_document->get_children(container)) {
+        if(m_positions.contains(child)) {
+          remove(child);
+        }
+        pending.push_back(child);
+      }
+    }
+  }
+
+  void SelectionBuilder::reset(const NodeId& id) {
+    m_nodes.clear();
+    m_first = 0;
+    m_positions.clear();
+    m_counts.clear();
+    append(id);
   }
 }
 
 std::vector<NodeId> Rellu::extend_selection(const Document& document,
     const std::vector<NodeId>& nodes, const NodeId& id) {
-  if(std::ranges::contains(nodes, id)) {
-    return nodes;
-  }
-  auto is_artboard = [&] (const auto& id) {
-    return static_cast<bool>(document.get(id).get_artboard());
-  };
-  auto selection = nodes;
-  if(!selection.empty() && is_artboard(selection.front()) != is_artboard(id)) {
-    selection.clear();
-  }
-  std::erase_if(selection, [&] (const auto& node) {
-    return is_ancestor(document, id, node) || is_ancestor(document, node, id);
-  });
-  if(selection.empty()) {
-    return std::vector{id};
-  }
-  auto outer = NodeId();
-  auto current = find_boundary(document, selection.front());
-  auto boundary = find_boundary(document, id);
-  while(!boundary.is_nil() && boundary != current && (current.is_nil() ||
-      !is_ancestor(document, boundary, current))) {
-    outer = boundary;
-    boundary = find_boundary(document, boundary);
-  }
-  while(current != boundary) {
-    selection = std::vector{current};
-    current = find_boundary(document, current);
-  }
-  if(outer.is_nil()) {
-    if(is_cell(document, id) && document.get(id).m_parent ==
-        document.get(selection.front()).m_parent) {
-      return std::vector{document.get(id).m_parent};
-    }
-    selection.push_back(id);
-  } else {
-    if(!std::ranges::contains(selection, outer)) {
-      selection.push_back(outer);
-    }
-    if(is_cell(document, selection.back())) {
-      return std::vector{document.get(selection.back()).m_parent};
+  auto builder = SelectionBuilder(document, nodes);
+  builder.add(id);
+  return builder.get_nodes();
+}
+
+std::vector<NodeId> Rellu::combine_selection(const Document& document,
+    const std::vector<NodeId>& nodes, bool is_range) {
+  auto builder = SelectionBuilder(document, {});
+  for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+    if(i < 2 || !is_range || builder.is_appendable(nodes[i])) {
+      builder.add(nodes[i]);
+    } else if(builder.get_size() == 1) {
+      auto extended =
+        extend_selection(document, builder.get_nodes(), nodes[i]);
+      if(extended.size() == 2 && extended.back() == nodes[i]) {
+        builder.add(nodes[i]);
+      }
     }
   }
-  return selection;
+  return builder.get_nodes();
 }
 
 Selection::Selection(Document& document)

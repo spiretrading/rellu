@@ -190,6 +190,42 @@ TEST_SUITE("Selection") {
       std::vector{first, second});
   }
 
+  TEST_CASE("combine_selection") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto add = [&] (const NodeId& parent, const Payload& payload) {
+      return transaction.append(parent, make_header("Layer"), payload);
+    };
+    auto instance = Group();
+    instance.m_component_instance = ComponentInstance();
+    auto first = add(NodeId(), make_rectangle_shape(10, 10));
+    auto group = add(NodeId(), Group());
+    auto inner = add(group, make_rectangle_shape(10, 10));
+    auto outer = add(NodeId(), instance);
+    auto layer = add(outer, make_rectangle_shape(10, 10));
+    auto sibling = add(outer, make_rectangle_shape(10, 10));
+    auto last = add(NodeId(), make_rectangle_shape(10, 10));
+    transaction.commit();
+    auto combine = [&] (const std::vector<NodeId>& nodes, bool is_range) {
+      return combine_selection(document, nodes, is_range);
+    };
+    REQUIRE(combine({}, false).empty());
+    REQUIRE(combine({first}, true) == std::vector{first});
+    auto range = std::vector{first, last, group, inner, layer, outer, sibling};
+    REQUIRE(combine(range, true) == std::vector{first, last, group, outer});
+    REQUIRE(combine(range, false) == std::vector{first, last, inner, outer});
+    REQUIRE(combine({layer, sibling, first}, true) ==
+      std::vector{layer, sibling});
+    REQUIRE(combine({layer, sibling, first}, false) ==
+      std::vector{outer, first});
+    REQUIRE(combine({group, inner, first}, true) == std::vector{inner, first});
+    auto nodes = std::vector<NodeId>();
+    for(auto& id : range) {
+      nodes = extend_selection(document, nodes, id);
+    }
+    REQUIRE(combine(range, false) == nodes);
+  }
+
   TEST_CASE("select_all") {
     auto document = Document();
     auto scene = build_scene(document);

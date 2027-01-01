@@ -26,6 +26,17 @@ namespace Rellu {
     const std::vector<NodeId>& nodes, const NodeId& id);
 
   /**
+   * Selects nodes one after another under the rules of extend_selection.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes to select, in the order they are added.
+   * @param is_range Whether the nodes are a range, whose nodes after the
+   *        first two are left out where adding them would replace others.
+   * @return The nodes selected.
+   */
+  std::vector<NodeId> combine_selection(const Document& document,
+    const std::vector<NodeId>& nodes, bool is_range);
+
+  /**
    * The ordered set of selected nodes of a document, with a primary node
    * anchoring range selection. Nodes removed from the document leave the
    * selection, and the primary node passes to the most recently selected

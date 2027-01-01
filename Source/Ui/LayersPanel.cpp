@@ -604,15 +604,7 @@ namespace {
         ordered.push_back(id);
       }
     }
-    auto combined = std::vector<NodeId>();
-    for(auto i = std::size_t(0); i != ordered.size(); ++i) {
-      auto extended = extend_selection(document, combined, ordered[i]);
-      if(i < 2 || !is_range || extended.size() == combined.size() + 1 &&
-          extended.back() == ordered[i]) {
-        combined = std::move(extended);
-      }
-    }
-    return combined;
+    return combine_selection(document, ordered, is_range);
   }
 }
 
@@ -1382,6 +1374,8 @@ void LayersPanel::synchronize() {
 QModelIndex LayersPanel::select_rows() {
   auto& selection = m_editor->get_selection();
   auto items = QItemSelection();
+  auto first = QModelIndex();
+  auto last = QModelIndex();
   for(auto& id : selection.get_nodes()) {
     auto index = m_model->find(id);
     if(!index.isValid()) {
@@ -1391,7 +1385,17 @@ QModelIndex LayersPanel::select_rows() {
         parent = parent.parent()) {
       m_view->expand(parent);
     }
-    items.select(index, index);
+    if(!last.isValid() || index.row() != last.row() + 1 ||
+        index.parent() != last.parent()) {
+      if(first.isValid()) {
+        items.select(first, last);
+      }
+      first = index;
+    }
+    last = index;
+  }
+  if(first.isValid()) {
+    items.select(first, last);
   }
   auto model = m_view->selectionModel();
   model->select(items,
@@ -1471,7 +1475,9 @@ void LayersPanel::on_selection() {
     auto selection = combine_rows(
       m_editor->get_document(), m_editor->get_selection(), nodes, primary);
     auto guard = Guard(m_is_synchronizing);
-    if(!std::ranges::is_permutation(selection, nodes)) {
+    if(selection != nodes && std::unordered_set<NodeId>(
+        selection.begin(), selection.end()) !=
+        std::unordered_set<NodeId>(nodes.begin(), nodes.end())) {
       nodes = std::move(selection);
       m_editor->get_selection().select(nodes);
       m_editor->get_context().enclose(nodes);
