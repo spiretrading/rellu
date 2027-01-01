@@ -339,8 +339,8 @@ TEST_SUITE("StackCommands") {
     history.execute(std::make_unique<SetPaddingCommand>(
       std::vector{group}, true, estimate_text_bounds));
     REQUIRE(history.get_undo_label() == "Padding");
-    REQUIRE(get_padding(document, group) == Margins(10, 160, 190, 0));
-    require_frame(document, background, Rect(-5, 0, 305, 300));
+    REQUIRE(get_padding(document, group) == Margins(10, 160, 190, -5));
+    require_frame(document, background, Rect(0, 0, 300, 300));
     history.execute(std::make_unique<SetPaddingValueCommand>(
       std::vector{group}, PaddingSide::ALL, 10, estimate_text_bounds));
     REQUIRE(get_padding(document, group) == Margins(10, 10, 10, 10));
@@ -366,6 +366,27 @@ TEST_SUITE("StackCommands") {
       std::vector{group}, false, estimate_text_bounds));
     REQUIRE(!get_padding(document, group));
     REQUIRE(!get_group(document, group).m_padding);
+  }
+
+  TEST_CASE("padding_of_background_smaller_than_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto arrow = transaction.append(group,
+      make_header("Arrow", make_translation(9, 5)),
+      make_rectangle_shape(6, 6));
+    auto area = transaction.append(
+      group, make_header("Area"), make_rectangle_shape(25, 16));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto& padding = *get_group(document, group).m_padding;
+    REQUIRE(padding.m_has_background);
+    REQUIRE(padding.m_padding == Margins(-5, -10, -5, -9));
+    require_frame(document, arrow, Rect(9, 5, 6, 6));
+    require_frame(document, area, Rect(0, 0, 25, 16));
   }
 
   TEST_CASE("content_aware_padding") {
