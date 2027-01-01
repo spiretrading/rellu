@@ -1592,6 +1592,66 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(take_snapshot(document) == before);
   }
 
+  TEST_CASE("kept_sizes_around_edited_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    auto bar = NodeId();
+    auto dot = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      bar = transaction.append(
+        icon, make_header("Bar"), make_rectangle_shape(20, 9));
+      dot = transaction.append(
+        icon, make_header("Dot", make_translation(2, 2)),
+        make_rectangle_shape(5, 5));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    add_instance(history, inner, parts.m_group, 2, 2);
+    auto outer = make_component(history, parts.m_group);
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 2; ++i) {
+      copies.push_back(
+        add_instance(history, outer, parts.m_artboard, 200, 60 * i));
+    }
+    {
+      auto transaction = Transaction(document);
+      auto component = document.get_resources().m_components.at(outer);
+      component.m_size.m_height += 2;
+      transaction.replace_component(component);
+      for(auto& id : {parts.m_group, copies[0], copies[1]}) {
+        auto group = *document.get(id).get_group();
+        group.m_component_instance->m_size.m_height += 2;
+        transaction.replace_payload(id, std::move(group));
+      }
+      auto group = *document.get(copies[1]).get_group();
+      group.m_component_instance->m_size.m_height += 40;
+      group.m_component_instance->m_overflow.m_bottom = 40;
+      transaction.replace_payload(copies[1], std::move(group));
+      transaction.commit();
+    }
+    auto get_sizes = [&] {
+      auto sizes = std::vector({std::pair(
+        document.get_resources().m_components.at(outer).m_size, Margins())});
+      for(auto& id : {parts.m_group, copies[0], copies[1]}) {
+        auto& role = get_role(document, id);
+        sizes.emplace_back(role.m_size, role.m_overflow);
+      }
+      return sizes;
+    };
+    auto sizes = get_sizes();
+    edit(history, bar, std::make_unique<TranslateCommand>(
+      std::vector{bar}, Point(4, 3)));
+    REQUIRE(get_role(document, icon).m_size == Size(22, 10));
+    REQUIRE(get_sizes() == sizes);
+    edit(history, dot, std::make_unique<DeleteCommand>(std::vector{dot}));
+    REQUIRE(get_role(document, icon).m_size == Size(20, 9));
+    REQUIRE(get_sizes() == sizes);
+  }
+
   TEST_CASE("constraints_of_grid_made_in_component") {
     auto document = Document();
     auto parts = build_parts(document);
