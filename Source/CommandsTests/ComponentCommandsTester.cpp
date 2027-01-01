@@ -20382,6 +20382,49 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
   }
 
+  TEST_CASE("line_of_own_length_flipped_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto pointer = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      pointer = transaction.append(
+        parts.m_group, make_header("Pointer", make_translation(10, 40)),
+        Group());
+      transaction.append(pointer, make_header("Dot", make_translation(0, -5)),
+        make_rectangle_shape(10, 10));
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(60, 0), Point(0, 0));
+      line = transaction.append(
+        pointer, make_header("Line", make_translation(4, 0)), shape);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto sized = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_line = [&] (const NodeId& copy) {
+      return find_copy(document, copy,
+        get_master_node(document, parts.m_group, line));
+    };
+    edit(history, get_line(sized), make_bounds_command(
+      document, get_line(sized), Rect(0, 0, 20, 0), estimate_text_bounds));
+    auto place = *get_world_bounds(document, get_line(sized));
+    REQUIRE(place.m_width == 20);
+    auto previous = *get_world_bounds(document, get_line(plain));
+    REQUIRE(previous.m_width == 60);
+    edit(history, pointer, make_flip_command(document, {pointer}, true));
+    REQUIRE(*get_world_bounds(document, get_line(sized)) == place);
+    auto flipped = *get_world_bounds(document, get_line(plain));
+    REQUIRE(flipped.m_width == 60);
+    REQUIRE(flipped.m_x == doctest::Approx(previous.m_x - 4));
+    REQUIRE(history.undo());
+    REQUIRE(*get_world_bounds(document, get_line(sized)) == place);
+    REQUIRE(*get_world_bounds(document, get_line(plain)) == previous);
+  }
+
   TEST_CASE("layers_with_own_size_converted_in_main") {
     auto document = Document();
     auto parts = build_parts(document);

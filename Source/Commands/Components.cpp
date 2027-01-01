@@ -117,6 +117,8 @@ namespace {
   constexpr auto SIZE_PROPERTIES = std::array<std::string_view, 8>({
     "width", "height", "radiusX", "radiusY", "startX", "startY", "endX",
     "endY"});
+  constexpr auto LINE_PROPERTIES = std::array<std::string_view, 6>({
+    "transform", "rotation", "startX", "startY", "endX", "endY"});
   constexpr auto ARRANGED_PROPERTIES = std::array<std::string_view, 12>({
     "constraintsDisabled", "constraintLeft", "constraintRight",
     "constraintTop", "constraintBottom", "constraintWidth",
@@ -1081,6 +1083,15 @@ namespace {
       node.m_header.m_name = make_text_name(*text->m_content);
     }
     return node.m_header != header || node.m_payload != payload;
+  }
+
+  bool has_own_end(const Node& node, const Names& overridden) {
+    auto shape = node.get_shape();
+    return shape && std::holds_alternative<LineShape>(shape->m_geometry) &&
+      std::ranges::any_of(overridden, [] (const auto& name) {
+        return name == "startX" || name == "startY" || name == "endX" ||
+          name == "endY";
+      });
   }
 
   void keep_run_styles(Node& node, const Node& before, const Node* original,
@@ -8830,6 +8841,11 @@ namespace {
             add_name(kept, name);
           }
           is_laid_out = true;
+        }
+        if(is_set(mask, ChangeMask::GEOMETRY) && has_own_end(node, kept)) {
+          for(auto& name : LINE_PROPERTIES) {
+            add_name(kept, name);
+          }
         }
         auto is_assigned = values && assign(target, *values,
           mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
