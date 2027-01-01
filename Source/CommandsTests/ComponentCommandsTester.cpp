@@ -9603,12 +9603,79 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("layer_moved_into_scroll_group_in_shorter_copy") {
+    for(auto start : {0, 40}) {
+      CAPTURE(start);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto page = NodeId();
+      auto bar = NodeId();
+      auto list = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        transaction.append(
+          card, make_header("Plate"), make_rectangle_shape(110, 300));
+        page = transaction.append(card, make_header("Page",
+          make_translation(-start, -start)), Group());
+        auto header = make_header("List",
+          make_translation(start + 50, start + 20));
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_left = true;
+        header.m_constraints.m_top = true;
+        header.m_constraints.m_width = true;
+        header.m_constraints.m_height = true;
+        list = transaction.append(page, header, make_rectangle_shape(50, 200));
+        bar = transaction.append(
+          page, make_header("Bar", make_translation(start, start)),
+          make_rectangle_shape(40, 300));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+      auto find_item = [&] (const NodeId& id) {
+        return find_copy(document, copy, get_master_node(document, card, id));
+      };
+      history.execute(
+        make_bounds_command(document, copy, Rect(0, 0, 110, 100)));
+      auto copied_list = find_item(list);
+      auto command = history.execute(std::make_unique<ScrollGroupCommand>(
+        std::vector{copied_list}, ScrollDirection::VERTICAL));
+      auto scroll =
+        static_cast<const ScrollGroupCommand&>(*command).get_group();
+      history.execute(std::make_unique<SetScrollViewportCommand>(
+        scroll, Rect(0, 60, 50, 80)));
+      auto require_places = [&] (double width) {
+        REQUIRE(*get_world_bounds(document, copy) == Rect(200, 100, 110, 100));
+        REQUIRE(*get_world_bounds(document, find_item(page)) ==
+          Rect(200, 100, 100, 100));
+        REQUIRE(*get_world_bounds(document, find_item(bar)) ==
+          Rect(200, 100, width, 100));
+        REQUIRE(*get_world_bounds(document, scroll) == Rect(250, 110, 50, 80));
+        REQUIRE(*get_world_bounds(document, copied_list) ==
+          Rect(250, 50, 50, 200));
+      };
+      require_places(40);
+      edit(history, card,
+        make_bounds_command(document, bar, Rect(0, 0, 38, 300)));
+      require_places(38);
+      REQUIRE(history.undo());
+      require_places(40);
+      REQUIRE(history.redo());
+      require_places(38);
+    }
+  }
+
+  TEST_CASE("top_layer_grouped_in_shorter_copy") {
     auto document = Document();
     auto parts = build_parts(document);
     auto card = NodeId();
     auto page = NodeId();
+    auto head = NodeId();
     auto bar = NodeId();
-    auto list = NodeId();
     {
       auto transaction = Transaction(document);
       card = transaction.append(parts.m_artboard,
@@ -9616,15 +9683,10 @@ TEST_SUITE("ComponentCommands") {
       transaction.append(
         card, make_header("Plate"), make_rectangle_shape(110, 300));
       page = transaction.append(card, make_header("Page"), Group());
-      auto header = make_header("List", make_translation(50, 20));
-      header.m_constraints.m_is_custom = true;
-      header.m_constraints.m_left = true;
-      header.m_constraints.m_top = true;
-      header.m_constraints.m_width = true;
-      header.m_constraints.m_height = true;
-      list = transaction.append(page, header, make_rectangle_shape(50, 200));
-      bar = transaction.append(
-        page, make_header("Bar"), make_rectangle_shape(40, 300));
+      head = transaction.append(
+        page, make_header("Head"), make_rectangle_shape(50, 20));
+      bar = transaction.append(page, make_header("Bar",
+        make_translation(0, 30)), make_rectangle_shape(40, 270));
       transaction.commit();
       document.clear_history();
     }
@@ -9635,32 +9697,25 @@ TEST_SUITE("ComponentCommands") {
       return find_copy(document, copy, get_master_node(document, card, id));
     };
     history.execute(
-      make_bounds_command(document, copy, Rect(0, 0, 110, 100)));
-    auto copied_list = find_item(list);
-    auto command = history.execute(std::make_unique<ScrollGroupCommand>(
-      std::vector{copied_list}, ScrollDirection::VERTICAL));
-    auto scroll =
-      static_cast<const ScrollGroupCommand&>(*command).get_group();
-    history.execute(std::make_unique<SetScrollViewportCommand>(
-      scroll, Rect(0, 60, 50, 80)));
-    auto require_places = [&] (double width) {
-      REQUIRE(*get_world_bounds(document, copy) == Rect(200, 100, 110, 100));
-      REQUIRE(*get_world_bounds(document, find_item(page)) ==
-        Rect(200, 100, 100, 100));
-      REQUIRE(*get_world_bounds(document, find_item(bar)) ==
-        Rect(200, 100, width, 100));
-      REQUIRE(*get_world_bounds(document, scroll) == Rect(250, 110, 50, 80));
-      REQUIRE(*get_world_bounds(document, copied_list) ==
-        Rect(250, 50, 50, 200));
+      make_bounds_command(document, copy, Rect(0, 0, 110, 200)));
+    auto copied_head = find_item(head);
+    history.execute(
+      std::make_unique<GroupCommand>(std::vector{copied_head}));
+    auto measure = [&] {
+      return std::vector{*get_world_bounds(document, copy),
+        *get_world_bounds(document, find_item(page)),
+        *get_world_bounds(document, copied_head)};
     };
-    require_places(40);
+    auto places = measure();
+    auto start = get_world_bounds(document, find_item(bar))->m_y;
     edit(history, card,
-      make_bounds_command(document, bar, Rect(0, 0, 38, 300)));
-    require_places(38);
+      make_bounds_command(document, bar, Rect(0, 0, 38, 270)));
+    REQUIRE(measure() == places);
+    REQUIRE(get_world_bounds(document, find_item(bar))->m_y == start);
     REQUIRE(history.undo());
-    require_places(40);
+    REQUIRE(measure() == places);
     REQUIRE(history.redo());
-    require_places(38);
+    REQUIRE(measure() == places);
   }
 
   TEST_CASE("stack_of_layer_replaced_in_state") {

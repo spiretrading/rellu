@@ -9980,10 +9980,10 @@ namespace {
             if(placed->get_shape()) {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
-            } else if(auto kept = find_kept_bounds(
-                context, copies.front(), source, layout, *bounds, measurer)) {
-              shift =
-                find_shift(copies.front(), kept->get_top_left(), measurer);
+            } else {
+              shift = find_shift(copies.front(), find_kept_corner(context,
+                copies.front(), source, layout, bounds->get_top_left(),
+                measurer), measurer);
             }
           }
         }
@@ -10011,13 +10011,13 @@ namespace {
         }
       }
 
-      std::optional<Rect> find_kept_bounds(const Context& context,
-          const NodeId& copy, const NodeId& source, const Document& layout,
-          const Rect& bounds, const TextMeasurer& measurer) const {
+      Point find_kept_corner(const Context& context, const NodeId& copy,
+          const NodeId& source, const Document& layout, Point corner,
+          const TextMeasurer& measurer) const {
         auto& copied = m_document->get(copy).m_children;
         auto group = layout.get(source).get_group();
         if(copied.empty() || group && group->m_mask) {
-          return bounds;
+          return corner;
         }
         auto sources = std::unordered_set<NodeId>();
         for(auto& child : copied) {
@@ -10036,7 +10036,17 @@ namespace {
             accumulate(kept, *extent);
           }
         }
-        return is_missing ? kept : bounds;
+        auto original = is_missing && kept ? get_local_bounds(
+          *m_document, source, BoundsType::GEOMETRY, measurer) : std::nullopt;
+        if(!original) {
+          return corner;
+        }
+        auto find = [] (double start, double corner, double kept) {
+          return std::abs(kept - start) < std::abs(corner - start) ?
+            kept : corner;
+        };
+        return Point(find(original->m_x, corner.m_x, kept->m_x),
+          find(original->m_y, corner.m_y, kept->m_y));
       }
 
       static bool has_own_frame(const Node& node) {
