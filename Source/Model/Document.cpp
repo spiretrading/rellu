@@ -97,7 +97,7 @@ const std::vector<NodeId>& Document::get_children(const NodeId& parent) const {
 bool Document::is_on_canvas(const NodeId& id) const {
   auto node = m_nodes.find(id);
   return node && node->m_parent.is_nil() &&
-    std::find(m_canvas.begin(), m_canvas.end(), id) != m_canvas.end();
+    m_canvas_members.contains(id);
 }
 
 const Resources& Document::get_resources() const {
@@ -257,7 +257,11 @@ void Document::swap(Revision& revision) {
     }
     entry.second = std::move(current);
   }
-  swap_value(m_canvas, revision.m_canvas);
+  if(revision.m_canvas) {
+    std::swap(m_canvas, *revision.m_canvas);
+    m_canvas_members =
+      std::unordered_set<NodeId>(m_canvas.begin(), m_canvas.end());
+  }
   swap_entries(m_resources.m_components, revision.m_components);
   swap_entries(m_resources.m_images, revision.m_images);
   swap_value(m_resources.m_swatches, revision.m_swatches);

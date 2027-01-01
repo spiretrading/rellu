@@ -1,5 +1,7 @@
 #include <cmath>
 #include <numbers>
+#include <ranges>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/AlignCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -802,6 +804,47 @@ TEST_SUITE("Layouts") {
     changes.m_inserted.clear();
     REQUIRE(refresh_layouts(document, changes, LayoutOptions()));
     require_frame(document, background, Rect(0, -1, 43, 16));
+  }
+
+  TEST_CASE("stack_reorder_of_several") {
+    auto document = Document();
+    auto items = std::vector<NodeId>(6);
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(NodeId(), make_header("Stack"), group);
+    for(auto i = std::size_t(6); i-- != 0;) {
+      items[i] = transaction.append(stack,
+        make_header("Item", make_translation(0, 30.0 * i)),
+        make_rectangle_shape(40, 20));
+    }
+    auto payload = *document.get(stack).get_group();
+    for(auto i = std::size_t(0); i != 5; ++i) {
+      payload.m_stack->m_spacing.emplace(items[i], 10);
+    }
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto require_order = [&] (const std::vector<std::size_t>& moved,
+        double offset, const std::vector<std::size_t>& order) {
+      auto nodes = std::vector<NodeId>();
+      for(auto i : moved) {
+        nodes.push_back(items[i]);
+      }
+      require_undoable(history,
+        std::make_unique<TranslateCommand>(nodes, Point(0, offset)));
+      auto children = std::vector<NodeId>();
+      for(auto i : order | std::views::reverse) {
+        children.push_back(items[i]);
+      }
+      REQUIRE(document.get(stack).m_children == children);
+      history.undo();
+    };
+    require_order({0, 1}, 75, {2, 0, 3, 1, 4, 5});
+    require_order({5, 4}, -125, {4, 0, 5, 1, 2, 3});
+    require_order({3, 2}, 115, {0, 1, 4, 5, 2, 3});
+    require_order({0, 2, 4}, 200, {1, 3, 5, 0, 2, 4});
   }
 
   TEST_CASE("reverted_stack_move") {

@@ -7,6 +7,7 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/Transaction.hpp"
 
 using namespace Rellu;
@@ -850,9 +851,9 @@ bool History::refresh(bool is_merged) {
   if(m_settle_hold) {
     measure_grids();
     m_pending_layouts.insert(layouts.begin(), layouts.end());
+    auto pending = IdSet(m_pending.begin(), m_pending.end());
     for(auto& id : nodes) {
-      if(std::find(m_pending.begin(), m_pending.end(), id) ==
-          m_pending.end()) {
+      if(pending.insert(id)) {
         m_pending.push_back(id);
       }
     }
