@@ -9103,44 +9103,58 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("layer_of_own_width_moved_out_of_group") {
-    auto document = Document();
-    auto parts = build_parts(document);
-    auto tab = NodeId();
-    auto box = NodeId();
-    auto line = NodeId();
-    {
-      auto transaction = Transaction(document);
-      tab = transaction.append(parts.m_artboard,
-        make_header("Tab", make_translation(20, 100)), Group());
-      box = transaction.append(
-        tab, make_header("Box", make_translation(-15, 0)), Group());
-      transaction.append(box, make_header("Plate", make_translation(15, 0)),
-        make_rectangle_shape(50, 28));
-      line = transaction.append(box,
-        make_header("Line", make_translation(23, 26)),
-        make_rectangle_shape(34, 2));
-      transaction.commit();
-      document.clear_history();
+    for(auto offset : {0, 7}) {
+      CAPTURE(offset);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto tab = NodeId();
+      auto box = NodeId();
+      auto line = NodeId();
+      {
+        auto transaction = Transaction(document);
+        tab = transaction.append(parts.m_artboard,
+          make_header("Tab", make_translation(20, 100)), Group());
+        box = transaction.append(
+          tab, make_header("Box", make_translation(-15, 0)), Group());
+        transaction.append(box, make_header("Plate", make_translation(15, 0)),
+          make_rectangle_shape(50, 28));
+        line = transaction.append(box,
+          make_header("Line", make_translation(23, 26)),
+          make_rectangle_shape(34, 2));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, tab);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+      auto find_item = [&] {
+        return find_copy(
+          document, copy, get_master_node(document, tab, line));
+      };
+      if(offset != 0) {
+        auto group = document.get(find_item()).m_parent;
+        edit(history, group, std::make_unique<TransformCommand>(
+          std::vector{group}, make_translation(offset, 0), "Move"));
+      }
+      edit(history, find_item(), make_bounds_command(document, find_item(),
+        Rect(0, 0, 42, 2), estimate_text_bounds));
+      auto require_place = [&] {
+        auto place = *get_world_bounds(document, find_item());
+        REQUIRE(place.m_x == doctest::Approx(208 + offset));
+        REQUIRE(place.m_y == doctest::Approx(126));
+        REQUIRE(place.m_width == doctest::Approx(42));
+        REQUIRE(place.m_height == doctest::Approx(2));
+      };
+      require_place();
+      auto transform = get_transform(document, find_item());
+      history.execute(
+        std::make_unique<ReparentCommand>(std::vector{line}, tab, 1));
+      REQUIRE(document.get(find_item()).m_parent == copy);
+      require_place();
+      REQUIRE(history.undo());
+      require_place();
+      REQUIRE(get_transform(document, find_item()) == transform);
     }
-    auto history = History(document);
-    auto component = make_component(history, tab);
-    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
-    auto find_item = [&] {
-      return find_copy(
-        document, copy, get_master_node(document, tab, line));
-    };
-    edit(history, find_item(), make_bounds_command(document, find_item(),
-      Rect(0, 0, 42, 2), estimate_text_bounds));
-    auto place = *get_world_bounds(document, find_item());
-    REQUIRE(place == Rect(208, 126, 42, 2));
-    auto transform = get_transform(document, find_item());
-    history.execute(
-      std::make_unique<ReparentCommand>(std::vector{line}, tab, 1));
-    REQUIRE(document.get(find_item()).m_parent == copy);
-    REQUIRE(*get_world_bounds(document, find_item()) == place);
-    REQUIRE(history.undo());
-    REQUIRE(*get_world_bounds(document, find_item()) == place);
-    REQUIRE(get_transform(document, find_item()) == transform);
   }
 
   TEST_CASE("duplicated_background_in_main") {

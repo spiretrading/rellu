@@ -153,6 +153,27 @@ TEST_SUITE("StackCommands") {
     require_frame(document, right, Rect(60, 10, 35, 20));
   }
 
+  TEST_CASE("background_smaller_than_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto arrow = transaction.append(group,
+      make_header("Arrow", make_translation(9, 5)),
+      make_rectangle_shape(6, 6));
+    auto area = transaction.append(
+      group, make_header("Area"), make_rectangle_shape(25, 16));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::VERTICAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(stack.m_has_background);
+    REQUIRE(stack.m_padding == Margins(-5, -10, -5, -9));
+    require_frame(document, arrow, Rect(9, 5, 6, 6));
+    require_frame(document, area, Rect(0, 0, 25, 16));
+  }
+
   TEST_CASE("direction_of_overlapping_children") {
     auto document = Document();
     auto transaction = Transaction(document);

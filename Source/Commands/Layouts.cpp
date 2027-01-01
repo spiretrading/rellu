@@ -35,6 +35,7 @@ using namespace Rellu;
 namespace {
   constexpr auto TOLERANCE = 1e-6;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
+  constexpr auto MINIMUM_BACKGROUND_SIZE = 1.0;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto MAXIMUM_REPEAT_LINES = 800;
@@ -458,10 +459,26 @@ namespace {
       auto right = before.get_right() + content.get_right() - old.get_right();
       auto bottom =
         before.get_bottom() + content.get_bottom() - old.get_bottom();
-      target = Rect(left, top, right - left, bottom - top);
+      auto width = old.m_width + padding.m_left + padding.m_right;
+      auto height = old.m_height + padding.m_top + padding.m_bottom;
+      if(width >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_x = left;
+        target.m_width = right - left;
+      }
+      if(height >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_y = top;
+        target.m_height = bottom - top;
+      }
     }
     auto current = measure_child(document, background, *context.m_measurer);
-    if(!current || is_near(*current, target)) {
+    if(!current) {
+      return;
+    }
+    target.m_width = std::max(
+      target.m_width, std::min(current->m_width, MINIMUM_BACKGROUND_SIZE));
+    target.m_height = std::max(
+      target.m_height, std::min(current->m_height, MINIMUM_BACKGROUND_SIZE));
+    if(is_near(*current, target)) {
       return;
     }
     if(document.get(background).get_reference() &&
