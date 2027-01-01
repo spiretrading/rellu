@@ -3894,10 +3894,11 @@ namespace {
             }
           }
         }
+        auto renewals = std::vector<std::map<NodeId, NodeId>>();
         for(auto& id : changed) {
           auto group = *m_document->get(id).get_group();
           auto& shapes = group.m_mask->m_shapes;
-          auto renewed = std::map<NodeId, NodeId>();
+          auto& renewed = renewals.emplace_back();
           for(auto& shape : shapes) {
             if(shape.m_id.is_nil() || !owners.emplace(shape.m_id, id).second) {
               auto previous = shape.m_id;
@@ -3925,7 +3926,11 @@ namespace {
           if(!renewed.empty()) {
             m_transaction->replace_payload(id, group);
           }
-          map_masks(id, shapes, renewed);
+        }
+        for(auto i = std::size_t(0); i != changed.size(); ++i) {
+          auto shapes =
+            m_document->get(changed[i]).get_group()->m_mask->m_shapes;
+          map_masks(changed[i], shapes, renewals[i]);
         }
         write_sync_maps();
       }
