@@ -9980,9 +9980,10 @@ namespace {
             if(placed->get_shape()) {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
-            } else {
+            } else if(auto kept = find_kept_bounds(
+                context, copies.front(), source, layout, *bounds, measurer)) {
               shift =
-                find_shift(copies.front(), bounds->get_top_left(), measurer);
+                find_shift(copies.front(), kept->get_top_left(), measurer);
             }
           }
         }
@@ -10008,6 +10009,34 @@ namespace {
           place_copies(
             context, layout, child, shift, measurer, depth + 1);
         }
+      }
+
+      std::optional<Rect> find_kept_bounds(const Context& context,
+          const NodeId& copy, const NodeId& source, const Document& layout,
+          const Rect& bounds, const TextMeasurer& measurer) const {
+        auto& copied = m_document->get(copy).m_children;
+        auto group = layout.get(source).get_group();
+        if(copied.empty() || group && group->m_mask) {
+          return bounds;
+        }
+        auto sources = std::unordered_set<NodeId>();
+        for(auto& child : copied) {
+          sources.insert(get_source(context, child));
+        }
+        auto is_missing = false;
+        auto kept = std::optional<Rect>();
+        for(auto& child : m_document->get(source).m_children) {
+          auto placed = layout.find(child);
+          if(!placed || !placed->m_header.m_is_visible) {
+            continue;
+          } else if(!sources.contains(child)) {
+            is_missing = true;
+          } else if(auto extent = get_bounds(layout, child,
+              placed->m_header.m_transform, BoundsType::GEOMETRY, measurer)) {
+            accumulate(kept, *extent);
+          }
+        }
+        return is_missing ? kept : bounds;
       }
 
       static bool has_own_frame(const Node& node) {
