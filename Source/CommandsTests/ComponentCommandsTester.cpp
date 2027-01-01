@@ -7457,6 +7457,47 @@ TEST_SUITE("ComponentCommands") {
       copy));
   }
 
+  TEST_CASE("duplicate_keeps_following_padding") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto box = NodeId();
+    {
+      auto transaction = Transaction(document);
+      box = transaction.append(
+        parts.m_artboard, make_header("Box"), Group());
+      transaction.append(box, make_header("Background"),
+        make_rectangle_shape(50, 28));
+      transaction.append(box, make_header("Mark", make_translation(8, 7)),
+        make_rectangle_shape(34, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{box}, true, estimate_text_bounds));
+    auto component = make_component(history, box);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto mark = document.get(instance).m_children.back();
+    edit(history, mark, make_fill(mark, make_color(0, 0, 255)));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(instance).get_group();
+      group.m_padding->m_padding.m_left += 1e-9;
+      transaction.replace_payload(instance, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editing = History(document);
+    edit(editing, mark,
+      std::make_unique<DuplicateCommand>(std::vector{mark}));
+    REQUIRE(!get_role(document, instance).m_overrides.m_properties.contains(
+      instance));
+    edit(editing, box, std::make_unique<SetPaddingValueCommand>(
+      std::vector{box}, PaddingSide::ALL, 13, estimate_text_bounds));
+    REQUIRE(document.get(instance).get_group()->m_padding->m_padding ==
+      Margins(13, 13, 13, 13));
+  }
+
   TEST_CASE("derived_padding_in_instance") {
     auto document = Document();
     auto parts = build_parts(document);

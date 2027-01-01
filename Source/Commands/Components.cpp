@@ -6976,13 +6976,17 @@ namespace {
         if(auto changes = find_shown_changes(id)) {
           mask = mask & CONTENT_CHANGES | *changes;
         }
-        auto recorded = mask;
+        auto properties = mask & PROPERTY_CHANGES;
+        if(is_layout_kept(id, mask & ChangeMask::ROLES)) {
+          properties = properties & HEADER_CHANGES;
+        }
+        auto recorded = mask & ChangeMask::CHILDREN | properties;
         auto copies = std::vector<Context>();
         while(context && (context->m_kind == ContextKind::INSTANCE ||
             context->m_kind == ContextKind::COPY)) {
           record_override(*context, id, recorded);
           copies.push_back(*context);
-          recorded = mask & PROPERTY_CHANGES;
+          recorded = properties;
           context = find_outer_context(*context);
         }
         if(!context) {
