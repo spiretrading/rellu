@@ -795,6 +795,8 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   shape.m_id = m_mask;
   shape.m_name = mask_node.m_header.m_name;
   shape.m_has_custom_name = mask_node.m_header.m_has_custom_name;
+  shape.m_constraints = mask_node.m_header.m_constraints;
+  shape.m_aspect_lock = mask_node.m_header.m_aspect_lock;
   shape.m_style = source.m_style;
   if(std::holds_alternative<CompoundShape>(source.m_geometry)) {
     shape.m_layers = copy_mask_layers(document, m_mask);
@@ -1097,6 +1099,8 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       }
       mask_header.m_name = mask.m_name;
       mask_header.m_has_custom_name = mask.m_has_custom_name;
+      mask_header.m_constraints = mask.m_constraints;
+      mask_header.m_aspect_lock = mask.m_aspect_lock;
       mask_header.m_transform = header.m_transform * mask.m_transform;
       auto shape = Shape();
       shape.m_geometry = mask.m_geometry;
