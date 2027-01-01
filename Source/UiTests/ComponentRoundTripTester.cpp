@@ -4446,6 +4446,124 @@ TEST_SUITE("ComponentRoundTrip") {
     }
   }
 
+  TEST_CASE("stacked_scroll_bars_of_own_length") {
+    for(auto& [orientation, copy_orientation, has_buttons] : {
+        std::tuple(Orientation::VERTICAL, Orientation::VERTICAL, false),
+        std::tuple(Orientation::HORIZONTAL, Orientation::HORIZONTAL, false),
+        std::tuple(Orientation::VERTICAL, Orientation::HORIZONTAL, false),
+        std::tuple(Orientation::VERTICAL, Orientation::VERTICAL, true),
+        std::tuple(Orientation::HORIZONTAL, Orientation::HORIZONTAL, true)}) {
+      CAPTURE(static_cast<int>(orientation));
+      CAPTURE(static_cast<int>(copy_orientation));
+      CAPTURE(has_buttons);
+      auto make_bar = [] (Orientation orientation, double start, double size) {
+        return orientation == Orientation::VERTICAL ?
+          Rect(0, start, 6, size) : Rect(start, 0, size, 6);
+      };
+      auto document = Document();
+      auto editor = Editor(document);
+      auto region = NodeId();
+      {
+        auto transaction = Transaction(document);
+        region = transaction.append(NodeId(), make_header("Region"), Group());
+        auto bar = transaction.append(region, make_header("Bar"), Group());
+        auto append = [&] (const std::string& name, double start, double size) {
+          auto bounds = make_bar(orientation, start, size);
+          transaction.append(bar,
+            make_header(name, make_translation(bounds.m_x, bounds.m_y)),
+            make_rectangle(
+              bounds.m_width, bounds.m_height, make_color(0, 0, 255)));
+        };
+        append("Track", 0, 316);
+        if(has_buttons) {
+          append("First", 0, 10);
+        }
+        append("Thumb", 60, 50);
+        if(has_buttons) {
+          append("Last", 306, 10);
+        }
+        transaction.commit();
+      }
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{region})));
+      auto main = made.get_main();
+      auto copy = insert(editor, made.get_component(), NodeId());
+      auto get_place = [] (const Document& document, const NodeId& root,
+          const std::string& name) {
+        auto layer = find_layer(document, root, name);
+        return *get_bounds(document, layer,
+          *invert(get_world_transform(document, root)) *
+            get_world_transform(document, layer));
+      };
+      auto resize = [&] (const std::string& name, double start, double size) {
+        auto layer = find_layer(document, copy, name);
+        auto bounds =
+          *get_bounds(document, layer, get_world_transform(document, layer));
+        execute(editor, layer, std::make_unique<TransformCommand>(
+          std::vector{layer}, make_rect_mapping(bounds,
+            make_bar(copy_orientation, start, size)), "Resize"));
+      };
+      resize("Track", 0, 538);
+      if(orientation != copy_orientation) {
+        resize("Thumb", 60, 50);
+      }
+      if(has_buttons) {
+        resize("Last", 528, 10);
+      }
+      auto require_places = [&] (const Document& document, double thumb) {
+        REQUIRE(get_place(document, main, "Track") ==
+          make_bar(orientation, 0, 316));
+        REQUIRE(get_place(document, copy, "Track") ==
+          make_bar(copy_orientation, 0, 538));
+        REQUIRE(get_place(document, copy, "Thumb") ==
+          make_bar(copy_orientation, thumb, 50));
+        if(has_buttons) {
+          REQUIRE(get_place(document, copy, "First") ==
+            make_bar(copy_orientation, 0, 10));
+          REQUIRE(get_place(document, copy, "Last") ==
+            make_bar(copy_orientation, 528, 10));
+        }
+      };
+      require_places(document, 60);
+      auto bar = find_layer(document, main, "Bar");
+      execute(editor, bar, std::make_unique<SetStackCommand>(
+        std::vector{bar}, orientation, estimate_text_bounds));
+      require_places(document, 60);
+      auto reopened = Document();
+      import_xd(XdPackage(write_xd(document)), reopened);
+      require_places(reopened, 60);
+      REQUIRE(join(filter(find_differences(document, reopened))) == "");
+      REQUIRE(editor.undo());
+      require_places(document, 60);
+      REQUIRE(editor.redo());
+      require_places(document, 60);
+      auto track = find_layer(document, main, "Track");
+      auto color = make_color(255, 0, 0);
+      execute(editor, track, std::make_unique<SetFillCommand>(
+        std::vector{track}, Fill(SolidFill(color))));
+      require_places(document, 60);
+      auto filled = find_rendered_node(
+        document, find_layer(document, copy, "Track"));
+      REQUIRE(
+        filled->get_shape()->m_style.m_fill == Fill(SolidFill(color)));
+      if(has_buttons) {
+        auto last = find_layer(document, main, "Last");
+        auto length = get_place(document, copy, "Track");
+        auto button = get_place(document, copy, "Last");
+        execute(editor, last, std::make_unique<TranslateCommand>(
+          std::vector{last}, orientation == Orientation::VERTICAL ?
+            Point(0, -4) : Point(-4, 0)));
+        REQUIRE(get_place(document, copy, "Track") == length);
+        REQUIRE(get_place(document, copy, "Last") == button);
+      }
+      auto saved = Document();
+      import_xd(XdPackage(write_xd(document)), saved);
+      REQUIRE(join(filter(find_differences(document, saved))) == "");
+      REQUIRE(get_place(saved, copy, "Track") ==
+        get_place(document, copy, "Track"));
+    }
+  }
+
   TEST_CASE("stacks_kept_by_making_component") {
     for(auto name : {"Middle", "Stack", "Holder"}) {
       CAPTURE(name);

@@ -65,6 +65,7 @@ namespace {
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_NESTING = 16;
   constexpr auto MARGIN_PROPERTY = std::string_view("contentStackMarginAfter");
+  constexpr auto PADDING_PROPERTY = std::string_view("contentPadding");
   constexpr auto PROPERTY_CHANGES = ChangeMask::NAME |
     ChangeMask::VISIBILITY | ChangeMask::LOCK | ChangeMask::TRANSFORM |
     ChangeMask::OPACITY | ChangeMask::BLEND_MODE | ChangeMask::ISOLATION |
@@ -3872,6 +3873,8 @@ namespace {
         m_is_deferring = false;
         write_structures();
         propagate_sources();
+        keep_measured_paddings();
+        propagate_sources();
         note_resized_instances(measurer);
         place_created_grids(measurer);
         write_sync_maps();
@@ -4350,6 +4353,11 @@ namespace {
         NodeId m_source;
         Point m_shift;
       };
+      struct StackedCopy {
+        Context m_context;
+        NodeId m_id;
+        NodeId m_source;
+      };
       struct LocalLayer {
         NodeId m_id;
         NodeId m_owner;
@@ -4419,6 +4427,7 @@ namespace {
       std::unordered_set<NodeId> m_padded;
       std::unordered_set<NodeId> m_adopted_frames;
       std::vector<Adoption> m_adoptions;
+      std::vector<StackedCopy> m_stacked_copies;
       std::unordered_map<NodeId, Node> m_previous;
       std::unordered_set<NodeId> m_recloned;
       std::unordered_set<NodeId> m_reshaped;
@@ -7267,19 +7276,24 @@ namespace {
             changed.push_back(child);
           }
         }
-        if(changed.empty()) {
+        record_property(context, changed, MARGIN_PROPERTY);
+      }
+
+      void record_property(const Context& context,
+          const std::vector<NodeId>& ids, std::string_view name) {
+        if(ids.empty()) {
           return;
         }
         edit_overrides(context, [&] (auto& overrides) {
-          for(auto& child : changed) {
-            add_name(overrides.m_properties[child], MARGIN_PROPERTY);
+          for(auto& id : ids) {
+            add_name(overrides.m_properties[id], name);
           }
         });
-        for(auto& child : changed) {
-          materialize_reference(*m_document, *m_transaction, child);
-          if(get_instance_role(m_document->get(child))) {
-            edit_role(*m_document, *m_transaction, child, [&] (auto& role) {
-              add_name(role.m_overrides.m_properties[child], MARGIN_PROPERTY);
+        for(auto& id : ids) {
+          materialize_reference(*m_document, *m_transaction, id);
+          if(get_instance_role(m_document->get(id))) {
+            edit_role(*m_document, *m_transaction, id, [&] (auto& role) {
+              add_name(role.m_overrides.m_properties[id], name);
             });
           }
         }
@@ -9259,6 +9273,9 @@ namespace {
           is_changed =
             settle_margins(context, source, *previous) || is_changed;
         }
+        if(is_set(mask, ChangeMask::ROLES) && is_given_background(source)) {
+          m_stacked_copies.push_back(StackedCopy(context, id, source));
+        }
         is_changed = adopt_frame(context, id, source, mask) || is_changed;
         if(is_changed && m_is_following_layouts &&
             context.m_kind != ContextKind::MAIN &&
@@ -9270,6 +9287,131 @@ namespace {
         }
         if(is_changed && context.m_kind == ContextKind::STATE) {
           m_sources.push_back(Event(id, mask));
+        }
+      }
+
+      bool holds_own_layout(const Context& context, const NodeId& id) const {
+        auto source = get_source(context, id);
+        auto values =
+          source.is_nil() ? std::nullopt : resolve(*m_document, source);
+        return !values || has_own_layout(context, id, *values) ||
+          std::ranges::any_of(
+            m_document->get(id).m_children, [&] (const auto& child) {
+              return holds_own_layout(context, child);
+            });
+      }
+
+      std::optional<Rect> measure_item(const NodeId& id) const {
+        return get_bounds(*m_document, id, get_transform(*m_document, id),
+          BoundsType::GEOMETRY, *m_measurer);
+      }
+
+      std::optional<Margins> measure_padding(const NodeId& id) const {
+        auto& children = m_document->get(id).m_children;
+        auto background = measure_item(children.front());
+        auto content = std::optional<Rect>();
+        for(auto& child : children | std::views::drop(1)) {
+          auto shown = resolve(*m_document, child);
+          auto bounds = measure_item(child);
+          if(!bounds || !shown || !shown->m_header.m_is_visible) {
+            continue;
+          }
+          if(!background || !background->intersects(*bounds)) {
+            return std::nullopt;
+          }
+          accumulate(content, *bounds);
+        }
+        if(!content) {
+          return std::nullopt;
+        }
+        return Margins(content->get_top() - background->get_top(),
+          background->get_right() - content->get_right(),
+          background->get_bottom() - content->get_bottom(),
+          content->get_left() - background->get_left());
+      }
+
+      std::map<NodeId, double> measure_own_margins(
+          const Context& context, const NodeId& id,
+          Orientation orientation) const {
+        auto is_vertical = orientation == Orientation::VERTICAL;
+        auto margins = std::map<NodeId, double>();
+        auto previous = NodeId();
+        auto end = 0.0;
+        for(auto& child : m_document->get(id).m_children |
+            std::views::drop(1) | std::views::reverse) {
+          auto shown = resolve(*m_document, child);
+          auto bounds = measure_item(child);
+          if(!bounds || !shown || !shown->m_header.m_is_visible) {
+            continue;
+          }
+          auto start = is_vertical ? bounds->get_top() : bounds->get_left();
+          if(!previous.is_nil() && (holds_own_layout(context, previous) ||
+              holds_own_layout(context, child))) {
+            auto margin = start - end;
+            auto current = get_item_margin(*m_document, previous);
+            if(!current || !is_near(*current, margin)) {
+              margins.emplace(previous, margin);
+            }
+          }
+          previous = child;
+          end = is_vertical ? bounds->get_bottom() : bounds->get_right();
+        }
+        return margins;
+      }
+
+      bool is_given_background(const NodeId& source) {
+        auto former = find_unchanged(source);
+        auto former_group = former ? former->get_group() : nullptr;
+        auto group = m_document->get(source).get_group();
+        return former_group && !has_background(*former_group) && group &&
+          group->m_stack && group->m_stack->m_has_background;
+      }
+
+      void keep_measured_paddings() {
+        for(auto& copy : std::exchange(m_stacked_copies, {})) {
+          if(m_document->find(copy.m_id) && m_document->find(copy.m_source)) {
+            keep_measured_padding(copy.m_context, copy.m_id, copy.m_source);
+          }
+        }
+      }
+
+      void keep_measured_padding(
+          const Context& context, const NodeId& id, const NodeId& source) {
+        auto& children = m_document->get(id).m_children;
+        auto& sources = m_document->get(source).m_children;
+        auto resolved = resolve(*m_document, id);
+        auto group = resolved ? resolved->get_group() : nullptr;
+        if(!group || !group->m_stack || !group->m_stack->m_has_background ||
+            children.size() < 2 || sources.empty() ||
+            get_source(context, children.front()) != sources.front() ||
+            contains(get_overridden(context, id), PADDING_PROPERTY) ||
+            !holds_own_layout(context, children.front())) {
+          return;
+        }
+        auto padding = measure_padding(id);
+        if(!padding) {
+          return;
+        }
+        auto margins =
+          measure_own_margins(context, id, group->m_stack->m_orientation);
+        if(group->m_stack->m_padding == *padding && margins.empty()) {
+          return;
+        }
+        auto spaced = std::vector<NodeId>();
+        for(auto& entry : margins) {
+          spaced.push_back(entry.first);
+        }
+        record_property(context, {id}, PADDING_PROPERTY);
+        record_property(context, spaced, MARGIN_PROPERTY);
+        auto payload = *m_document->get(id).get_group();
+        payload.m_stack->m_padding = *padding;
+        for(auto& entry : margins) {
+          payload.m_stack->m_spacing.insert_or_assign(
+            entry.first, entry.second);
+        }
+        m_transaction->replace_payload(id, std::move(payload));
+        if(context.m_kind == ContextKind::STATE) {
+          m_sources.push_back(Event(id, ChangeMask::ROLES));
         }
       }
 
