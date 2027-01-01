@@ -4368,6 +4368,50 @@ TEST_SUITE("ComponentRoundTrip") {
     REQUIRE(!document.find(converted));
   }
 
+  TEST_CASE("padding_of_background_smaller_than_content") {
+    auto document = Document();
+    auto editor = Editor(document);
+    auto box = NodeId();
+    {
+      auto transaction = Transaction(document);
+      box = transaction.append(NodeId(), make_header("Box"), Group());
+      auto button =
+        transaction.append(box, make_header("Button"), Group());
+      transaction.append(button, make_header("Arrow", make_translation(9, 5)),
+        make_rectangle(6, 6, make_color(255, 0, 0)));
+      transaction.append(button, make_header("Area"),
+        make_rectangle(25, 16, make_color(0, 0, 255)));
+      transaction.commit();
+    }
+    auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{box})));
+    auto main = made.get_main();
+    auto copy = insert(editor, made.get_component(), NodeId());
+    auto button = find_layer(document, main, "Button");
+    execute(editor, button, std::make_unique<SetPaddingCommand>(
+      std::vector{button}, true, estimate_text_bounds));
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    for(auto opened : {&document, &reopened}) {
+      for(auto& root : {main, copy}) {
+        auto group = find_rendered_node(
+          *opened, find_layer(*opened, root, "Button"));
+        REQUIRE(group->get_group()->m_padding->m_padding ==
+          Margins(-5, -10, -5, -9));
+        for(auto& [name, expected] :
+            {std::pair(std::string("Arrow"), Rect(9, 5, 6, 6)),
+              std::pair(std::string("Area"), Rect(0, 0, 25, 16))}) {
+          CAPTURE(name);
+          auto layer = find_layer(*opened, root, name);
+          REQUIRE(*get_bounds(*opened, layer,
+            *invert(get_world_transform(*opened, root)) *
+              get_world_transform(*opened, layer)) == expected);
+        }
+      }
+    }
+    REQUIRE(join(filter(find_differences(document, reopened))) == "");
+  }
+
   TEST_CASE("stacks_kept_by_making_component") {
     for(auto name : {"Middle", "Stack", "Holder"}) {
       CAPTURE(name);

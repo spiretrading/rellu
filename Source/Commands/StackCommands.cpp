@@ -136,7 +136,7 @@ namespace {
     return has_content;
   }
 
-  Margins measure_padding(const Document& document, const NodeId& id,
+  Margins measure_insets(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     auto& children = document.get(id).m_children;
     auto background = measure(document, children.front(), measurer);
@@ -152,10 +152,17 @@ namespace {
     if(!background || !content) {
       return Margins();
     }
-    return Margins(std::max(0.0, content->get_top() - background->get_top()),
-      std::max(0.0, background->get_right() - content->get_right()),
-      std::max(0.0, background->get_bottom() - content->get_bottom()),
-      std::max(0.0, content->get_left() - background->get_left()));
+    return Margins(content->get_top() - background->get_top(),
+      background->get_right() - content->get_right(),
+      background->get_bottom() - content->get_bottom(),
+      content->get_left() - background->get_left());
+  }
+
+  Margins measure_padding(const Document& document, const NodeId& id,
+      const TextMeasurer& measurer) {
+    auto insets = measure_insets(document, id, measurer);
+    return Margins(std::max(0.0, insets.m_top), std::max(0.0, insets.m_right),
+      std::max(0.0, insets.m_bottom), std::max(0.0, insets.m_left));
   }
 
   void set_side(Margins& margins, PaddingSide side, double value) {
@@ -321,7 +328,7 @@ void SetPaddingCommand::apply(
       group.m_stack->m_padding = measure_padding(document, id, m_measurer);
     } else if(has_background_candidate(document, id, m_measurer)) {
       group.m_padding =
-        Padding(measure_padding(document, id, m_measurer), true, true);
+        Padding(measure_insets(document, id, m_measurer), true, true);
     } else {
       group.m_padding = Padding(Margins(), true, false);
     }
