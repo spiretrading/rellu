@@ -6,6 +6,7 @@
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Ui/ComponentPropertyEditors.hpp"
 #include "Rellu/Ui/PropertyDescriptor.hpp"
+#include "Rellu/Ui/PropertyEditors.hpp"
 #include "TestDocument.hpp"
 
 using namespace Rellu;
@@ -80,6 +81,36 @@ TEST_SUITE("ComponentPropertyEditors") {
     REQUIRE(get(properties, "component").m_label == "Component (Main)");
     REQUIRE(to_text(get(properties, "component.name").m_value) ==
       "Forms / Button");
+  }
+
+  TEST_CASE("stored_size") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(ids.m_instance).get_group();
+      group.m_component_instance->m_size = Size(90, 40);
+      transaction.replace_payload(ids.m_instance, group);
+      transaction.commit();
+    }
+    auto get_size = [&] {
+      auto properties = extract_properties(document, ids.m_instance);
+      return Size(to_text(get(properties, "transform.width").m_value).
+        toDouble(), to_text(get(properties, "transform.height").m_value).
+        toDouble());
+    };
+    REQUIRE(get_size() == Size(90, 40));
+    auto history = History(document);
+    auto editors = make_standard_property_editors(
+      estimate_text_bounds);
+    apply(history, editors, "transform.x", ids.m_instance, 12.0);
+    REQUIRE(get_size() == Size(90, 40));
+    apply(history, editors, "transform.width", ids.m_instance, 120.0);
+    REQUIRE(get_size() == Size(120, 30));
+    REQUIRE(get_world_bounds(document, ids.m_instance)->get_size() ==
+      Size(120, 30));
+    REQUIRE(history.undo());
+    REQUIRE(get_size() == Size(90, 40));
   }
 
   TEST_CASE("several_instances") {
