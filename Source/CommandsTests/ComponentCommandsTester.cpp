@@ -7047,6 +7047,77 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_transform(document, copy) == make_translation(5, 3));
   }
 
+  TEST_CASE("layer_moved_out_of_group_beside_overflowing_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 100)), Group());
+      transaction.append(row, make_header("Background"),
+        make_rectangle_shape(120, 32));
+      auto content = transaction.append(row,
+        make_header("Content", make_translation(4, 6)), Group());
+      icon = transaction.append(content, make_header("Icon"), Group());
+      transaction.append(
+        icon, make_header("Dot"), make_rectangle_shape(20, 20));
+      transaction.append(content, make_header("Name", make_translation(26, 3)),
+        make_rectangle_shape(82, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{row}, true, estimate_text_bounds));
+    auto component = make_component(history, row);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto content = document.get(instance).m_children[1];
+    auto copy = document.get(content).m_children.front();
+    auto dot = document.get(copy).m_children.front();
+    edit(history, dot, make_fill(dot, make_color(0, 0, 255)));
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(instance).get_group();
+      group.m_component_instance->m_overflow.m_right = 1;
+      transaction.replace_payload(instance, std::move(group));
+      transaction.commit();
+    }
+    auto frame = instance;
+    auto outer = make_component(history, frame);
+    auto nested = add_instance(history, outer, parts.m_artboard, 400, 0);
+    auto get_icon = [&] (const NodeId& id) {
+      auto shown = NodeId();
+      auto find = [&] (const NodeId& id, const auto& self) -> void {
+        for(auto& child : document.get(id).m_children) {
+          if(find_rendered_header(document, child)->m_name == "Icon") {
+            shown = child;
+          }
+          self(child, self);
+        }
+      };
+      find(id, find);
+      return *get_world_bounds(document, shown);
+    };
+    auto place = *get_world_bounds(document, copy);
+    auto nested_place = get_icon(nested);
+    history.execute(std::make_unique<DeleteCommand>(std::vector{row}));
+    auto command = history.execute(
+      std::make_unique<RestoreMainComponentCommand>(
+        component, make_translation(20, 100)));
+    row = static_cast<const RestoreMainComponentCommand&>(
+      *command).get_main();
+    icon = document.get(document.get(row).m_children[1]).m_children.front();
+    edit(history, icon,
+      std::make_unique<ReparentCommand>(std::vector{icon}, row, 2));
+    REQUIRE(document.get(copy).m_parent == instance);
+    REQUIRE(*get_world_bounds(document, copy) == place);
+    REQUIRE(get_icon(nested) == nested_place);
+    REQUIRE(
+      get_world_bounds(document, nested)->get_size() == Size(119, 32));
+  }
+
   TEST_CASE("duplicated_layer_keeps_record_of_own_changes") {
     auto document = Document();
     auto parts = build_parts(document);

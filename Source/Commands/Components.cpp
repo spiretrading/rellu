@@ -10167,8 +10167,9 @@ namespace {
         if(!inverse) {
           return false;
         }
+        index_unchanged();
         copy.m_header.m_transform = current.m_header.m_transform * *inverse *
-          copy.m_header.m_transform;
+          find_former_transform(copy.get_id());
         return true;
       }
 
