@@ -3583,8 +3583,7 @@ namespace {
                 return stacks.contains(source) &&
                   (holds_own_item(job.m_context, id) ||
                     is_visible(id) && !is_visible(source) ||
-                    is_reordered(source) &&
-                      has_displaced_item(job.m_context, id));
+                    has_displaced_item(job.m_context, id));
               });
           });
         auto extended = std::unordered_set<NodeId>();
@@ -3592,12 +3591,6 @@ namespace {
           extended.insert(job.m_extended.begin(), job.m_extended.end());
         }
         return extended;
-      }
-
-      bool is_reordered(const NodeId& stack) const {
-        auto previous = lookup_unchanged(stack);
-        return previous &&
-          previous->m_children != m_document->get(stack).m_children;
       }
 
       bool has_displaced_item(

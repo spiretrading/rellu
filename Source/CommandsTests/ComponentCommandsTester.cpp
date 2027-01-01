@@ -15641,6 +15641,58 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("spacing_beside_item_moved_by_copy") {
+    for(auto index = std::size_t(0); index != 3; ++index) {
+      CAPTURE(index);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::HORIZONTAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 2; i >= 0; --i) {
+          auto item = transaction.append(list,
+            make_header("Item", make_translation(50 * i, 0)),
+            make_rectangle_shape(40, 24));
+          if(i != 2) {
+            payload.m_stack->m_spacing.emplace(item, 10);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto stack = document.get(copy).m_children.front();
+      edit(history, copy, std::make_unique<TranslateCommand>(
+        std::vector{document.get(stack).m_children[index]}, Point(5, 0)));
+      auto require_places = [&] (double gap) {
+        auto& children = document.get(stack).m_children;
+        for(auto i = std::size_t(0); i != children.size(); ++i) {
+          REQUIRE(get_transform(document, children[i]).m_tx ==
+            doctest::Approx((40 + gap) * (2 - static_cast<double>(i))));
+        }
+      };
+      require_places(10);
+      history.execute(std::make_unique<SetStackSpacingCommand>(
+        std::vector{list}, 25, estimate_text_bounds));
+      require_places(25);
+      REQUIRE(history.undo());
+      require_places(10);
+      REQUIRE(history.redo());
+      require_places(25);
+    }
+  }
+
   TEST_CASE("stack_item_with_all_contents_hidden") {
     for(auto is_grid : {false, true}) {
       CAPTURE(is_grid);
