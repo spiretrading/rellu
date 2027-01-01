@@ -919,6 +919,7 @@ void History::finish(const std::vector<NodeId>& layouts) {
   auto fitted = std::unordered_set<NodeId>();
   refresh_component_layouts(*m_document, changes, m_layout.m_measurer,
     m_layout.m_edited, stacks, padded, fitted);
+  refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
   m_changes = ChangeSet();
 }
 

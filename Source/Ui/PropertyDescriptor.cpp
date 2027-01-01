@@ -204,6 +204,14 @@ namespace {
     return make_frame(get_box(document, node, measurer), transform);
   }
 
+  Size get_shown_size(const Node& node, Size content) {
+    auto role = get_instance_role(node);
+    if(role && role->m_size.m_width > 0 && role->m_size.m_height > 0) {
+      return role->m_size;
+    }
+    return content;
+  }
+
   Point get_artboard_origin(
       const Document& document, const std::vector<NodeId>& nodes) {
     if(nodes.empty()) {
@@ -340,9 +348,10 @@ namespace {
     if(frame) {
       auto [is_width_fixed, is_height_fixed] =
         get_fixed_dimensions(displayed);
-      add(section, "width", "W", frame->m_width).m_is_read_only =
+      auto size = get_shown_size(node, frame->get_size());
+      add(section, "width", "W", size.m_width).m_is_read_only =
         is_width_fixed;
-      add(section, "height", "H", frame->m_height).m_is_read_only =
+      add(section, "height", "H", size.m_height).m_is_read_only =
         is_height_fixed;
     }
     auto group = displayed.get_group();
