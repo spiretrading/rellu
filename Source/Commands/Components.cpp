@@ -10016,6 +10016,25 @@ namespace {
           parent->m_children.size() > 1 && parent->m_children.front() == id;
       }
 
+      bool was_background(const NodeId& id) {
+        index_unchanged();
+        auto find = [&] (const auto& id) {
+          auto former = find_former(id);
+          return former ? former : m_document->find(id);
+        };
+        auto parent = find(find(id)->m_parent);
+        if(!parent || parent->m_children.size() < 2 ||
+            parent->m_children.front() != id) {
+          return false;
+        }
+        for(auto depth = 0; parent && parent->get_reference() &&
+            depth != MAXIMUM_DEPTH; ++depth) {
+          parent = find(parent->get_reference()->m_source);
+        }
+        auto group = parent ? parent->get_group() : nullptr;
+        return group && has_fitted_background(*group);
+      }
+
       bool has_sources_in_place(const NodeId& id) const {
         auto& parent = m_document->get(m_document->get(id).m_parent);
         return std::ranges::all_of(parent.m_children,
@@ -11997,7 +12016,9 @@ namespace {
             continue;
           }
           clear_removed(context, id, child);
-          auto is_moved = get_copies(context, child).size() == 1;
+          auto moved = get_copies(context, child);
+          auto is_moved = moved.size() == 1;
+          auto is_released = is_moved && was_background(moved.front());
           auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, child, index);
           auto is_referenced = false;
@@ -12068,9 +12089,13 @@ namespace {
             }
             inserted.emplace(copy, child);
           }
-          if(is_moved && !is_cloned && !m_created.contains(id) &&
-              !m_created.contains(copy)) {
-            resync(context, copy);
+          if(is_moved && !is_cloned && !m_created.contains(copy)) {
+            if(!m_created.contains(id)) {
+              resync(context, copy);
+            } else if(is_released && has_own_frame(m_document->get(id))) {
+              resync(
+                context, find_shown_mains(context), copy, copy, false, 0);
+            }
           }
           if(!is_referenced) {
             masks = std::nullopt;
