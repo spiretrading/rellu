@@ -519,7 +519,7 @@ void SetPaddingCommand::apply(
       group.m_stack->m_padding = measure_padding(document, id, m_measurer);
     } else if(has_background_candidate(document, id, m_measurer)) {
       group.m_padding =
-        Padding(measure_padding(document, id, m_measurer), true, true);
+        Padding(measure_insets(document, id, m_measurer), true, true);
     } else {
       group.m_padding = Padding(Margins(), true, false);
     }

@@ -522,6 +522,74 @@ TEST_SUITE("LayersPanel") {
     }
   }
 
+  TEST_CASE("range_end") {
+    auto document = Document();
+    auto groups = std::vector<NodeId>();
+    auto layers = std::vector<std::vector<NodeId>>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 3; ++i) {
+        groups.push_back(
+          transaction.append(root, make_header("Group"), Group()));
+        layers.emplace_back();
+        for(auto j = 0; j != 3; ++j) {
+          layers.back().push_back(transaction.append(
+            groups.back(), make_header("Layer"),
+            make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& view = panel.get_view();
+    auto& model = panel.get_model();
+    auto& selection = editor.get_selection();
+    view.expandAll();
+    auto extend = [&] (Qt::Key key) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, Qt::ShiftModifier);
+      QCoreApplication::sendEvent(&view, &event);
+    };
+    auto require_range = [&] (std::vector<NodeId> ids) {
+      REQUIRE(selection.get_primary() == ids.back());
+      REQUIRE(model.get_id(view.currentIndex()) == ids.back());
+      auto nodes = selection.get_nodes();
+      std::ranges::sort(nodes);
+      std::ranges::sort(ids);
+      REQUIRE(nodes == ids);
+    };
+    click(view, model.find(layers[2][1]), false);
+    auto range = std::vector{layers[2][1], layers[2][0], layers[1][2],
+      layers[1][1], layers[1][0], layers[0][2], layers[0][1], layers[0][0]};
+    extend(Qt::Key_End);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.back() = groups[0];
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.push_back(groups[0]);
+    extend(Qt::Key_Down);
+    require_range(range);
+    range.back() = layers[0][2];
+    extend(Qt::Key_Down);
+    require_range(range);
+  }
+
   TEST_CASE("many_selected_rows") {
     auto document = Document();
     auto groups = std::vector<NodeId>();

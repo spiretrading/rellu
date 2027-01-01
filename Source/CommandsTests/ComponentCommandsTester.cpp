@@ -7218,6 +7218,10 @@ TEST_SUITE("ComponentCommands") {
     }
     history.execute(std::make_unique<SetPaddingCommand>(
       std::vector{box}, true, estimate_text_bounds));
+    REQUIRE(get_transform(document, background) == make_translation(0, 10));
+    REQUIRE(get_transform(document, copy) == make_translation(0, 10));
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{box}, PaddingSide::TOP, 5, estimate_text_bounds));
     auto moved = get_transform(document, background);
     REQUIRE(moved != make_translation(0, 10));
     REQUIRE(get_transform(document, copy) == moved);

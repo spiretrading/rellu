@@ -345,6 +345,51 @@ TEST_SUITE("LayoutProperties") {
       "layout.padding.all").m_value == PropertyValue(0.0));
   }
 
+  TEST_CASE("negative_padding") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto group = NodeId();
+    auto arrow = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(
+        board.m_artboard, make_header("Box", 100, 200), Group());
+      arrow = transaction.append(
+        group, make_header("Arrow", 9, 5), make_box(6, 6));
+      transaction.append(group, make_header("Area"), make_box(25, 16));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = Editor(document);
+    editor.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto require_padding = [&] (const Margins& padding) {
+      REQUIRE(get_padding(document, group) == padding);
+      for(auto& [path, value] : {
+          std::pair("layout.padding.top", padding.m_top),
+          std::pair("layout.padding.right", padding.m_right),
+          std::pair("layout.padding.bottom", padding.m_bottom),
+          std::pair("layout.padding.left", padding.m_left)}) {
+        CAPTURE(path);
+        auto& property = get_property(document, group, path);
+        REQUIRE(property.m_value == PropertyValue(value));
+        REQUIRE(!property.m_is_read_only);
+      }
+    };
+    auto get_arrow = [&] {
+      return *get_bounds(document, arrow, get_transform(document, arrow));
+    };
+    require_padding(Margins(-5, -10, -5, -9));
+    REQUIRE(get_arrow() == Rect(9, 5, 6, 6));
+    apply(editor.get_history(), make_editors(), "layout.padding.left", {group},
+      -4.0);
+    require_padding(Margins(-5, -10, -5, -4));
+    REQUIRE(get_arrow() == Rect(4, 5, 11, 6));
+    REQUIRE(editor.undo());
+    require_padding(Margins(-5, -10, -5, -9));
+    REQUIRE(get_arrow() == Rect(9, 5, 6, 6));
+  }
+
   TEST_CASE("stack_padding") {
     auto document = Document();
     auto board = build_board(document);
