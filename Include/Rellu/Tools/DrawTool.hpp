@@ -201,10 +201,9 @@ namespace Rellu {
 
   /**
    * Finds the container a node drawn from a point goes in, as Adobe XD
-   * does: the container entered, such as a group, a stack, a component
-   * instance or a cell of a repeat grid, unless it is a repeat grid itself
-   * or it or a container of it is neither a group nor an artboard, and
-   * otherwise the artboard given by find_drawing_parent.
+   * does: the container entered, such as a group, a boolean group, a stack,
+   * a component instance or a cell of a repeat grid, unless it is a repeat
+   * grid itself, and otherwise the artboard given by find_drawing_parent.
    * @param context The context drawn in.
    * @param point The point in document space.
    */

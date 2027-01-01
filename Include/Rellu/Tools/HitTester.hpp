@@ -55,7 +55,8 @@ namespace Rellu {
        *        be hit, as by a click selecting them.
        * @return The deepest node drawn at the <i>point</i>, which is the
        *         reference itself for what a reference draws of its source,
-       *         an artboard where only its background is drawn, or nil if
+       *         the shape of a boolean group where the group is drawn, an
+       *         artboard where only its background is drawn, or nil if
        *         nothing is.
        */
       NodeId hit(

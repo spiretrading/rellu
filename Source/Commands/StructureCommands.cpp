@@ -306,6 +306,21 @@ namespace {
     return detached;
   }
 
+  std::vector<NodeId> find_mask_ids(const Node& node) {
+    auto ids = std::vector<NodeId>();
+    auto group = node.get_group();
+    if(!group || !group->m_mask) {
+      return ids;
+    }
+    for(auto& shape : group->m_mask->m_shapes) {
+      auto layers = get_ids(shape.m_layers);
+      ids.insert(ids.end(), layers.begin(), layers.end());
+      ids.push_back(shape.m_id);
+    }
+    std::erase_if(ids, [] (const auto& id) { return id.is_nil(); });
+    return ids;
+  }
+
   std::vector<NodeId> collect_subtree(const Document& document,
       const NodeId& root, Mapping& mapping, std::vector<NodeId>& trees) {
     auto subtree = std::vector<NodeId>();
@@ -319,16 +334,8 @@ namespace {
       }
       subtree.push_back(id);
       auto& node = document.get(id);
-      if(auto group = node.get_group(); group && group->m_mask) {
-        for(auto& shape : group->m_mask->m_shapes) {
-          auto ids = get_ids(shape.m_layers);
-          ids.push_back(shape.m_id);
-          for(auto& id : ids) {
-            if(!id.is_nil()) {
-              mapping.emplace(id, generate_node_id());
-            }
-          }
-        }
+      for(auto& mask : find_mask_ids(node)) {
+        mapping.emplace(mask, generate_node_id());
       }
       if(auto group = node.get_group(); group && group->m_component_instance) {
         for(auto& state : group->m_component_instance->m_states) {
@@ -359,6 +366,34 @@ namespace {
       auto copy = make_copy(document, subtree[i], mapping);
       transaction.append(mapping.at(document.get(subtree[i]).m_parent),
         std::move(copy.first), std::move(copy.second));
+    }
+  }
+
+  void copy_overrides(const Document& document, const Document& source,
+      Transaction& transaction, const std::vector<NodeId>& subtree,
+      const Mapping& mapping) {
+    auto layers = subtree;
+    for(auto& id : subtree) {
+      auto ids = find_mask_ids(source.get(id));
+      layers.insert(layers.end(), ids.begin(), ids.end());
+    }
+    auto parent = document.get(subtree.front()).m_parent;
+    for(auto owner = find_instance(document, parent); !owner.is_nil() &&
+        !get_instance_role(document.get(owner))->m_is_main;
+        owner = find_instance(document, document.get(owner).m_parent)) {
+      auto group = *document.get(owner).get_group();
+      auto& properties =
+        group.m_component_instance->m_overrides.m_properties;
+      auto is_changed = false;
+      for(auto& layer : layers) {
+        if(auto names = properties.find(layer); names != properties.end()) {
+          properties.insert_or_assign(mapping.at(layer), names->second);
+          is_changed = true;
+        }
+      }
+      if(is_changed) {
+        transaction.replace_payload(owner, std::move(group));
+      }
     }
   }
 
@@ -760,6 +795,8 @@ void MaskCommand::apply(const Document& document, Transaction& transaction) {
   shape.m_id = m_mask;
   shape.m_name = mask_node.m_header.m_name;
   shape.m_has_custom_name = mask_node.m_header.m_has_custom_name;
+  shape.m_constraints = mask_node.m_header.m_constraints;
+  shape.m_aspect_lock = mask_node.m_header.m_aspect_lock;
   shape.m_style = source.m_style;
   if(std::holds_alternative<CompoundShape>(source.m_geometry)) {
     shape.m_layers = copy_mask_layers(document, m_mask);
@@ -1062,6 +1099,8 @@ void UngroupCommand::apply(const Document& document, Transaction& transaction) {
       }
       mask_header.m_name = mask.m_name;
       mask_header.m_has_custom_name = mask.m_has_custom_name;
+      mask_header.m_constraints = mask.m_constraints;
+      mask_header.m_aspect_lock = mask.m_aspect_lock;
       mask_header.m_transform = header.m_transform * mask.m_transform;
       auto shape = Shape();
       shape.m_geometry = mask.m_geometry;
@@ -1210,6 +1249,7 @@ void DuplicateCommand::apply(
     m_copies.push_back(transaction.insert(
       parent, index, std::move(copy.first), std::move(copy.second)));
     insert_descendants(source, transaction, subtree, m_mapping);
+    copy_overrides(document, source, transaction, subtree, m_mapping);
   }
   for(auto& subtree : tree_subtrees) {
     auto copy = make_copy(source, subtree.front(), m_mapping);

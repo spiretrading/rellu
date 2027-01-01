@@ -1,6 +1,7 @@
 #include <stdexcept>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
+#include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/ScrollGroupCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
@@ -167,6 +168,80 @@ TEST_SUITE("ScrollGroupCommands") {
       other_history, std::vector{under}, ScrollDirection::VERTICAL);
     REQUIRE(get_scroll(other, covered) ==
       ScrollGroup(ScrollDirection::VERTICAL, Size(0, 134), Point(0, 8)));
+  }
+
+  TEST_CASE("overlapping_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto list =
+      add_rectangle(document, board.m_artboard, Rect(10, 200, 200, 40));
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(board.m_artboard,
+        make_header("Parts", make_translation(70, 200)), Group());
+      transaction.commit();
+    }
+    add_rectangle(document, group, Rect(0, 0, 30, 40));
+    add_rectangle(document, group, Rect(90, 0, 20, 40));
+    auto history = History(document);
+    auto scroll =
+      make_scroll(history, std::vector{list}, ScrollDirection::HORIZONTAL);
+    REQUIRE(get_scroll(document, scroll) ==
+      ScrollGroup(ScrollDirection::HORIZONTAL, Size(150, 0), Point(0, 0)));
+    history.undo();
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(group).m_header;
+      header.m_is_visible = false;
+      transaction.replace_header(std::move(header));
+      transaction.commit();
+    }
+    scroll =
+      make_scroll(history, std::vector{list}, ScrollDirection::HORIZONTAL);
+    REQUIRE(get_scroll(document, scroll) ==
+      ScrollGroup(ScrollDirection::HORIZONTAL, Size(180, 0), Point(10, 0)));
+  }
+
+  TEST_CASE("overlapping_component_parts") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(board.m_group, make_header("Row"), Group());
+      transaction.commit();
+    }
+    add_rectangle(document, group, Rect(0, 0, 200, 40));
+    add_rectangle(document, group, Rect(150, 0, 30, 40));
+    add_rectangle(document, board.m_group, Rect(0, 0, 20, 40));
+    auto history = History(document);
+    auto& component = static_cast<const MakeComponentCommand&>(
+      *history.execute(std::make_unique<MakeComponentCommand>(
+        std::vector{board.m_group})));
+    auto main = component.get_main();
+    auto& duplicate = static_cast<const DuplicateCommand&>(
+      *history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{main})));
+    auto copy = duplicate.get_copies().front();
+    auto find_list = [&] (const NodeId& instance) {
+      return document.get(
+        document.get(instance).m_children[1]).m_children.front();
+    };
+    for(auto& instance : {copy, main}) {
+      auto scroll = make_scroll(history, std::vector{find_list(instance)},
+        ScrollDirection::HORIZONTAL);
+      REQUIRE(get_scroll(document, scroll) ==
+        ScrollGroup(ScrollDirection::HORIZONTAL, Size(180, 0), Point(10, 0)));
+      history.undo();
+    }
+    history.execute(std::make_unique<DeleteCommand>(std::vector{copy}));
+    add_rectangle(document, board.m_artboard, Rect(360, 100, 20, 40));
+    auto covered = History(document);
+    auto scroll = make_scroll(covered, std::vector{find_list(main)},
+      ScrollDirection::HORIZONTAL);
+    REQUIRE(get_scroll(document, scroll) ==
+      ScrollGroup(ScrollDirection::HORIZONTAL, Size(160, 0), Point(0, 0)));
   }
 
   TEST_CASE("direction") {

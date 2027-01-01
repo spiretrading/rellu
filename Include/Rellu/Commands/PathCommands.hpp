@@ -115,8 +115,8 @@ namespace Rellu {
   /**
    * Gives a layer added to a boolean group, and the layers in it, the fill,
    * stroke, effects, opacity and blend mode of the closest boolean group
-   * around it, as Adobe XD does. The layers in a component instance keep
-   * their look, and so does a layer outside of boolean groups.
+   * around it, as Adobe XD does. Component instances become ordinary groups
+   * of editable layers. A layer outside of boolean groups is left alone.
    * @param document The document holding the layer.
    * @param transaction The transaction changing the document.
    * @param id The layer added.

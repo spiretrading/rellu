@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -16,6 +17,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include "Rellu/Commands/History.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Geometry/Shapes.hpp"
 #include "Rellu/Geometry/SvgPath.hpp"
 #include "Rellu/Io/XdImporters.hpp"
@@ -754,6 +757,47 @@ TEST_SUITE("XdWriter") {
     REQUIRE(clip.value("meta"_L1).toObject().value("ux"_L1).toObject().value(
       "nameL10N"_L1) == "SHAPE_ELLIPSE"_L1);
     REQUIRE(clip.value("style"_L1).toObject().contains("fill"_L1));
+  }
+
+  TEST_CASE("duplicated_mask_shape") {
+    auto document = Document();
+    import_nodes(R"([{"type": "group", "name": "Avatar",
+      "id": "00000000-0000-0000-0000-0000000000a1", "meta": {"ux": {
+      "hasCustomName": true, "clipPathResources": {"type": "clipPath",
+      "children": [{"type": "shape", "name": "Frame",
+      "id": "00000000-0000-0000-0000-0000000000a2", "meta": {"ux": {
+      "hasCustomName": true, "customConstraints": true,
+      "constraintsDisabled": true, "constraintLeft": true,
+      "constraintWidth": true, "aspectLock": {"width": 20, "height": 10}}},
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 20,
+      "height": 10}}]}}}, "group": {"children": [{"type": "shape",
+      "name": "Picture", "id": "00000000-0000-0000-0000-0000000000a3",
+      "shape": {"type": "rect", "x": 0, "y": 0, "width": 40,
+      "height": 40}}]}}])", document);
+    auto group = document.get_canvas().front();
+    auto history = History(document);
+    auto command = history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{group}));
+    auto copy =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    auto bytes = write_xd(document);
+    auto get_settings = [&] (const NodeId& id) {
+      auto clip = get_ux(find_written(XdPackage(bytes), id)).value(
+        "clipPathResources"_L1).toObject();
+      return get_ux(clip.value("children"_L1).toArray().first().toObject());
+    };
+    auto settings = get_settings(group);
+    REQUIRE(settings.value("customConstraints"_L1).toBool());
+    REQUIRE(settings.value("constraintsDisabled"_L1).toBool());
+    REQUIRE(settings.value("constraintLeft"_L1).toBool());
+    REQUIRE(settings.value("constraintWidth"_L1).toBool());
+    REQUIRE(settings.value("aspectLock"_L1).toObject().value(
+      "width"_L1).toDouble() == 20);
+    REQUIRE(get_settings(copy) == settings);
+    auto reopened = Document();
+    import_package(bytes, reopened);
+    REQUIRE(
+      *reopened.get(copy).get_group() == *document.get(copy).get_group());
   }
 
   TEST_CASE("layer_hook") {

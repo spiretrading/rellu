@@ -524,6 +524,84 @@ TEST_SUITE("Clipboard") {
     REQUIRE(get_transform(document, items.back()) == make_translation(0, 0));
   }
 
+  TEST_CASE("pasted_gaps_in_copies") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto add = [&] (auto& transaction, const NodeId& parent, std::string name,
+        double x, Payload payload) {
+      auto header = make_header(std::move(name));
+      header.m_transform = make_translation(x, 0);
+      return transaction.append(
+        parent, std::move(header), std::move(payload));
+    };
+    auto card = NodeId();
+    auto field = NodeId();
+    auto content = NodeId();
+    auto pointer = NodeId();
+    auto value = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = add(transaction, board, "Card", 20, Group());
+      field = add(transaction, card, "Field", 0, Group());
+      add(transaction, field, "Frame", 0, make_rectangle_shape(60, 30));
+      content = add(transaction, field, "Content", 5, Group());
+      pointer =
+        add(transaction, content, "Pointer", 21, make_rectangle_shape(5, 20));
+      value =
+        add(transaction, content, "Value", 0, make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{content}, Orientation::HORIZONTAL, estimate_text_bounds)));
+    REQUIRE(editor.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{pointer}, false)));
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto main = editor.get_selection().get_primary();
+    auto component = get_instance_role(document.get(main))->m_component;
+    REQUIRE(editor.execute(std::make_unique<AddStateCommand>(
+      component, "Hover", StateKind::HOVER)));
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, component)));
+    field = document.get_children(main).front();
+    value = document.get_children(document.get_children(field).back()).back();
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      component, board, make_translation(20, 200))));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_item_margin(document, value) == 1);
+    auto get_margin = [&] (const NodeId& instance) {
+      auto id = document.get_children(instance).back();
+      id = document.get_children(id).back();
+      return get_item_margin(document, document.get_children(id).back());
+    };
+    auto require_gap = [&] (std::unique_ptr<Command> command) {
+      auto before = take_snapshot(document);
+      REQUIRE(editor.execute(std::move(command)));
+      auto after = take_snapshot(document);
+      REQUIRE(document.get_children(main).size() == 2);
+      REQUIRE(document.get_children(copy).size() == 2);
+      REQUIRE(get_margin(main) == 1);
+      REQUIRE(get_margin(copy) == 1);
+      auto& states =
+        document.get_resources().m_components.at(component).m_states;
+      REQUIRE(states.size() == 1);
+      REQUIRE(document.get_children(states.front().m_tree).size() == 2);
+      REQUIRE(get_margin(states.front().m_tree) == 1);
+      REQUIRE(editor.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(editor.redo());
+      REQUIRE(take_snapshot(document) == after);
+      REQUIRE(editor.undo());
+    };
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {field}));
+    auto target = make_target(std::vector{field}, std::nullopt);
+    target.m_container = main;
+    require_gap(clipboard.make_paste_command(target));
+    require_gap(std::make_unique<DuplicateCommand>(std::vector{field}));
+  }
+
   TEST_CASE("paste_with_source_selected") {
     auto document = Document();
     auto ids = build_test_document(document);
@@ -1907,6 +1985,59 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(children[2]).get_shape()->m_style == style);
     REQUIRE(document.get(children[3]).get_text()->m_style.m_fill ==
       style.m_fill);
+  }
+
+  TEST_CASE("component_in_boolean_group") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto compound = document.get(
+      add_badge(document, ids.m_artboard)).m_children.front();
+    auto style = Style();
+    style.m_fill = SolidFill(make_color(1, 2, 3));
+    {
+      auto transaction = Transaction(document);
+      auto shape = *document.get(compound).get_shape();
+      shape.m_style = style;
+      transaction.replace_payload(compound, shape);
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto source = ids.m_instance;
+    auto depth = 1;
+    SUBCASE("instance") {}
+    SUBCASE("state") {
+      REQUIRE(editor.execute(std::make_unique<AddStateCommand>(
+        ids.m_component, "Hover", StateKind::HOVER)));
+    }
+    SUBCASE("nested") {
+      REQUIRE(editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{source})));
+      source = editor.get_selection().get_primary();
+      depth = 2;
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {source}));
+    auto target = make_target({}, Rect(0, 0, 1000, 1000));
+    target.m_focus = ids.m_artboard;
+    target.m_container = compound;
+    auto before = take_snapshot(document);
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto after = take_snapshot(document);
+    auto layer = editor.get_selection().get_primary();
+    REQUIRE(document.get(layer).m_parent == compound);
+    for(auto i = 0; i != depth; ++i) {
+      REQUIRE(document.get(layer).get_group());
+      REQUIRE(!get_instance_role(document.get(layer)));
+      REQUIRE(document.get(layer).m_children.size() == 1);
+      layer = document.get(layer).m_children.front();
+    }
+    REQUIRE(document.get(layer).get_shape());
+    REQUIRE(document.get(layer).get_shape()->m_style == style);
+    REQUIRE(get_instance_role(document.get(source)));
+    REQUIRE(editor.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(editor.redo());
+    REQUIRE(take_snapshot(document) == after);
   }
 
   TEST_CASE("stack_paste_order") {
@@ -3585,14 +3716,25 @@ TEST_SUITE("Clipboard") {
       fill.m_image.get_bytes().data()), NodeId::SIZE) == digest);
   }
 
-  TEST_CASE("image_in_repeat_grid_cell") {
+  TEST_CASE("content_in_repeat_grid_cell") {
     auto document = Document();
     auto ids = build_test_document(document);
     auto grid = NodeId();
     auto cells = std::vector<NodeId>();
     auto tiles = std::vector<NodeId>();
+    auto groups = std::vector<NodeId>();
+    auto left = NodeId();
+    auto right = NodeId();
     {
       auto transaction = Transaction(document);
+      auto place = make_header("Left");
+      place.m_transform = make_translation(300, 20);
+      left = transaction.append(
+        ids.m_artboard, place, make_rectangle_shape(10, 10));
+      place = make_header("Right");
+      place.m_transform = make_translation(320, 30);
+      right = transaction.append(
+        ids.m_artboard, place, make_rectangle_shape(10, 10));
       auto group = Group();
       group.m_repeat_grid =
         RepeatGrid(Size(40, 30), 10, 10, 2, 1, Size(90, 30));
@@ -3605,6 +3747,12 @@ TEST_SUITE("Clipboard") {
         cells.push_back(transaction.append(grid, cell, Group()));
         tiles.push_back(transaction.append(
           cells.back(), make_header("Tile"), make_rectangle_shape(40, 30)));
+        groups.push_back(transaction.append(
+          cells.back(), make_header("Group"), Group()));
+        auto dot = make_header("Dot");
+        dot.m_transform = make_translation(0, 10);
+        transaction.append(
+          groups.back(), dot, make_rectangle_shape(20, 10));
       }
       transaction.commit();
     }
@@ -3641,6 +3789,38 @@ TEST_SUITE("Clipboard") {
     REQUIRE(document.get(picture).m_parent == ids.m_artboard);
     REQUIRE(*get_world_bounds(document, picture) ==
       Rect(tile.m_x + 144, tile.m_y + 44, 12, 12));
+    REQUIRE(editor.undo());
+    REQUIRE(clipboard.copy(document, {left, right}));
+    auto require_layers = [&] (
+        const NodeId& container, const Rect& view, Point place) {
+      paste(container, view);
+      auto& nodes = editor.get_selection().get_nodes();
+      REQUIRE(nodes.size() == 2);
+      for(auto& node : nodes) {
+        REQUIRE(document.get(node).m_parent ==
+          (view.intersects(tile) ? container : ids.m_artboard));
+      }
+      REQUIRE(document.get(cells[0]).m_children.size() ==
+        document.get(cells[1]).m_children.size());
+      REQUIRE(document.get(groups[0]).m_children.size() ==
+        document.get(groups[1]).m_children.size());
+      REQUIRE(*get_world_bounds(document, nodes[0]) ==
+        Rect(place.m_x, place.m_y, 10, 10));
+      REQUIRE(*get_world_bounds(document, nodes[1]) ==
+        Rect(place.m_x + 20, place.m_y + 10, 10, 10));
+      REQUIRE(editor.undo());
+    };
+    auto middle = Point(tile.m_x + 5, tile.m_y + 5);
+    require_layers(
+      cells[1], Rect(artboard.m_x, artboard.m_y, 400, 400), middle);
+    require_layers(
+      cells[1], Rect(tile.m_x + 20, tile.m_y - 100, 200, 200), middle);
+    require_layers(groups[1], Rect(artboard.m_x, artboard.m_y, 400, 400),
+      Point(tile.m_x - 5, tile.m_y + 5));
+    require_layers(cells[1], Rect(tile.m_x + 100, tile.m_y, 100, 100),
+      Point(tile.m_x + 135, tile.m_y + 40));
+    require_layers(cells[1], Rect(artboard.m_x + 290, artboard.m_y, 100, 100),
+      Point(artboard.m_x + 300, artboard.m_y + 20));
   }
 
   TEST_CASE("image_appearance") {

@@ -116,9 +116,9 @@ namespace Rellu {
       void select_all();
 
       /**
-       * Adds a node clicked to the selection. A node in another cell of a
-       * repeat grid than the nodes selected selects the grid instead, as in
-       * Adobe XD.
+       * Adds a node clicked to the selection as extend_selection does, so
+       * that a node within a component, a boolean group or another cell of a
+       * repeat grid selects the whole of it instead, as in Adobe XD.
        * @param node The node to add.
        */
       void add_to_selection(const NodeId& node);

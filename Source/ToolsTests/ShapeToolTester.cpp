@@ -1,4 +1,5 @@
 #include <numbers>
+#include <string>
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -557,6 +558,59 @@ TEST_SUITE("ShapeTool") {
     editor.get_context().exit();
     drag(tools, Point(400, 300), Point(440, 320));
     REQUIRE(get_drawn(editor).m_parent == artboard);
+  }
+
+  TEST_CASE("entered_boolean_group") {
+    auto document = Document();
+    auto artboard = build_artboard(document);
+    auto shape = Shape();
+    shape.m_geometry = CompoundShape(
+      CompoundOperation::UNION, Shared(make_rectangle(Rect(0, 0, 40, 40))));
+    shape.m_style.m_fill = SolidFill(make_color(1, 2, 3));
+    shape.m_style.m_stroke = Stroke(make_color(4, 5, 6), 3);
+    auto header = make_header("Union", make_translation(50, 50));
+    header.m_opacity = 0.5;
+    header.m_blend_mode = BlendMode::MULTIPLY;
+    auto transaction = Transaction(document);
+    auto compound = transaction.append(artboard, header, shape);
+    transaction.append(
+      compound, make_header("Rectangle"), make_rectangle_shape(40, 40));
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    REQUIRE(editor.get_context().enter(compound));
+    for(auto& name :
+        {std::string("rectangle"), std::string("ellipse"),
+          std::string("polygon"), std::string("line")}) {
+      CAPTURE(name);
+      auto before = take_snapshot(document);
+      tools.set_tool(name);
+      drag(tools, Point(300, 300), Point(340, 320));
+      auto& node = get_drawn(editor);
+      auto id = node.get_id();
+      REQUIRE(node.m_parent == compound);
+      REQUIRE(document.get(compound).m_children.back() == id);
+      REQUIRE(node.m_header.m_opacity == 0.5);
+      REQUIRE(node.m_header.m_blend_mode == BlendMode::MULTIPLY);
+      auto style = shape.m_style;
+      if(name == "line") {
+        style.m_fill = node.get_shape()->m_style.m_fill;
+      }
+      REQUIRE(node.get_shape()->m_style == style);
+      auto after = take_snapshot(document);
+      REQUIRE(editor.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(editor.redo());
+      REQUIRE(take_snapshot(document) == after);
+      REQUIRE(editor.undo());
+    }
+    editor.get_context().exit();
+    tools.set_tool("rectangle");
+    drag(tools, Point(300, 300), Point(340, 320));
+    REQUIRE(get_drawn(editor).m_parent == artboard);
+    REQUIRE(get_drawn(editor).get_shape()->m_style == make_default_style());
   }
 
   TEST_CASE("entered_main_component") {

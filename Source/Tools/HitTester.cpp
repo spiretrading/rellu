@@ -540,13 +540,21 @@ NodeId HitTester::hit(const NodeId& id, Point point, const Matrix& parent,
     }
     return id;
   } else if(auto shape = source.get_shape()) {
-    if(hit_shape(*shape, local, local_tolerance)) {
-      if(m_hits) {
-        m_hits->push_back(id);
-      }
-      return id;
+    if(!hit_shape(*shape, local, local_tolerance)) {
+      return NodeId();
     }
-    return NodeId();
+    if(placement->m_owns_children &&
+        std::holds_alternative<CompoundShape>(shape->m_geometry)) {
+      auto child = hit_children(*placement->m_children, point, world,
+        *inverse, tolerance, is_locked_hit, depth + 1);
+      if(!child.is_nil()) {
+        return child;
+      }
+    }
+    if(m_hits) {
+      m_hits->push_back(id);
+    }
+    return id;
   } else if(auto text = source.get_text()) {
     if(is_inside(inflate(m_measurer(*text), local_tolerance), local)) {
       if(m_hits) {

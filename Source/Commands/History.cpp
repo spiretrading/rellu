@@ -57,6 +57,49 @@ namespace {
       addition.m_modified.begin(), addition.m_modified.end());
   }
 
+  void add_state_copies(const Document& document, const ComponentId& component,
+      const std::vector<NodeId>& inserted, std::unordered_set<NodeId>& known,
+      std::vector<NodeId>& nodes) {
+    auto entry = document.get_resources().m_components.find(component);
+    if(entry == document.get_resources().m_components.end()) {
+      return;
+    }
+    for(auto& state : entry->second.m_states) {
+      for(auto& id : inserted) {
+        auto source = state.m_sync_map.find(id);
+        if(source != state.m_sync_map.end() &&
+            known.contains(source->second) && known.insert(id).second) {
+          nodes.push_back(id);
+        }
+      }
+    }
+  }
+
+  void add_counterparts(const Document& document,
+      const std::vector<NodeId>& inserted, std::vector<NodeId>& nodes) {
+    auto known = std::unordered_set<NodeId>(nodes.begin(), nodes.end());
+    auto components = std::unordered_set<ComponentId>();
+    for(auto i = std::size_t(0); i != nodes.size(); ++i) {
+      auto id = nodes[i];
+      auto node = document.find(id);
+      auto scope = node ? find_instance(document, node->m_parent) : NodeId();
+      while(!scope.is_nil()) {
+        auto& instance = document.get(scope);
+        auto& sources = get_instance_role(instance)->m_sync_map;
+        if(auto source = sources.find(id); source != sources.end() &&
+            document.find(source->second) &&
+            known.insert(source->second).second) {
+          nodes.push_back(source->second);
+          components.insert(get_instance_role(instance)->m_component);
+        }
+        scope = find_instance(document, instance.m_parent);
+      }
+    }
+    for(auto& component : components) {
+      add_state_copies(document, component, inserted, known, nodes);
+    }
+  }
+
   std::vector<NodeId> remove_interiors(const Document& document,
       const std::vector<NodeId>& roots, ChangeSet& changes) {
     if(roots.empty()) {
@@ -685,9 +728,10 @@ bool History::refresh(bool is_merged) {
   auto placed_groups = std::exchange(m_placed, std::vector<NodeId>());
   auto kept = std::exchange(m_kept, std::vector<NodeId>());
   auto roots = std::unordered_set<NodeId>(kept.begin(), kept.end());
+  add_counterparts(*m_document, changes.m_inserted, kept);
   auto interior = remove_interiors(*m_document, kept, changes);
   m_layout.m_recloned.insert(kept.begin(), kept.end());
-  m_layout.m_kept = roots;
+  m_layout.m_kept = std::unordered_set<NodeId>(kept.begin(), kept.end());
   auto with_placed = [&] (auto refresh) {
     if(placed_groups.empty()) {
       return refresh(changes);
@@ -875,6 +919,7 @@ void History::finish(const std::vector<NodeId>& layouts) {
   auto fitted = std::unordered_set<NodeId>();
   refresh_component_layouts(*m_document, changes, m_layout.m_measurer,
     m_layout.m_edited, stacks, padded, fitted);
+  refresh_component_sizes(*m_document, changes, m_layout.m_measurer);
   m_changes = ChangeSet();
 }
 

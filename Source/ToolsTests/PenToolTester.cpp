@@ -134,6 +134,35 @@ TEST_SUITE("PenTool") {
     REQUIRE(tools.get_tool_name() == "select");
   }
 
+  TEST_CASE("entered_boolean_group") {
+    auto setup = Setup();
+    auto& document = setup.m_document;
+    auto shape = Shape();
+    shape.m_geometry = CompoundShape(
+      CompoundOperation::UNION, Shared(make_rectangle(Rect(0, 0, 40, 40))));
+    shape.m_style.m_fill = SolidFill(make_color(1, 2, 3));
+    shape.m_style.m_stroke = Stroke(make_color(4, 5, 6), 3);
+    auto header = make_header("Union", make_translation(50, 50));
+    header.m_opacity = 0.5;
+    header.m_blend_mode = BlendMode::MULTIPLY;
+    auto transaction = Transaction(document);
+    auto compound = transaction.append(setup.m_artboard, header, shape);
+    transaction.append(
+      compound, make_header("Rectangle"), make_rectangle_shape(40, 40));
+    transaction.commit();
+    REQUIRE(setup.m_editor.get_context().enter(compound));
+    auto& tools = setup.m_tools;
+    click(tools, Point(300, 300));
+    click(tools, Point(340, 300));
+    click(tools, Point(340, 340));
+    auto& node = document.get(setup.get_drawn());
+    REQUIRE(node.m_parent == compound);
+    REQUIRE(node.m_header.m_opacity == 0.5);
+    REQUIRE(node.m_header.m_blend_mode == BlendMode::MULTIPLY);
+    REQUIRE(node.get_shape()->m_style == shape.m_style);
+    REQUIRE(setup.get_contours(node.get_id()).front().m_anchors.size() == 3);
+  }
+
   TEST_CASE("escape") {
     auto setup = Setup();
     auto& tools = setup.m_tools;

@@ -851,6 +851,42 @@ TEST_SUITE("TextTool") {
     REQUIRE(text.m_paragraph_style.m_alignment == TextAlignment::CENTER);
   }
 
+  TEST_CASE("text_in_boolean_group") {
+    auto document = Document();
+    auto board = build_board(document, u"Hello world");
+    auto shape = Shape();
+    shape.m_geometry = CompoundShape(
+      CompoundOperation::UNION, Shared(make_rectangle(Rect(0, 0, 40, 40))));
+    shape.m_style.m_fill = SolidFill(make_color(1, 2, 3));
+    shape.m_style.m_stroke = Stroke(make_color(4, 5, 6), 3);
+    auto header = make_header("Union", make_translation(50, 50));
+    header.m_opacity = 0.5;
+    header.m_blend_mode = BlendMode::MULTIPLY;
+    auto compound = NodeId();
+    {
+      auto transaction = Transaction(document);
+      compound = transaction.append(board.m_artboard, header, shape);
+      transaction.append(
+        compound, make_header("Rectangle"), make_rectangle_shape(40, 40));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto tools = ToolManager(editor);
+    auto& tool = get_text_tool(tools);
+    REQUIRE(editor.get_context().enter(compound));
+    tools.set_tool("text");
+    click(tools, Point(300, 300));
+    REQUIRE(tool.is_editing(tools.get_context()));
+    type(tools, u"Go");
+    auto& node = document.get(editor.get_selection().get_primary());
+    REQUIRE(node.m_parent == compound);
+    REQUIRE(node.m_header.m_opacity == 0.5);
+    REQUIRE(node.m_header.m_blend_mode == BlendMode::MULTIPLY);
+    REQUIRE(*node.get_text()->m_content == u"Go");
+    REQUIRE(node.get_text()->m_style.m_fill == shape.m_style.m_fill);
+    REQUIRE(!node.get_text()->m_style.m_stroke->m_is_enabled);
+  }
+
   TEST_CASE("grouped_text") {
     auto document = Document();
     auto board = build_board(document, u"Hello world");

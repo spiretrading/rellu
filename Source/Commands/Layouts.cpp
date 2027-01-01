@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <execution>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -584,7 +585,14 @@ namespace {
       auto& new_last = entries.back();
       if(kept != initial && old_last != new_last &&
           members.contains(old_last) && !plan.m_arrivals.contains(new_last)) {
-        if(auto margin = get(new_last)) {
+        auto source = find_mirrored_node(document, old_last);
+        auto margin = source.is_nil() ||
+          is_property_overridden(document, new_last, MARGIN_PROPERTY) ?
+          std::nullopt : get_item_margin(document, source);
+        if(!margin) {
+          margin = get(new_last);
+        }
+        if(margin) {
           spacing[old_last] = *margin;
         } else {
           spacing.erase(old_last);
@@ -758,6 +766,7 @@ namespace {
       apply_margin_rules(context, entries, *plan.m_margins, spacing);
     }
     auto common = get_common_margin(spacing);
+    auto has_margins = !spacing.empty();
     auto is_restructured = plan.m_is_restructured ?
       *plan.m_is_restructured || desired != children : !plan.m_margins ||
       !plan.m_margins->m_arrivals.empty() ||
@@ -775,7 +784,11 @@ namespace {
         }
       } else if(!spacing.contains(items[i]) &&
           !document.get(items[i]).get_reference()) {
-        spacing.emplace(items[i], common);
+        auto source = has_margins ? NodeId() :
+          find_mirrored_node(document, items[i]);
+        auto margin = source.is_nil() ? std::nullopt :
+          get_item_margin(document, source);
+        spacing.emplace(items[i], margin.value_or(common));
       }
     }
     auto is_spacing_changed = spacing != stack.m_spacing;
@@ -1311,6 +1324,14 @@ namespace {
         break;
       }
     }
+    auto& contents = is_own ? record->m_children : source->m_children;
+    if(!bounds && type != BoundsType::DRAW && !contents.empty()) {
+      if(is_scrolled) {
+        bounds = get_scroll_viewport(*group->m_scroll_group);
+      } else if(is_framed) {
+        bounds = Rect();
+      }
+    }
     if(is_scrolled && bounds) {
       return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
     } else if(group && group->m_repeat_grid && bounds) {
@@ -1390,6 +1411,17 @@ namespace {
       auto current = context.m_document->get(id).get_group();
       baseline.m_spacing = reference && current && current->m_stack ?
         current->m_stack->m_spacing : group->m_stack->m_spacing;
+      if(reference && current && current->m_stack) {
+        for(auto& entry : baseline.m_spacing) {
+          auto margin = get_original_margin(context, originals, entry.first);
+          auto source = margin ? NodeId() :
+            find_mirrored_node(*context.m_document, entry.first);
+          if(!source.is_nil()) {
+            margin = get_original_margin(context, originals, source);
+          }
+          entry.second = margin.value_or(entry.second);
+        }
+      }
       if(group->m_stack->m_has_background && !children.empty()) {
         background = children.front();
         children.erase(children.begin());
@@ -1433,8 +1465,12 @@ namespace {
     auto followed = std::unordered_map<NodeId, Rect>();
     auto order = std::vector<NodeId>();
     for(auto i = children.rbegin(); i != children.rend(); ++i) {
-      auto bounds = measure(*i, Following::NONE);
-      auto original = is_fitted ? measure(*i, Following::DEEP) :
+      auto is_toggled = group->m_stack && is_shown(*context.m_document, *i) !=
+        is_original_shown(context, originals, *i);
+      auto bounds =
+        measure(*i, is_toggled ? Following::DEEP : Following::NONE);
+      auto original = is_toggled ? bounds :
+        is_fitted ? measure(*i, Following::DEEP) :
         is_recorded(context, originals, *i) ?
           measure(*i, Following::DIRECT) : bounds;
       if(bounds) {
@@ -3155,8 +3191,21 @@ namespace {
     }
   }
 
+  bool is_in_component(const Document& document, const NodeId& id) {
+    if(!find_instance(document, id).is_nil()) {
+      return true;
+    }
+    auto root = document.find(id);
+    for(auto depth = 0; root && !root->m_parent.is_nil() &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      root = document.find(root->m_parent);
+    }
+    return !root || !document.is_on_canvas(root->get_id());
+  }
+
   void drop_inserted(Context& context, const Analysis& analysis,
-      const Originals& originals, const std::vector<NodeId>& children,
+      const Originals& originals, const NodeId& target,
+      const std::vector<NodeId>& children,
       std::vector<NodeId>& previous, std::vector<NodeId>& counterparts) {
     auto is_new = [&] (const auto& id) {
       return is_inserted(originals, id);
@@ -3177,10 +3226,10 @@ namespace {
     auto is_earlier = [&] (const auto& id) {
       return !analysis.m_arrived.contains(id);
     };
-    if(inserted.size() != copies.size() &&
-        std::ranges::is_partitioned(children, is_earlier)) {
-      inserted.erase(std::ranges::find_if_not(inserted, is_earlier),
-        inserted.end());
+    if(inserted.size() != copies.size() && (
+        std::ranges::is_partitioned(children, is_earlier) ||
+        !is_in_component(*context.m_document, target))) {
+      std::erase_if(inserted, std::not_fn(is_earlier));
     }
     if(inserted.size() == copies.size()) {
       previous.insert(previous.end(), inserted.begin(), inserted.end());
@@ -3279,8 +3328,8 @@ namespace {
     auto counterparts =
       find_unsorted_children(analysis, originals, *target_node);
     if(is_restructured && counterparts.size() != previous.size()) {
-      drop_inserted(
-        context, analysis, originals, children, previous, counterparts);
+      drop_inserted(context, analysis, originals, target, children, previous,
+        counterparts);
     }
     if(counterparts.size() != previous.size()) {
       return;

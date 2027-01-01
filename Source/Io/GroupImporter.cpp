@@ -190,6 +190,11 @@ namespace {
     shape.m_name = object.value("name"_L1).toString().toStdString();
     shape.m_has_custom_name = object.value("meta"_L1).toObject().value(
       "ux"_L1).toObject().value("hasCustomName"_L1).toBool();
+    if(auto ux = get_ux(json)) {
+      shape.m_constraints = read_constraints(*ux);
+      shape.m_aspect_lock = read_aspect_lock(*ux);
+      ux->consume_all();
+    }
     if(auto style = json.get_object("style"_L1)) {
       read_style(*style, shape.m_style.emplace(), import);
       style->consume_all();

@@ -202,16 +202,14 @@ void Editor::select_all() {
 }
 
 void Editor::add_to_selection(const NodeId& node) {
-  if(!m_selection.is_empty()) {
-    auto grid = find_spanned_grid(
-      *m_document, m_selection.get_nodes().front(), node);
-    if(!grid.is_nil()) {
-      m_context.enclose({grid});
-      m_selection.select(grid);
-      return;
-    }
+  if(!m_document->find(node)) {
+    return;
   }
-  m_selection.add(node);
+  auto nodes = extend_selection(*m_document, m_selection.get_nodes(), node);
+  if(!std::ranges::contains(nodes, node)) {
+    m_context.enclose(nodes);
+  }
+  m_selection.select(nodes, node);
 }
 
 std::vector<NodeId> Editor::get_settled_containers() const {
