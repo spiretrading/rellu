@@ -2550,6 +2550,11 @@ namespace {
     std::size_t m_lookups = 0;
   };
 
+  struct RecloningLayer {
+    NodeId m_id;
+    bool m_is_inside;
+  };
+
   struct Arrangement {
     NodeId m_source;
     std::vector<NodeId> m_children;
@@ -8054,6 +8059,13 @@ namespace {
         return invert(context, nodes);
       }
 
+      void index_copies(const Context& context) {
+        if(!m_inverses.contains(context.m_root)) {
+          get_copies(context, get_tree(context));
+          invert_mirror(context);
+        }
+      }
+
       void invert_mirror(const Context& context) {
         m_mirrored.erase(context.m_root);
         if(m_mirrors.erase(context.m_root) != 0) {
@@ -8478,12 +8490,7 @@ namespace {
         auto stored = std::vector<StoredCopy>();
         if(is_structural) {
           m_materialized_inverses.clear();
-          auto stable = std::vector<Context>();
-          std::ranges::copy_if(dependents, std::back_inserter(stable),
-            [&] (const auto& dependent) {
-              return m_stable_contexts.contains(dependent.m_root);
-            });
-          prepare_copies(stable);
+          prepare_copies(dependents);
           stored = find_stored_copies(dependents, event.m_id);
         } else {
           prepare_materialized_copies(dependents);
@@ -10906,29 +10913,51 @@ namespace {
         auto original = get_tree_extent(get_tree(context));
         auto mains = find_shown_mains(context);
         if(extent && original && !has_same_layout(*extent, *original)) {
-          resync(context, mains, id, id, false, 0);
+          resync(context, mains, id, id);
           return;
         }
-        resync(context, mains, top, id, false, 0);
+        resync(context, mains, top, id);
       }
 
       void resync(const Context& context, const std::vector<Context>& mains,
-          const NodeId& id, const NodeId& moved, bool is_inside, int depth) {
+          const NodeId& id, const NodeId& moved) {
+        auto layers = std::vector<RecloningLayer>();
+        collect_recloned(id, moved, false, 0, layers);
+        auto is_followed = [&] (const auto& layer) {
+          return layer.m_id == moved ||
+            !is_place_inherited(context, mains, layer.m_id);
+        };
+        if(layers.size() < PARALLEL_LOOKUPS) {
+          std::erase_if(layers, std::not_fn(is_followed));
+        } else {
+          for(auto& main : mains) {
+            index_copies(main);
+          }
+          layers.erase(std::remove_if(std::execution::par, layers.begin(),
+            layers.end(), std::not_fn(is_followed)), layers.end());
+        }
+        for(auto& layer : layers) {
+          follow_main_place(
+            context, mains, layer.m_id, moved, layer.m_is_inside);
+        }
+      }
+
+      void collect_recloned(const NodeId& id, const NodeId& moved,
+          bool is_inside, int depth,
+          std::vector<RecloningLayer>& layers) const {
         if(depth == MAXIMUM_DEPTH) {
           return;
         }
-        if(id == moved || !is_place_inherited(context, mains, id)) {
-          follow_main_place(context, mains, id, moved, is_inside);
-        }
+        layers.push_back(RecloningLayer(id, is_inside));
         auto& current = m_document->get(id);
         auto reference = current.get_reference();
-        is_inside = is_inside || id == moved;
         if(get_instance_role(current) && id != moved ||
             reference && !reference->m_has_children) {
           return;
         }
-        for(auto& child : std::vector<NodeId>(current.m_children)) {
-          resync(context, mains, child, moved, is_inside, depth + 1);
+        for(auto& child : current.m_children) {
+          collect_recloned(
+            child, moved, is_inside || id == moved, depth + 1, layers);
         }
       }
 
@@ -12306,8 +12335,7 @@ namespace {
             if(!m_created.contains(id)) {
               resync(context, copy);
             } else if(is_released && has_own_frame(m_document->get(id))) {
-              resync(
-                context, find_shown_mains(context), copy, copy, false, 0);
+              resync(context, find_shown_mains(context), copy, copy);
             }
           }
           if(!is_referenced) {

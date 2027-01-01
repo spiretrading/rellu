@@ -4841,6 +4841,70 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("group_ungrouped_among_many_layers_in_main") {
+    auto find_places = [&] (int count) {
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto pair = NodeId();
+      {
+        auto transaction = Transaction(document);
+        auto frame = transaction.append(
+          parts.m_group, make_header("Frame", make_translation(3, 4)), Group());
+        for(auto i = 0; i != count; ++i) {
+          transaction.append(frame,
+            make_header("Dot", make_translation(i, 30)),
+            make_rectangle_shape(1, 1));
+        }
+        pair = transaction.append(
+          frame, make_header("Pair", make_translation(10, 5)), Group());
+        transaction.append(pair, make_header("Left"),
+          make_rectangle_shape(4, 4));
+        transaction.append(pair, make_header("Right", make_translation(6, 0)),
+          make_rectangle_shape(4, 4));
+        transaction.commit();
+      }
+      auto history = History(document);
+      auto component = make_component(history, parts.m_group);
+      auto plain =
+        add_instance(history, component, parts.m_artboard, 200, 20);
+      auto moved =
+        add_instance(history, component, parts.m_artboard, 200, 120);
+      auto get_frame = [&] (const NodeId& id) {
+        return document.get(document.get(id).m_children.back());
+      };
+      auto layer = document.get(get_frame(moved).m_children.back()).
+        m_children.back();
+      edit(history, layer, std::make_unique<TranslateCommand>(
+        std::vector{layer}, Point(0, 9)));
+      require_undoable(
+        history, std::make_unique<UngroupCommand>(std::vector{pair}));
+      auto places = std::vector<std::pair<std::string, Matrix>>();
+      for(auto& root : {parts.m_group, plain, moved}) {
+        auto frame = get_frame(root);
+        REQUIRE(frame.m_children.size() == count + 2);
+        for(auto i = 0; i != count; ++i) {
+          auto& dot = resolve_node(document, frame.m_children[i]);
+          REQUIRE(dot.m_header.m_transform == make_translation(i, 30));
+        }
+        for(auto i = count; i != count + 2; ++i) {
+          auto& header = resolve_node(document, frame.m_children[i]).m_header;
+          places.emplace_back(header.m_name, header.m_transform);
+        }
+      }
+      require_xd_form(document);
+      return places;
+    };
+    auto places = find_places(3);
+    REQUIRE(places[0] == std::pair(std::string("Left"),
+      make_translation(10, 5)));
+    REQUIRE(places[1] == std::pair(std::string("Right"),
+      make_translation(16, 5)));
+    REQUIRE(places[2] == places[0]);
+    REQUIRE(places[3] == places[1]);
+    REQUIRE(places[4] == places[0]);
+    REQUIRE(find_places(1100) == places);
+  }
+
   TEST_CASE("masks_ungrouped_together_in_main") {
     auto document = Document();
     auto parts = build_parts(document);
