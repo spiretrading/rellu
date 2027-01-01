@@ -20030,4 +20030,63 @@ TEST_SUITE("ComponentCommands") {
       "Edit Path", frame, PathShape(Shared(path), FillRule::NON_ZERO)));
     require_sizes(70, 60, true);
   }
+
+  TEST_CASE("layer_duplicated_in_main_with_wider_padding_in_nested_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Box", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(58, 14));
+      mark = transaction.append(
+        group, make_header("Mark"), make_rectangle_shape(58, 14));
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(20, 200)), Group());
+      transaction.append(
+        row, make_header("Sheet"), make_rectangle_shape(200, 60));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      component, "Wide", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto set_state = [&] (const NodeId& copy, const StateId& state) {
+      history.execute(std::make_unique<SetInstanceStateCommand>(
+        std::vector{copy}, state));
+    };
+    set_state(group, state);
+    history.execute(std::make_unique<SetPaddingValueCommand>(
+      std::vector{group}, PaddingSide::ALL, 8, estimate_text_bounds));
+    set_state(group, StateId());
+    auto inner = add_instance(history, component, row, 20, 20);
+    set_state(inner, state);
+    auto outer = make_component(history, row);
+    auto copy = add_instance(history, outer, parts.m_artboard, 300, 200);
+    auto get_bounds = [&] (std::size_t layer) {
+      auto box = document.get(copy).m_children.back();
+      return *get_world_bounds(document, document.get(box).m_children[layer]);
+    };
+    auto backdrop = get_bounds(0);
+    auto place = get_bounds(1);
+    REQUIRE(backdrop.m_width == 74);
+    REQUIRE(backdrop.m_height == 30);
+    history.execute(
+      std::make_unique<DuplicateCommand>(std::vector{mark}));
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(1) == place);
+    REQUIRE(get_bounds(2) == place);
+    REQUIRE(history.undo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(history.redo());
+    REQUIRE(get_bounds(0) == backdrop);
+    REQUIRE(get_bounds(2) == place);
+  }
 }

@@ -11725,6 +11725,42 @@ namespace {
         }
       }
 
+      std::optional<Matrix> find_framed_place(const Context& context,
+          const NodeId& id, const NodeId& source, const NodeId& layer) const {
+        auto& node = m_document->get(id);
+        auto& children = node.m_children;
+        auto& source_children = m_document->get(source).m_children;
+        if(node.get_reference() || children.empty() ||
+            source_children.empty() || source_children.front() == layer ||
+            get_source(context, children.front()) != source_children.front() ||
+            !is_padded(id) || !is_padded(source)) {
+          return std::nullopt;
+        }
+        auto find_corner = [&] (const NodeId& id) {
+          auto& padding = find_rendered_node(*m_document, id)->get_group()->
+            m_padding->m_padding;
+          return get_transform(
+            *m_document, m_document->get(id).m_children.front()) *
+              make_translation(padding.m_left, padding.m_top);
+        };
+        auto inverse = Rellu::invert(find_corner(source));
+        if(!inverse) {
+          return std::nullopt;
+        }
+        auto offset = find_corner(id) * *inverse;
+        auto is_framed = std::any_of(
+          children.begin() + 1, children.end(), [&] (const auto& child) {
+            auto child_source = get_source(context, child);
+            return m_document->find(child_source) &&
+              is_near(get_transform(*m_document, child),
+                offset * get_transform(*m_document, child_source));
+          });
+        if(!is_framed || is_near(offset, Matrix())) {
+          return std::nullopt;
+        }
+        return offset * get_transform(*m_document, layer);
+      }
+
       bool sync_structure(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto node = m_document->find(id);
@@ -11893,8 +11929,13 @@ namespace {
               auto header = NodeHeader();
               header.m_id =
                 released ? released->m_node.get_id() : generate_node_id();
+              auto reference = Reference(child);
+              if(!released) {
+                reference.m_transform =
+                  find_framed_place(context, id, source, child);
+              }
               copy = m_transaction->insert(
-                id, index, std::move(header), Reference(child));
+                id, index, std::move(header), std::move(reference));
               add_copy(context, copy, child);
               if(released) {
                 keep_released(context, copy, released->m_node);
