@@ -7,6 +7,7 @@
 #include <execution>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -705,16 +706,33 @@ namespace {
           order.push_back(entry);
         }
       }
-      for(auto& item : moved) {
-        auto key = get_center(bounds.at(item));
-        auto position = std::find_if(order.begin(), order.end(),
-          [&] (const auto& other) {
-            auto rect = bounds.find(other);
-            return rect != bounds.end() && !plan.m_moved.contains(other) &&
-              get_center(rect->second) > key;
-          });
-        order.insert(position, item);
+      auto reaches = std::vector<double>();
+      auto reach = -std::numeric_limits<double>::infinity();
+      for(auto& entry : order) {
+        if(auto rect = bounds.find(entry); rect != bounds.end()) {
+          reach = std::max(reach, get_center(rect->second));
+        }
+        reaches.push_back(reach);
       }
+      auto arrivals = std::vector<std::pair<std::size_t, NodeId>>();
+      for(auto& item : moved) {
+        auto position = std::ranges::upper_bound(
+          reaches, get_center(bounds.at(item)));
+        arrivals.emplace_back(position - reaches.begin(), item);
+      }
+      std::ranges::stable_sort(
+        arrivals, {}, &std::pair<std::size_t, NodeId>::first);
+      auto merged = std::vector<NodeId>();
+      auto arrival = arrivals.begin();
+      for(auto i = std::size_t(0); i <= order.size(); ++i) {
+        for(; arrival != arrivals.end() && arrival->first == i; ++arrival) {
+          merged.push_back(arrival->second);
+        }
+        if(i != order.size()) {
+          merged.push_back(order[i]);
+        }
+      }
+      order = std::move(merged);
       auto get_shown = [&] (auto items) {
         std::erase_if(items, [&] (const auto& item) {
           return !bounds.contains(item);
