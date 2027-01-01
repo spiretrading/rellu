@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <execution>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -3155,8 +3156,21 @@ namespace {
     }
   }
 
+  bool is_in_component(const Document& document, const NodeId& id) {
+    if(!find_instance(document, id).is_nil()) {
+      return true;
+    }
+    auto root = document.find(id);
+    for(auto depth = 0; root && !root->m_parent.is_nil() &&
+        depth != MAXIMUM_DEPTH; ++depth) {
+      root = document.find(root->m_parent);
+    }
+    return !root || !document.is_on_canvas(root->get_id());
+  }
+
   void drop_inserted(Context& context, const Analysis& analysis,
-      const Originals& originals, const std::vector<NodeId>& children,
+      const Originals& originals, const NodeId& target,
+      const std::vector<NodeId>& children,
       std::vector<NodeId>& previous, std::vector<NodeId>& counterparts) {
     auto is_new = [&] (const auto& id) {
       return is_inserted(originals, id);
@@ -3177,10 +3191,10 @@ namespace {
     auto is_earlier = [&] (const auto& id) {
       return !analysis.m_arrived.contains(id);
     };
-    if(inserted.size() != copies.size() &&
-        std::ranges::is_partitioned(children, is_earlier)) {
-      inserted.erase(std::ranges::find_if_not(inserted, is_earlier),
-        inserted.end());
+    if(inserted.size() != copies.size() && (
+        std::ranges::is_partitioned(children, is_earlier) ||
+        !is_in_component(*context.m_document, target))) {
+      std::erase_if(inserted, std::not_fn(is_earlier));
     }
     if(inserted.size() == copies.size()) {
       previous.insert(previous.end(), inserted.begin(), inserted.end());
@@ -3279,8 +3293,8 @@ namespace {
     auto counterparts =
       find_unsorted_children(analysis, originals, *target_node);
     if(is_restructured && counterparts.size() != previous.size()) {
-      drop_inserted(
-        context, analysis, originals, children, previous, counterparts);
+      drop_inserted(context, analysis, originals, target, children, previous,
+        counterparts);
     }
     if(counterparts.size() != previous.size()) {
       return;

@@ -342,6 +342,53 @@ TEST_SUITE("RepeatGridCommands") {
     }
   }
 
+  TEST_CASE("merged_nested_widening") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto outer = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(outer, Size(40, 220)));
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(std::vector{board.m_rectangle}))).
+        get_grid();
+    auto resize = [&] (double width) {
+      return std::make_unique<ResizeRepeatGridCommand>(grid, Size(width, 60));
+    };
+    history.execute(resize(40));
+    history.seal();
+    auto grids = std::vector<NodeId>();
+    document.get_nodes().for_each([&] (const auto& node) {
+      if(node.get_id() != outer && is_repeat_grid(document, node.get_id())) {
+        grids.push_back(node.get_id());
+      }
+    });
+    REQUIRE(grids.size() == 4);
+    history.execute(resize(100));
+    auto previous = std::vector<std::vector<NodeId>>();
+    for(auto& id : grids) {
+      previous.push_back(document.get(id).m_children);
+      REQUIRE(previous.back().size() == 4);
+    }
+    history.merge(resize(160));
+    for(auto i = std::size_t(0); i != grids.size(); ++i) {
+      auto children = document.get(grids[i]).m_children;
+      REQUIRE(children.size() == 6);
+      REQUIRE(children[0] == previous[i][0]);
+      REQUIRE(children[1] == previous[i][1]);
+      REQUIRE(children[3] == previous[i][2]);
+      REQUIRE(children[4] == previous[i][3]);
+      for(auto j = 0; j != 6; ++j) {
+        REQUIRE(get_transform(document, children[j]) ==
+          get_transform(document, document.get(grid).m_children[j]));
+      }
+    }
+    history.undo();
+    for(auto& id : grids) {
+      REQUIRE(document.get(id).m_children.size() == 2);
+    }
+  }
+
   TEST_CASE("known_cell_layers") {
     auto document = Document();
     auto board = build_board(document);
