@@ -12,6 +12,7 @@
 #include "Rellu/Model/Component.hpp"
 #include "Rellu/Model/Layout.hpp"
 #include "Rellu/Model/MaskLayers.hpp"
+#include "Rellu/Model/NodeHeader.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Model/Style.hpp"
@@ -21,7 +22,7 @@ namespace Rellu {
 
   /**
    * A shape whose region contributes to a mask, keeping what Adobe XD keeps
-   * of the layer it is: its id, name and style.
+   * of the layer it is: its id, name, style and how it is resized.
    */
   struct MaskShape {
 
@@ -45,6 +46,15 @@ namespace Rellu {
 
     /** The layers combined into the shape, if it is a boolean group. */
     MaskLayers m_layers;
+
+    /** How the layer responds when the group is resized. */
+    Constraints m_constraints;
+
+    /**
+     * The size whose proportions the layer keeps when resized, or none if
+     * its aspect ratio is not locked.
+     */
+    std::optional<Size> m_aspect_lock;
 
     bool operator ==(const MaskShape&) const = default;
   };

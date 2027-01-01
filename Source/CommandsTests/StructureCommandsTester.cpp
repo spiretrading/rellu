@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
@@ -288,14 +289,20 @@ TEST_SUITE("StructureCommands") {
   TEST_CASE("mask_with_shape") {
     auto document = Document();
     auto scene = build_scene(document);
+    auto constraints = Constraints();
+    constraints.m_is_custom = true;
+    constraints.m_left = true;
+    constraints.m_top = true;
     auto top = NodeId();
     auto far = NodeId();
     {
       auto transaction = Transaction(document);
       auto shape = make_rectangle_shape(30, 30);
       shape.m_style.m_fill = SolidFill(make_color(0, 0, 255));
-      top = transaction.append(scene.m_artboard,
-        make_header("Top", make_translation(20, 15)), shape);
+      auto header = make_header("Top", make_translation(20, 15));
+      header.m_constraints = constraints;
+      header.m_aspect_lock = Size(4, 3);
+      top = transaction.append(scene.m_artboard, std::move(header), shape);
       far = transaction.append(scene.m_artboard,
         make_header("Far", make_translation(300, 200)),
         make_rectangle_shape(10, 10));
@@ -322,6 +329,8 @@ TEST_SUITE("StructureCommands") {
     auto& shape = mask.m_shapes.front();
     REQUIRE(shape.m_id == top);
     REQUIRE(shape.m_name == "Top");
+    REQUIRE(shape.m_constraints == constraints);
+    REQUIRE(shape.m_aspect_lock == Size(4, 3));
     REQUIRE(shape.m_style->m_fill == Fill(SolidFill(make_color(0, 0, 255))));
     REQUIRE(shape.m_geometry ==
       ShapeGeometry(RectangleShape(Rect(0, 0, 30, 30))));
@@ -338,12 +347,43 @@ TEST_SUITE("StructureCommands") {
     REQUIRE(!document.find(group));
     auto& restored = document.get(top);
     REQUIRE(restored.m_header.m_name == "Top");
+    REQUIRE(restored.m_header.m_constraints == constraints);
+    REQUIRE(restored.m_header.m_aspect_lock == Size(4, 3));
     REQUIRE(restored.get_shape()->m_style.m_fill ==
       Fill(SolidFill(make_color(0, 0, 255))));
     require_near(get_world_transform(document, top), mask_world);
     auto children = document.get_children(scene.m_artboard);
     REQUIRE(std::find(children.begin(), children.end(), top) ==
       std::find(children.begin(), children.end(), scene.m_rectangle) + 1);
+  }
+
+  TEST_CASE("ungroup_mask_with_several_shapes") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    auto shapes = std::vector<MaskShape>();
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_mask).get_group();
+      shapes.assign(2, group.m_mask->m_shapes.front());
+      shapes.front().m_id = generate_node_id();
+      shapes.front().m_constraints.m_is_enabled = false;
+      shapes.back().m_id = generate_node_id();
+      shapes.back().m_constraints.m_is_custom = true;
+      shapes.back().m_constraints.m_width = true;
+      shapes.back().m_aspect_lock = Size(2, 5);
+      group.m_mask->m_shapes = shapes;
+      transaction.replace_payload(scene.m_mask, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    require_undoable(
+      history, std::make_unique<UngroupCommand>(std::vector{scene.m_mask}));
+    for(auto& shape : shapes) {
+      auto& header = document.get(shape.m_id).m_header;
+      REQUIRE(header.m_constraints == shape.m_constraints);
+      REQUIRE(header.m_aspect_lock == shape.m_aspect_lock);
+    }
   }
 
   TEST_CASE("mask_with_boolean") {
@@ -769,6 +809,57 @@ TEST_SUITE("StructureCommands") {
       std::make_unique<DuplicateCommand>(std::vector{scene.m_mask}));
     REQUIRE(document.get(command->get_selection()->front()).m_header.
       m_name == "Mask Group 1");
+  }
+
+  TEST_CASE("duplicate_mask_overrides") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_mask).get_group();
+      group.m_mask->m_shapes.front().m_id = generate_node_id();
+      transaction.replace_payload(scene.m_mask, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = History(document);
+    editor.execute(
+      std::make_unique<GroupCommand>(std::vector{scene.m_mask}));
+    auto main = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{
+        document.get(scene.m_mask).m_parent}))).get_main();
+    auto command = editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{main}));
+    auto instance =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    auto mask = document.get(instance).m_children.front();
+    auto get_shape = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_mask->m_shapes.front().m_id;
+    };
+    auto get_overrides = [&] () -> auto& {
+      return document.get(instance).get_group()->m_component_instance->
+        m_overrides;
+    };
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, mask);
+      auto group = *document.get(instance).get_group();
+      group.m_component_instance->m_overrides.m_properties[get_shape(mask)] =
+        std::vector<std::string>{"fill"};
+      transaction.replace_payload(instance, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    command = require_undoable(
+      history, std::make_unique<DuplicateCommand>(std::vector{mask}));
+    auto copy =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    REQUIRE(get_shape(copy) != get_shape(mask));
+    REQUIRE(get_overrides().m_properties.at(get_shape(mask)) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_overrides().m_properties.at(get_shape(copy)) ==
+      std::vector<std::string>{"fill"});
   }
 
   TEST_CASE("duplicate_artboards") {

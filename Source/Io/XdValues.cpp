@@ -144,6 +144,29 @@ std::optional<Matrix> Rellu::read_matrix(XdObject& transform) {
     *transform.get_number("tx"_L1), *transform.get_number("ty"_L1));
 }
 
+Constraints Rellu::read_constraints(XdObject& ux) {
+  auto constraints = Constraints();
+  constraints.m_is_enabled = !ux.get_bool("constraintsDisabled"_L1, false);
+  constraints.m_is_custom = ux.get_bool("customConstraints"_L1, false);
+  constraints.m_left = ux.get_bool("constraintLeft"_L1, false);
+  constraints.m_right = ux.get_bool("constraintRight"_L1, false);
+  constraints.m_top = ux.get_bool("constraintTop"_L1, false);
+  constraints.m_bottom = ux.get_bool("constraintBottom"_L1, false);
+  constraints.m_width = ux.get_bool("constraintWidth"_L1, false);
+  constraints.m_height = ux.get_bool("constraintHeight"_L1, false);
+  return constraints;
+}
+
+std::optional<Size> Rellu::read_aspect_lock(const XdObject& ux) {
+  auto lock = ux.get_json().value("aspectLock"_L1).toObject();
+  auto width = lock.value("width"_L1);
+  auto height = lock.value("height"_L1);
+  if(!width.isDouble() || !height.isDouble()) {
+    return std::nullopt;
+  }
+  return Size(width.toDouble(), height.toDouble());
+}
+
 XdObject* Rellu::get_ux(XdObject& json) {
   if(auto meta = json.get_object("meta"_L1)) {
     return meta->get_object("ux"_L1);
