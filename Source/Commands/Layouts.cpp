@@ -1390,6 +1390,17 @@ namespace {
       auto current = context.m_document->get(id).get_group();
       baseline.m_spacing = reference && current && current->m_stack ?
         current->m_stack->m_spacing : group->m_stack->m_spacing;
+      if(reference && current && current->m_stack) {
+        for(auto& entry : baseline.m_spacing) {
+          auto margin = get_original_margin(context, originals, entry.first);
+          auto source = margin ? NodeId() :
+            find_mirrored_node(*context.m_document, entry.first);
+          if(!source.is_nil()) {
+            margin = get_original_margin(context, originals, source);
+          }
+          entry.second = margin.value_or(entry.second);
+        }
+      }
       if(group->m_stack->m_has_background && !children.empty()) {
         background = children.front();
         children.erase(children.begin());
