@@ -802,6 +802,18 @@ void Transaction::replace_component(Component component) {
   components.find(component.m_id)->second = std::move(component);
 }
 
+void Transaction::edit_component(const ComponentId& id,
+    const std::function<void (Component&)>& edit) {
+  check_open();
+  auto& components = m_document->m_resources.m_components;
+  auto entry = components.find(id);
+  if(entry == components.end()) {
+    throw make_error("Unknown component", id);
+  }
+  touch_component(id);
+  edit(entry->second);
+}
+
 void Transaction::remove_component(const ComponentId& id) {
   check_open();
   auto& components = m_document->m_resources.m_components;

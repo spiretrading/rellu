@@ -451,6 +451,39 @@ TEST_SUITE("Transaction") {
     transaction.commit();
   }
 
+  TEST_CASE("edit_component") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto before = take_snapshot(document);
+    auto& components = document.get_resources().m_components;
+    auto original = components.at(sample.m_component);
+    REQUIRE(!original.m_states.empty());
+    auto transaction = Transaction(document);
+    transaction.edit_component(sample.m_component, [&] (auto& component) {
+      component.m_states.front().m_overrides.m_properties[
+        sample.m_master_shape].push_back("fill");
+    });
+    transaction.edit_component(sample.m_component, [&] (auto& component) {
+      component.m_states.front().m_overrides.m_properties[
+        sample.m_master_shape].push_back("width");
+      component.m_name = "Edited";
+    });
+    auto& edited = components.at(sample.m_component);
+    REQUIRE(edited.m_name == "Edited");
+    REQUIRE(edited.m_states.front().m_overrides.m_properties.at(
+      sample.m_master_shape) == std::vector<std::string>({"fill", "width"}));
+    REQUIRE(!original.m_states.front().m_overrides.m_properties.contains(
+      sample.m_master_shape));
+    REQUIRE_THROWS_AS(transaction.edit_component(
+      generate_node_id(), [] (auto&) {}), std::invalid_argument);
+    REQUIRE(transaction.commit());
+    auto after = take_snapshot(document);
+    REQUIRE(document.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(document.redo());
+    REQUIRE(take_snapshot(document) == after);
+  }
+
   TEST_CASE("resources") {
     auto document = Document();
     auto sample = build_sample(document);

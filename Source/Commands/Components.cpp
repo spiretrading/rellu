@@ -1256,6 +1256,20 @@ namespace {
     }
   }
 
+  void change_state(const Document& document, Transaction& transaction,
+      const ComponentId& component, const StateId& state, auto edit) {
+    if(!document.get_resources().m_components.contains(component)) {
+      return;
+    }
+    transaction.edit_component(component, [&] (auto& component) {
+      for(auto& candidate : component.m_states) {
+        if(candidate.m_id == state) {
+          edit(candidate);
+        }
+      }
+    });
+  }
+
   void remap(NodeId& id, const std::unordered_map<NodeId, NodeId>& mapping) {
     if(auto entry = mapping.find(id); entry != mapping.end()) {
       id = entry->second;
@@ -2510,6 +2524,7 @@ namespace {
 
   struct Mirror {
     std::unordered_map<NodeId, IdMap<NodeId>> m_tables;
+    std::size_t m_lookups = 0;
   };
 
   struct Arrangement {
@@ -6235,6 +6250,16 @@ namespace {
         }
       }
 
+      void edit_state(const Context& context, bool is_changing, auto edit) {
+        if(is_changing) {
+          change_state(*m_document, *m_transaction, context.m_component,
+            context.m_state, edit);
+        } else {
+          ::edit_state(*m_document, *m_transaction, context.m_component,
+            context.m_state, edit);
+        }
+      }
+
       void edit_copy(const Context& context, bool is_changing, auto edit) {
         auto owner = find_owner(context.m_root);
         edit_instance(owner, is_changing, [&] (auto& role) {
@@ -6249,10 +6274,9 @@ namespace {
       void edit_overrides(
           const Context& context, auto edit, bool is_changing = false) {
         if(context.m_kind == ContextKind::STATE) {
-          edit_state(*m_document, *m_transaction, context.m_component,
-            context.m_state, [&] (auto& state) {
-              edit(state.m_overrides);
-            });
+          edit_state(context, is_changing, [&] (auto& state) {
+            edit(state.m_overrides);
+          });
         } else if(context.m_kind == ContextKind::COPY) {
           edit_copy(context, is_changing, [&] (auto& state) {
             edit(state.m_overrides);
@@ -6557,10 +6581,9 @@ namespace {
           }
         }
         if(context.m_kind == ContextKind::STATE) {
-          edit_state(*m_document, *m_transaction, context.m_component,
-            context.m_state, [&] (auto& state) {
-              edit(state.m_sync_map);
-            });
+          edit_state(context, is_changing, [&] (auto& state) {
+            edit(state.m_sync_map);
+          });
         } else if(context.m_kind == ContextKind::COPY) {
           edit_copy(context, is_changing, [&] (auto& state) {
             edit(state.m_sync_map);
@@ -7853,9 +7876,11 @@ namespace {
             }
           }
           if(mirror != m_mirrors.end()) {
-            if(auto copies =
-                find_mirrored_copies(context, mirror->second, source)) {
-              return std::move(*copies);
+            if(++mirror->second.m_lookups < PARALLEL_LOOKUPS) {
+              if(auto copies =
+                  find_mirrored_copies(context, mirror->second, source)) {
+                return std::move(*copies);
+              }
             }
             invert_mirror(context);
             entry = m_inverses.find(context.m_root);
@@ -10428,22 +10453,43 @@ namespace {
         return children.size();
       }
 
-      Matrix find_main_place(
-          const Context& context, const NodeId& source, const Node& values) {
+      std::vector<Context> find_shown_mains(const Context& context) {
         auto tree = get_tree(context);
+        auto mains = std::vector<Context>();
         for(auto& instance : get_instances(context.m_component)) {
           auto role = get_instance_role(m_document->get(instance));
-          if(!role || !role->m_is_main ||
-              get_source_tree(*m_document, *role) != tree) {
-            continue;
+          if(role && role->m_is_main &&
+              get_source_tree(*m_document, *role) == tree) {
+            mains.push_back(Context(ContextKind::MAIN, instance,
+              role->m_component, role->m_state));
           }
-          auto copies = get_copies(Context(ContextKind::MAIN, instance,
-            role->m_component, role->m_state), source);
+        }
+        return mains;
+      }
+
+      Matrix find_main_place(const std::vector<Context>& mains,
+          const NodeId& source, const Matrix& transform) {
+        for(auto& main : mains) {
+          auto copies = get_copies(main, source);
           if(copies.size() == 1) {
             return get_transform(*m_document, copies.front());
           }
         }
-        return values.m_header.m_transform;
+        return transform;
+      }
+
+      bool is_place_inherited(const Context& context,
+          const std::vector<Context>& mains, const NodeId& id) {
+        auto reference = m_document->get(id).get_reference();
+        if(!reference || reference->m_transform) {
+          return false;
+        }
+        auto source = get_source(context, id);
+        if(source.is_nil() || !m_document->find(source)) {
+          return true;
+        }
+        auto transform = get_transform(*m_document, source);
+        return find_main_place(mains, source, transform) == transform;
       }
 
       void resync(const Context& context, const NodeId& id) {
@@ -10454,7 +10500,8 @@ namespace {
         if(auto source = get_source(context, id); was_cell(source)) {
           auto values = resolve(*m_document, source);
           if(values && !has_own_layout(context, id, *values)) {
-            set_place(id, find_main_place(context, source, *values));
+            set_place(id, find_main_place(find_shown_mains(context), source,
+              values->m_header.m_transform));
           }
           return;
         }
@@ -10469,18 +10516,37 @@ namespace {
         m_recloned.insert(id);
         auto extent = get_extent(context);
         auto original = get_tree_extent(get_tree(context));
+        auto mains = find_shown_mains(context);
         if(extent && original && !has_same_layout(*extent, *original)) {
-          resync(context, id, id, false, 0);
+          resync(context, mains, id, id, false, 0);
           return;
         }
-        resync(context, top, id, false, 0);
+        resync(context, mains, top, id, false, 0);
       }
 
-      void resync(const Context& context, const NodeId& id,
-          const NodeId& moved, bool is_inside, int depth) {
+      void resync(const Context& context, const std::vector<Context>& mains,
+          const NodeId& id, const NodeId& moved, bool is_inside, int depth) {
         if(depth == MAXIMUM_DEPTH) {
           return;
         }
+        if(id == moved || !is_place_inherited(context, mains, id)) {
+          follow_main_place(context, mains, id, moved, is_inside);
+        }
+        auto& current = m_document->get(id);
+        auto reference = current.get_reference();
+        is_inside = is_inside || id == moved;
+        if(get_instance_role(current) && id != moved ||
+            reference && !reference->m_has_children) {
+          return;
+        }
+        for(auto& child : std::vector<NodeId>(current.m_children)) {
+          resync(context, mains, child, moved, is_inside, depth + 1);
+        }
+      }
+
+      void follow_main_place(const Context& context,
+          const std::vector<Context>& mains, const NodeId& id,
+          const NodeId& moved, bool is_inside) {
         auto& node = m_document->get(id);
         auto source = get_source(context, id);
         auto values =
@@ -10496,7 +10562,8 @@ namespace {
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {
-          auto place = find_main_place(context, source, *values);
+          auto place =
+            find_main_place(mains, source, values->m_header.m_transform);
           if(auto reference = node.get_reference()) {
             auto target = *reference;
             if(place == values->m_header.m_transform) {
@@ -10518,16 +10585,6 @@ namespace {
               write(*m_document, *m_transaction, id, target);
             }
           }
-        }
-        auto& current = m_document->get(id);
-        auto reference = current.get_reference();
-        is_inside = is_inside || id == moved;
-        if(get_instance_role(current) && id != moved ||
-            reference && !reference->m_has_children) {
-          return;
-        }
-        for(auto& child : std::vector<NodeId>(current.m_children)) {
-          resync(context, child, moved, is_inside, depth + 1);
         }
       }
 

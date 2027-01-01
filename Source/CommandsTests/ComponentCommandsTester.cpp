@@ -3337,6 +3337,111 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(document.get(master).m_children.size() == 3);
   }
 
+  TEST_CASE("many_ungrouped_layers") {
+    constexpr auto COUNT = 1200;
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_group,
+        make_header("Dots", make_translation(5, 5)), Group());
+      for(auto i = 0; i != COUNT; ++i) {
+        transaction.append(group, make_header("Dot",
+          make_translation(i % 40, i / 40)), make_rectangle_shape(1, 1));
+      }
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 20);
+    auto moved = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_dots = [&] (const NodeId& instance) {
+      return document.get(document.get(instance).m_children.back()).m_children;
+    };
+    auto own = get_dots(moved)[7];
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{own}, Point(3, 50)));
+    auto get_places = [&] (const std::vector<NodeId>& layers) {
+      auto places = std::vector<Rect>();
+      for(auto& layer : layers) {
+        places.push_back(*get_world_bounds(document, layer));
+      }
+      return places;
+    };
+    auto main_places = get_places(get_dots(parts.m_group));
+    auto plain_places = get_places(get_dots(plain));
+    auto moved_places = get_places(get_dots(moved));
+    require_undoable(
+      history, std::make_unique<UngroupCommand>(std::vector{group}));
+    auto get_layers = [&] (const NodeId& instance) {
+      auto layers = document.get(instance).m_children;
+      REQUIRE(layers.size() == COUNT + 2);
+      layers.erase(layers.begin(), layers.begin() + 2);
+      return layers;
+    };
+    REQUIRE(get_places(get_layers(parts.m_group)) == main_places);
+    REQUIRE(get_places(get_layers(plain)) == plain_places);
+    REQUIRE(get_layers(moved)[7] == own);
+    auto places = get_places(get_layers(moved));
+    places.erase(places.begin() + 7);
+    moved_places.erase(moved_places.begin() + 7);
+    REQUIRE(places == moved_places);
+  }
+
+  TEST_CASE("many_layers_edited_in_state") {
+    constexpr auto COUNT = 50;
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    {
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != COUNT; ++i) {
+        transaction.append(parts.m_group, make_header("Dot",
+          make_translation(i, 5)), make_rectangle_shape(1, 1));
+      }
+      transaction.commit();
+    }
+    auto component = make_component(history, parts.m_group);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Active", StateKind::NEW));
+    auto get_dots = [&] {
+      auto dots = document.get(parts.m_group).m_children;
+      dots.erase(dots.begin(), dots.begin() + 2);
+      return dots;
+    };
+    auto get_fills = [&] {
+      auto fills = std::vector<Color>();
+      for(auto& dot : get_dots()) {
+        fills.push_back(get_fill(document, dot));
+      }
+      return fills;
+    };
+    auto fills = get_fills();
+    auto blue = std::vector<Color>(COUNT, make_color(0, 0, 255));
+    REQUIRE(fills.size() == COUNT);
+    REQUIRE(fills != blue);
+    {
+      auto commands = std::vector<std::unique_ptr<Command>>();
+      for(auto& dot : get_dots()) {
+        commands.push_back(make_fill(dot, make_color(0, 0, 255)));
+      }
+      require_undoable(history,
+        std::make_unique<CompositeCommand>("Fill", std::move(commands)));
+    }
+    REQUIRE(get_fills() == blue);
+    auto& state =
+      document.get_resources().m_components.at(component).m_states.front();
+    auto count = std::ranges::count_if(state.m_overrides.m_properties,
+      [] (const auto& entry) {
+        return entry.second == std::vector<std::string>{"fill"};
+      });
+    REQUIRE(count == COUNT);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, StateId()));
+    REQUIRE(get_fills() == fills);
+  }
+
   TEST_CASE("ungroup_component_states") {
     auto document = Document();
     auto scene = build_scene(document);

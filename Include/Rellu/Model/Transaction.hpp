@@ -155,6 +155,16 @@ namespace Rellu {
       void replace_component(Component component);
 
       /**
+       * Edits a component in place, leaving its trees, its states' ids and
+       * their number unchanged. Throws std::invalid_argument if there is no
+       * such component.
+       * @param id The component's id.
+       * @param edit The function changing the component.
+       */
+      void edit_component(const ComponentId& id,
+        const std::function<void (Component&)>& edit);
+
+      /**
        * Removes a component along with its master and state trees.
        * @param id The component's id.
        */
