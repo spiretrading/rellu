@@ -4532,6 +4532,42 @@ TEST_SUITE("ComponentCommands") {
     });
   }
 
+  TEST_CASE("renewed_masks_linked_to_source") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto clip = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      auto shape = MaskShape();
+      shape.m_id = generate_node_id();
+      shape.m_geometry = make_rectangle_shape(60, 20).m_geometry;
+      group.m_mask = Mask(std::vector{shape});
+      clip = transaction.append(parts.m_group, make_header("Clip"), group);
+      transaction.append(clip, make_header("Dot"), make_rectangle_shape(4, 4));
+      transaction.commit();
+    }
+    auto history = History(document);
+    make_component(history, parts.m_group);
+    auto source =
+      get_role(document, parts.m_group).m_sync_map.at(clip);
+    auto get_mask = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_mask->m_shapes.front().m_id;
+    };
+    {
+      auto transaction = Transaction(document);
+      transaction.replace_payload(source, *document.get(clip).get_group());
+      transaction.commit();
+    }
+    REQUIRE(get_mask(source) == get_mask(clip));
+    auto changes = ChangeSet();
+    changes.m_inserted = {clip, source};
+    REQUIRE(refresh_mask_ids(document, changes));
+    REQUIRE(get_mask(source) != get_mask(clip));
+    REQUIRE(get_role(document, parts.m_group).m_sync_map.at(
+      get_mask(clip)) == get_mask(source));
+  }
+
   TEST_CASE("moved_layer_kept_as_boolean_becomes_mask_in_main") {
     auto document = Document();
     auto card = NodeId();
