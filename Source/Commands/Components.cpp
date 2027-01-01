@@ -10651,6 +10651,40 @@ namespace {
         }
       }
 
+      Matrix find_former_frame(
+          const Context& context, const NodeId& parent) const {
+        auto frame = Matrix();
+        auto current = parent;
+        for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+          auto former = find_former(current);
+          if(!former || current == context.m_root) {
+            break;
+          }
+          frame = find_former_transform(current) * frame;
+          current = former->m_parent;
+        }
+        return frame;
+      }
+
+      void hold_place(
+          const Context& context, const NodeId& id, const NodeId& source) {
+        index_unchanged();
+        auto former = find_former(id);
+        auto former_source = find_former(source);
+        auto parent = m_document->get(id).m_parent;
+        if(!former || !former_source ||
+            !m_document->find(former_source->m_parent) ||
+            !find_former(m_document->get(source).m_parent) ||
+            parent != context.m_root && !find_former(parent)) {
+          return;
+        }
+        auto inverse = Rellu::invert(find_former_frame(context, parent));
+        if(inverse) {
+          set_place(id, *inverse * find_former_frame(context,
+            former->m_parent) * find_former_transform(id));
+        }
+      }
+
       void follow_main_place(const Context& context,
           const std::vector<Context>& mains, const NodeId& id,
           const NodeId& moved, bool is_inside) {
@@ -10666,13 +10700,7 @@ namespace {
           !is_inside && values && !(id == moved && find_stack_axis(id)) &&
             has_own_layout(context, id, *values);
         if(id == moved && is_placed) {
-          index_unchanged();
-          auto former = find_former(source);
-          if(former && m_document->find(former->m_parent) &&
-              find_former(m_document->get(source).m_parent) && is_near(
-                find_former_transform(id), find_former_transform(source))) {
-            set_place(id, values->m_header.m_transform);
-          }
+          hold_place(context, id, source);
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {
