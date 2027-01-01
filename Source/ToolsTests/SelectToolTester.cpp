@@ -7,6 +7,7 @@
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CornerRadiusCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -261,6 +262,86 @@ TEST_SUITE("SelectTool") {
     click(tools, Point(420, 170));
     REQUIRE(context.get_container().is_nil());
     REQUIRE(selection.get_nodes() == std::vector{board.m_rectangle});
+  }
+
+  TEST_CASE("boolean_group") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto third = NodeId();
+    {
+      auto transaction = Transaction(document);
+      third = add_rectangle(transaction, board.m_group, Rect(120, 0, 40, 40));
+      add_rectangle(transaction, board.m_group, Rect(0, 100, 40, 40));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    editor.get_context().restore_container(board.m_group);
+    auto combine = [&] (const NodeId& first, const NodeId& second) {
+      return static_cast<const BooleanCommand&>(*editor.execute(
+        std::make_unique<BooleanCommand>(std::vector{first, second},
+          CompoundOperation::UNION))).get_compound();
+    };
+    auto inner = combine(board.m_first, board.m_second);
+    auto outer = combine(inner, third);
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    selection.clear();
+    context.restore_container(NodeId());
+    auto double_click = [&] (Point position) {
+      click(tools, position);
+      tools.double_click(make_event(
+        position, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+      tools.release(make_event(
+        position, Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
+    };
+    click(tools, Point(290, 170));
+    REQUIRE(selection.get_nodes() == std::vector{board.m_group});
+    double_click(Point(290, 170));
+    REQUIRE(selection.get_nodes() == std::vector{outer});
+    REQUIRE(context.get_container() == board.m_group);
+    double_click(Point(290, 170));
+    REQUIRE(selection.get_nodes() == std::vector{third});
+    REQUIRE(context.get_container() == outer);
+    double_click(Point(170, 170));
+    REQUIRE(selection.get_nodes() == std::vector{board.m_first});
+    REQUIRE(context.get_container() == inner);
+    REQUIRE(tools.get_tool_name() == "select");
+    type(tools, Qt::Key_Escape);
+    REQUIRE(selection.get_nodes() == std::vector{inner});
+    selection.clear();
+    context.restore_container(NodeId());
+    click(tools, Point(230, 170), Qt::ControlModifier);
+    REQUIRE(selection.get_nodes() == std::vector{board.m_second});
+    REQUIRE(context.get_container() == inner);
+  }
+
+  TEST_CASE("boolean_group_of_copy") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      add_rectangle(transaction, board.m_group, Rect(0, 100, 40, 40));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    editor.get_context().restore_container(board.m_group);
+    editor.execute(std::make_unique<BooleanCommand>(
+      std::vector{board.m_first, board.m_second}, CompoundOperation::UNION));
+    auto component = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{board.m_group}))).
+        get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(component, board.m_artboard,
+        make_translation(50, 250)))).get_instance();
+    auto compound = document.get_children(instance).front();
+    auto tools = ToolManager(editor);
+    tools.set_view(Matrix(), 1, Size(1000, 800));
+    click(tools, Point(230, 370), Qt::ControlModifier);
+    REQUIRE(editor.get_selection().get_nodes() ==
+      std::vector{document.get_children(compound).back()});
+    REQUIRE(editor.get_context().get_container() == compound);
   }
 
   TEST_CASE("entered_group_of_copy") {
