@@ -1434,7 +1434,12 @@ TEST_SUITE("ComponentRoundTrip") {
         REQUIRE(box.m_x == doctest::Approx(corner.m_x + 31 * i));
         REQUIRE(box.m_y == doctest::Approx(corner.m_y));
       }
-      REQUIRE(get_grid(document, sized) == sized_grid);
+      auto widened = expected;
+      widened.m_row_count = sized_grid.m_row_count;
+      widened.m_size.m_height = sized_grid.m_size.m_height;
+      REQUIRE(get_grid(document, sized) == widened);
+      REQUIRE(std::ssize(document.get(find_grid(document, sized)).m_children) ==
+        expected.m_column_count * sized_grid.m_row_count);
       REQUIRE(get_corner(document, sized) == corner);
       REQUIRE(get_grid(document, spaced) == spaced_grid);
       REQUIRE(get_corner(document, spaced) == corner);
