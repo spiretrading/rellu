@@ -174,6 +174,42 @@ TEST_SUITE("StackCommands") {
     require_frame(document, area, Rect(0, 0, 25, 16));
   }
 
+  TEST_CASE("padding_of_several_backgrounds") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    transaction.append(
+      group, make_header("Area"), make_rectangle_shape(94, 36));
+    auto band = transaction.append(group,
+      make_header("Band", make_translation(10, 11)),
+      make_rectangle_shape(73, 13));
+    auto left = transaction.append(group,
+      make_header("Left", make_translation(31, 22)),
+      make_rectangle_shape(3, 3));
+    auto right = transaction.append(group,
+      make_header("Right", make_translation(80, 10)),
+      make_rectangle_shape(3, 3));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    REQUIRE(get_padding(document, group) == Margins(10, 11, 11, 10));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(stack.m_has_background);
+    REQUIRE(stack.m_padding == Margins(10, 11, 11, 31));
+    require_frame(document, document.get(group).m_children.front(),
+      Rect(0, 0, 94, 36));
+    require_frame(document, band, Rect(10, 11, 73, 13));
+    require_frame(document, left, Rect(31, 22, 3, 3));
+    require_frame(document, right, Rect(80, 10, 3, 3));
+    history.undo();
+    REQUIRE(get_padding(document, group) == Margins(10, 11, 11, 10));
+    require_frame(document, band, Rect(10, 11, 73, 13));
+  }
+
   TEST_CASE("direction_of_overlapping_children") {
     auto document = Document();
     auto transaction = Transaction(document);

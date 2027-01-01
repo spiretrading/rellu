@@ -233,6 +233,13 @@ namespace {
       is_near(left.m_height, right.m_height);
   }
 
+  bool is_near(const Margins& left, const Margins& right) {
+    return is_near(left.m_top, right.m_top) &&
+      is_near(left.m_right, right.m_right) &&
+      is_near(left.m_bottom, right.m_bottom) &&
+      is_near(left.m_left, right.m_left);
+  }
+
   bool is_near(const Matrix& left, const Matrix& right) {
     constexpr auto SCALE = 100;
     return is_near(left.m_tx, right.m_tx) && is_near(left.m_ty, right.m_ty) &&
@@ -9322,7 +9329,7 @@ namespace {
           is_changed =
             settle_margins(context, source, *previous) || is_changed;
         }
-        if(is_set(mask, ChangeMask::ROLES) && is_given_background(source)) {
+        if(is_set(mask, ChangeMask::ROLES) && is_made_stack(source)) {
           m_stacked_copies.push_back(StackedCopy(context, id, source));
         }
         is_changed = adopt_frame(context, id, source, mask) || is_changed;
@@ -9348,6 +9355,12 @@ namespace {
             m_document->get(id).m_children, [&] (const auto& child) {
               return holds_own_layout(context, child);
             });
+      }
+
+      bool is_arranged_alike(const Context& context, const NodeId& id,
+          const NodeId& source) const {
+        auto original = m_document->find(get_source(context, id));
+        return original && original->m_parent == source;
       }
 
       std::optional<Rect> measure_item(const NodeId& id) const {
@@ -9380,22 +9393,26 @@ namespace {
       }
 
       std::map<NodeId, double> measure_own_margins(
-          const Context& context, const NodeId& id,
-          Orientation orientation) const {
-        auto is_vertical = orientation == Orientation::VERTICAL;
+          const Context& context, const NodeId& id, const NodeId& source,
+          const Stack& stack, bool is_kept) const {
+        auto is_vertical = stack.m_orientation == Orientation::VERTICAL;
+        auto is_own = [&] (const auto& child) {
+          return !is_arranged_alike(context, child, source) ||
+            is_kept && holds_own_layout(context, child);
+        };
         auto margins = std::map<NodeId, double>();
         auto previous = NodeId();
         auto end = 0.0;
         for(auto& child : m_document->get(id).m_children |
-            std::views::drop(1) | std::views::reverse) {
+            std::views::drop(stack.m_has_background ? 1 : 0) |
+            std::views::reverse) {
           auto shown = resolve(*m_document, child);
           auto bounds = measure_item(child);
           if(!bounds || !shown || !shown->m_header.m_is_visible) {
             continue;
           }
           auto start = is_vertical ? bounds->get_top() : bounds->get_left();
-          if(!previous.is_nil() && (holds_own_layout(context, previous) ||
-              holds_own_layout(context, child))) {
+          if(!previous.is_nil() && (is_own(previous) || is_own(child))) {
             auto margin = start - end;
             auto current = get_item_margin(*m_document, previous);
             if(!current || !is_near(*current, margin)) {
@@ -9408,12 +9425,28 @@ namespace {
         return margins;
       }
 
-      bool is_given_background(const NodeId& source) {
+      bool is_made_stack(const NodeId& source) {
         auto former = find_unchanged(source);
         auto former_group = former ? former->get_group() : nullptr;
         auto group = m_document->get(source).get_group();
-        return former_group && !has_background(*former_group) && group &&
-          group->m_stack && group->m_stack->m_has_background;
+        return former_group && !former_group->m_stack && group &&
+          group->m_stack;
+      }
+
+      bool has_padding_apart(const Context& context, const NodeId& id,
+          const NodeId& source, const Stack& stack) {
+        auto& children = m_document->get(id).m_children;
+        auto& sources = m_document->get(source).m_children;
+        auto former = find_unchanged(source);
+        return stack.m_has_background && !children.empty() &&
+          !sources.empty() &&
+          get_source(context, children.front()) == sources.front() &&
+          former && !has_background(*former->get_group()) &&
+          !contains(get_overridden(context, id), PADDING_PROPERTY) &&
+          (holds_own_layout(context, children.front()) ||
+            std::ranges::any_of(children, [&] (const auto& child) {
+              return !is_arranged_alike(context, child, source);
+            }));
       }
 
       void keep_measured_paddings() {
@@ -9426,34 +9459,35 @@ namespace {
 
       void keep_measured_padding(
           const Context& context, const NodeId& id, const NodeId& source) {
-        auto& children = m_document->get(id).m_children;
-        auto& sources = m_document->get(source).m_children;
         auto resolved = resolve(*m_document, id);
         auto group = resolved ? resolved->get_group() : nullptr;
-        if(!group || !group->m_stack || !group->m_stack->m_has_background ||
-            children.size() < 2 || sources.empty() ||
-            get_source(context, children.front()) != sources.front() ||
-            contains(get_overridden(context, id), PADDING_PROPERTY) ||
-            !holds_own_layout(context, children.front())) {
+        if(!group || !group->m_stack) {
           return;
         }
-        auto padding = measure_padding(id);
-        if(!padding) {
-          return;
+        auto stack = *group->m_stack;
+        auto padding = std::optional<Margins>();
+        if(has_padding_apart(context, id, source, stack)) {
+          padding = measure_padding(id);
         }
-        auto margins =
-          measure_own_margins(context, id, group->m_stack->m_orientation);
-        if(group->m_stack->m_padding == *padding && margins.empty()) {
+        auto margins = measure_own_margins(
+          context, id, source, stack, padding.has_value());
+        if(padding && !is_near(stack.m_padding, *padding)) {
+          record_property(context, {id}, PADDING_PROPERTY);
+          stack.m_padding = *padding;
+        } else if(margins.empty()) {
           return;
+        } else {
+          materialize_reference(*m_document, *m_transaction, id);
         }
         auto spaced = std::vector<NodeId>();
         for(auto& entry : margins) {
-          spaced.push_back(entry.first);
+          if(m_document->find(get_source(context, entry.first))) {
+            spaced.push_back(entry.first);
+          }
         }
-        record_property(context, {id}, PADDING_PROPERTY);
         record_property(context, spaced, MARGIN_PROPERTY);
         auto payload = *m_document->get(id).get_group();
-        payload.m_stack->m_padding = *padding;
+        payload.m_stack->m_padding = stack.m_padding;
         for(auto& entry : margins) {
           payload.m_stack->m_spacing.insert_or_assign(
             entry.first, entry.second);

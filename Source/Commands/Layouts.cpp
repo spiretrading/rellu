@@ -111,6 +111,7 @@ namespace {
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
     bool m_is_copied = false;
+    bool m_is_new = false;
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
     NodeId m_kept;
@@ -830,6 +831,9 @@ namespace {
         for(auto& item : baseline->m_order) {
           auto value = get_start(baseline->m_bounds.at(item));
           start = start ? std::min(*start, value) : value;
+          if(item == items.front() && item == baseline->m_order.front()) {
+            break;
+          }
         }
         if(start) {
           *start -= plan.m_shift;
@@ -897,6 +901,16 @@ namespace {
           (get_start(old_previous) + get_extent(old_previous));
       };
       auto position = start.value_or(get_start(bounds.at(items.front())));
+      if(plan.m_is_new) {
+        auto offset = 0.0;
+        auto lead = 0.0;
+        for(auto i = std::size_t(1); i != items.size(); ++i) {
+          offset += get_extent(bounds.at(items[i - 1])) +
+            get_gap(items[i - 1], items[i]);
+          lead = std::max(lead, -offset);
+        }
+        position += lead;
+      }
       for(auto i = std::size_t(0); i != items.size(); ++i) {
         auto& item = items[i];
         auto& rect = bounds.at(item);
@@ -5189,7 +5203,8 @@ namespace {
           auto is_reordered = entry.m_is_changed &&
             follow_order(context, originals, id);
           auto is_hidden = false;
-          if(!is_new_layout(context, originals, id, payload)) {
+          plan.m_is_new = is_new_layout(context, originals, id, payload);
+          if(!plan.m_is_new) {
             is_hidden = entry.m_is_changed && !is_shown(document, id) &&
               !is_hidden_spacing_followed(context, originals, id);
             if(baseline != baselines.end()) {

@@ -317,6 +317,8 @@ namespace {
     auto content = find_content(document, id, measurer);
     auto clusters = find_clusters(std::move(content.m_items), orientation);
     add_hidden_items(content.m_hidden, orientation, clusters);
+    auto is_background_kept = content.m_backgrounds ==
+      std::vector{document.get(id).m_children.front()};
     auto stack = Stack();
     stack.m_orientation = orientation;
     auto order = std::vector<NodeId>();
@@ -344,8 +346,9 @@ namespace {
     }
     auto group = *document.get(id).get_group();
     if(stack.m_has_background) {
-      stack.m_padding = group.m_padding && group.m_padding->m_has_background ?
-        group.m_padding->m_padding : measure_insets(document, id, measurer);
+      stack.m_padding = is_background_kept && group.m_padding &&
+        group.m_padding->m_has_background ? group.m_padding->m_padding :
+          measure_insets(document, id, measurer);
     }
     group.m_padding = std::nullopt;
     group.m_stack = std::move(stack);
