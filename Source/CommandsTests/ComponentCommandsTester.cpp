@@ -9398,6 +9398,75 @@ TEST_SUITE("ComponentCommands") {
     require_places();
   }
 
+  TEST_CASE("stack_of_padded_group_beside_layer_added_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto row = NodeId();
+    auto dot = NodeId();
+    auto label = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      row = transaction.append(
+        card, make_header("Row", make_translation(8, 5)), Group());
+      transaction.append(
+        row, make_header("Plate"), make_rectangle_shape(100, 100));
+      auto padded = Group();
+      padded.m_padding = Padding(Margins(4, 4, 4, 4), true, true);
+      auto chip = transaction.append(
+        row, make_header("Chip", make_translation(10, 30)), padded);
+      auto header = make_header("Edge");
+      header.m_is_visible = false;
+      transaction.append(chip, header, make_rectangle_shape(20, 20));
+      dot = transaction.append(chip, make_header("Dot",
+        make_translation(4, 4)), make_rectangle_shape(12, 12));
+      label = transaction.append(row, make_header("Label",
+        make_translation(10, 60)), make_rectangle_shape(60, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto find_item = [&] (const NodeId& id) {
+      return find_copy(document, copy, get_master_node(document, card, id));
+    };
+    auto command = history.execute(std::make_unique<InsertNodeCommand>(
+      "Insert", find_item(row), make_header("Own", make_translation(10, 10)),
+      make_rectangle_shape(60, 10)));
+    auto added = static_cast<const InsertNodeCommand&>(*command).get_node();
+    auto require_places = [&] (double growth) {
+      CAPTURE(growth);
+      REQUIRE(*get_world_bounds(document, dot) ==
+        Rect(42, 139, 12, 12 + growth));
+      REQUIRE(*get_world_bounds(document, label) ==
+        Rect(38, 165 + growth, 60, 10));
+      REQUIRE(*get_world_bounds(document, find_item(row)) ==
+        Rect(208, 105, 100, 100 + growth));
+      REQUIRE(*get_world_bounds(document, find_item(dot)) ==
+        Rect(222, 139, 12, 12 + growth));
+      REQUIRE(*get_world_bounds(document, find_item(label)) ==
+        Rect(218, 165 + growth, 60, 10));
+      REQUIRE(*get_world_bounds(document, added) ==
+        Rect(218, 115, 60, 10));
+    };
+    require_places(0);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::VERTICAL, estimate_text_bounds));
+    require_places(0);
+    REQUIRE(resolve_node(document, find_item(row)).get_group()->
+      m_stack->m_padding == Margins(10, 30, 30, 10));
+    edit(history, row, make_bounds_command(document, dot,
+      Rect(0, 0, 12, 24)));
+    require_places(12);
+    REQUIRE(history.undo());
+    require_places(0);
+    REQUIRE(history.redo());
+    require_places(12);
+  }
+
   TEST_CASE("stack_of_background_deleted_in_copy") {
     auto document = Document();
     auto parts = build_parts(document);

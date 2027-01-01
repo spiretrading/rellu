@@ -9355,7 +9355,7 @@ namespace {
 
       std::optional<Rect> measure_item(const NodeId& id) const {
         return get_bounds(*m_document, id, get_transform(*m_document, id),
-          BoundsType::GEOMETRY, *m_measurer);
+          BoundsType::LAYOUT, *m_measurer);
       }
 
       std::optional<Margins> measure_padding(const NodeId& id) const {
