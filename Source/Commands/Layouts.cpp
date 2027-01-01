@@ -856,13 +856,6 @@ namespace {
         }
         if(start) {
           *start -= plan.m_shift;
-          auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
-            return plan.m_followed.contains(item);
-          });
-          if(anchor != items.end()) {
-            *start += get_start(bounds.at(*anchor)) -
-              get_start(baseline->m_bounds.at(*anchor));
-          }
         }
         if(!plan.m_kept.is_nil() && items.front() == plan.m_kept) {
           start = get_start(bounds.at(plan.m_kept));
@@ -919,6 +912,23 @@ namespace {
         return get_start(baseline->m_bounds.at(item)) -
           (get_start(old_previous) + get_extent(old_previous));
       };
+      auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
+        return plan.m_followed.contains(item);
+      });
+      if(start && baseline && plan.m_released.empty() &&
+          anchor != items.end() && items.front() != plan.m_kept) {
+        if(anchor != items.begin() &&
+            baseline->m_bounds.contains(items.front())) {
+          auto& previous = bounds.at(*(anchor - 1));
+          auto place = get_start(previous) + get_extent(previous) +
+            get_gap(*(anchor - 1), *anchor);
+          if(std::abs(place - get_start(bounds.at(*anchor))) <= TOLERANCE) {
+            anchor = items.begin();
+          }
+        }
+        *start += get_start(bounds.at(*anchor)) -
+          get_start(baseline->m_bounds.at(*anchor));
+      }
       auto position = start.value_or(get_start(bounds.at(items.front())));
       if(plan.m_has_lead) {
         auto offset = 0.0;
