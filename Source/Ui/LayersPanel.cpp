@@ -709,16 +709,31 @@ namespace {
     if(added.empty()) {
       return rows;
     }
-    auto is_range = added.size() > 1;
+    auto is_range = added.size() > 1 || !added.contains(current);
     if(added.erase(current)) {
       ordered.push_back(current);
+    }
+    if(is_range && ordered.size() > 2) {
+      auto position = std::find(ordered.begin() + 1, ordered.end(), current);
+      if(position != ordered.end()) {
+        std::rotate(ordered.begin() + 1, position, position + 1);
+      }
     }
     for(auto& id : rows) {
       if(added.contains(id)) {
         ordered.push_back(id);
       }
     }
-    return combine_selection(document, ordered, is_range);
+    auto nodes = combine_selection(document, ordered, is_range);
+    if(is_range) {
+      auto position = std::ranges::find_if(nodes, [&] (const auto& id) {
+        return id == current || is_ancestor(document, id, current);
+      });
+      if(position != nodes.end()) {
+        std::rotate(position, position + 1, nodes.end());
+      }
+    }
+    return nodes;
   }
 }
 
@@ -882,10 +897,13 @@ LayersPanel::LayersPanel(QWidget* parent)
       if(m_is_synchronizing || m_model->is_updating()) {
         return;
       }
+      auto is_selected = m_view->selectionModel()->isSelected(current);
+      if(current.isValid() && !is_selected) {
+        return;
+      }
       on_selection();
-      if(m_activation_handler && current.isValid() &&
-          m_model->get_id(current) != LayersModel::PASTEBOARD &&
-          m_view->selectionModel()->isSelected(current)) {
+      if(m_activation_handler && is_selected &&
+          m_model->get_id(current) != LayersModel::PASTEBOARD) {
         m_activation_handler(m_model->get_id(current));
       }
     });
@@ -1596,7 +1614,7 @@ void LayersPanel::on_selection() {
         selection.begin(), selection.end()) !=
         std::unordered_set<NodeId>(nodes.begin(), nodes.end())) {
       nodes = std::move(selection);
-      m_editor->get_selection().select(nodes);
+      m_editor->get_selection().select(nodes, primary);
       m_editor->get_context().enclose(nodes);
       on_current(select_rows());
       return;
