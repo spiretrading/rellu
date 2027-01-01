@@ -524,6 +524,84 @@ TEST_SUITE("Clipboard") {
     REQUIRE(get_transform(document, items.back()) == make_translation(0, 0));
   }
 
+  TEST_CASE("pasted_gaps_in_copies") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 800, 600));
+    auto add = [&] (auto& transaction, const NodeId& parent, std::string name,
+        double x, Payload payload) {
+      auto header = make_header(std::move(name));
+      header.m_transform = make_translation(x, 0);
+      return transaction.append(
+        parent, std::move(header), std::move(payload));
+    };
+    auto card = NodeId();
+    auto field = NodeId();
+    auto content = NodeId();
+    auto pointer = NodeId();
+    auto value = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = add(transaction, board, "Card", 20, Group());
+      field = add(transaction, card, "Field", 0, Group());
+      add(transaction, field, "Frame", 0, make_rectangle_shape(60, 30));
+      content = add(transaction, field, "Content", 5, Group());
+      pointer =
+        add(transaction, content, "Pointer", 21, make_rectangle_shape(5, 20));
+      value =
+        add(transaction, content, "Value", 0, make_rectangle_shape(20, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    REQUIRE(editor.execute(std::make_unique<SetStackCommand>(
+      std::vector{content}, Orientation::HORIZONTAL, estimate_text_bounds)));
+    REQUIRE(editor.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{pointer}, false)));
+    REQUIRE(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{card})));
+    auto main = editor.get_selection().get_primary();
+    auto component = get_instance_role(document.get(main))->m_component;
+    REQUIRE(editor.execute(std::make_unique<AddStateCommand>(
+      component, "Hover", StateKind::HOVER)));
+    REQUIRE(editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{main}, component)));
+    field = document.get_children(main).front();
+    value = document.get_children(document.get_children(field).back()).back();
+    REQUIRE(editor.execute(std::make_unique<InsertInstanceCommand>(
+      component, board, make_translation(20, 200))));
+    auto copy = editor.get_selection().get_primary();
+    REQUIRE(get_item_margin(document, value) == 1);
+    auto get_margin = [&] (const NodeId& instance) {
+      auto id = document.get_children(instance).back();
+      id = document.get_children(id).back();
+      return get_item_margin(document, document.get_children(id).back());
+    };
+    auto require_gap = [&] (std::unique_ptr<Command> command) {
+      auto before = take_snapshot(document);
+      REQUIRE(editor.execute(std::move(command)));
+      auto after = take_snapshot(document);
+      REQUIRE(document.get_children(main).size() == 2);
+      REQUIRE(document.get_children(copy).size() == 2);
+      REQUIRE(get_margin(main) == 1);
+      REQUIRE(get_margin(copy) == 1);
+      auto& states =
+        document.get_resources().m_components.at(component).m_states;
+      REQUIRE(states.size() == 1);
+      REQUIRE(document.get_children(states.front().m_tree).size() == 2);
+      REQUIRE(get_margin(states.front().m_tree) == 1);
+      REQUIRE(editor.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(editor.redo());
+      REQUIRE(take_snapshot(document) == after);
+      REQUIRE(editor.undo());
+    };
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {field}));
+    auto target = make_target(std::vector{field}, std::nullopt);
+    target.m_container = main;
+    require_gap(clipboard.make_paste_command(target));
+    require_gap(std::make_unique<DuplicateCommand>(std::vector{field}));
+  }
+
   TEST_CASE("paste_with_source_selected") {
     auto document = Document();
     auto ids = build_test_document(document);
