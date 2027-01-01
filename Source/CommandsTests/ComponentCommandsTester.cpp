@@ -8938,14 +8938,17 @@ TEST_SUITE("ComponentCommands") {
       auto document = Document();
       auto parts = build_parts(document);
       auto tab = NodeId();
+      auto holder = NodeId();
       auto box = NodeId();
       auto line = NodeId();
       {
         auto transaction = Transaction(document);
         tab = transaction.append(parts.m_artboard,
           make_header("Tab", make_translation(20, 100)), Group());
+        holder = transaction.append(
+          tab, make_header("Holder", make_translation(-20, 0)), Group());
         box = transaction.append(
-          tab, make_header("Box", make_translation(-15, 0)), Group());
+          holder, make_header("Box", make_translation(5, 0)), Group());
         transaction.append(box, make_header("Plate", make_translation(15, 0)),
           make_rectangle_shape(50, 28));
         line = transaction.append(box,
@@ -8962,7 +8965,8 @@ TEST_SUITE("ComponentCommands") {
           document, copy, get_master_node(document, tab, line));
       };
       if(offset != 0) {
-        auto group = document.get(find_item()).m_parent;
+        auto group = find_copy(
+          document, copy, get_master_node(document, tab, holder));
         edit(history, group, std::make_unique<TransformCommand>(
           std::vector{group}, make_translation(offset, 0), "Move"));
       }
