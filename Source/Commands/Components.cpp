@@ -113,6 +113,8 @@ namespace {
   constexpr auto PLACED_PROPERTIES = std::array<std::string_view, 12>({
     "transform", "rotation", "width", "height", "radiusX", "radiusY",
     "startX", "startY", "endX", "endY", "pathData", "textFrame"});
+  constexpr auto LINE_PROPERTIES = std::array<std::string_view, 6>({
+    "transform", "rotation", "startX", "startY", "endX", "endY"});
   constexpr auto ARRANGED_PROPERTIES = std::array<std::string_view, 12>({
     "constraintsDisabled", "constraintLeft", "constraintRight",
     "constraintTop", "constraintBottom", "constraintWidth",
@@ -1052,6 +1054,15 @@ namespace {
       node.m_header.m_name = make_text_name(*text->m_content);
     }
     return node.m_header != header || node.m_payload != payload;
+  }
+
+  bool has_own_end(const Node& node, const Names& overridden) {
+    auto shape = node.get_shape();
+    return shape && std::holds_alternative<LineShape>(shape->m_geometry) &&
+      std::ranges::any_of(overridden, [] (const auto& name) {
+        return name == "startX" || name == "startY" || name == "endX" ||
+          name == "endY";
+      });
   }
 
   void keep_run_styles(Node& node, const Node& before, const Node* original,
@@ -8802,6 +8813,11 @@ namespace {
           }
           is_laid_out = true;
         }
+        if(is_set(mask, ChangeMask::GEOMETRY) && has_own_end(node, kept)) {
+          for(auto& name : LINE_PROPERTIES) {
+            add_name(kept, name);
+          }
+        }
         auto is_assigned = values && assign(target, *values,
           mask & PROPERTY_CHANGES, id == context.m_root, kept, false);
         if(is_assigned && contains(kept, "rangedStyles")) {
@@ -9969,6 +9985,25 @@ namespace {
           group->m_padding->m_is_content_aware &&
           group->m_padding->m_has_background &&
           parent->m_children.size() > 1 && parent->m_children.front() == id;
+      }
+
+      bool was_background(const NodeId& id) {
+        index_unchanged();
+        auto find = [&] (const auto& id) {
+          auto former = find_former(id);
+          return former ? former : m_document->find(id);
+        };
+        auto parent = find(find(id)->m_parent);
+        if(!parent || parent->m_children.size() < 2 ||
+            parent->m_children.front() != id) {
+          return false;
+        }
+        for(auto depth = 0; parent && parent->get_reference() &&
+            depth != MAXIMUM_DEPTH; ++depth) {
+          parent = find(parent->get_reference()->m_source);
+        }
+        auto group = parent ? parent->get_group() : nullptr;
+        return group && has_fitted_background(*group);
       }
 
       bool has_sources_in_place(const NodeId& id) const {
@@ -11955,7 +11990,9 @@ namespace {
             continue;
           }
           clear_removed(context, id, child);
-          auto is_moved = get_copies(context, child).size() == 1;
+          auto moved = get_copies(context, child);
+          auto is_moved = moved.size() == 1;
+          auto is_released = is_moved && was_background(moved.front());
           auto handed_place = find_handed_place(context, id, child);
           auto copy = relocate(context, id, child, index);
           auto is_referenced = false;
@@ -12026,9 +12063,13 @@ namespace {
             }
             inserted.emplace(copy, child);
           }
-          if(is_moved && !is_cloned && !m_created.contains(id) &&
-              !m_created.contains(copy)) {
-            resync(context, copy);
+          if(is_moved && !is_cloned && !m_created.contains(copy)) {
+            if(!m_created.contains(id)) {
+              resync(context, copy);
+            } else if(is_released && has_own_frame(m_document->get(id))) {
+              resync(
+                context, find_shown_mains(context), copy, copy, false, 0);
+            }
           }
           if(!is_referenced) {
             masks = std::nullopt;

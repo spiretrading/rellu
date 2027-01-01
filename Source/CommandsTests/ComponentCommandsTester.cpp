@@ -9138,6 +9138,56 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(*document.get(menu).get_group()->m_padding == original);
   }
 
+  TEST_CASE("grouped_background_in_main_with_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto menu = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 1, 5, 1), true, true);
+      menu = transaction.append(parts.m_artboard,
+        make_header("Menu", make_translation(20, 100)), group);
+      auto background = transaction.append(menu, make_header("Panel"), Group());
+      transaction.append(
+        background, make_header("Box"), make_rectangle_shape(128, 244));
+      item = transaction.append(menu,
+        make_header("Item", make_translation(1, 5)),
+        make_rectangle_shape(126, 234));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, menu);
+    auto copy = add_instance(history, component, parts.m_artboard, 400, 100);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Open", StateKind::NEW));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{menu}, StateId()));
+    auto require_width = [&] (double width) {
+      auto get_child = [&] (const NodeId& id) {
+        return document.get_children(id).front();
+      };
+      for(auto& instance : {menu, copy}) {
+        auto place = *get_world_bounds(document, instance);
+        REQUIRE(*get_world_bounds(document, get_child(instance)) == place);
+        REQUIRE(*get_world_bounds(
+          document, get_child(get_child(instance))) == place);
+        REQUIRE(place.m_width == doctest::Approx(width));
+        REQUIRE(place.m_height == doctest::Approx(244));
+      }
+    };
+    require_width(128);
+    edit(history, item, make_bounds_command(
+      document, item, Rect(1, 5, 156, 234), estimate_text_bounds));
+    require_width(158);
+    REQUIRE(history.undo());
+    require_width(128);
+    REQUIRE(history.redo());
+    require_width(158);
+  }
+
   TEST_CASE("margin_overrides") {
     auto document = Document();
     auto group = NodeId();
@@ -20267,6 +20317,137 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(plain, false) == Rect(180, 100, 160, 20));
     REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
+  }
+
+  TEST_CASE("stack_background_in_new_scroll_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto background = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_group, make_header("Row"), Group());
+      background = transaction.append(
+        row, make_header("Background"), make_rectangle_shape(400, 30));
+      last = transaction.append(row,
+        make_header("Last", make_translation(300, 0)),
+        make_rectangle_shape(100, 30));
+      transaction.append(row, make_header("First"),
+        make_rectangle_shape(300, 30));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{row}, true, estimate_text_bounds));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, parts.m_group);
+    auto plain = add_instance(history, component, parts.m_artboard, 0, 200);
+    auto narrow = add_instance(history, component, parts.m_artboard, 0, 300);
+    auto get_layer = [&] (const NodeId& copy, const NodeId& id) {
+      return find_copy(
+        document, copy, get_master_node(document, parts.m_group, id));
+    };
+    auto get_bounds = [&] (const NodeId& copy) {
+      return *get_world_bounds(document, get_layer(copy, background));
+    };
+    edit(history, get_layer(narrow, last),
+      std::make_unique<SetVisibilityCommand>(
+        std::vector{get_layer(narrow, last)}, false));
+    auto place = get_bounds(plain);
+    auto previous = get_bounds(narrow);
+    REQUIRE(place.m_width == 400);
+    REQUIRE(previous.m_width == 300);
+    edit(history, background, std::make_unique<ScrollGroupCommand>(
+      std::vector{background}, ScrollDirection::HORIZONTAL));
+    REQUIRE(get_bounds(plain) == place);
+    REQUIRE(get_bounds(narrow) ==
+      Rect(previous.m_x, previous.m_y, 400, previous.m_height));
+    REQUIRE(history.undo());
+    REQUIRE(get_bounds(narrow) == previous);
+    REQUIRE(history.redo());
+    REQUIRE(get_bounds(narrow).m_width == 400);
+  }
+
+  TEST_CASE("padding_background_in_new_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    auto background = NodeId();
+    auto item = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(5, 8, 5, 8), true, true);
+      tab = transaction.append(parts.m_group, make_header("Tab"), group);
+      background = transaction.append(
+        tab, make_header("Background"), make_rectangle_shape(50, 30));
+      item = transaction.append(tab,
+        make_header("Item", make_translation(8, 5)),
+        make_rectangle_shape(34, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto wide = add_instance(history, component, parts.m_artboard, 0, 200);
+    auto get_layer = [&] (const NodeId& id) {
+      return find_copy(
+        document, wide, get_master_node(document, parts.m_group, id));
+    };
+    edit(history, get_layer(item), make_bounds_command(
+      document, get_layer(item), Rect(8, 5, 64, 20), estimate_text_bounds));
+    auto place = *get_world_bounds(document, get_layer(background));
+    REQUIRE(place.m_width == 80);
+    edit(history, background,
+      std::make_unique<GroupCommand>(std::vector{background}));
+    REQUIRE(*get_world_bounds(document, get_layer(background)) == place);
+    REQUIRE(get_world_bounds(document, background)->m_width == 50);
+  }
+
+  TEST_CASE("line_of_own_length_flipped_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto pointer = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      pointer = transaction.append(
+        parts.m_group, make_header("Pointer", make_translation(10, 40)),
+        Group());
+      transaction.append(pointer, make_header("Dot", make_translation(0, -5)),
+        make_rectangle_shape(10, 10));
+      auto shape = Shape();
+      shape.m_geometry = LineShape(Point(60, 0), Point(0, 0));
+      line = transaction.append(
+        pointer, make_header("Line", make_translation(4, 0)), shape);
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto sized = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto get_line = [&] (const NodeId& copy) {
+      return find_copy(document, copy,
+        get_master_node(document, parts.m_group, line));
+    };
+    edit(history, get_line(sized), make_bounds_command(
+      document, get_line(sized), Rect(0, 0, 20, 0), estimate_text_bounds));
+    auto place = *get_world_bounds(document, get_line(sized));
+    REQUIRE(place.m_width == 20);
+    auto previous = *get_world_bounds(document, get_line(plain));
+    REQUIRE(previous.m_width == 60);
+    edit(history, pointer, make_flip_command(document, {pointer}, true));
+    REQUIRE(*get_world_bounds(document, get_line(sized)) == place);
+    auto flipped = *get_world_bounds(document, get_line(plain));
+    REQUIRE(flipped.m_width == 60);
+    REQUIRE(flipped.m_x == doctest::Approx(previous.m_x - 4));
+    REQUIRE(history.undo());
+    REQUIRE(*get_world_bounds(document, get_line(sized)) == place);
+    REQUIRE(*get_world_bounds(document, get_line(plain)) == previous);
   }
 
   TEST_CASE("layers_with_own_size_converted_in_main") {
