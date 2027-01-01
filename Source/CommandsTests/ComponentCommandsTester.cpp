@@ -7047,6 +7047,49 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_transform(document, copy) == make_translation(5, 3));
   }
 
+  TEST_CASE("duplicated_layer_keeps_record_of_own_changes") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto component = make_component(history, parts.m_group);
+    auto instance = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto rectangle = document.get(instance).m_children.front();
+    auto blue = make_color(0, 0, 255);
+    edit(history, rectangle, make_fill(rectangle, blue));
+    auto command = require_undoable(
+      history, std::make_unique<DuplicateCommand>(std::vector{rectangle}));
+    auto copy =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    {
+      auto& role = get_role(document, instance);
+      REQUIRE(role.m_overrides.m_properties.at(copy) ==
+        std::vector<std::string>{"fill"});
+      REQUIRE(role.m_overrides.m_added == std::vector{copy});
+      REQUIRE(!role.m_sync_map.contains(copy));
+    }
+    auto expected = document.get(copy);
+    edit(history, parts.m_rectangle,
+      make_fill(parts.m_rectangle, make_color(0, 255, 0)));
+    edit(history, parts.m_rectangle, std::make_unique<TranslateCommand>(
+      std::vector{parts.m_rectangle}, Point(5, 3)));
+    REQUIRE(document.get(copy) == expected);
+    REQUIRE(get_fill(document, rectangle) == blue);
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{parts.m_rectangle}));
+    REQUIRE(document.get(copy) == expected);
+    history.undo();
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{copy}));
+    REQUIRE(document.get(copy) == expected);
+    history.execute(
+      std::make_unique<ResetOverridesCommand>(std::vector{instance}));
+    REQUIRE(!document.find(copy));
+    REQUIRE(document.get(instance).m_children.size() ==
+      document.get(parts.m_group).m_children.size());
+    REQUIRE(!get_role(document, instance).m_overrides.m_properties.contains(
+      copy));
+  }
+
   TEST_CASE("derived_padding_in_instance") {
     auto document = Document();
     auto parts = build_parts(document);

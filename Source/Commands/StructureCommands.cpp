@@ -369,16 +369,13 @@ namespace {
     }
   }
 
-  void copy_mask_overrides(const Document& document,
-      const Document& source, Transaction& transaction,
-      const std::vector<NodeId>& subtree, const Mapping& mapping) {
-    auto masks = std::vector<NodeId>();
+  void copy_overrides(const Document& document, const Document& source,
+      Transaction& transaction, const std::vector<NodeId>& subtree,
+      const Mapping& mapping) {
+    auto layers = subtree;
     for(auto& id : subtree) {
       auto ids = find_mask_ids(source.get(id));
-      masks.insert(masks.end(), ids.begin(), ids.end());
-    }
-    if(masks.empty()) {
-      return;
+      layers.insert(layers.end(), ids.begin(), ids.end());
     }
     auto parent = document.get(subtree.front()).m_parent;
     for(auto owner = find_instance(document, parent); !owner.is_nil() &&
@@ -388,9 +385,9 @@ namespace {
       auto& properties =
         group.m_component_instance->m_overrides.m_properties;
       auto is_changed = false;
-      for(auto& mask : masks) {
-        if(auto names = properties.find(mask); names != properties.end()) {
-          properties.insert_or_assign(mapping.at(mask), names->second);
+      for(auto& layer : layers) {
+        if(auto names = properties.find(layer); names != properties.end()) {
+          properties.insert_or_assign(mapping.at(layer), names->second);
           is_changed = true;
         }
       }
@@ -1248,7 +1245,7 @@ void DuplicateCommand::apply(
     m_copies.push_back(transaction.insert(
       parent, index, std::move(copy.first), std::move(copy.second)));
     insert_descendants(source, transaction, subtree, m_mapping);
-    copy_mask_overrides(document, source, transaction, subtree, m_mapping);
+    copy_overrides(document, source, transaction, subtree, m_mapping);
   }
   for(auto& subtree : tree_subtrees) {
     auto copy = make_copy(source, subtree.front(), m_mapping);
