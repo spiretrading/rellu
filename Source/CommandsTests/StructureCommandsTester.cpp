@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ArtboardCommands.hpp"
 #include "Rellu/Commands/CommandRegistry.hpp"
@@ -769,6 +770,57 @@ TEST_SUITE("StructureCommands") {
       std::make_unique<DuplicateCommand>(std::vector{scene.m_mask}));
     REQUIRE(document.get(command->get_selection()->front()).m_header.
       m_name == "Mask Group 1");
+  }
+
+  TEST_CASE("duplicate_mask_overrides") {
+    auto document = Document();
+    auto scene = build_scene(document);
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(scene.m_mask).get_group();
+      group.m_mask->m_shapes.front().m_id = generate_node_id();
+      transaction.replace_payload(scene.m_mask, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto editor = History(document);
+    editor.execute(
+      std::make_unique<GroupCommand>(std::vector{scene.m_mask}));
+    auto main = static_cast<const MakeComponentCommand&>(*editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{
+        document.get(scene.m_mask).m_parent}))).get_main();
+    auto command = editor.execute(
+      std::make_unique<DuplicateCommand>(std::vector{main}));
+    auto instance =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    auto mask = document.get(instance).m_children.front();
+    auto get_shape = [&] (const NodeId& id) {
+      return document.get(id).get_group()->m_mask->m_shapes.front().m_id;
+    };
+    auto get_overrides = [&] () -> auto& {
+      return document.get(instance).get_group()->m_component_instance->
+        m_overrides;
+    };
+    {
+      auto transaction = Transaction(document);
+      materialize_reference(document, transaction, mask);
+      auto group = *document.get(instance).get_group();
+      group.m_component_instance->m_overrides.m_properties[get_shape(mask)] =
+        std::vector<std::string>{"fill"};
+      transaction.replace_payload(instance, std::move(group));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    command = require_undoable(
+      history, std::make_unique<DuplicateCommand>(std::vector{mask}));
+    auto copy =
+      static_cast<const DuplicateCommand&>(*command).get_copies().front();
+    REQUIRE(get_shape(copy) != get_shape(mask));
+    REQUIRE(get_overrides().m_properties.at(get_shape(mask)) ==
+      std::vector<std::string>{"fill"});
+    REQUIRE(get_overrides().m_properties.at(get_shape(copy)) ==
+      std::vector<std::string>{"fill"});
   }
 
   TEST_CASE("duplicate_artboards") {

@@ -933,21 +933,59 @@ namespace {
       make_overrides(*scope, id, [] (const auto&) { return false; }));
   }
 
+  void add_constraints(
+      const Constraints& constraints, bool is_unconstrained, XdValue& ux) {
+    if(!constraints.m_is_enabled && !is_unconstrained) {
+      ux.set("constraintsDisabled", true);
+    }
+    if(constraints.m_is_custom) {
+      ux.set("customConstraints", true);
+    }
+    if(constraints.m_left) {
+      ux.set("constraintLeft", true);
+    }
+    if(constraints.m_right) {
+      ux.set("constraintRight", true);
+    }
+    if(constraints.m_top) {
+      ux.set("constraintTop", true);
+    }
+    if(constraints.m_bottom) {
+      ux.set("constraintBottom", true);
+    }
+    if(constraints.m_width) {
+      ux.set("constraintWidth", true);
+    }
+    if(constraints.m_height) {
+      ux.set("constraintHeight", true);
+    }
+  }
+
+  void add_aspect_lock(const std::optional<Size>& lock, XdValue& ux) {
+    if(lock) {
+      auto& size = ux.set("aspectLock", XdValue::make_object());
+      size.set("width", lock->m_width);
+      size.set("height", lock->m_height);
+    }
+  }
+
   XdValue make_mask_shape(const MaskShape& shape, const Overrides* scope) {
     auto json = XdValue::make_object();
     json.set("type", "shape");
+    auto ux = XdValue::make_object();
     if(!shape.m_name.empty()) {
       json.set("name", shape.m_name);
-      auto ux = XdValue::make_object();
       if(shape.m_has_custom_name) {
         ux.set("hasCustomName", true);
       } else if(auto key = get_shape_name_key(
           Shape(shape.m_geometry), shape.m_name); !key.empty()) {
         ux.set("nameL10N", key);
       }
-      if(!ux.get_members().empty()) {
-        json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
-      }
+    }
+    add_constraints(shape.m_constraints, false, ux);
+    add_aspect_lock(shape.m_aspect_lock, ux);
+    if(!ux.get_members().empty()) {
+      json.set("meta", XdValue::make_object()).set("ux", std::move(ux));
     }
     add_overrides(scope, shape.m_id, json);
     if(!shape.m_id.is_nil()) {
@@ -975,42 +1013,14 @@ namespace {
     if(header.m_is_locked) {
       ux.set("locked", true);
     }
-    auto& constraints = header.m_constraints;
-    if(!constraints.m_is_enabled && !is_unconstrained) {
-      ux.set("constraintsDisabled", true);
-    }
-    if(constraints.m_is_custom) {
-      ux.set("customConstraints", true);
-    }
-    if(constraints.m_left) {
-      ux.set("constraintLeft", true);
-    }
-    if(constraints.m_right) {
-      ux.set("constraintRight", true);
-    }
-    if(constraints.m_top) {
-      ux.set("constraintTop", true);
-    }
-    if(constraints.m_bottom) {
-      ux.set("constraintBottom", true);
-    }
-    if(constraints.m_width) {
-      ux.set("constraintWidth", true);
-    }
-    if(constraints.m_height) {
-      ux.set("constraintHeight", true);
-    }
+    add_constraints(header.m_constraints, is_unconstrained, ux);
     if(header.m_is_marked_for_export) {
       ux.set("markedForExport", true);
     }
     if(header.m_is_fixed_position) {
       ux.set("fixed", true);
     }
-    if(auto& lock = header.m_aspect_lock) {
-      auto& size = ux.set("aspectLock", XdValue::make_object());
-      size.set("width", lock->m_width);
-      size.set("height", lock->m_height);
-    }
+    add_aspect_lock(header.m_aspect_lock, ux);
   }
 
   XdValue make_character_style(const CharacterStyle& style) {

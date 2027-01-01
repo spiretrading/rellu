@@ -306,6 +306,21 @@ namespace {
     return detached;
   }
 
+  std::vector<NodeId> find_mask_ids(const Node& node) {
+    auto ids = std::vector<NodeId>();
+    auto group = node.get_group();
+    if(!group || !group->m_mask) {
+      return ids;
+    }
+    for(auto& shape : group->m_mask->m_shapes) {
+      auto layers = get_ids(shape.m_layers);
+      ids.insert(ids.end(), layers.begin(), layers.end());
+      ids.push_back(shape.m_id);
+    }
+    std::erase_if(ids, [] (const auto& id) { return id.is_nil(); });
+    return ids;
+  }
+
   std::vector<NodeId> collect_subtree(const Document& document,
       const NodeId& root, Mapping& mapping, std::vector<NodeId>& trees) {
     auto subtree = std::vector<NodeId>();
@@ -319,16 +334,8 @@ namespace {
       }
       subtree.push_back(id);
       auto& node = document.get(id);
-      if(auto group = node.get_group(); group && group->m_mask) {
-        for(auto& shape : group->m_mask->m_shapes) {
-          auto ids = get_ids(shape.m_layers);
-          ids.push_back(shape.m_id);
-          for(auto& id : ids) {
-            if(!id.is_nil()) {
-              mapping.emplace(id, generate_node_id());
-            }
-          }
-        }
+      for(auto& mask : find_mask_ids(node)) {
+        mapping.emplace(mask, generate_node_id());
       }
       if(auto group = node.get_group(); group && group->m_component_instance) {
         for(auto& state : group->m_component_instance->m_states) {
@@ -359,6 +366,37 @@ namespace {
       auto copy = make_copy(document, subtree[i], mapping);
       transaction.append(mapping.at(document.get(subtree[i]).m_parent),
         std::move(copy.first), std::move(copy.second));
+    }
+  }
+
+  void copy_mask_overrides(const Document& document,
+      const Document& source, Transaction& transaction,
+      const std::vector<NodeId>& subtree, const Mapping& mapping) {
+    auto masks = std::vector<NodeId>();
+    for(auto& id : subtree) {
+      auto ids = find_mask_ids(source.get(id));
+      masks.insert(masks.end(), ids.begin(), ids.end());
+    }
+    if(masks.empty()) {
+      return;
+    }
+    auto parent = document.get(subtree.front()).m_parent;
+    for(auto owner = find_instance(document, parent); !owner.is_nil() &&
+        !get_instance_role(document.get(owner))->m_is_main;
+        owner = find_instance(document, document.get(owner).m_parent)) {
+      auto group = *document.get(owner).get_group();
+      auto& properties =
+        group.m_component_instance->m_overrides.m_properties;
+      auto is_changed = false;
+      for(auto& mask : masks) {
+        if(auto names = properties.find(mask); names != properties.end()) {
+          properties.insert_or_assign(mapping.at(mask), names->second);
+          is_changed = true;
+        }
+      }
+      if(is_changed) {
+        transaction.replace_payload(owner, std::move(group));
+      }
     }
   }
 
@@ -1210,6 +1248,7 @@ void DuplicateCommand::apply(
     m_copies.push_back(transaction.insert(
       parent, index, std::move(copy.first), std::move(copy.second)));
     insert_descendants(source, transaction, subtree, m_mapping);
+    copy_mask_overrides(document, source, transaction, subtree, m_mapping);
   }
   for(auto& subtree : tree_subtrees) {
     auto copy = make_copy(source, subtree.front(), m_mapping);

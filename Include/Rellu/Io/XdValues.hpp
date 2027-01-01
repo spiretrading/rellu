@@ -6,7 +6,9 @@
 #include <QStringView>
 #include "Rellu/Geometry/Color.hpp"
 #include "Rellu/Geometry/Matrix.hpp"
+#include "Rellu/Geometry/Size.hpp"
 #include "Rellu/Io/XdObject.hpp"
+#include "Rellu/Model/NodeHeader.hpp"
 #include "Rellu/Model/NodeId.hpp"
 #include "Rellu/Model/Text.hpp"
 
@@ -89,6 +91,20 @@ namespace Rellu {
    * @return The transform, or <code>std::nullopt</code> if it is malformed.
    */
   std::optional<Matrix> read_matrix(XdObject& transform);
+
+  /**
+   * Reads the responsive resize constraints of a layer.
+   * @param ux The layer's settings.
+   */
+  Constraints read_constraints(XdObject& ux);
+
+  /**
+   * Reads the size whose proportions a layer keeps when resized.
+   * @param ux The layer's settings.
+   * @return The size, or <code>std::nullopt</code> if the layer's aspect
+   *         ratio is not locked.
+   */
+  std::optional<Size> read_aspect_lock(const XdObject& ux);
 
   /**
    * Returns the Adobe XD specific settings of a node, its meta.ux object.
