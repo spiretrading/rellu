@@ -2861,7 +2861,8 @@ namespace {
       }
 
       std::optional<Size> follow(const NodeId& id,
-          const std::optional<Size>& size, const std::optional<Size>& start) {
+          const std::optional<Size>& size, const std::optional<Size>& start,
+          bool is_edited_itself) {
         if(!size || !start || !is_known(*start)) {
           return size;
         } else if(!find(id)) {
@@ -2878,17 +2879,20 @@ namespace {
         } else if(!original.m_size) {
           return size;
         }
-        auto difference = subtract(*original.m_size, *start);
-        if((std::abs(difference.m_width) > SIZE_TOLERANCE ||
-            std::abs(difference.m_height) > SIZE_TOLERANCE) && is_edited(id)) {
-          return size;
-        }
         auto growth = subtract(*size, *original.m_size);
         if(std::abs(growth.m_width) <= OVERFLOW_PRECISION) {
           growth.m_width = 0;
         }
         if(std::abs(growth.m_height) <= OVERFLOW_PRECISION) {
           growth.m_height = 0;
+        }
+        if(growth == Size(0, 0) && !is_edited_itself) {
+          return start;
+        }
+        auto difference = subtract(*original.m_size, *start);
+        if((std::abs(difference.m_width) > SIZE_TOLERANCE ||
+            std::abs(difference.m_height) > SIZE_TOLERANCE) && is_edited(id)) {
+          return size;
         }
         return Size(start->m_width + growth.m_width,
           start->m_height + growth.m_height);
@@ -13284,6 +13288,30 @@ bool Rellu::refresh_component_sizes(Document& document,
     add(id);
     climb(id);
   }
+  auto touched_owners = IdSet();
+  for(auto& id : touched) {
+    auto node = document.find(id);
+    auto role = node ? get_instance_role(*node) : nullptr;
+    if(role) {
+      touched_owners.insert(id);
+    }
+    if(!role || !visited.contains(get_source_tree(document, *role))) {
+      while(node && !node->m_parent.is_nil()) {
+        node = document.find(node->m_parent);
+        if(node && get_instance_role(*node)) {
+          break;
+        }
+      }
+      if(node) {
+        touched_owners.insert(node->get_id());
+      }
+    }
+  }
+  auto is_edited_itself = [&] (const NodeId& id) {
+    auto role = get_instance_role(document.get(id));
+    return touched_owners.contains(id) ||
+      role && touched_owners.contains(get_source_tree(document, *role));
+  };
   auto pending = std::vector<NodeId>(
     changes.m_moved.begin(), changes.m_moved.end());
   while(!pending.empty()) {
@@ -13365,7 +13393,8 @@ bool Rellu::refresh_component_sizes(Document& document,
           std::abs(growth.m_height) <= OVERFLOW_PRECISION) {
         measured.emplace(id, stored.at(id));
         fitted.insert(id);
-      } else if(baseline.find(id) && baseline.is_edited(id)) {
+      } else if(is_edited_itself(id) && baseline.find(id) &&
+          baseline.is_edited(id)) {
         measured.emplace(id, size);
         fitted.insert(id);
       } else {
@@ -13400,14 +13429,16 @@ bool Rellu::refresh_component_sizes(Document& document,
       if(!baseline.is_kept(id, bounds)) {
         moved.insert(id);
       } else if(auto start = baseline.get_tree_size(id);
-          start && baseline.follow(id, size, start) == start) {
+          start && baseline.follow(
+            id, size, start, is_edited_itself(id)) == start) {
         kept.insert(id);
       }
     }
   };
   auto follow = [&] (const NodeId& id, const std::optional<Size>& size,
       const std::optional<Size>& start) {
-    return fitted.contains(id) ? size : baseline.follow(id, size, start);
+    return fitted.contains(id) ? size :
+      baseline.follow(id, size, start, is_edited_itself(id));
   };
   struct Reach {
     bool m_is_reached = false;
