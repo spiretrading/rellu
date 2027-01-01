@@ -33,6 +33,10 @@ namespace {
     }
   }
 
+  void dispose(auto& resource) {
+    resource.release()->deleteLater();
+  }
+
   auto make_layout() {
     auto layout = QRhiVertexInputLayout();
     layout.setBindings({QRhiVertexInputBinding(2 * sizeof(float)),
@@ -229,8 +233,10 @@ namespace {
 
 PathRenderer::PathRenderer()
   : m_rhi(nullptr),
+    m_rasterizer(std::make_shared<StripRasterizer>()),
+    m_surfaces(std::make_shared<SurfaceStore>()),
+    m_surface_releases(0),
     m_images(std::make_shared<ImageStore>()),
-    m_preparations(0),
     m_uniform_stride(0),
     m_is_corners_uploaded(false) {}
 
@@ -330,7 +336,9 @@ void PathRenderer::release() {
   m_pipeline.reset();
   m_layout.reset();
   m_layout_uniforms.reset();
-  m_surfaces.clear();
+  m_assignments.clear();
+  m_surfaces = std::make_shared<SurfaceStore>();
+  m_surface_releases = 0;
   m_image_textures.clear();
   m_images = std::make_shared<ImageStore>();
   m_format_target.reset();
@@ -349,8 +357,10 @@ void PathRenderer::release() {
   m_rhi = nullptr;
 }
 
-void PathRenderer::share_images(const PathRenderer& renderer) {
+void PathRenderer::share(const PathRenderer& renderer) {
   m_images = renderer.m_images;
+  m_surfaces = renderer.m_surfaces;
+  m_rasterizer = renderer.m_rasterizer;
 }
 
 void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
@@ -360,7 +370,7 @@ void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
 
 void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
     const DrawSequence& commands, const Matrix& view, QSize size) {
-  m_rasterizer.rasterize(commands, view, size, m_scene);
+  m_rasterizer->rasterize(commands, view, size, m_scene);
   auto options = PlanOptions(
     m_rhi->clipSpaceCorrMatrix(), m_rhi->isYUpInFramebuffer());
   make_render_plan(commands, m_scene, view, size, options, m_plan);
@@ -371,7 +381,7 @@ void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
 void PathRenderer::prepare(QRhiResourceUpdateBatch& batch,
     const DrawSequence& commands, const Matrix& view, QSize size,
     const QRect& region) {
-  m_rasterizer.rasterize(commands, view, size, region, m_scene);
+  m_rasterizer->rasterize(commands, view, size, region, m_scene);
   auto options = PlanOptions(
     m_rhi->clipSpaceCorrMatrix(), m_rhi->isYUpInFramebuffer());
   make_render_plan(commands, m_scene, view, size, region, options, m_plan);
@@ -481,7 +491,7 @@ void PathRenderer::render(QRhiCommandBuffer& buffer,
 }
 
 QRhiTexture& PathRenderer::get_region_texture() const {
-  return *m_surfaces[m_assignments[m_plan.m_target]].m_texture;
+  return *m_assignments[m_plan.m_target]->m_texture;
 }
 
 void PathRenderer::record_steps(QRhiCommandBuffer& buffer,
@@ -497,9 +507,8 @@ void PathRenderer::record_steps(QRhiCommandBuffer& buffer,
       description.setSourceTopLeft(copy->m_region.topLeft());
       description.setDestinationTopLeft(copy->m_position);
       batch->copyTexture(
-        m_surfaces[m_assignments[copy->m_destination]].m_texture.get(),
-        m_surfaces[m_assignments[copy->m_source]].m_texture.get(),
-        description);
+        m_assignments[copy->m_destination]->m_texture.get(),
+        m_assignments[copy->m_source]->m_texture.get(), description);
       buffer.resourceUpdate(batch);
       batch = nullptr;
       continue;
@@ -513,7 +522,7 @@ void PathRenderer::record_steps(QRhiCommandBuffer& buffer,
       buffer.beginPass(target, clear, QRhiDepthStencilClearValue(1, 0),
         batch);
     } else {
-      auto& surface = m_surfaces[m_assignments[pass.m_target]];
+      auto& surface = *m_assignments[pass.m_target];
       auto render_target = surface.m_clearing.get();
       if(pass.m_clear == PlanClear::KEEP) {
         render_target = surface.m_keeping.get();
@@ -575,88 +584,76 @@ void PathRenderer::reserve_texture(std::unique_ptr<QRhiTexture>& texture,
 }
 
 void PathRenderer::prepare_surfaces() {
-  for(auto& surface : m_surfaces) {
-    surface.m_is_used = false;
-  }
-  m_assignments.assign(m_plan.m_textures.size(), -1);
+  auto& store = *m_surfaces;
+  ++store.m_preparations;
+  m_assignments.assign(m_plan.m_textures.size(), nullptr);
   for(auto i = std::size_t(0); i != m_plan.m_textures.size(); ++i) {
     auto size = m_plan.m_textures[i];
-    auto match = std::find_if(m_surfaces.begin(), m_surfaces.end(),
+    auto match = std::find_if(store.m_entries.begin(), store.m_entries.end(),
       [&] (const auto& surface) {
-        return !surface.m_is_used && surface.m_size == size;
+        return surface->m_preparation != store.m_preparations &&
+          surface->m_size == size;
       });
-    if(match == m_surfaces.end()) {
-      auto surface = Surface();
-      surface.m_size = size;
-      surface.m_texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+    if(match == store.m_entries.end()) {
+      auto surface = std::make_unique<Surface>();
+      surface->m_size = size;
+      surface->m_texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
         QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-      create(*surface.m_texture);
-      surface.m_clearing.reset(m_rhi->newTextureRenderTarget(
+      create(*surface->m_texture);
+      surface->m_clearing.reset(m_rhi->newTextureRenderTarget(
         QRhiTextureRenderTargetDescription(
-          QRhiColorAttachment(surface.m_texture.get()))));
-      surface.m_clearing_descriptor.reset(
-        surface.m_clearing->newCompatibleRenderPassDescriptor());
-      surface.m_clearing->setRenderPassDescriptor(
-        surface.m_clearing_descriptor.get());
-      create(*surface.m_clearing);
-      surface.m_keeping.reset(m_rhi->newTextureRenderTarget(
+          QRhiColorAttachment(surface->m_texture.get()))));
+      surface->m_clearing_descriptor.reset(
+        surface->m_clearing->newCompatibleRenderPassDescriptor());
+      surface->m_clearing->setRenderPassDescriptor(
+        surface->m_clearing_descriptor.get());
+      create(*surface->m_clearing);
+      surface->m_keeping.reset(m_rhi->newTextureRenderTarget(
         QRhiTextureRenderTargetDescription(
-          QRhiColorAttachment(surface.m_texture.get())),
+          QRhiColorAttachment(surface->m_texture.get())),
         QRhiTextureRenderTarget::PreserveColorContents));
-      surface.m_keeping_descriptor.reset(
-        surface.m_keeping->newCompatibleRenderPassDescriptor());
-      surface.m_keeping->setRenderPassDescriptor(
-        surface.m_keeping_descriptor.get());
-      create(*surface.m_keeping);
-      m_surfaces.push_back(std::move(surface));
-      match = m_surfaces.end() - 1;
+      surface->m_keeping_descriptor.reset(
+        surface->m_keeping->newCompatibleRenderPassDescriptor());
+      surface->m_keeping->setRenderPassDescriptor(
+        surface->m_keeping_descriptor.get());
+      create(*surface->m_keeping);
+      store.m_entries.push_back(std::move(surface));
+      match = store.m_entries.end() - 1;
     }
-    match->m_is_used = true;
-    match->m_preparation = m_preparations;
-    m_assignments[i] = static_cast<int>(match - m_surfaces.begin());
+    (*match)->m_preparation = store.m_preparations;
+    m_assignments[i] = match->get();
   }
-  ++m_preparations;
-  auto spares = std::vector<std::size_t>();
+  auto spares = std::vector<Surface*>();
   auto spare_area = 0LL;
-  for(auto i = std::size_t(0); i != m_surfaces.size(); ++i) {
-    if(!m_surfaces[i].m_is_used) {
-      spares.push_back(i);
-      spare_area += static_cast<long long>(m_surfaces[i].m_size.width()) *
-        m_surfaces[i].m_size.height();
+  for(auto& surface : store.m_entries) {
+    if(surface->m_preparation != store.m_preparations) {
+      spares.push_back(surface.get());
+      spare_area += static_cast<long long>(surface->m_size.width()) *
+        surface->m_size.height();
     }
   }
-  if(spare_area <= MAXIMUM_SPARE_AREA) {
-    return;
-  }
-  std::sort(spares.begin(), spares.end(), [&] (auto left, auto right) {
-    return m_surfaces[left].m_preparation < m_surfaces[right].m_preparation;
+  std::sort(spares.begin(), spares.end(), [] (auto left, auto right) {
+    return left->m_preparation < right->m_preparation;
   });
-  auto is_released = std::vector<bool>(m_surfaces.size(), false);
   for(auto spare : spares) {
     if(spare_area <= MAXIMUM_SPARE_AREA) {
       break;
     }
-    auto& surface = m_surfaces[spare];
-    spare_area -= static_cast<long long>(surface.m_size.width()) *
-      surface.m_size.height();
-    is_released[spare] = true;
-    auto texture = surface.m_texture.get();
-    std::erase_if(m_bindings, [&] (const auto& binding) {
-      return std::get<0>(binding.first) == texture ||
-        std::get<1>(binding.first) == texture;
+    spare_area -= static_cast<long long>(spare->m_size.width()) *
+      spare->m_size.height();
+    dispose(spare->m_keeping);
+    dispose(spare->m_keeping_descriptor);
+    dispose(spare->m_clearing);
+    dispose(spare->m_clearing_descriptor);
+    dispose(spare->m_texture);
+    ++store.m_releases;
+  }
+  if(m_surface_releases != store.m_releases) {
+    m_surface_releases = store.m_releases;
+    m_bindings.clear();
+    std::erase_if(store.m_entries, [] (const auto& surface) {
+      return !surface->m_texture;
     });
-  }
-  auto kept = std::vector<Surface>();
-  auto indices = std::vector<int>(m_surfaces.size(), -1);
-  for(auto i = std::size_t(0); i != m_surfaces.size(); ++i) {
-    if(!is_released[i]) {
-      indices[i] = static_cast<int>(kept.size());
-      kept.push_back(std::move(m_surfaces[i]));
-    }
-  }
-  m_surfaces = std::move(kept);
-  for(auto& assignment : m_assignments) {
-    assignment = indices[assignment];
   }
 }
 
@@ -719,7 +716,7 @@ void PathRenderer::prepare_images(QRhiResourceUpdateBatch& batch) {
 
 QRhiTexture* PathRenderer::get_texture(const PlanSource& source) {
   if(source.m_texture >= 0) {
-    return m_surfaces[m_assignments[source.m_texture]].m_texture.get();
+    return m_assignments[source.m_texture]->m_texture.get();
   } else if(source.m_image >= 0 &&
       static_cast<std::size_t>(source.m_image) < m_image_textures.size()) {
     return m_image_textures[source.m_image].get();
@@ -783,7 +780,7 @@ void PathRenderer::record(
     QRhiCommandBuffer& buffer, const PlanPass& pass, bool is_external) {
   auto size = m_size;
   if(!is_external) {
-    size = m_surfaces[m_assignments[pass.m_target]].m_size;
+    size = m_assignments[pass.m_target]->m_size;
   }
   auto current = static_cast<QRhiGraphicsPipeline*>(nullptr);
   for(auto& draw : pass.m_draws) {
@@ -810,7 +807,7 @@ void PathRenderer::record(
       0, static_cast<quint32>(uniforms * m_uniform_stride));
     auto backdrop = m_blank.get();
     if(draw.m_backdrop >= 0) {
-      backdrop = m_surfaces[m_assignments[draw.m_backdrop]].m_texture.get();
+      backdrop = m_assignments[draw.m_backdrop]->m_texture.get();
     }
     buffer.setShaderResources(
       &get_bindings(get_texture(draw.m_source), backdrop, draw.m_pipeline),

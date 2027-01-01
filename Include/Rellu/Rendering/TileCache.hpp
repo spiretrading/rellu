@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -132,6 +133,9 @@ namespace Rellu {
       void invalidate(
         const Drawing& drawing, const std::vector<DrawRegion>& regions);
 
+      /** Returns the number of textures holding tiles. */
+      std::size_t get_page_count() const;
+
       /**
        * Creates the graphics resources used to draw frames.
        * @param rhi The QRhi that frames are recorded with.
@@ -191,7 +195,7 @@ namespace Rellu {
       int m_sample_count;
       std::vector<std::unique_ptr<PathRenderer>> m_renderers;
       std::vector<std::unique_ptr<QRhiTexture>> m_pages;
-      std::vector<int> m_slots;
+      std::set<int> m_slots;
       std::unique_ptr<QRhiTexture> m_blank;
       std::unique_ptr<QRhiTexture> m_fill;
       bool m_is_fill_current;
@@ -224,6 +228,7 @@ namespace Rellu {
         const QRect& pixels, const DrawSequence& commands, const QRect& extent,
         PathRenderer& renderer, const QColor& background);
       int allocate();
+      void release_pages();
       QRhiTexture& get_page(int slot) const;
       QPoint get_origin(int slot) const;
       void reserve_uniforms(std::size_t count);
