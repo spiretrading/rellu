@@ -1592,6 +1592,64 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(take_snapshot(document) == before);
   }
 
+  TEST_CASE("constraints_of_grid_made_in_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto outer = NodeId();
+    auto inner = NodeId();
+    auto base = NodeId();
+    {
+      auto transaction = Transaction(document);
+      outer = transaction.append(
+        parts.m_artboard, make_header("Outer"), Group());
+      inner = transaction.append(outer, make_header("Inner"), Group());
+      transaction.append(
+        inner, make_header("Left"), make_rectangle_shape(30, 30));
+      transaction.append(
+        inner, make_header("Right", make_translation(40, 0)),
+        make_rectangle_shape(30, 30));
+      base = transaction.append(outer, make_header("Base",
+        make_translation(0, 50)), make_rectangle_shape(70, 20));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto get_constraints = [&] (const NodeId& id) {
+      return resolve_node(document, id).m_header.m_constraints;
+    };
+    auto repeat = [&] (const NodeId& id) {
+      return static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{id}))).get_grid();
+    };
+    REQUIRE(get_constraints(repeat(parts.m_group)) == Constraints());
+    auto component = make_component(history, outer);
+    auto copy =
+      add_instance(history, component, parts.m_artboard, 200, 100);
+    auto before = take_snapshot(document);
+    auto grid = repeat(inner);
+    auto fixed = Constraints();
+    fixed.m_is_custom = true;
+    fixed.m_width = true;
+    fixed.m_height = true;
+    fixed.m_top = true;
+    REQUIRE(get_constraints(grid) == fixed);
+    REQUIRE(get_constraints(document.get(copy).m_children[0]) == fixed);
+    auto stretched = Constraints();
+    stretched.m_is_custom = true;
+    stretched.m_left = true;
+    stretched.m_right = true;
+    stretched.m_height = true;
+    stretched.m_bottom = true;
+    REQUIRE(get_constraints(base) == stretched);
+    REQUIRE(get_constraints(document.get(copy).m_children[1]) == stretched);
+    auto cell = document.get(grid).m_children.front();
+    REQUIRE(get_constraints(cell) == Constraints());
+    auto nested = repeat(document.get(cell).m_children.front());
+    REQUIRE(get_constraints(nested) == Constraints());
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+  }
+
   TEST_CASE("undone_gesture_sizes") {
     auto document = Document();
     auto parts = build_parts(document);

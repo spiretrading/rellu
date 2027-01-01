@@ -12,6 +12,7 @@
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
@@ -288,6 +289,23 @@ namespace {
         return false;
       }
   };
+
+  void record_grid_constraints(const Document& document,
+      Transaction& transaction, const NodeId& grid,
+      const TextMeasurer& measurer) {
+    auto& parent = document.get(grid).m_parent;
+    for(auto current = parent; !current.is_nil();
+        current = document.get(current).m_parent) {
+      auto node = find_rendered_node(document, current);
+      auto group = node ? node->get_group() : nullptr;
+      if(group && group->m_repeat_grid) {
+        return;
+      } else if(get_instance_role(document.get(current))) {
+        record_constraints(document, transaction, parent, measurer);
+        return;
+      }
+    }
+  }
 }
 
 bool Rellu::is_repeat_grid(const Document& document, const NodeId& id) {
@@ -521,6 +539,7 @@ void RepeatGridCommand::apply(
   if(is_cell) {
     ReparentCommand(nodes, m_grid, 0, EmptiedParents::GROUPS).apply(
       document, transaction);
+    record_grid_constraints(document, transaction, m_grid, m_measurer);
     return;
   }
   auto margins = std::vector<std::optional<double>>();
@@ -557,6 +576,7 @@ void RepeatGridCommand::apply(
       transaction.replace_header(std::move(moved));
     }
   }
+  record_grid_constraints(document, transaction, m_grid, m_measurer);
 }
 
 void RepeatGridCommand::set_container(const NodeId& container) {
