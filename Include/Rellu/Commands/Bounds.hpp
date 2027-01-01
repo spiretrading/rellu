@@ -25,6 +25,12 @@ namespace Rellu {
     /** The outline of the geometry. */
     GEOMETRY,
 
+    /**
+     * The outline of the geometry that stacks and paddings arrange, which
+     * includes the hidden backgrounds of padded groups.
+     */
+    LAYOUT,
+
     /** The outline together with the area its stroke paints. */
     VISUAL,
 
@@ -62,6 +68,13 @@ namespace Rellu {
    * @return The viewport in the group's local space.
    */
   Rect get_scroll_viewport(const ScrollGroup& scroll);
+
+  /**
+   * Returns whether the first child of a group is the background that its
+   * padding surrounds the other children with.
+   * @param group The group.
+   */
+  bool has_padded_background(const Group& group);
 
   /**
    * Returns the transform rendered from a node's local space to its

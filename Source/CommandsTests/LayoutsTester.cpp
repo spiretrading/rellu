@@ -1641,6 +1641,55 @@ TEST_SUITE("Layouts") {
     }
   }
 
+  TEST_CASE("hidden_background_in_stack_item") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::HORIZONTAL);
+    auto stack = transaction.append(NodeId(), make_header("Row"), group);
+    auto padded = Group();
+    padded.m_padding = Padding(Margins(4, 4, 4, 4), true, true);
+    auto items = std::vector<NodeId>();
+    for(auto i = 3; i >= 0; --i) {
+      auto item = transaction.append(
+        stack, make_header("Chip", make_translation(24 * i, 0)), padded);
+      auto header = make_header("Edge");
+      header.m_is_visible = false;
+      transaction.append(item, header, make_rectangle_shape(20, 20));
+      transaction.append(item, make_header("Dot", make_translation(4, 4)),
+        make_rectangle_shape(12, 12));
+      items.insert(items.begin(), item);
+    }
+    for(auto i = std::size_t(0); i + 1 < items.size(); ++i) {
+      group.m_stack->m_spacing.emplace(items[i], 4);
+    }
+    transaction.replace_payload(stack, group);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    REQUIRE(get_bounds(document, items[0], Matrix(), BoundsType::GEOMETRY) ==
+      Rect(4, 4, 12, 12));
+    REQUIRE(get_bounds(document, items[0], Matrix(), BoundsType::LAYOUT) ==
+      Rect(0, 0, 20, 20));
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{items[1]}));
+    REQUIRE(get_transform(document, items[0]) == Matrix());
+    REQUIRE(get_transform(document, items[2]) == make_translation(24, 0));
+    REQUIRE(get_transform(document, items[3]) == make_translation(48, 0));
+    history.execute(make_bounds_command(document,
+      document.get(items[0]).m_children.back(), Rect(0, 0, 22, 12)));
+    require_frame(document, document.get(items[0]).m_children.front(),
+      Rect(0, 0, 30, 20));
+    REQUIRE(get_transform(document, items[2]) == make_translation(34, 0));
+    REQUIRE(get_transform(document, items[3]) == make_translation(58, 0));
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(get_transform(document, items[2]) == make_translation(48, 0));
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{document.get(items[0]).m_children.front()}, true));
+    REQUIRE(get_transform(document, items[1]) == make_translation(24, 0));
+  }
+
   TEST_CASE("nested_stacks") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);

@@ -75,8 +75,8 @@ namespace Rellu {
     BoundsMeasurement(const Document& document, BoundsType type,
       const TextMeasurer& measurer, BoundsCache* cache);
     void note_reference(const NodeId& id);
-    void add_child(
-      const NodeId& id, const Matrix& parent, int depth, bool is_traced);
+    void add_child(const NodeId& id, const Matrix& parent, int depth,
+      bool is_traced, bool is_background = false);
     void add_content(const Node& source, const std::vector<NodeId>& children,
       const Matrix& matrix, int depth, bool is_traced);
     std::optional<Rect> measure_inner(const std::vector<NodeId>& children,
@@ -182,7 +182,7 @@ namespace {
       if(auto stroke = get_stroke_bounds(*path, *style.m_stroke, matrix)) {
         painted = unite(painted, *stroke);
       }
-    } else if(type != BoundsType::GEOMETRY) {
+    } else if(type != BoundsType::GEOMETRY && type != BoundsType::LAYOUT) {
       painted = inflate(bounds,
         get_stroke_extent(style.m_stroke, is_open) * get_scale(matrix));
     }
@@ -316,8 +316,8 @@ void BoundsMeasurement::note_reference(const NodeId& id) {
   }
 }
 
-void BoundsMeasurement::add_child(
-    const NodeId& id, const Matrix& parent, int depth, bool is_traced) {
+void BoundsMeasurement::add_child(const NodeId& id, const Matrix& parent,
+    int depth, bool is_traced, bool is_background) {
   m_depth = std::max(m_depth, depth);
   if(depth > MAXIMUM_DEPTH || (m_is_probing && m_accumulator.m_bounds)) {
     return;
@@ -330,7 +330,8 @@ void BoundsMeasurement::add_child(
     note_reference(id);
   }
   auto placement = place(*m_document, *node);
-  if(!placement || !placement->m_source->m_header.m_is_visible) {
+  if(!placement ||
+      !is_background && !placement->m_source->m_header.m_is_visible) {
     return;
   }
   auto matrix = parent * placement->m_transform;
@@ -413,8 +414,11 @@ void BoundsMeasurement::add_content(const Node& source,
       }
     }
   } else {
+    auto background = m_type == BoundsType::LAYOUT && group &&
+      !children.empty() && has_padded_background(*group) ?
+      children.front() : NodeId();
     for(auto& child : children) {
-      add_child(child, matrix, depth, is_traced);
+      add_child(child, matrix, depth, is_traced, child == background);
     }
   }
 }
@@ -534,6 +538,11 @@ Rect Rellu::get_scroll_frame(const ScrollGroup& scroll, const Rect& content) {
     frame.m_height = scroll.m_viewport.m_height;
   }
   return frame;
+}
+
+bool Rellu::has_padded_background(const Group& group) {
+  return group.m_padding && group.m_padding->m_is_content_aware &&
+    group.m_padding->m_has_background;
 }
 
 Matrix Rellu::get_transform(const Document& document, const NodeId& id) {
