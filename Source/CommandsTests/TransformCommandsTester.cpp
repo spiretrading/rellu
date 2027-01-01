@@ -1067,6 +1067,43 @@ TEST_SUITE("TransformCommands") {
     REQUIRE(*get_world_bounds(document, second) == Rect(560, 11, 40, 40));
   }
 
+  TEST_CASE("settle_to_several_parents") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 200, 300);
+    auto left = transaction.append(NodeId(), make_header("Left"), artboard);
+    artboard.m_frame = Rect(300, 0, 200, 100);
+    auto right = transaction.append(NodeId(), make_header("Right"), artboard);
+    auto loose = transaction.append(NodeId(),
+      make_header("Loose", make_translation(600, 10)),
+      make_rectangle_shape(20, 20));
+    auto resident = transaction.append(right,
+      make_header("Resident", make_translation(150, 10)),
+      make_rectangle_shape(20, 20));
+    auto layers = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      for(auto point : {Point(10, 10), Point(110, 10), Point(110, 200)}) {
+        layers.push_back(transaction.append(left, make_header("Layer",
+          make_translation(point.m_x + 20 * i, point.m_y)),
+          make_rectangle_shape(20, 20)));
+      }
+    }
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    require_undoable(history, std::make_unique<TranslateCommand>(
+      std::vector{layers[7], layers[3], layers[2], layers[6], layers[4],
+        layers[1], layers[8], layers[0], layers[5]}, Point(200, 0)));
+    REQUIRE(document.get(left).m_children.empty());
+    REQUIRE(document.get(right).m_children ==
+      std::vector{resident, layers[1], layers[4], layers[7]});
+    REQUIRE(document.get_canvas() == std::vector{left, right, loose,
+      layers[0], layers[2], layers[3], layers[5], layers[6], layers[8]});
+    REQUIRE(get_transform(document, layers[4]) == make_translation(30, 10));
+    REQUIRE(get_transform(document, layers[5]) == make_translation(330, 200));
+  }
+
   TEST_CASE("settle_moved_artboard") {
     auto document = Document();
     auto transaction = Transaction(document);

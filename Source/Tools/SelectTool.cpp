@@ -17,6 +17,7 @@
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Polyline.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 #include "Rellu/Model/ShapeGeometry.hpp"
 #include "Rellu/Tools/ImageEditTool.hpp"
@@ -431,9 +432,10 @@ namespace {
         return hit;
       }
     }
+    auto artboards = IdSet();
     for(auto& id : nodes) {
       auto artboard = find_artboard(document, id);
-      if(!artboard.is_nil() && artboard != id) {
+      if(!artboard.is_nil() && artboard != id && artboards.insert(artboard)) {
         if(auto hit = test_children(artboard); !hit.is_nil()) {
           return hit;
         }

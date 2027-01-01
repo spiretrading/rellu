@@ -2438,6 +2438,7 @@ namespace {
   struct Placement {
     bool m_is_whole = false;
     std::vector<NodeId> m_children;
+    IdSet m_members;
   };
 
   struct Extent {
@@ -9333,7 +9334,7 @@ namespace {
         auto& placement = m_placements[current];
         if(child.is_nil()) {
           placement.m_is_whole = true;
-        } else if(!contains(placement.m_children, child)) {
+        } else if(placement.m_members.insert(child)) {
           placement.m_children.push_back(child);
         }
       }
