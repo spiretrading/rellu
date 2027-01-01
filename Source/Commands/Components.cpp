@@ -95,6 +95,7 @@ namespace {
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto PARALLEL_COUNT = std::size_t(1024);
   constexpr auto SIZE_TOLERANCE = 0.5;
+  constexpr auto APART_TOLERANCE = 1.0;
   constexpr auto SIZE_CHANGES = ChangeMask::VISIBILITY | ChangeMask::TRANSFORM |
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::ROLES | ChangeMask::REFERENCE;
@@ -2598,6 +2599,12 @@ namespace {
     Point m_offset;
   };
 
+  struct FormerLayouts {
+    NodeId m_tree;
+    std::pair<double, double> m_growth;
+    std::map<std::pair<double, double>, Document> m_layouts;
+  };
+
   constexpr auto HIGH_SEED = 0xCBF29CE484222325ULL;
   constexpr auto LOW_SEED = 0x84222325CBF29CE4ULL;
 
@@ -4446,6 +4453,7 @@ namespace {
       std::deque<Event> m_sources;
       const IdMap<const Node*>* m_originals = nullptr;
       std::optional<Baseline> m_baseline;
+      FormerLayouts m_former_layouts;
       IdMap<const Node*> m_unchanged;
       std::size_t m_unchanged_count = 0;
       std::optional<InteractionIndex> m_index;
@@ -9702,6 +9710,7 @@ namespace {
           return;
         }
         prepare_inverses(jobs);
+        m_former_layouts = FormerLayouts(tree);
         auto measurements = std::unordered_map<
           std::size_t, std::vector<std::pair<Text, Rect>>>();
         auto cached_measurer = TextMeasurer([&] (const auto& text) {
@@ -9722,6 +9731,7 @@ namespace {
             make_layout(layout->second, tree, *bounds, job.m_target,
               cached_measurer);
           }
+          m_former_layouts.m_growth = job.m_growth;
           auto children = placement.m_is_whole ?
             m_document->get(tree).m_children : placement.m_children;
           for(auto& child : children) {
@@ -9730,6 +9740,102 @@ namespace {
           }
         }
         m_prepared_inverses.clear();
+        m_former_layouts = FormerLayouts();
+      }
+
+      const Document* find_former_layout(const TextMeasurer& measurer) {
+        auto& tree = m_former_layouts.m_tree;
+        auto former = tree.is_nil() ? nullptr : find_former(tree);
+        if(!former && !tree.is_nil() && !is_inserted(tree)) {
+          former = m_document->find(tree);
+        }
+        if(!former) {
+          return nullptr;
+        }
+        auto [layout, is_new] =
+          m_former_layouts.m_layouts.try_emplace(m_former_layouts.m_growth);
+        if(is_new) {
+          auto header = NodeHeader();
+          header.m_id = tree;
+          auto payload =
+            former->get_group() ? *former->get_group() : Group();
+          payload.m_component_instance = ComponentInstance();
+          auto transaction = Transaction(layout->second);
+          transaction.append(NodeId(), std::move(header), std::move(payload));
+          copy_former_children(transaction, *former, tree, 0);
+          auto bounds = get_local_bounds(
+            layout->second, tree, BoundsType::GEOMETRY, measurer);
+          if(bounds) {
+            auto& growth = m_former_layouts.m_growth;
+            auto target = Rect(bounds->m_x, bounds->m_y,
+              bounds->m_width + growth.first, bounds->m_height + growth.second);
+            if(target.m_width > 0 && target.m_height > 0) {
+              resize_nodes(layout->second, transaction, {tree},
+                make_rect_mapping(*bounds, target), ResizeRule::RESPONSIVE,
+                false, measurer);
+            }
+          }
+          transaction.commit();
+        }
+        return &layout->second;
+      }
+
+      void copy_former_children(Transaction& transaction, const Node& node,
+          const NodeId& copy, int depth) const {
+        if(depth == MAXIMUM_DEPTH) {
+          return;
+        }
+        for(auto& child : node.m_children) {
+          auto former = find_former(child);
+          if(!former) {
+            former = m_document->find(child);
+          }
+          if(!former) {
+            continue;
+          } else if(!former->get_reference()) {
+            auto header = former->m_header;
+            transaction.append(copy, std::move(header), former->m_payload);
+            copy_former_children(transaction, *former, child, depth + 1);
+          } else if(auto resolved = resolve(*m_document, child)) {
+            auto header = resolved->m_header;
+            header.m_id = child;
+            header.m_transform = find_former_transform(child);
+            transaction.append(
+              copy, std::move(header), std::move(resolved->m_payload));
+            copy_children(transaction, child, child, false, depth + 1);
+          }
+        }
+      }
+
+      Matrix keep_apart(const NodeId& id, const NodeId& source,
+          const Matrix& transform, const TextMeasurer& measurer) {
+        index_unchanged();
+        auto current = get_transform(*m_document, id);
+        auto place = get_transform(*m_document, source);
+        if(is_near(transform, current) || find_stack_axis(id) ||
+            is_inserted(id) || is_inserted(source) ||
+            find_former_parent(id) != m_document->get(id).m_parent ||
+            find_former_parent(source) != m_document->get(source).m_parent ||
+            !is_near(find_former_transform(id), current) ||
+            !is_near(find_former_transform(source), place)) {
+          return transform;
+        }
+        auto layout = find_former_layout(measurer);
+        auto former = layout ? layout->find(source) : nullptr;
+        if(!former) {
+          return transform;
+        }
+        auto& former_place = former->m_header.m_transform;
+        auto kept = transform;
+        if(std::abs(former_place.m_tx - current.m_tx) >
+            APART_TOLERANCE) {
+          kept.m_tx += current.m_tx - former_place.m_tx;
+        }
+        if(std::abs(former_place.m_ty - current.m_ty) >
+            APART_TOLERANCE) {
+          kept.m_ty += current.m_ty - former_place.m_ty;
+        }
+        return kept;
       }
 
       std::vector<Inverse> make_inverses(
@@ -10393,6 +10499,10 @@ namespace {
           make_translation(offset.m_x, offset.m_y) *
             placed.m_header.m_transform *
             make_translation(-shift.m_x, -shift.m_y));
+        if(is_near(offset.m_x, 0) && is_near(offset.m_y, 0) &&
+            is_near(shift.m_x, 0) && is_near(shift.m_y, 0)) {
+          transform = keep_apart(id, source, transform, measurer);
+        }
         auto current = get_transform(*m_document, id);
         if(is_near(transform, current) ||
             is_near(find_padding_offset(context, id, source) * transform,

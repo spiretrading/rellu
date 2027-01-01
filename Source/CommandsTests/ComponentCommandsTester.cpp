@@ -9513,6 +9513,95 @@ TEST_SUITE("ComponentCommands") {
     require_places();
   }
 
+  TEST_CASE("stack_removed_from_main_of_wider_copies") {
+    for(auto orientation :
+        {Orientation::HORIZONTAL, Orientation::VERTICAL}) {
+      CAPTURE(orientation);
+      auto is_horizontal = orientation == Orientation::HORIZONTAL;
+      auto get_place = [&] (double along) {
+        return is_horizontal ? Point(along, 0) : Point(0, along);
+      };
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto row = NodeId();
+      auto tag = NodeId();
+      auto value = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        transaction.append(
+          card, make_header("Plate"), make_rectangle_shape(100, 100));
+        row = transaction.append(
+          card, make_header("Row", make_translation(10, 10)), Group());
+        tag = transaction.append(
+          row, make_header("Tag"), make_rectangle_shape(30, 30));
+        auto place = get_place(40);
+        value = transaction.append(row, make_header("Value",
+          make_translation(place.m_x, place.m_y)),
+          make_rectangle_shape(20, 20));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{row}, orientation, estimate_text_bounds));
+      history.execute(
+        std::make_unique<SetVisibilityCommand>(std::vector{tag}, false));
+      auto component = make_component(history, card);
+      auto find_item = [&] (const NodeId& copy, const NodeId& id) {
+        return find_copy(document, copy, get_master_node(document, card, id));
+      };
+      auto shown =
+        add_instance(history, component, parts.m_artboard, 200, 100);
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{find_item(shown, tag)}, true));
+      auto changed =
+        add_instance(history, component, parts.m_artboard, 400, 100);
+      history.execute(std::make_unique<DeleteCommand>(
+        std::vector{find_item(changed, tag)}));
+      auto place = get_place(-40);
+      history.execute(std::make_unique<InsertNodeCommand>(
+        "Insert", find_item(changed, row),
+        make_header("Own", make_translation(place.m_x, place.m_y)),
+        make_rectangle_shape(30, 30)));
+      for(auto& copy : {shown, changed}) {
+        auto bounds = *get_world_bounds(document, copy);
+        history.execute(make_bounds_command(document, copy,
+          Rect(bounds.m_x, bounds.m_y, 150, 150)));
+      }
+      auto measure = [&] (const NodeId& copy) {
+        auto layer = find_item(copy, value);
+        auto bounds = *get_world_bounds(document, layer);
+        auto start = *get_world_bounds(document, copy);
+        return Rect(bounds.m_x - start.m_x, bounds.m_y - start.m_y,
+          bounds.m_width, bounds.m_height);
+      };
+      auto require_places = [&] (double along, double width) {
+        auto place = get_place(along);
+        for(auto& copy : {shown, changed}) {
+          REQUIRE(measure(copy) ==
+            Rect(10 + place.m_x, 10 + place.m_y, width, 20));
+        }
+      };
+      require_places(40, 20);
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{row}, std::nullopt, estimate_text_bounds));
+      require_places(40, 20);
+      REQUIRE(history.undo());
+      require_places(40, 20);
+      REQUIRE(history.redo());
+      require_places(40, 20);
+      edit(history, card,
+        make_bounds_command(document, value, Rect(0, 0, 16, 20)));
+      require_places(40, 16);
+      edit(history, card, std::make_unique<SetFillCommand>(
+        std::vector{value}, Fill(SolidFill(make_color(255, 0, 0)))));
+      require_places(40, 16);
+    }
+  }
+
   TEST_CASE("stack_of_layer_replaced_in_state") {
     auto document = Document();
     auto parts = build_parts(document);
