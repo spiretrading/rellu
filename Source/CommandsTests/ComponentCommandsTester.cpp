@@ -15771,6 +15771,53 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("item_moved_sideways_by_copy_follows_new_order") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto list = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      auto payload = Group();
+      payload.m_stack = Stack(Orientation::VERTICAL);
+      list = transaction.append(card, make_header("List"), payload);
+      for(auto i = 4; i >= 0; --i) {
+        items.push_back(transaction.append(list,
+          make_header("Item", make_translation(0, 30 * i)),
+          make_rectangle_shape(30, 20)));
+        if(i != 4) {
+          payload.m_stack->m_spacing.emplace(items.back(), 10);
+        }
+      }
+      transaction.replace_payload(list, payload);
+      transaction.append(card, make_header("Mark", make_translation(200, 0)),
+        make_rectangle_shape(30, 13));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+    auto copy_list = document.get(copy).m_children.front();
+    auto item = document.get(copy_list).m_children[2];
+    edit(history, copy, std::make_unique<TranslateCommand>(
+      std::vector{item}, Point(40, 0)));
+    history.execute(std::make_unique<AlignCommand>(
+      std::vector{items[0], items[2]}, ObjectAlignment::MIDDLE,
+      estimate_text_bounds));
+    REQUIRE(document.get(list).m_children == std::vector{
+      items[0], items[2], items[1], items[3], items[4]});
+    auto& children = document.get(copy_list).m_children;
+    REQUIRE(children[1] == item);
+    for(auto i = std::size_t(0); i != children.size(); ++i) {
+      REQUIRE(get_transform(document, children[i]) ==
+        make_translation(i == 1 ? 40 : 0, 30 * (4 - static_cast<double>(i))));
+    }
+  }
+
   TEST_CASE("item_moved_across_stack_beside_hidden_item") {
     auto document = Document();
     auto parts = build_parts(document);
