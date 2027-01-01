@@ -111,7 +111,7 @@ namespace {
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
     bool m_is_copied = false;
-    bool m_is_new = false;
+    bool m_has_lead = false;
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
     NodeId m_kept;
@@ -901,7 +901,7 @@ namespace {
           (get_start(old_previous) + get_extent(old_previous));
       };
       auto position = start.value_or(get_start(bounds.at(items.front())));
-      if(plan.m_is_new) {
+      if(plan.m_has_lead) {
         auto offset = 0.0;
         auto lead = 0.0;
         for(auto i = std::size_t(1); i != items.size(); ++i) {
@@ -5203,8 +5203,7 @@ namespace {
           auto is_reordered = entry.m_is_changed &&
             follow_order(context, originals, id);
           auto is_hidden = false;
-          plan.m_is_new = is_new_layout(context, originals, id, payload);
-          if(!plan.m_is_new) {
+          if(!is_new_layout(context, originals, id, payload)) {
             is_hidden = entry.m_is_changed && !is_shown(document, id) &&
               !is_hidden_spacing_followed(context, originals, id);
             if(baseline != baselines.end()) {
@@ -5261,6 +5260,7 @@ namespace {
             plan.m_is_copied = true;
             plan.m_moved.clear();
           }
+          plan.m_has_lead = !plan.m_baseline;
           arrange_stack(context, id, plan);
           if(is_hidden) {
             keep_places(context, originals, options, entry, id,

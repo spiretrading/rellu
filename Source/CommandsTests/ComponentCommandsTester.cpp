@@ -9342,6 +9342,140 @@ TEST_SUITE("ComponentCommands") {
     require_places();
   }
 
+  TEST_CASE("stack_of_background_deleted_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto plate = NodeId();
+    auto first = NodeId();
+    auto second = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      plate = transaction.append(
+        card, make_header("Plate"), make_rectangle_shape(100, 50));
+      first = transaction.append(card, make_header("First",
+        make_translation(10, 5)), make_rectangle_shape(60, 10));
+      second = transaction.append(card, make_header("Second",
+        make_translation(10, 25)), make_rectangle_shape(40, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto find_item = [&] (const NodeId& id) {
+      return find_copy(document, copy, get_master_node(document, card, id));
+    };
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{find_item(plate)}));
+    auto first_place = get_world_bounds(document, find_item(first));
+    auto second_place = get_world_bounds(document, find_item(second));
+    auto require_places = [&] {
+      REQUIRE(get_world_bounds(document, find_item(first)) == first_place);
+      REQUIRE(get_world_bounds(document, find_item(second)) == second_place);
+    };
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{card}, Orientation::VERTICAL, estimate_text_bounds));
+    require_places();
+    REQUIRE(document.get(card).get_group()->m_stack->m_has_background);
+    REQUIRE(!resolve_node(document, copy).get_group()->
+      m_stack->m_has_background);
+    REQUIRE(history.undo());
+    require_places();
+    REQUIRE(history.redo());
+    require_places();
+  }
+
+  TEST_CASE("stack_of_layer_replaced_in_state") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto cell = NodeId();
+    auto controls = NodeId();
+    {
+      auto transaction = Transaction(document);
+      cell = transaction.append(parts.m_artboard,
+        make_header("Cell", make_translation(20, 100)), Group());
+      transaction.append(
+        cell, make_header("Plate"), make_rectangle_shape(120, 26));
+      transaction.append(cell, make_header("Handle",
+        make_translation(116, 0)), make_rectangle_shape(4, 26));
+      controls = transaction.append(cell, make_header("Controls",
+        make_translation(89, 5)), make_rectangle_shape(25, 16));
+      transaction.append(cell, make_header("Label",
+        make_translation(5, 6)), make_rectangle_shape(44, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, cell);
+    history.execute(std::make_unique<AddStateCommand>(
+      component, "Filter", StateKind::HOVER));
+    auto state =
+      document.get_resources().m_components.at(component).m_states.front().m_id;
+    edit(history, cell,
+      std::make_unique<DeleteCommand>(std::vector{controls}));
+    history.execute(std::make_unique<InsertNodeCommand>("Insert", cell,
+      make_header("Filter", make_translation(89, 5)),
+      make_rectangle_shape(25, 16)));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{cell}, component));
+    auto narrow = add_instance(history, component, parts.m_artboard, 200, 100);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{narrow}, state));
+    history.execute(std::make_unique<TransformCommand>(std::vector{narrow},
+      make_rect_mapping(
+        Rect(200, 100, 120, 26), Rect(200, 100, 90, 26)), "Resize",
+      TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    auto next = add_instance(history, component, parts.m_artboard, 290, 100);
+    auto grouping = history.execute(std::make_unique<GroupCommand>(
+      std::vector{narrow, next}));
+    auto row = static_cast<const GroupCommand&>(*grouping).get_group();
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto find_named = [&] (const NodeId& root, const std::string& name) {
+      auto layers = std::vector<NodeId>();
+      auto visit = [&] (this auto& self, const NodeId& id) -> void {
+        if(resolve_node(document, id).m_header.m_name == name) {
+          layers.push_back(id);
+        }
+        for(auto& child : document.get(id).m_children) {
+          self(child);
+        }
+      };
+      visit(root);
+      return layers;
+    };
+    auto filter = *get_world_bounds(
+      document, find_named(narrow, "Filter").front());
+    REQUIRE(filter.get_right() <= 290);
+    auto require_places = [&] {
+      REQUIRE(get_world_bounds(document, narrow) == Rect(200, 100, 90, 26));
+      REQUIRE(get_world_bounds(document, next) == Rect(290, 100, 120, 26));
+      REQUIRE(find_named(narrow, "Controls").empty());
+      REQUIRE(find_named(next, "Controls").size() == 1);
+      REQUIRE(find_named(narrow, "Filter").size() == 1);
+      REQUIRE(get_world_bounds(document,
+        find_named(narrow, "Filter").front()) == filter);
+    };
+    require_places();
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{cell}, Orientation::VERTICAL, estimate_text_bounds));
+    require_places();
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{narrow}, component));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{narrow}, state));
+    require_places();
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    require_places();
+    REQUIRE(history.redo());
+    require_places();
+  }
+
   TEST_CASE("layer_of_own_width_moved_out_of_group") {
     for(auto offset : {0, 7}) {
       CAPTURE(offset);
