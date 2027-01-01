@@ -1102,8 +1102,9 @@ namespace {
     });
   }
 
-  bool measure_grid(Context& context, const Originals& originals,
-      const NodeId& id, const OriginalCell& original) {
+  std::optional<RepeatGrid> fit_grid(const Context& context,
+      const Originals& originals, const NodeId& id,
+      const OriginalCell& original) {
     auto& document = *context.m_document;
     auto& node = document.get(id);
     auto size = measure_cells(context, originals, node.m_children, false,
@@ -1112,7 +1113,7 @@ namespace {
           BoundsType::DRAW, *context.m_measurer);
       });
     if(!size) {
-      return false;
+      return std::nullopt;
     }
     auto grid = *node.get_group()->m_repeat_grid;
     auto resize = [] (double cell, double before, double after) {
@@ -1128,21 +1129,49 @@ namespace {
         cell_size.m_height, original.m_extent.m_height, size->m_height));
     if(is_near(size->m_width, grid.m_cell_size.m_width) &&
         is_near(size->m_height, grid.m_cell_size.m_height)) {
-      return false;
+      return std::nullopt;
     }
     grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
     grid.m_row_spacing -= size->m_height - grid.m_cell_size.m_height;
     grid.m_cell_size = *size;
-    auto payload = *node.get_group();
-    payload.m_repeat_grid = grid;
+    return grid;
+  }
+
+  bool resize_cells(Context& context, const NodeId& id,
+      const std::optional<RepeatGrid>& grid) {
+    if(!grid) {
+      return false;
+    }
+    auto payload = *context.m_document->get(id).get_group();
+    payload.m_repeat_grid = *grid;
     context.m_transaction->replace_payload(id, std::move(payload));
     context.m_is_changed = true;
     return true;
   }
 
+  void fit_grids(Context& context, const Originals& originals,
+      const std::vector<std::pair<NodeId, OriginalCell>>& grids) {
+    auto fitted = std::vector<std::optional<RepeatGrid>>(grids.size());
+    measure_items(context, grids.size(),
+      [&] (const Context& context, std::size_t i) {
+        auto& [id, original] = grids[i];
+        auto node = context.m_document->find(id);
+        if(node && node->get_group() && node->get_group()->m_repeat_grid) {
+          fitted[i] = fit_grid(context, originals, id, original);
+        }
+      });
+    for(auto i = std::size_t(0); i != grids.size(); ++i) {
+      auto is_resized = resize_cells(context, grids[i].first, fitted[i]);
+      if(context.m_grids) {
+        (*context.m_grids)[grids[i].first] |= is_resized;
+      }
+    }
+  }
+
   void arrange_grid(Context& context, const Originals& originals,
       const NodeId& id, bool is_measured,
-      const std::optional<OriginalCell>& original) {
+      const std::optional<OriginalCell>& original,
+      std::vector<std::pair<NodeId, OriginalCell>>* unfitted = nullptr) {
     auto& document = *context.m_document;
     auto node = document.find(id);
     if(!node || !node->get_group() || !node->get_group()->m_repeat_grid) {
@@ -1172,9 +1201,10 @@ namespace {
       }
     }
     if(is_measured && original) {
-      auto is_resized = measure_grid(context, originals, id, *original);
-      if(context.m_grids) {
-        (*context.m_grids)[id] |= is_resized;
+      if(unfitted) {
+        unfitted->emplace_back(id, *original);
+      } else {
+        fit_grids(context, originals, {{id, *original}});
       }
     }
   }
@@ -3716,7 +3746,8 @@ namespace {
 
   void propagate(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source,
-      const NodeId& target, bool is_nested) {
+      const NodeId& target, bool is_nested,
+      std::vector<std::pair<NodeId, OriginalCell>>& unfitted) {
     auto& document = *context.m_document;
     auto sync = CellSync(source, target, {}, {}, is_nested);
     match_cells(context, analysis, originals, source, target, 0, sync);
@@ -3753,8 +3784,14 @@ namespace {
         }
       }
       if(group->m_repeat_grid) {
-        arrange_grid(
-          context, originals, layout.m_counterpart, true, layout.m_cell);
+        auto next = layouts.begin() + (&layout - layouts.data()) + 1;
+        auto has_reference = std::any_of(next, layouts.end(),
+          [&] (const auto& layout) {
+            auto node = document.find(layout.m_counterpart);
+            return node && node->get_reference();
+          });
+        arrange_grid(context, originals, layout.m_counterpart, true,
+          layout.m_cell, has_reference ? nullptr : &unfitted);
       } else if(group->m_stack) {
         auto& entry = analysis.m_entries.at(layout.m_id);
         auto plan = StackPlan();
@@ -3849,6 +3886,7 @@ namespace {
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     auto is_grid = is_repeat_grid_shown(document, source);
+    auto unfitted = std::vector<std::pair<NodeId, OriginalCell>>();
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
       auto is_arranged = grid != id && analysis.m_entries.at(id).m_is_changed;
@@ -3859,13 +3897,14 @@ namespace {
         if(cells[i] != source &&
             is_repeat_grid_shown(document, cells[i]) == is_grid) {
           propagate(context, analysis, originals, source, cells[i],
-            grid != id && i == index);
+            grid != id && i == index, unfitted);
         }
       }
       if(is_arranged) {
-        arrange_grid(context, originals, grid, true, original);
+        arrange_grid(context, originals, grid, true, original, &unfitted);
       }
     }
+    fit_grids(context, originals, unfitted);
   }
 
   bool is_compound(const Node& node) {
@@ -5090,36 +5129,50 @@ bool Rellu::refresh_cell_sizes(Document& document,
   auto originals = make_originals(document);
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &measurer, false);
-  auto measure = [&] (const NodeId& id) {
-    auto node = document.find(id);
-    auto group = node ? node->get_group() : nullptr;
-    if(!group || !group->m_repeat_grid) {
-      return false;
-    }
-    auto original =
-      get_original_cell(context, originals, id, Following::DEEP);
-    return original && measure_grid(context, originals, id, *original);
-  };
   auto resized = std::unordered_set<NodeId>();
+  auto measure = [&] (const std::vector<NodeId>& ids) {
+    auto fitted = std::vector<std::optional<RepeatGrid>>(ids.size());
+    measure_items(context, ids.size(),
+      [&] (const Context& context, std::size_t i) {
+        fitted[i] = std::nullopt;
+        auto node = document.find(ids[i]);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_repeat_grid) {
+          return;
+        }
+        if(auto original = get_original_cell(
+            context, originals, ids[i], Following::DEEP)) {
+          fitted[i] = fit_grid(context, originals, ids[i], *original);
+        }
+      });
+    for(auto i = std::size_t(0); i != ids.size(); ++i) {
+      if(resize_cells(context, ids[i], fitted[i])) {
+        resized.insert(ids[i]);
+      }
+    }
+  };
+  auto arranged = std::vector<NodeId>();
   for(auto& grid : grids) {
-    if(measure(grid.first) || grid.second) {
+    arranged.push_back(grid.first);
+    if(grid.second) {
       resized.insert(grid.first);
     }
   }
+  measure(arranged);
   if(!resized.empty()) {
     auto sources = find_linked_grids(document, grids);
     auto count = std::size_t(0);
     while(count != sources.size()) {
       count = sources.size();
+      auto following = std::vector<NodeId>();
       std::erase_if(sources, [&] (const auto& entry) {
         if(!resized.contains(entry.second)) {
           return false;
         }
-        if(measure(entry.first)) {
-          resized.insert(entry.first);
-        }
+        following.push_back(entry.first);
         return true;
       });
+      measure(following);
     }
   }
   if(!context.m_is_changed) {
