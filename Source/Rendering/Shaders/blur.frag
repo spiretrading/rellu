@@ -41,6 +41,7 @@ void main() {
   vec4 color = vec4(0.0);
   float kernel = floor(blur.w / KERNEL_STRIDE);
   float taps = blur.w - kernel * KERNEL_STRIDE;
+  int extent = min(int(taps), MAXIMUM_TAPS);
   if(kernel > 2.5) {
     float alpha = fetch(coordinates).a;
     vec2 horizontal = vec2(blur.x, 0.0);
@@ -62,11 +63,11 @@ void main() {
     color = vec4(0.0, 0.0, 0.0, min(1.0, alpha + grow));
   } else if(kernel > 1.5) {
     float total = 0.0;
-    for(int i = -MAXIMUM_TAPS; i <= MAXIMUM_TAPS; ++i) {
-      float tap = float(i);
-      if(abs(tap) > taps) {
-        continue;
+    for(int i = 0; i <= 2 * MAXIMUM_TAPS; ++i) {
+      if(i > 2 * extent) {
+        break;
       }
+      float tap = float(i - extent);
       float u = tap / blur.z + 1.5;
       float weight = 0.0;
       if(u > 0.0 && u < 1.0) {
@@ -90,12 +91,12 @@ void main() {
       base += 1;
     }
     float product = widths.x * widths.y * widths.z;
-    for(int i = -MAXIMUM_TAPS; i <= MAXIMUM_TAPS; ++i) {
-      float tap = float(i);
-      if(abs(tap) > taps) {
-        continue;
+    for(int i = 0; i <= 2 * MAXIMUM_TAPS; ++i) {
+      if(i > 2 * extent) {
+        break;
       }
-      float sum = float(i - base);
+      float tap = float(i - extent);
+      float sum = tap - float(base);
       float count = choose(sum + 2.0) - choose(sum - widths.x + 2.0) -
         choose(sum - widths.y + 2.0) - choose(sum - widths.z + 2.0) +
         choose(sum - widths.x - widths.y + 2.0) +
@@ -106,12 +107,12 @@ void main() {
     }
   } else if(blur.z < 0.0) {
     float total = 0.0;
-    for(int i = -MAXIMUM_TAPS; i <= MAXIMUM_TAPS; ++i) {
-      float tap = float(i);
-      if(tap < blur.z + 0.5 || tap > blur.w) {
-        continue;
+    int first = max(int(floor(blur.z + 1.0)), -MAXIMUM_TAPS);
+    for(int i = 0; i <= 2 * MAXIMUM_TAPS; ++i) {
+      if(first + i > extent) {
+        break;
       }
-      color += fetch(coordinates + tap * blur.xy);
+      color += fetch(coordinates + float(first + i) * blur.xy);
       total += 1.0;
     }
     color /= total;
@@ -120,11 +121,11 @@ void main() {
   } else {
     float total = 0.0;
     float scale = -0.5 / (blur.z * blur.z);
-    for(int i = -MAXIMUM_TAPS; i <= MAXIMUM_TAPS; ++i) {
-      float tap = float(i);
-      if(abs(tap) > blur.w) {
-        continue;
+    for(int i = 0; i <= 2 * MAXIMUM_TAPS; ++i) {
+      if(i > 2 * extent) {
+        break;
       }
+      float tap = float(i - extent);
       float weight = exp(tap * tap * scale);
       color += weight * fetch(coordinates + tap * blur.xy);
       total += weight;
