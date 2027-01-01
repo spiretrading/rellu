@@ -32,7 +32,7 @@ namespace {
   std::optional<Rect> measure(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     return get_bounds(document, id, get_transform(document, id),
-      BoundsType::GEOMETRY, measurer);
+      BoundsType::LAYOUT, measurer);
   }
 
   void relayout(const Document& document, Transaction& transaction,

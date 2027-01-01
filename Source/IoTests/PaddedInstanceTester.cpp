@@ -1578,19 +1578,26 @@ TEST_SUITE("PaddedInstances") {
     auto box = find_named(document, main,
       {"Picker", "Palette", "Column", "Swatch", "Back"});
     REQUIRE(!box.is_nil());
+    auto face = find_named(document, main,
+      {"Picker", "Palette", "Column", "Swatch", "Face"});
+    REQUIRE(!face.is_nil());
     auto copy = *parse_node_id("12345678-0000-4000-8000-00000000020e");
     REQUIRE(document.get(copy).m_children.size() == 2);
     auto background = document.get(copy).m_children.front();
     auto content = document.get(copy).m_children.back();
     auto before = *get_world_bounds(document, box);
+    auto origin = *get_world_bounds(document, face);
     auto offset = *get_world_bounds(document, background);
     auto start = *get_world_bounds(document, content);
     history.execute(make_instance_edit(document, std::vector{box},
       std::make_unique<TranslateCommand>(std::vector{box}, Point(7, 3))));
     history.seal();
     auto after = *get_world_bounds(document, box);
-    REQUIRE(after.m_x == doctest::Approx(before.m_x + 7));
-    REQUIRE(after.m_y == doctest::Approx(before.m_y + 3));
+    auto arranged = *get_world_bounds(document, face);
+    REQUIRE(after.m_x - arranged.m_x ==
+      doctest::Approx(before.m_x - origin.m_x + 7));
+    REQUIRE(after.m_y - arranged.m_y ==
+      doctest::Approx(before.m_y - origin.m_y + 3));
     auto placed = *get_world_bounds(document, background);
     auto shown = *get_world_bounds(document, content);
     REQUIRE(placed.m_x - shown.m_x ==

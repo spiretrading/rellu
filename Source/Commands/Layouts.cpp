@@ -331,7 +331,7 @@ namespace {
       return std::nullopt;
     }
     return get_bounds(document, id, get_transform(document, id),
-      BoundsType::GEOMETRY, measurer);
+      BoundsType::LAYOUT, measurer);
   }
 
   Rect expand_by_padding(
@@ -1262,29 +1262,30 @@ namespace {
 
   std::optional<Rect> get_original_bounds(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
-      int depth, BoundsType type = BoundsType::GEOMETRY,
-      Following following = Following::NONE) {
+      int depth, BoundsType type = BoundsType::LAYOUT,
+      Following following = Following::NONE, bool is_background = false) {
     auto& document = *context.m_document;
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
     }
-    auto is_cell = depth == 0 && type == BoundsType::DRAW;
+    auto is_counted =
+      is_background || depth == 0 && type == BoundsType::DRAW;
     if(following != Following::DEEP && !originals.m_dirty.contains(id) &&
         !get_pass_originals(context).m_dirty.contains(id) &&
         (following == Following::NONE ||
           !is_recorded(context, originals, id))) {
-      if(!is_cell && !is_shown(document, id)) {
+      if(!is_counted && !is_shown(document, id)) {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
         type, *context.m_measurer);
     }
     auto record = find_original(context, originals, id);
-    if(!record || !is_cell && !record->m_header.m_is_visible) {
+    if(!record || !is_counted && !record->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto source = find_original_source(context, originals, record);
-    if(!source || !is_cell && !source->m_header.m_is_visible) {
+    if(!source || !is_counted && !source->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto matrix =
@@ -1317,14 +1318,17 @@ namespace {
     auto is_own = record == source || record->get_reference()->m_has_children;
     auto is_framed = group && group->m_repeat_grid && !is_scrolled &&
       type != BoundsType::DRAW;
-    for(auto& child : is_own ? record->m_children : source->m_children) {
-      bounds = unite(bounds, get_original_bounds(
-        context, originals, child, inner, depth + 1, type, following));
+    auto& contents = is_own ? record->m_children : source->m_children;
+    auto background = type == BoundsType::LAYOUT && group &&
+      !contents.empty() && has_padded_background(*group) ?
+      contents.front() : NodeId();
+    for(auto& child : contents) {
+      bounds = unite(bounds, get_original_bounds(context, originals, child,
+        inner, depth + 1, type, following, child == background));
       if(is_framed && bounds) {
         break;
       }
     }
-    auto& contents = is_own ? record->m_children : source->m_children;
     if(!bounds && type != BoundsType::DRAW && !contents.empty()) {
       if(is_scrolled) {
         bounds = get_scroll_viewport(*group->m_scroll_group);
@@ -1354,7 +1358,7 @@ namespace {
 
   std::optional<Rect> get_original_child_bounds(const Context& context,
       const Originals& originals, const NodeId& parent, const NodeId& id,
-      BoundsType type = BoundsType::GEOMETRY,
+      BoundsType type = BoundsType::LAYOUT,
       Following following = Following::NONE) {
     auto record = find_original(context, originals, id);
     if(!record || record->m_parent != parent) {
@@ -1444,7 +1448,7 @@ namespace {
     }
     auto measure = [&] (const auto& child, auto following) {
       auto bounds = get_original_child_bounds(
-        context, originals, id, child, BoundsType::GEOMETRY, following);
+        context, originals, id, child, BoundsType::LAYOUT, following);
       if(bounds && group->m_stack) {
         auto item = find_original(context, originals, child);
         *bounds = get_item_bounds(
@@ -1457,7 +1461,7 @@ namespace {
     if(!is_fitted && !background.is_nil() &&
         !find_mirrored_node(*context.m_document, background).is_nil()) {
       auto before = get_original_child_bounds(context, originals, id,
-        background, BoundsType::GEOMETRY, Following::DEEP);
+        background, BoundsType::LAYOUT, Following::DEEP);
       auto now =
         measure_child(*context.m_document, background, *context.m_measurer);
       is_fitted = before && now && !is_near(*before, *now);
@@ -1517,7 +1521,7 @@ namespace {
     }
     if(!background.is_nil()) {
       baseline.m_background = get_original_child_bounds(
-        context, originals, id, background, BoundsType::GEOMETRY,
+        context, originals, id, background, BoundsType::LAYOUT,
         Following::DIRECT);
       if(auto entry = originals.get_records().find(background);
           entry != originals.get_records().end()) {
