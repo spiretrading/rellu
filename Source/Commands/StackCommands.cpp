@@ -159,7 +159,7 @@ namespace {
     }
     auto end = std::ranges::find_if(content.m_items, [&] (const auto& item) {
       auto node = find_rendered_node(document, item.m_id);
-      return item.m_id == children.back() ||
+      return item.m_id == content.m_items.back().m_id ||
         item.m_bounds.get_left() >= right ||
         item.m_bounds.get_right() <= left ||
         item.m_bounds.get_top() >= bottom ||

@@ -9072,34 +9072,107 @@ TEST_SUITE("ComponentCommands") {
     auto history = History(document);
     auto component = make_component(history, card);
     auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
-    auto find_item = [&] (std::size_t index) {
-      return find_copy(document, copy,
+    auto resized = add_instance(history, component, parts.m_artboard, 200, 300);
+    auto find_item = [&] (std::size_t index, const NodeId& root) {
+      return find_copy(document, root,
         get_master_node(document, card, items[index]));
     };
-    edit(history, copy, make_bounds_command(document, find_item(0),
+    edit(history, copy, make_bounds_command(document, find_item(0, copy),
       Rect(0, 0, 80, 26), estimate_text_bounds));
     edit(history, copy, std::make_unique<TranslateCommand>(
-      std::vector{find_item(1), find_item(3)}, Point(-40, 0)));
-    auto get_places = [&] {
+      std::vector{find_item(1, copy), find_item(3, copy)}, Point(-40, 0)));
+    edit(history, resized, make_bounds_command(document, resized,
+      Rect(0, 0, 80, 26), estimate_text_bounds));
+    auto get_places = [&] (const NodeId& root) {
       auto places = std::vector<Rect>();
       for(auto i = std::size_t(0); i != items.size(); ++i) {
-        places.push_back(*get_world_bounds(document, find_item(i)));
+        places.push_back(*get_world_bounds(document, find_item(i, root)));
       }
       return places;
     };
-    auto original = get_places();
+    auto original = get_places(copy);
     REQUIRE(original[0] == Rect(200, 100, 80, 26));
     REQUIRE(original[1] == Rect(276, 100, 4, 26));
+    auto narrow = get_places(resized);
+    REQUIRE(narrow[0].m_width == 80);
     history.execute(std::make_unique<SetStackCommand>(
       std::vector{list}, Orientation::HORIZONTAL, estimate_text_bounds));
-    auto stacked = std::vector{
-      Rect(200, 100, 120, 26), Rect(316, 100, 4, 26), Rect(200, 100, 4, 26),
-      Rect(318, 106, 1, 14), Rect(208, 124, 18, 2), Rect(208, 106, 40, 14)};
-    REQUIRE(get_places() == stacked);
+    auto get_offsets = [&] (const NodeId& root) {
+      auto places = get_places(root);
+      auto origin = places[0].get_top_left();
+      for(auto& place : places) {
+        place = Rect(place.m_x - origin.m_x, place.m_y - origin.m_y,
+          place.m_width, place.m_height);
+      }
+      return places;
+    };
+    auto stacked = get_offsets(card);
+    REQUIRE(stacked[0] == Rect(0, 0, 120, 26));
+    REQUIRE(get_places(copy) == original);
+    REQUIRE(get_offsets(resized) == stacked);
     REQUIRE(history.undo());
-    REQUIRE(get_places() == original);
+    REQUIRE(get_places(copy) == original);
+    REQUIRE(get_places(resized) == narrow);
     REQUIRE(history.redo());
-    REQUIRE(get_places() == stacked);
+    REQUIRE(get_places(copy) == original);
+    REQUIRE(get_offsets(resized) == stacked);
+  }
+
+  TEST_CASE("stack_of_hidden_layers_shown_in_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto controls = NodeId();
+    auto icon = NodeId();
+    auto filter = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(20, 100)), Group());
+      controls = transaction.append(
+        card, make_header("Controls", make_translation(10, 5)), Group());
+      icon = transaction.append(
+        controls, make_header("Icon"), make_rectangle_shape(16, 16));
+      auto header = make_header("Filter", make_translation(9, 2));
+      header.m_is_visible = false;
+      filter =
+        transaction.append(controls, header, make_rectangle_shape(16, 12));
+      header = make_header("Close", make_translation(0, 2));
+      header.m_is_visible = false;
+      transaction.append(controls, header, make_rectangle_shape(16, 12));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto find_item = [&] (const NodeId& id) {
+      return find_copy(document, copy, get_master_node(document, card, id));
+    };
+    edit(history, copy, std::make_unique<SetVisibilityCommand>(
+      std::vector{find_item(filter)}, true));
+    auto require_places = [&] {
+      REQUIRE(get_world_bounds(document, icon) == Rect(30, 105, 16, 16));
+      REQUIRE(get_world_bounds(document, find_item(icon)) ==
+        Rect(210, 105, 16, 16));
+      REQUIRE(get_world_bounds(document, find_item(filter)) ==
+        Rect(219, 107, 16, 12));
+    };
+    require_places();
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{controls}, Orientation::HORIZONTAL, estimate_text_bounds));
+    require_places();
+    auto require_background = [&] (const NodeId& id) {
+      auto group = find_rendered_node(document, id)->get_group();
+      REQUIRE(group->m_stack);
+      REQUIRE(!group->m_stack->m_has_background);
+    };
+    require_background(controls);
+    require_background(find_item(controls));
+    REQUIRE(history.undo());
+    require_places();
+    REQUIRE(history.redo());
+    require_places();
   }
 
   TEST_CASE("layer_of_own_width_moved_out_of_group") {
