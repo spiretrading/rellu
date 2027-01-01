@@ -140,6 +140,45 @@ TEST_SUITE("Transaction") {
     transaction.commit();
   }
 
+  TEST_CASE("is_on_canvas") {
+    auto document = Document();
+    auto sample = build_sample(document);
+    auto require_canvas = [&] {
+      document.get_nodes().for_each([&] (const Node& node) {
+        auto& canvas = document.get_canvas();
+        REQUIRE(document.is_on_canvas(node.get_id()) ==
+          std::ranges::contains(canvas, node.get_id()));
+      });
+    };
+    require_canvas();
+    auto added = NodeId();
+    {
+      auto transaction = Transaction(document);
+      transaction.move(sample.m_mask, NodeId(), 0);
+      transaction.move(sample.m_artboard, NodeId(), 2);
+      transaction.move(sample.m_loose, sample.m_mask, 0);
+      added = transaction.append(NodeId(), make_header("Added"), Group());
+      require_canvas();
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      transaction.remove(sample.m_mask);
+      transaction.move(added, sample.m_artboard, 0);
+      require_canvas();
+    }
+    require_canvas();
+    REQUIRE(document.is_on_canvas(added));
+    REQUIRE(document.is_on_canvas(sample.m_mask));
+    document.undo();
+    require_canvas();
+    REQUIRE(!document.is_on_canvas(added));
+    REQUIRE(document.is_on_canvas(sample.m_loose));
+    document.redo();
+    require_canvas();
+    REQUIRE(!document.is_on_canvas(sample.m_loose));
+  }
+
   TEST_CASE("replace_header") {
     auto document = Document();
     auto sample = build_sample(document);

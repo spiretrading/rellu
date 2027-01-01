@@ -669,6 +669,11 @@ void Transaction::move(
     auto slot = find_slot(id);
     touch(slot);
     nodes.edit_slot(slot).m_parent = parent;
+    if(previous_parent.is_nil()) {
+      m_document->m_canvas_members.erase(id);
+    } else if(parent.is_nil()) {
+      m_document->m_canvas_members.insert(id);
+    }
   }
   m_moved.push_back(id);
   m_document->modify(id);
@@ -1179,6 +1184,9 @@ NodeId Transaction::add(const NodeId& parent, std::size_t index,
   touch_insertion(id, slot);
   auto& children = edit_children(parent, parent_slot);
   children.insert(children.begin() + index, id);
+  if(parent.is_nil()) {
+    m_document->m_canvas_members.insert(id);
+  }
   m_document->modify(id);
   if(!parent.is_nil()) {
     m_document->modify(parent);
@@ -1455,7 +1463,9 @@ void Transaction::remove_subtree(const NodeId& id) {
     children.erase(
       std::find(children.rbegin(), children.rend(), id).base() - 1);
   }
-  if(!parent.is_nil()) {
+  if(parent.is_nil()) {
+    m_document->m_canvas_members.erase(id);
+  } else {
     m_document->modify(parent);
   }
   auto subtree = std::vector<NodeId>();
