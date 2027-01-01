@@ -131,13 +131,14 @@ namespace Rellu {
   }
 
   std::vector<NodeId> NodeStore::find_if(auto predicate) const {
-    constexpr auto SIZE = std::size_t(8192);
+    constexpr auto LARGE_COUNT = std::size_t(65536);
+    auto size = std::size_t(m_slots.size() < LARGE_COUNT ? 8192 : 1024);
     auto chunks =
-      std::vector<std::vector<NodeId>>((m_slots.size() + SIZE - 1) / SIZE);
+      std::vector<std::vector<NodeId>>((m_slots.size() + size - 1) / size);
     std::for_each(std::execution::par, chunks.begin(), chunks.end(),
       [&] (auto& chunk) {
-        auto start = static_cast<std::size_t>(&chunk - chunks.data()) * SIZE;
-        auto end = std::min(start + SIZE, m_slots.size());
+        auto start = static_cast<std::size_t>(&chunk - chunks.data()) * size;
+        auto end = std::min(start + size, m_slots.size());
         for(auto i = start; i != end; ++i) {
           auto& record = m_slots[i].m_record;
           if(record && predicate(static_cast<const Node&>(*record))) {
