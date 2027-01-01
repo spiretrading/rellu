@@ -15713,6 +15713,64 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("last_item_changed_by_copy_moves_up") {
+    for(auto index = std::size_t(0); index != 2; ++index) {
+      CAPTURE(index);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      auto items = std::vector<NodeId>();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        auto payload = Group();
+        payload.m_stack = Stack(Orientation::VERTICAL);
+        list = transaction.append(card, make_header("List"), payload);
+        for(auto i = 2; i >= 0; --i) {
+          items.push_back(transaction.append(list,
+            make_header("Item", make_translation(0, 30 * i)),
+            make_rectangle_shape(30, 20)));
+          if(i != 2) {
+            payload.m_stack->m_spacing.emplace(items.back(), 10);
+          }
+        }
+        transaction.replace_payload(list, payload);
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto copy_list = document.get(copy).m_children.front();
+      auto item = document.get(copy_list).m_children[index];
+      edit(history, copy, std::make_unique<SetOpacityCommand>(
+        std::vector{item}, 0.5));
+      auto require_places = [&] {
+        for(auto& root : {list, copy_list}) {
+          auto& children = document.get(root).m_children;
+          for(auto i = std::size_t(0); i != children.size(); ++i) {
+            REQUIRE(get_transform(document, children[i]).m_ty ==
+              doctest::Approx(30 * (2 - static_cast<double>(i))));
+          }
+        }
+      };
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{items[0]}, Point(0, -33)));
+      REQUIRE(document.get(list).m_children ==
+        std::vector{items[1], items[0], items[2]});
+      REQUIRE(document.get(copy_list).m_children[1 - index] == item);
+      require_places();
+      REQUIRE(history.undo());
+      require_places();
+      REQUIRE(history.redo());
+      require_places();
+    }
+  }
+
   TEST_CASE("item_moved_across_stack_beside_hidden_item") {
     auto document = Document();
     auto parts = build_parts(document);

@@ -584,7 +584,14 @@ namespace {
       auto& new_last = entries.back();
       if(kept != initial && old_last != new_last &&
           members.contains(old_last) && !plan.m_arrivals.contains(new_last)) {
-        if(auto margin = get(new_last)) {
+        auto source = find_mirrored_node(document, old_last);
+        auto margin = source.is_nil() ||
+          is_property_overridden(document, new_last, MARGIN_PROPERTY) ?
+          std::nullopt : get_item_margin(document, source);
+        if(!margin) {
+          margin = get(new_last);
+        }
+        if(margin) {
           spacing[old_last] = *margin;
         } else {
           spacing.erase(old_last);
