@@ -1445,17 +1445,21 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_sizes() == sizes);
     auto count = history.get_undo_count();
     history.execute(std::make_unique<TranslateCommand>(
-      std::vector{parts.m_label}, Point(2, 1)));
+      std::vector{instance}, Point(5, 5)));
     REQUIRE(get_sizes() == sizes);
+    history.seal();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{parts.m_label}, Point(2, 1)));
+    auto fitted = std::vector<Size>(3, Size(80, 30));
+    REQUIRE(get_sizes() == fitted);
     history.merge(std::make_unique<TranslateCommand>(
       std::vector{parts.m_label}, Point(0, -30)));
     auto bounds = *get_local_bounds(document, parts.m_group);
     REQUIRE(bounds.m_height > 30);
-    REQUIRE(get_sizes() ==
-      std::vector<Size>(3, Size(80, bounds.m_height + 12)));
+    REQUIRE(get_sizes() == std::vector<Size>(3, Size(80, bounds.m_height)));
     history.merge(std::make_unique<TranslateCommand>(
       std::vector{parts.m_label}, Point(0, 30)));
-    REQUIRE(get_sizes() == sizes);
+    REQUIRE(get_sizes() == fitted);
     while(history.get_undo_count() != count) {
       history.undo();
     }
@@ -1517,6 +1521,75 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(history.undo());
       REQUIRE(take_snapshot(document) == before);
     }
+  }
+
+  TEST_CASE("sizes_around_edited_component") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    auto bar = NodeId();
+    {
+      auto transaction = Transaction(document);
+      icon = transaction.append(parts.m_artboard, make_header("Icon"), Group());
+      bar = transaction.append(
+        icon, make_header("Bar"), make_rectangle_shape(50, 9));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    add_instance(history, inner, parts.m_group, 2, 2);
+    auto outer = make_component(history, parts.m_group);
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 3; ++i) {
+      copies.push_back(
+        add_instance(history, outer, parts.m_artboard, 200, 60 * i));
+    }
+    auto label = document.get(copies[1]).m_children[1];
+    edit(history, label, std::make_unique<TranslateCommand>(
+      std::vector{label}, Point(150, 0)));
+    auto wrong = copies[2];
+    {
+      auto transaction = Transaction(document);
+      auto group = *document.get(wrong).get_group();
+      group.m_component_instance->m_size.m_height += 12;
+      transaction.replace_payload(wrong, std::move(group));
+      transaction.commit();
+    }
+    auto get_content = [&] (const NodeId& id) {
+      auto bounds = *get_local_bounds(
+        document, id, BoundsType::GEOMETRY, estimate_text_bounds);
+      return Size(bounds.m_width, bounds.m_height);
+    };
+    auto stale = get_role(document, wrong).m_size;
+    REQUIRE(stale != get_content(wrong));
+    edit(history, wrong, std::make_unique<TranslateCommand>(
+      std::vector{wrong}, Point(3, 3)));
+    auto other = document.get(copies[0]).m_children[1];
+    edit(history, other, std::make_unique<TranslateCommand>(
+      std::vector{other}, Point(0, 90)));
+    REQUIRE(get_role(document, wrong).m_size == stale);
+    auto before = take_snapshot(document);
+    auto resize = [&] (double width) {
+      auto bounds = *get_world_bounds(document, bar);
+      edit(history, bar, std::make_unique<TransformCommand>(std::vector{bar},
+        make_rect_mapping(bounds,
+          Rect(bounds.m_x, bounds.m_y, width, bounds.m_height)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    };
+    for(auto width : {170.0, 30.0}) {
+      resize(width);
+      auto& component = document.get_resources().m_components.at(outer);
+      REQUIRE(component.m_size == get_content(component.m_master));
+      REQUIRE(get_role(document, parts.m_group).m_size == component.m_size);
+      for(auto& copy : copies) {
+        REQUIRE(get_role(document, copy).m_size == get_content(copy));
+        auto nested = document.get(copy).m_children.back();
+        REQUIRE(get_role(document, nested).m_size == Size(width, 9));
+      }
+    }
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
   }
 
   TEST_CASE("undone_gesture_sizes") {
@@ -18240,14 +18313,10 @@ TEST_SUITE("ComponentCommands") {
         find(document, copy, "Base"), TapTrigger(), action));
       transaction.commit();
     });
-    edits.push_back([&] (auto& document, auto&, const auto& copy) {
+    edits.push_back([&] (auto& document, auto& history, const auto& copy) {
       auto base = find(document, copy, "Base");
-      auto transaction = Transaction(document);
-      materialize_reference(document, transaction, base);
-      auto header = document.get(base).m_header;
-      header.m_is_visible = false;
-      transaction.replace_header(header);
-      transaction.commit();
+      edit(history, base, std::make_unique<SetVisibilityCommand>(
+        std::vector{base}, false));
     });
     auto count = edits.size();
     for(auto i = std::size_t(0); i <= count + 1; ++i) {
