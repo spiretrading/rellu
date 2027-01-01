@@ -1,7 +1,95 @@
 #include <algorithm>
+#include <variant>
+#include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Editor/Selection.hpp"
 
 using namespace Rellu;
+
+namespace {
+  bool is_cell(const Document& document, const NodeId& id) {
+    auto& parent = document.get(id).m_parent;
+    return !parent.is_nil() && is_shown_as_repeat_grid(document, parent);
+  }
+
+  bool is_boundary(const Document& document, const NodeId& id) {
+    if(is_shown_as_repeat_grid(document, id) || is_cell(document, id)) {
+      return true;
+    }
+    auto node = find_rendered_node(document, id);
+    if(!node) {
+      return false;
+    }
+    if(auto shape = node->get_shape()) {
+      return std::holds_alternative<CompoundShape>(shape->m_geometry);
+    }
+    auto group = node->get_group();
+    if(!group) {
+      return false;
+    }
+    if(group->m_component_instance || group->m_mask || group->m_stack) {
+      return true;
+    }
+    auto parent = find_rendered_node(document, document.get(id).m_parent);
+    return parent && parent->get_group() && parent->get_group()->m_stack;
+  }
+
+  NodeId find_boundary(const Document& document, const NodeId& id) {
+    auto current = document.get(id).m_parent;
+    while(!current.is_nil() && !is_boundary(document, current)) {
+      current = document.get(current).m_parent;
+    }
+    return current;
+  }
+}
+
+std::vector<NodeId> Rellu::extend_selection(const Document& document,
+    const std::vector<NodeId>& nodes, const NodeId& id) {
+  if(std::ranges::contains(nodes, id)) {
+    return nodes;
+  }
+  auto is_artboard = [&] (const auto& id) {
+    return static_cast<bool>(document.get(id).get_artboard());
+  };
+  auto selection = nodes;
+  if(!selection.empty() && is_artboard(selection.front()) != is_artboard(id)) {
+    selection.clear();
+  }
+  std::erase_if(selection, [&] (const auto& node) {
+    return is_ancestor(document, id, node) || is_ancestor(document, node, id);
+  });
+  if(selection.empty()) {
+    return std::vector{id};
+  }
+  auto outer = NodeId();
+  auto current = find_boundary(document, selection.front());
+  auto boundary = find_boundary(document, id);
+  while(!boundary.is_nil() && boundary != current && (current.is_nil() ||
+      !is_ancestor(document, boundary, current))) {
+    outer = boundary;
+    boundary = find_boundary(document, boundary);
+  }
+  while(current != boundary) {
+    selection = std::vector{current};
+    current = find_boundary(document, current);
+  }
+  if(outer.is_nil()) {
+    if(is_cell(document, id) && document.get(id).m_parent ==
+        document.get(selection.front()).m_parent) {
+      return std::vector{document.get(id).m_parent};
+    }
+    selection.push_back(id);
+  } else {
+    if(!std::ranges::contains(selection, outer)) {
+      selection.push_back(outer);
+    }
+    if(is_cell(document, selection.back())) {
+      return std::vector{document.get(selection.back()).m_parent};
+    }
+  }
+  return selection;
+}
 
 Selection::Selection(Document& document)
     : m_document(&document) {

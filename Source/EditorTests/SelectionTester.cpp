@@ -100,6 +100,96 @@ TEST_SUITE("Selection") {
       std::vector{scene.m_artboard, scene.m_loose});
   }
 
+  TEST_CASE("extend_selection") {
+    auto document = Document();
+    auto payload = Payload(Group());
+    auto group = Group();
+    SUBCASE("component") {
+      group.m_component_instance = ComponentInstance();
+      payload = group;
+    }
+    SUBCASE("mask") {
+      auto shape = MaskShape();
+      shape.m_geometry = RectangleShape(Rect(0, 0, 10, 10));
+      group.m_mask = Mask(std::vector{shape});
+      payload = group;
+    }
+    SUBCASE("stack") {
+      group.m_stack = Stack();
+      payload = group;
+    }
+    SUBCASE("repeat_grid") {
+      group.m_repeat_grid =
+        RepeatGrid(Size(20, 10), 5, 5, 1, 1, Size(20, 10));
+      payload = group;
+    }
+    SUBCASE("boolean_group") {
+      auto shape = Shape();
+      shape.m_geometry = CompoundShape(CompoundOperation::UNION,
+        Shared(make_rectangle(Rect(0, 0, 10, 10))));
+      payload = shape;
+    }
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header("Board"), Artboard());
+    auto add = [&] (const NodeId& parent) {
+      return transaction.append(
+        parent, make_header("Layer"), make_rectangle_shape(10, 10));
+    };
+    auto loose = add(board);
+    auto plain = transaction.append(board, make_header("Plain"), Group());
+    auto inner = add(plain);
+    auto container =
+      transaction.append(board, make_header("Container"), payload);
+    auto content =
+      transaction.append(container, make_header("Content"), Group());
+    auto first = add(content);
+    auto second = add(content);
+    transaction.commit();
+    auto extend = [&] (const std::vector<NodeId>& nodes, const NodeId& id) {
+      return extend_selection(document, nodes, id);
+    };
+    REQUIRE(extend({}, first) == std::vector{first});
+    REQUIRE(extend({first}, first) == std::vector{first});
+    REQUIRE(extend({first}, second) == std::vector{first, second});
+    REQUIRE(extend({loose}, inner) == std::vector{loose, inner});
+    REQUIRE(extend({loose, inner}, plain) == std::vector{loose, plain});
+    REQUIRE(extend({plain}, inner) == std::vector{inner});
+    REQUIRE(extend({loose, inner}, board) == std::vector{board});
+    REQUIRE(extend({board}, loose) == std::vector{loose});
+    if(payload == Payload(Group())) {
+      REQUIRE(extend({loose}, first) == std::vector{loose, first});
+      return;
+    }
+    REQUIRE(extend({loose}, first) == std::vector{loose, container});
+    REQUIRE(extend({first, second}, inner) == std::vector{container, inner});
+    REQUIRE(extend({loose, container}, first) ==
+      std::vector{loose, container});
+  }
+
+  TEST_CASE("extend_selection_across_containers") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_component_instance = ComponentInstance();
+    auto add = [&] (const NodeId& parent, const Payload& payload) {
+      return transaction.append(parent, make_header("Layer"), payload);
+    };
+    auto first = add(NodeId(), group);
+    auto first_layer = add(first, make_rectangle_shape(10, 10));
+    auto nested = add(first, group);
+    auto nested_layer = add(nested, make_rectangle_shape(10, 10));
+    auto second = add(NodeId(), group);
+    auto second_layer = add(second, make_rectangle_shape(10, 10));
+    transaction.commit();
+    REQUIRE(extend_selection(document, {nested_layer}, first_layer) ==
+      std::vector{nested, first_layer});
+    REQUIRE(extend_selection(document, {first_layer}, nested_layer) ==
+      std::vector{first_layer, nested});
+    REQUIRE(extend_selection(document, {nested_layer}, second_layer) ==
+      std::vector{first, second});
+  }
+
   TEST_CASE("select_all") {
     auto document = Document();
     auto scene = build_scene(document);

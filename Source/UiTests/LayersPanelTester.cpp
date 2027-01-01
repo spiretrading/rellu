@@ -431,6 +431,52 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(selection.get_nodes() == std::vector<NodeId>({ids.m_loose}));
   }
 
+  TEST_CASE("selection_across_containers") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    auto& model = panel.get_model();
+    auto& rows = *panel.get_view().selectionModel();
+    auto& selection = editor.get_selection();
+    auto get_rows = [&] {
+      auto nodes = std::vector<NodeId>();
+      for(auto& row : rows.selectedRows(LayersModel::NAME)) {
+        nodes.push_back(model.get_id(row));
+      }
+      return nodes;
+    };
+    auto add = [&] (const NodeId& id) {
+      rows.setCurrentIndex(model.find(id), QItemSelectionModel::NoUpdate);
+      rows.select(model.find(id),
+        QItemSelectionModel::Toggle | QItemSelectionModel::Rows);
+    };
+    panel.get_view().setCurrentIndex(model.find(ids.m_reference));
+    REQUIRE(editor.get_context().get_container() == ids.m_instance);
+    add(ids.m_ellipse);
+    REQUIRE(selection.get_nodes() ==
+      std::vector{ids.m_instance, ids.m_ellipse});
+    REQUIRE(get_rows().size() == 2);
+    REQUIRE(std::ranges::contains(get_rows(), ids.m_instance));
+    REQUIRE(editor.get_context().get_container().is_nil());
+    add(ids.m_reference);
+    REQUIRE(selection.get_nodes() ==
+      std::vector{ids.m_ellipse, ids.m_instance});
+    REQUIRE(get_rows().size() == 2);
+    panel.get_view().setCurrentIndex(model.find(ids.m_ellipse));
+    auto range = QItemSelection();
+    for(auto& id :
+        {ids.m_ellipse, ids.m_background, ids.m_reference, ids.m_card}) {
+      range.select(model.find(id), model.find(id));
+    }
+    rows.setCurrentIndex(
+      model.find(ids.m_card), QItemSelectionModel::NoUpdate);
+    rows.select(range,
+      QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    REQUIRE(selection.get_nodes() == std::vector{ids.m_ellipse, ids.m_card});
+  }
+
   TEST_CASE("search") {
     auto document = Document();
     auto ids = build_test_document(document);

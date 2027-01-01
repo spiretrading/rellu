@@ -12,6 +12,20 @@
 namespace Rellu {
 
   /**
+   * Adds a node to a selection under Adobe XD's rules: artboards aren't
+   * selected together with other layers, nor a layer together with one it
+   * contains, and a layer within a component, boolean group, mask, stack or
+   * repeat grid is selected together with layers outside of it only by
+   * selecting that container as a whole.
+   * @param document The document holding the nodes.
+   * @param nodes The nodes selected.
+   * @param id The node to add.
+   * @return The nodes selected afterwards.
+   */
+  std::vector<NodeId> extend_selection(const Document& document,
+    const std::vector<NodeId>& nodes, const NodeId& id);
+
+  /**
    * The ordered set of selected nodes of a document, with a primary node
    * anchoring range selection. Nodes removed from the document leave the
    * selection, and the primary node passes to the most recently selected

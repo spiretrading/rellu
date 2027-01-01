@@ -315,6 +315,9 @@ TEST_SUITE("SelectTool") {
     click(tools, Point(230, 170), Qt::ControlModifier);
     REQUIRE(selection.get_nodes() == std::vector{board.m_second});
     REQUIRE(context.get_container() == inner);
+    click(tools, Point(290, 170), Qt::ControlModifier | Qt::ShiftModifier);
+    REQUIRE(selection.get_nodes() == std::vector{inner, third});
+    REQUIRE(context.get_container() == outer);
   }
 
   TEST_CASE("boolean_group_of_copy") {

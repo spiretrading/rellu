@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <QAbstractProxyModel>
@@ -32,6 +34,7 @@
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
+#include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Ui/ContextMenus.hpp"
 #include "Rellu/Ui/LayersPanel.hpp"
@@ -567,6 +570,49 @@ namespace {
 
   ResultsModel& get_results_model(QAbstractProxyModel& model) {
     return static_cast<ResultsModel&>(model);
+  }
+
+  std::vector<NodeId> combine_rows(const Document& document,
+      const Selection& selection, const std::vector<NodeId>& rows,
+      const NodeId& current) {
+    if(rows.empty()) {
+      return rows;
+    }
+    auto parent = document.get(rows.front()).m_parent;
+    if(!parent.is_nil() && !is_shown_as_repeat_grid(document, parent) &&
+        std::ranges::all_of(rows, [&] (const auto& id) {
+          return document.get(id).m_parent == parent;
+        })) {
+      return rows;
+    }
+    auto added = std::unordered_set<NodeId>(rows.begin(), rows.end());
+    auto ordered = std::vector<NodeId>();
+    for(auto& id : selection.get_nodes()) {
+      if(added.erase(id)) {
+        ordered.push_back(id);
+      }
+    }
+    if(added.empty()) {
+      return rows;
+    }
+    auto is_range = added.size() > 1;
+    if(added.erase(current)) {
+      ordered.push_back(current);
+    }
+    for(auto& id : rows) {
+      if(added.contains(id)) {
+        ordered.push_back(id);
+      }
+    }
+    auto combined = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != ordered.size(); ++i) {
+      auto extended = extend_selection(document, combined, ordered[i]);
+      if(i < 2 || !is_range || extended.size() == combined.size() + 1 &&
+          extended.back() == ordered[i]) {
+        combined = std::move(extended);
+      }
+    }
+    return combined;
   }
 }
 
@@ -1422,7 +1468,16 @@ void LayersPanel::on_selection() {
     if(primary == LayersModel::PASTEBOARD) {
       primary = NodeId();
     }
+    auto selection = combine_rows(
+      m_editor->get_document(), m_editor->get_selection(), nodes, primary);
     auto guard = Guard(m_is_synchronizing);
+    if(!std::ranges::is_permutation(selection, nodes)) {
+      nodes = std::move(selection);
+      m_editor->get_selection().select(nodes);
+      m_editor->get_context().enclose(nodes);
+      on_current(select_rows());
+      return;
+    }
     auto pasteboard =
       QPersistentModelIndex(m_model->find(LayersModel::PASTEBOARD));
     auto is_pasteboard_selected = nodes.empty() && pasteboard.isValid() &&
