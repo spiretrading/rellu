@@ -20089,4 +20089,44 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_bounds(0) == backdrop);
     REQUIRE(get_bounds(2) == place);
   }
+
+  TEST_CASE("background_around_own_place_of_nested_layer") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto group = NodeId();
+    auto mark = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(parts.m_artboard,
+        make_header("Window", make_translation(20, 100)), Group());
+      transaction.append(
+        group, make_header("Backdrop"), make_rectangle_shape(100, 50));
+      transaction.append(group, make_header("Body", make_translation(0, 20)),
+        make_rectangle_shape(100, 30));
+      auto bar = transaction.append(group, make_header("Bar"), Group());
+      mark = transaction.append(bar,
+        make_header("Mark", make_translation(80, 0)),
+        make_rectangle_shape(20, 10));
+      transaction.commit();
+    }
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto component = make_component(history, group);
+    auto plain = add_instance(history, component, parts.m_artboard, 200, 0);
+    auto moved = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto bar = document.get(moved).m_children.back();
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{document.get(bar).m_children.front()}, Point(-10, 0)));
+    auto get_width = [&] (const NodeId& copy) {
+      return get_world_bounds(
+        document, document.get(copy).m_children.front())->m_width;
+    };
+    REQUIRE(get_width(moved) == 100);
+    history.execute(std::make_unique<TranslateCommand>(
+      std::vector{mark}, Point(7, 0)));
+    REQUIRE(get_width(group) == 107);
+    REQUIRE(get_width(plain) == 107);
+    REQUIRE(get_width(moved) == 100);
+  }
 }

@@ -3789,6 +3789,21 @@ namespace {
         return content == children.end() ? NodeId() : *content;
       }
 
+      bool has_placed_layer(const Context& context, const NodeId& id) const {
+        return std::ranges::any_of(
+          m_document->get(id).m_children, [&] (const auto& child) {
+            auto& node = m_document->get(child);
+            auto source = node.get_reference() ? nullptr :
+              m_document->find(get_source(context, child));
+            if(source && has_own_layout(context, child, *source)) {
+              return true;
+            }
+            auto rendered = find_rendered_node(*m_document, child);
+            return rendered && !get_instance_role(*rendered) &&
+              has_placed_layer(context, child);
+          });
+      }
+
       bool has_own_background(const Context& context, const NodeId& id,
           const NodeId& background) const {
         auto& children = m_document->get(id).m_children;
@@ -3834,8 +3849,8 @@ namespace {
             }
             for(auto& group :
                 get_materialized_copies(dependent, source.m_parent)) {
-              if(find_own_content(dependent, group, background).is_nil() ||
-                  !is_fitted(group)) {
+              if(find_own_content(dependent, group, background).is_nil() &&
+                  !has_placed_layer(dependent, group) || !is_fitted(group)) {
                 continue;
               }
               auto& copy = m_document->get(group).m_children.front();
