@@ -384,13 +384,18 @@ void BoundsMeasurement::add_content(const Node& source,
     }
   } else if(auto group = source.get_group(); group &&
       group->m_scroll_group && m_type != BoundsType::DRAW) {
-    if(auto content = measure_inner(children, Matrix(), depth, is_traced)) {
-      m_accumulator.add(
-        matrix.map(get_scroll_frame(*group->m_scroll_group, *content)));
+    auto& scroll = *group->m_scroll_group;
+    auto content = measure_inner(children, Matrix(), depth, is_traced);
+    if(!content && !children.empty()) {
+      content = get_scroll_viewport(scroll);
+    }
+    if(content) {
+      m_accumulator.add(matrix.map(get_scroll_frame(scroll, *content)));
     }
   } else if(auto group = source.get_group(); group &&
       group->m_repeat_grid && m_type != BoundsType::DRAW) {
-    if(measure_inner(children, matrix, depth, is_traced, true)) {
+    measure_inner(children, matrix, depth, is_traced, true);
+    if(!children.empty()) {
       auto& size = group->m_repeat_grid->m_size;
       m_accumulator.add(matrix.map(Rect(0, 0, size.m_width, size.m_height)));
     }
@@ -510,6 +515,11 @@ Rect Rellu::estimate_text_bounds(const Text& text) {
   }
   auto top = -ASCENT * size;
   return Rect(left, top, width, height);
+}
+
+Rect Rellu::get_scroll_viewport(const ScrollGroup& scroll) {
+  return Rect(scroll.m_offset.m_x, scroll.m_offset.m_y,
+    scroll.m_viewport.m_width, scroll.m_viewport.m_height);
 }
 
 Rect Rellu::get_scroll_frame(const ScrollGroup& scroll, const Rect& content) {

@@ -57,6 +57,13 @@ namespace Rellu {
   Rect get_scroll_frame(const ScrollGroup& scroll, const Rect& content);
 
   /**
+   * Returns the viewport of a scroll group.
+   * @param scroll The scroll group role.
+   * @return The viewport in the group's local space.
+   */
+  Rect get_scroll_viewport(const ScrollGroup& scroll);
+
+  /**
    * Returns the transform rendered from a node's local space to its
    * parent's: a reference's resolved transform, an artboard's translation to
    * its frame, otherwise the header's transform. Throws std::out_of_range if

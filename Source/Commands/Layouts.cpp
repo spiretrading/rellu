@@ -1311,6 +1311,14 @@ namespace {
         break;
       }
     }
+    auto& contents = is_own ? record->m_children : source->m_children;
+    if(!bounds && type != BoundsType::DRAW && !contents.empty()) {
+      if(is_scrolled) {
+        bounds = get_scroll_viewport(*group->m_scroll_group);
+      } else if(is_framed) {
+        bounds = Rect();
+      }
+    }
     if(is_scrolled && bounds) {
       return matrix.map(get_scroll_frame(*group->m_scroll_group, *bounds));
     } else if(group && group->m_repeat_grid && bounds) {

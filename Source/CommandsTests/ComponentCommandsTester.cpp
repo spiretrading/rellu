@@ -15641,6 +15641,78 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("stack_item_with_all_contents_hidden") {
+    for(auto is_grid : {false, true}) {
+      CAPTURE(is_grid);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto list = NodeId();
+      auto child = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        list = transaction.append(card, make_header("List"), Group());
+        transaction.append(list, make_header("Last", make_translation(0, 70)),
+          make_rectangle_shape(50, 20));
+        auto payload = Group();
+        if(!is_grid) {
+          payload.m_scroll_group =
+            ScrollGroup(ScrollDirection::VERTICAL, Size(20, 20));
+        }
+        auto box = transaction.append(
+          list, make_header("Box", make_translation(0, 40)), payload);
+        child = transaction.append(
+          box, make_header("Child"), make_rectangle_shape(20, 20));
+        transaction.append(
+          list, make_header("First"), make_rectangle_shape(50, 30));
+        transaction.append(card, make_header("Mark", make_translation(200, 0)),
+          make_rectangle_shape(30, 13));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      if(is_grid) {
+        history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{child}));
+      }
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{list}, Orientation::VERTICAL, estimate_text_bounds));
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 300, 0);
+      auto get_place = [&] (const NodeId& root) {
+        auto& stack = document.get(root).m_children.front();
+        return get_transform(
+          document, document.get(stack).m_children.front()).m_ty;
+      };
+      auto get_height = [&] (const NodeId& root) {
+        return document.get(
+          root).get_group()->m_component_instance->m_size.m_height;
+      };
+      auto place = get_place(card);
+      auto height = get_height(card);
+      auto first = document.get(list).m_children.back();
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{child}, false));
+      REQUIRE(get_place(card) == doctest::Approx(place));
+      REQUIRE(get_place(copy) == doctest::Approx(place));
+      REQUIRE(get_height(card) == doctest::Approx(height));
+      REQUIRE(get_height(copy) == doctest::Approx(height));
+      auto bounds = *get_world_bounds(document, first);
+      history.execute(make_bounds_command(document, first,
+        Rect(bounds.m_x, bounds.m_y, 50, 45), estimate_text_bounds));
+      REQUIRE(get_place(card) == doctest::Approx(place + 15));
+      REQUIRE(get_place(copy) == doctest::Approx(place + 15));
+      history.execute(std::make_unique<SetVisibilityCommand>(
+        std::vector{child}, true));
+      REQUIRE(get_place(card) == doctest::Approx(place + 15));
+      while(history.undo()) {}
+      while(history.redo()) {}
+      REQUIRE(get_place(copy) == doctest::Approx(place + 15));
+    }
+  }
+
   TEST_CASE("item_moved_across_stack_beside_hidden_item") {
     auto document = Document();
     auto parts = build_parts(document);
