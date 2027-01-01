@@ -1508,6 +1508,61 @@ TEST_SUITE("Layouts") {
     require_stacks({90, 50, 0}, 110);
   }
 
+  TEST_CASE("many_nested_repeat_grids") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header("Group"), Group());
+    transaction.append(
+      group, make_header("Left"), make_rectangle_shape(20, 20));
+    transaction.append(group, make_header("Right", make_translation(20, 0)),
+      make_rectangle_shape(20, 20));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto repeat = [&] (const NodeId& id, Size size) {
+      auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{id}))).get_grid();
+      history.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, size));
+      return grid;
+    };
+    auto inner = repeat(group, Size(150, 20));
+    auto count = document.get(inner).m_children.size();
+    auto outer = repeat(inner, Size(2000, 20));
+    REQUIRE(count > 1);
+    REQUIRE(document.get(outer).m_children.size() > 8);
+    auto find_grid = [&] (NodeId id) {
+      while(!document.get(id).get_group()->m_repeat_grid) {
+        id = document.get(id).m_children.front();
+      }
+      return id;
+    };
+    auto require_width = [&] (double width) {
+      for(auto& cell : document.get(outer).m_children) {
+        auto grid = find_grid(cell);
+        REQUIRE(document.get(grid).m_children.size() == count);
+        REQUIRE(document.get(grid).get_group()->m_repeat_grid->
+          m_cell_size == Size(width, 20));
+      }
+    };
+    require_width(40);
+    auto item = document.get(
+      find_grid(document.get(outer).m_children[2])).m_children[1];
+    while(document.get(item).get_group()) {
+      item = document.get(item).m_children.back();
+    }
+    for(auto i = 1; i != 4; ++i) {
+      history.merge(std::make_unique<TranslateCommand>(
+        std::vector{item}, Point(5, 0), "Move"));
+      require_width(40 + 5 * i);
+    }
+    REQUIRE(history.undo());
+    require_width(40);
+    REQUIRE(history.redo());
+    require_width(55);
+  }
+
   TEST_CASE("padding_background_gain") {
     auto document = Document();
     auto transaction = Transaction(document);

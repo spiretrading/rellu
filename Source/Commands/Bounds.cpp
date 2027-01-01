@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <execution>
@@ -879,6 +880,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
   constexpr auto MINIMUM_COUNT = std::size_t(8);
   constexpr auto CHUNK_COUNT = std::size_t(32);
   constexpr auto MAXIMUM_CHUNK = std::size_t(16);
+  constexpr auto SERIAL_TIME = std::chrono::microseconds(50);
   if(count < MINIMUM_COUNT) {
     for(auto i = std::size_t(0); i != count; ++i) {
       measure(i, measurer);
@@ -886,6 +888,18 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
     return;
   }
   auto bounds = SharedBounds(document);
+  auto first = std::size_t(0);
+  {
+    auto memo = BoundsMemo(document, bounds);
+    auto end = std::chrono::steady_clock::now() + SERIAL_TIME;
+    while(first != count && std::chrono::steady_clock::now() < end) {
+      measure(first, measurer);
+      ++first;
+    }
+  }
+  if(first == count) {
+    return;
+  }
   auto mutex = std::mutex();
   auto error = std::exception_ptr();
   auto run = [&] (std::size_t count, auto measure_chunk) {
@@ -910,7 +924,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
   };
   auto texts = std::unordered_map<const Text*, Rect>();
   auto remaining = std::vector<std::size_t>();
-  run(count, [&] (auto start, auto end) {
+  run(count - first, [&] (auto start, auto end) {
     auto found = std::vector<const Text*>();
     auto collector = TextMeasurer([&] (const auto& text) {
       found.push_back(&text);
@@ -918,7 +932,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
     });
     auto memo = std::optional<BoundsMemo>();
     memo.emplace(document, bounds);
-    for(auto i = start; i != end; ++i) {
+    for(auto i = first + start; i != first + end; ++i) {
       measure(i, collector);
       if(!found.empty()) {
         memo.emplace(document, bounds);
