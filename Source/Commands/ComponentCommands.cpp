@@ -18,6 +18,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/ResponsiveResize.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Localization/Localization.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -1684,10 +1685,12 @@ void MakeComponentCommand::apply(
     m_main = renew(document, transaction, nodes.front());
     m_placed.push_back(m_main);
   } else {
-    if(constraints) {
-      auto header = document.get(nodes.front()).m_header;
-      header.m_constraints.m_is_custom = false;
-      transaction.replace_header(std::move(header));
+    for(auto& id : nodes) {
+      if(document.get(id).m_header.m_constraints.m_is_custom) {
+        auto header = document.get(id).m_header;
+        header.m_constraints.m_is_custom = false;
+        transaction.replace_header(std::move(header));
+      }
     }
     auto group = GroupCommand(std::move(nodes), name);
     if(m_container) {
@@ -1751,6 +1754,16 @@ void MakeComponentCommand::apply(
   auto group = *document.get(m_main).get_group();
   group.m_component_instance = std::move(role);
   transaction.replace_payload(m_main, std::move(group));
+  record_constraints(document, transaction, m_main, m_measurer);
+  for(auto& [id, source] : mapping) {
+    auto& constraints = document.get(id).m_header.m_constraints;
+    if(id != m_main &&
+        document.get(source).m_header.m_constraints != constraints) {
+      auto header = document.get(source).m_header;
+      header.m_constraints = constraints;
+      transaction.replace_header(std::move(header));
+    }
+  }
   if(is_nested) {
     auto moved = std::vector<NodeId>();
     collect(document, m_main, moved);
@@ -2753,6 +2766,22 @@ namespace {
     transaction.replace_payload(parent, std::move(payload));
   }
 
+  void clear_custom_constraints(
+      const Document& document, Transaction& transaction, const NodeId& id) {
+    if(document.get(id).m_header.m_constraints.m_is_custom) {
+      auto header = document.get(id).m_header;
+      header.m_constraints.m_is_custom = false;
+      transaction.replace_header(std::move(header));
+    }
+    if(get_instance_role(document.get(id))) {
+      return;
+    }
+    auto children = document.get(id).m_children;
+    for(auto& child : children) {
+      clear_custom_constraints(document, transaction, child);
+    }
+  }
+
   NodeId convert_instance(const Document& document, Transaction& transaction,
       const NodeId& id, std::unordered_set<NodeId>& removed) {
     auto role = *get_instance_role(document.get(id));
@@ -2770,6 +2799,9 @@ namespace {
     auto group = *node.get_group();
     group.m_component_instance = std::nullopt;
     transaction.replace_payload(id, std::move(group));
+    for(auto& child : node.m_children) {
+      clear_custom_constraints(document, transaction, child);
+    }
     if(node.m_children.size() == 1 &&
         is_container(document.get(node.m_children.front()))) {
       auto child = node.m_children.front();
@@ -2782,7 +2814,6 @@ namespace {
         header.m_name = old.m_name;
         header.m_has_custom_name = true;
       }
-      header.m_constraints.m_is_custom = false;
       transaction.move(child, node.m_parent, get_index(document, id));
       transaction.replace_header(std::move(header));
       for(auto interaction : document.get_prototype().m_interactions) {

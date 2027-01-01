@@ -1771,6 +1771,7 @@ TEST_SUITE("ComponentCommands") {
     auto copy =
       add_instance(history, component, parts.m_artboard, 200, 100);
     auto before = take_snapshot(document);
+    auto cell_constraints = get_constraints(inner);
     auto grid = repeat(inner);
     auto fixed = Constraints();
     fixed.m_is_custom = true;
@@ -1788,12 +1789,136 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_constraints(base) == stretched);
     REQUIRE(get_constraints(document.get(copy).m_children[1]) == stretched);
     auto cell = document.get(grid).m_children.front();
-    REQUIRE(get_constraints(cell) == Constraints());
+    REQUIRE(get_constraints(cell) == cell_constraints);
     auto nested = repeat(document.get(cell).m_children.front());
     REQUIRE(get_constraints(nested) == Constraints());
     REQUIRE(history.undo());
     REQUIRE(history.undo());
     REQUIRE(take_snapshot(document) == before);
+  }
+
+  TEST_CASE("constraints_of_layers_added_to_component") {
+    struct Board {
+      NodeId m_artboard;
+      NodeId m_main;
+      NodeId m_mark;
+      NodeId m_tag;
+      NodeId m_badge;
+      NodeId m_loose;
+      NodeId m_copy;
+      ComponentId m_other;
+    };
+    using Edit = std::function<std::unique_ptr<Command> (const Board& board)>;
+    auto edits = std::vector<Edit>();
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<InsertNodeCommand>("Draw", board.m_main,
+        make_header("Drawn", make_translation(70, 46)),
+        make_rectangle_shape(40, 20));
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<DuplicateCommand>(std::vector{board.m_tag});
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<ReparentCommand>(
+        std::vector{board.m_loose}, board.m_main, 2);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<GroupCommand>(
+        std::vector{board.m_tag, board.m_badge});
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<MaskCommand>(
+        std::vector{board.m_tag, board.m_badge}, board.m_badge);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<BooleanCommand>(
+        std::vector{board.m_tag, board.m_badge}, CompoundOperation::UNION);
+    });
+    edits.push_back([] (const auto& board) {
+      return std::make_unique<InsertInstanceCommand>(
+        board.m_other, board.m_main, make_translation(80, 40));
+    });
+    auto pinned = Constraints();
+    pinned.m_is_custom = true;
+    pinned.m_left = true;
+    pinned.m_top = true;
+    pinned.m_width = true;
+    pinned.m_height = true;
+    for(auto& edit : edits) {
+      auto document = Document();
+      auto board = Board();
+      board.m_artboard = build_parts(document).m_artboard;
+      auto other = document.get(board.m_artboard).m_children.front();
+      {
+        auto transaction = Transaction(document);
+        board.m_main = transaction.append(board.m_artboard,
+          make_header("Main", make_translation(20, 100)), Group());
+        transaction.append(
+          board.m_main, make_header("Bed"), make_rectangle_shape(200, 100));
+        board.m_mark = transaction.append(board.m_main,
+          make_header("Mark", make_translation(10, 10)),
+          make_rectangle_shape(40, 30));
+        board.m_tag = transaction.append(board.m_main,
+          make_header("Tag", make_translation(140, 10)),
+          make_rectangle_shape(40, 20));
+        board.m_badge = transaction.append(board.m_main,
+          make_header("Badge", make_translation(160, 20)),
+          make_rectangle_shape(30, 20));
+        board.m_loose = transaction.append(board.m_artboard,
+          make_header("Loose", make_translation(100, 140)),
+          make_rectangle_shape(40, 20));
+        transaction.commit();
+      }
+      auto history = History(document);
+      board.m_other = make_component(history, other);
+      auto component = make_component(history, board.m_main);
+      auto get_constraints = [&] (const NodeId& id) {
+        return resolve_node(document, id).m_header.m_constraints;
+      };
+      auto get_layers = [&] (const NodeId& root) {
+        auto layers = std::vector<NodeId>();
+        document.get_nodes().for_each([&] (const auto& node) {
+          if(node.get_id() != root &&
+              is_ancestor(document, root, node.get_id())) {
+            layers.push_back(node.get_id());
+          }
+        });
+        return layers;
+      };
+      REQUIRE(get_constraints(board.m_mark) == pinned);
+      auto master = document.get_resources().m_components.at(
+        component).m_master;
+      REQUIRE(get_constraints(document.get(master).m_children[1]) == pinned);
+      {
+        auto transaction = Transaction(document);
+        for(auto& id : get_layers(board.m_artboard)) {
+          auto header = document.get(id).m_header;
+          header.m_constraints = Constraints();
+          transaction.replace_header(header);
+        }
+        for(auto& id : get_layers(master)) {
+          auto header = document.get(id).m_header;
+          header.m_constraints = Constraints();
+          transaction.replace_header(header);
+        }
+        transaction.commit();
+      }
+      board.m_copy =
+        add_instance(history, component, board.m_artboard, 200, 200);
+      auto before = take_snapshot(document);
+      history.execute(edit(board));
+      REQUIRE(get_constraints(board.m_mark) == pinned);
+      REQUIRE(get_constraints(
+        document.get(board.m_copy).m_children[1]) == pinned);
+      for(auto& id : get_layers(board.m_main)) {
+        REQUIRE(get_constraints(id).m_is_custom);
+      }
+      auto after = take_snapshot(document);
+      REQUIRE(history.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(history.redo());
+      REQUIRE(take_snapshot(document) == after);
+    }
   }
 
   TEST_CASE("undone_gesture_sizes") {
@@ -2072,8 +2197,14 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(main.m_header.m_name == "Logo");
     REQUIRE(main.m_header.m_has_custom_name);
     REQUIRE(main.m_header.m_constraints.m_is_custom);
-    REQUIRE(!document.get(parts.m_rectangle).m_header.m_constraints.
-      m_is_custom);
+    auto stretched = Constraints();
+    stretched.m_is_custom = true;
+    stretched.m_left = true;
+    stretched.m_right = true;
+    stretched.m_top = true;
+    stretched.m_bottom = true;
+    REQUIRE(document.get(parts.m_rectangle).m_header.m_constraints ==
+      stretched);
     REQUIRE(get_role(document, made.get_main()).m_is_name_inherited);
     auto& component =
       document.get_resources().m_components.at(made.get_component());
@@ -7364,12 +7495,15 @@ TEST_SUITE("ComponentCommands") {
       return get_world_bounds(document, layers[1])->m_x -
         get_world_bounds(document, layers[2])->m_x;
     };
-    auto width = get_world_bounds(
-      document, document.get_children(tag)[1])->m_width;
-    REQUIRE(get_offset(tag) == doctest::Approx(10));
-    REQUIRE(get_offset(plain) == doctest::Approx(10));
-    REQUIRE(get_offset(wide) ==
-      doctest::Approx(10 * (110 - width) / (40 - width)));
+    auto get_width = [&] (const NodeId& id, int index) {
+      return get_world_bounds(
+        document, document.get_children(id)[index])->m_width;
+    };
+    for(auto& id : {tag, plain, wide}) {
+      REQUIRE(get_offset(id) == doctest::Approx(10));
+    }
+    REQUIRE(get_width(wide, 0) == doctest::Approx(get_width(tag, 0) + 70));
+    REQUIRE(get_width(wide, 1) == doctest::Approx(get_width(tag, 1) + 70));
     require_xd_form(document);
     history.undo();
     REQUIRE(take_snapshot(document) == before);
@@ -7533,7 +7667,7 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(*get_world_bounds(document, copy) == place);
     REQUIRE(get_icon(nested) == nested_place);
     REQUIRE(
-      get_world_bounds(document, nested)->get_size() == Size(119, 32));
+      get_world_bounds(document, nested)->get_size() == Size(119.5, 32));
   }
 
   TEST_CASE("duplicated_layer_keeps_record_of_own_changes") {

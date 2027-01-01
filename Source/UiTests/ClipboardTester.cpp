@@ -76,6 +76,12 @@ namespace {
     transaction.commit();
   }
 
+  NodeHeader make_placed_header(std::string name, double x, double y) {
+    auto header = make_header(std::move(name));
+    header.m_transform = make_translation(x, y);
+    return header;
+  }
+
   PasteTarget make_target(
       std::vector<NodeId> selection, std::optional<Rect> view) {
     auto target = PasteTarget();
@@ -456,6 +462,53 @@ TEST_SUITE("Clipboard") {
     }
     std::ranges::sort(masters);
     REQUIRE(std::ranges::adjacent_find(masters) == masters.end());
+  }
+
+  TEST_CASE("constraints_of_paste_into_main") {
+    auto document = Document();
+    auto board = add_artboard(document, "Board", Rect(0, 0, 400, 400));
+    auto group = NodeId();
+    auto mark = NodeId();
+    auto loose = NodeId();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(board, make_header("Card"), Group());
+      transaction.append(
+        group, make_header("Bed"), make_rectangle_shape(200, 100));
+      mark = transaction.append(group,
+        make_placed_header("Mark", 10, 10), make_rectangle_shape(40, 30));
+      loose = transaction.append(board,
+        make_placed_header("Loose", 20, 200), make_rectangle_shape(40, 20));
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto command = editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{group}));
+    auto main = static_cast<const MakeComponentCommand&>(*command).get_main();
+    {
+      auto transaction = Transaction(document);
+      for(auto& id : document.get(main).m_children) {
+        auto header = document.get(id).m_header;
+        header.m_constraints = Constraints();
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+    }
+    auto clipboard = Clipboard();
+    REQUIRE(clipboard.copy(document, {loose}));
+    auto target = make_target(std::vector{loose}, std::nullopt);
+    target.m_container = main;
+    REQUIRE(editor.execute(clipboard.make_paste_command(target)));
+    auto pasted = editor.get_selection().get_nodes().front();
+    REQUIRE(document.get(pasted).m_parent == main);
+    REQUIRE(document.get(pasted).m_header.m_constraints.m_is_custom);
+    auto pinned = Constraints();
+    pinned.m_is_custom = true;
+    pinned.m_left = true;
+    pinned.m_top = true;
+    pinned.m_width = true;
+    pinned.m_height = true;
+    REQUIRE(document.get(mark).m_header.m_constraints == pinned);
   }
 
   TEST_CASE("paste_into_stack_of_main") {
