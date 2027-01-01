@@ -9254,6 +9254,9 @@ namespace {
         if(!is_changed && is_set(mask, ChangeMask::TRANSFORM)) {
           note_kept(id, source);
         }
+        if(is_set(mask, ChangeMask::ROLES) && !is_emptied) {
+          is_changed = follow_grid(context, id, source) || is_changed;
+        }
         if(is_set(mask, ChangeMask::CHILDREN) && !is_emptied) {
           is_changed = sync_structure(context, id, source) || is_changed;
         }
@@ -10668,6 +10671,13 @@ namespace {
           !is_inside && values && !(id == moved && find_stack_axis(id)) &&
             has_own_layout(context, id, *values);
         if(id == moved && is_placed) {
+          index_unchanged();
+          auto former = find_former(source);
+          if(former && m_document->find(former->m_parent) &&
+              find_former(m_document->get(source).m_parent) && is_near(
+                find_former_transform(id), find_former_transform(source))) {
+            set_place(id, values->m_header.m_transform);
+          }
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {
@@ -11400,11 +11410,58 @@ namespace {
         return m_former_cells;
       }
 
+      bool follow_grid(
+          const Context& context, const NodeId& id, const NodeId& source) {
+        auto group = m_document->get(id).get_group();
+        auto source_group = m_document->get(source).get_group();
+        if(!group || !group->m_repeat_grid || group->m_repeat_grid == (
+            source_group ? source_group->m_repeat_grid : std::nullopt) ||
+            m_document->get(id).m_children.empty() ||
+            !has_any(get_overridden(context, id), STRUCTURE_PROPERTIES)) {
+          return false;
+        }
+        auto cells = find_former_cells(source);
+        if(!cells) {
+          return false;
+        }
+        auto& former = *cells->m_former->get_group()->m_repeat_grid;
+        auto& current = *source_group->m_repeat_grid;
+        auto grid = *group->m_repeat_grid;
+        if(grid.m_cell_size != former.m_cell_size ||
+            grid.m_cell_size != current.m_cell_size) {
+          return false;
+        }
+        if(grid.m_column_count == former.m_column_count &&
+            is_near(grid.m_column_spacing, former.m_column_spacing) &&
+            is_near(grid.m_size.m_width, former.m_size.m_width)) {
+          grid.m_column_spacing = current.m_column_spacing;
+          grid.m_size.m_width = current.m_size.m_width;
+        }
+        if(grid.m_row_count == former.m_row_count &&
+            is_near(grid.m_row_spacing, former.m_row_spacing) &&
+            is_near(grid.m_size.m_height, former.m_size.m_height)) {
+          grid.m_row_spacing = current.m_row_spacing;
+          grid.m_size.m_height = current.m_size.m_height;
+        }
+        if(grid == *group->m_repeat_grid) {
+          return false;
+        }
+        auto payload = *group;
+        auto size = grid.m_size;
+        payload.m_repeat_grid->m_column_spacing = grid.m_column_spacing;
+        payload.m_repeat_grid->m_row_spacing = grid.m_row_spacing;
+        m_transaction->replace_payload(id, std::move(payload));
+        ResizeRepeatGridCommand(id, size).apply(*m_document, *m_transaction);
+        invalidate(context);
+        record_structure(context, id, source);
+        return true;
+      }
+
       std::size_t find_own_capacity(const Context& context, const NodeId& id,
           const NodeId& source) {
         auto group = m_document->get(id).get_group();
-        if(!group || !group->m_repeat_grid || !contains(
-            get_overridden(context, id), "repeatGridStructure")) {
+        if(!group || !group->m_repeat_grid ||
+            !has_any(get_overridden(context, id), STRUCTURE_PROPERTIES)) {
           return std::numeric_limits<std::size_t>::max();
         }
         auto cells = find_former_cells(source);

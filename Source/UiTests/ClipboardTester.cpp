@@ -2366,8 +2366,8 @@ TEST_SUITE("Clipboard") {
       auto header = make_header("List");
       header.m_transform = make_translation(100, 100);
       stack = transaction.append(artboard, header, Group());
-      for(auto [name, y, height] : {std::tuple("Bottom", 60, 20),
-          std::tuple("Middle", 45, 20), std::tuple("Top", 30, 40)}) {
+      for(auto [name, y, height] : {std::tuple("Bottom", 90, 20),
+          std::tuple("Middle", 70, 20), std::tuple("Top", 30, 40)}) {
         auto item = make_header(name);
         item.m_transform = make_translation(0, y);
         items.push_back(transaction.append(
@@ -2379,6 +2379,8 @@ TEST_SUITE("Clipboard") {
     auto editor = Editor(document);
     editor.execute(std::make_unique<SetStackCommand>(
       std::vector{stack}, Orientation::VERTICAL, estimate_text_bounds));
+    editor.execute(std::make_unique<SetStackSpacingCommand>(
+      stack, items[2], -25, estimate_text_bounds));
     auto& spacing = document.get(stack).get_group()->m_stack->m_spacing;
     REQUIRE(spacing.at(items[2]) == -25);
     auto selection = std::vector{items[2], items[0]};
