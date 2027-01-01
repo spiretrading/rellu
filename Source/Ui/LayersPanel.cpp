@@ -467,6 +467,22 @@ namespace {
       }
   };
 
+  QModelIndexList get_selected_rows(const QItemSelectionModel& selection) {
+    auto rows = QModelIndexList();
+    auto& model = *selection.model();
+    for(auto& range : selection.selection()) {
+      auto parent = range.parent();
+      for(auto i = range.top(); i <= range.bottom(); ++i) {
+        auto row = model.index(i, LayersModel::NAME, parent);
+        if(model.flags(row).testFlags(
+            Qt::ItemIsSelectable | Qt::ItemIsEnabled)) {
+          rows.push_back(row);
+        }
+      }
+    }
+    return rows;
+  }
+
   class ResultsModel : public QAbstractProxyModel {
     public:
       struct Row {
@@ -1169,7 +1185,7 @@ void LayersPanel::on_result_selection() {
     current = QModelIndex();
   }
   auto nodes = std::vector<NodeId>();
-  for(auto& row : model->selectedRows(LayersModel::NAME)) {
+  for(auto& row : get_selected_rows(*model)) {
     if(auto id = m_model->get_id(m_results_model->mapToSource(row));
         !id.is_nil()) {
       nodes.push_back(id);
@@ -1437,8 +1453,7 @@ void LayersPanel::on_change(const ChangeSet& changes) {
     return;
   }
   auto shown = std::unordered_set<NodeId>();
-  for(auto& row :
-      m_view->selectionModel()->selectedRows(LayersModel::NAME)) {
+  for(auto& row : get_selected_rows(*m_view->selectionModel())) {
     if(auto id = m_model->get_id(row); id != LayersModel::PASTEBOARD) {
       shown.insert(id);
     }
@@ -1463,7 +1478,7 @@ void LayersPanel::on_selection() {
   }
   if(m_editor) {
     auto nodes = std::vector<NodeId>();
-    for(auto& row : model->selectedRows(LayersModel::NAME)) {
+    for(auto& row : get_selected_rows(*model)) {
       if(auto id = m_model->get_id(row); id != LayersModel::PASTEBOARD) {
         nodes.push_back(id);
       }
@@ -1498,7 +1513,7 @@ void LayersPanel::on_selection() {
   if(current.isValid()) {
     on_current(current);
   } else {
-    auto rows = model->selectedRows(LayersModel::NAME);
+    auto rows = get_selected_rows(*model);
     on_current(rows.isEmpty() ? QModelIndex() : rows.front());
   }
 }

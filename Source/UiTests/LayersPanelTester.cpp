@@ -47,17 +47,18 @@ namespace {
     }
   };
 
-  void click(QTreeView& view, const QModelIndex& index, bool is_icon) {
+  void click(QTreeView& view, const QModelIndex& index, bool is_icon,
+      Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     auto rect = view.visualRect(index);
     auto point = QPointF(is_icon ? rect.left() + 4 : rect.center().x(),
       rect.center().y());
     auto press = QMouseEvent(QEvent::MouseButtonPress, point,
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
-      Qt::NoModifier);
+      modifiers);
     QCoreApplication::sendEvent(view.viewport(), &press);
     auto release = QMouseEvent(QEvent::MouseButtonRelease, point,
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
-      Qt::NoModifier);
+      modifiers);
     QCoreApplication::sendEvent(view.viewport(), &release);
   }
 
@@ -475,6 +476,49 @@ TEST_SUITE("LayersPanel") {
     rows.select(range,
       QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     REQUIRE(selection.get_nodes() == std::vector{ids.m_ellipse, ids.m_card});
+  }
+
+  TEST_CASE("deselected_row") {
+    auto document = Document();
+    auto layers = std::vector<std::vector<NodeId>>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 3; ++i) {
+        auto group =
+          transaction.append(root, make_header("Group"), Group());
+        layers.emplace_back();
+        for(auto j = 0; j != 3; ++j) {
+          layers.back().push_back(transaction.append(
+            group, make_header("Layer"), make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& selection = editor.get_selection();
+    auto nodes = std::vector<NodeId>();
+    for(auto& group : layers) {
+      nodes.insert(nodes.end(), group.begin(), group.end());
+    }
+    selection.select(nodes);
+    auto& view = panel.get_view();
+    auto& model = panel.get_model();
+    click(view, model.find(layers[1][1]), false, Qt::ControlModifier);
+    std::erase(nodes, layers[1][1]);
+    REQUIRE(selection.get_nodes() == nodes);
+    REQUIRE(view.selectionModel()->selectedIndexes().size() ==
+      LayersModel::COLUMN_COUNT * static_cast<int>(nodes.size()));
+    for(auto& node : nodes) {
+      REQUIRE(view.selectionModel()->isSelected(model.find(node)));
+    }
   }
 
   TEST_CASE("search") {
