@@ -37,6 +37,7 @@ using namespace Rellu;
 namespace {
   constexpr auto TOLERANCE = 1e-6;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
+  constexpr auto MINIMUM_BACKGROUND_SIZE = 1.0;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto MAXIMUM_REPEAT_LINES = 800;
@@ -112,6 +113,7 @@ namespace {
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
     bool m_is_copied = false;
+    bool m_has_lead = false;
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
     NodeId m_kept;
@@ -460,10 +462,26 @@ namespace {
       auto right = before.get_right() + content.get_right() - old.get_right();
       auto bottom =
         before.get_bottom() + content.get_bottom() - old.get_bottom();
-      target = Rect(left, top, right - left, bottom - top);
+      auto width = old.m_width + padding.m_left + padding.m_right;
+      auto height = old.m_height + padding.m_top + padding.m_bottom;
+      if(width >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_x = left;
+        target.m_width = right - left;
+      }
+      if(height >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_y = top;
+        target.m_height = bottom - top;
+      }
     }
     auto current = measure_child(document, background, *context.m_measurer);
-    if(!current || is_near(*current, target)) {
+    if(!current) {
+      return;
+    }
+    target.m_width = std::max(
+      target.m_width, std::min(current->m_width, MINIMUM_BACKGROUND_SIZE));
+    target.m_height = std::max(
+      target.m_height, std::min(current->m_height, MINIMUM_BACKGROUND_SIZE));
+    if(is_near(*current, target)) {
       return;
     }
     if(document.get(background).get_reference() &&
@@ -832,6 +850,9 @@ namespace {
         for(auto& item : baseline->m_order) {
           auto value = get_start(baseline->m_bounds.at(item));
           start = start ? std::min(*start, value) : value;
+          if(item == items.front() && item == baseline->m_order.front()) {
+            break;
+          }
         }
         if(start) {
           *start -= plan.m_shift;
@@ -899,6 +920,16 @@ namespace {
           (get_start(old_previous) + get_extent(old_previous));
       };
       auto position = start.value_or(get_start(bounds.at(items.front())));
+      if(plan.m_has_lead) {
+        auto offset = 0.0;
+        auto lead = 0.0;
+        for(auto i = std::size_t(1); i != items.size(); ++i) {
+          offset += get_extent(bounds.at(items[i - 1])) +
+            get_gap(items[i - 1], items[i]);
+          lead = std::max(lead, -offset);
+        }
+        position += lead;
+      }
       for(auto i = std::size_t(0); i != items.size(); ++i) {
         auto& item = items[i];
         auto& rect = bounds.at(item);
@@ -5450,6 +5481,7 @@ namespace {
             plan.m_is_copied = true;
             plan.m_moved.clear();
           }
+          plan.m_has_lead = !plan.m_baseline;
           arrange_stack(context, id, plan);
           if(is_hidden) {
             keep_places(context, originals, options, sources, entry, id,
