@@ -10666,6 +10666,13 @@ namespace {
           !is_inside && values && !(id == moved && find_stack_axis(id)) &&
             has_own_layout(context, id, *values);
         if(id == moved && is_placed) {
+          index_unchanged();
+          auto former = find_former(source);
+          if(former && m_document->find(former->m_parent) &&
+              find_former(m_document->get(source).m_parent) && is_near(
+                find_former_transform(id), find_former_transform(source))) {
+            set_place(id, values->m_header.m_transform);
+          }
           m_kept_places.insert(id);
         }
         if(values && !is_placed) {

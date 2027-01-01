@@ -8931,6 +8931,47 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_places() == stacked);
   }
 
+  TEST_CASE("layer_of_own_width_moved_out_of_group") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto tab = NodeId();
+    auto box = NodeId();
+    auto line = NodeId();
+    {
+      auto transaction = Transaction(document);
+      tab = transaction.append(parts.m_artboard,
+        make_header("Tab", make_translation(20, 100)), Group());
+      box = transaction.append(
+        tab, make_header("Box", make_translation(-15, 0)), Group());
+      transaction.append(box, make_header("Plate", make_translation(15, 0)),
+        make_rectangle_shape(50, 28));
+      line = transaction.append(box,
+        make_header("Line", make_translation(23, 26)),
+        make_rectangle_shape(34, 2));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, tab);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto find_item = [&] {
+      return find_copy(
+        document, copy, get_master_node(document, tab, line));
+    };
+    edit(history, find_item(), make_bounds_command(document, find_item(),
+      Rect(0, 0, 42, 2), estimate_text_bounds));
+    auto place = *get_world_bounds(document, find_item());
+    REQUIRE(place == Rect(208, 126, 42, 2));
+    auto transform = get_transform(document, find_item());
+    history.execute(
+      std::make_unique<ReparentCommand>(std::vector{line}, tab, 1));
+    REQUIRE(document.get(find_item()).m_parent == copy);
+    REQUIRE(*get_world_bounds(document, find_item()) == place);
+    REQUIRE(history.undo());
+    REQUIRE(*get_world_bounds(document, find_item()) == place);
+    REQUIRE(get_transform(document, find_item()) == transform);
+  }
+
   TEST_CASE("margin_overrides") {
     auto document = Document();
     auto group = NodeId();
