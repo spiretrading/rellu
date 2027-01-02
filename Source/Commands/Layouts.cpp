@@ -3905,8 +3905,13 @@ namespace {
     return true;
   }
 
-  std::optional<CellEdit> find_direct_edit(
-      Context& context, const Analysis& analysis, const NodeId& source) {
+  std::optional<CellEdit> find_direct_edit(Context& context,
+      const Analysis& analysis, const Originals& originals,
+      const NodeId& source) {
+    auto group = context.m_document->get(source).get_group();
+    if(group && is_new_layout(context, originals, source, *group)) {
+      return std::nullopt;
+    }
     auto edit = CellEdit();
     if(!add_edits(context, analysis, source, 0, 0, 0, edit)) {
       return std::nullopt;
@@ -4157,7 +4162,7 @@ namespace {
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     auto is_grid = is_repeat_grid_shown(document, source);
-    auto edit = find_direct_edit(context, analysis, source);
+    auto edit = find_direct_edit(context, analysis, originals, source);
     auto unfitted = std::vector<std::pair<NodeId, OriginalCell>>();
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
