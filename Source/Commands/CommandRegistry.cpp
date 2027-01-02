@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -27,6 +28,44 @@ namespace {
     std::erase_if(nodes, [&] (const auto& id) {
       return is_tree_root(document, id);
     });
+    return nodes;
+  }
+
+  std::vector<NodeId> get_whole_mains(
+      const Document& document, const std::vector<NodeId>& targets) {
+    if(targets.size() < 2) {
+      return targets;
+    }
+    auto for_each_main = [&] (const NodeId& id, auto action) {
+      auto instance = find_instance(document, id);
+      while(!instance.is_nil()) {
+        auto& node = document.get(instance);
+        if(get_instance_role(node)->m_is_main) {
+          action(instance);
+        }
+        instance = find_instance(document, node.m_parent);
+      }
+    };
+    auto counts = std::unordered_map<NodeId, std::size_t>();
+    for(auto& id : targets) {
+      for_each_main(id, [&] (const auto& main) { ++counts[main]; });
+    }
+    if(counts.empty()) {
+      return targets;
+    }
+    auto visited = std::unordered_set<NodeId>();
+    auto nodes = std::vector<NodeId>();
+    for(auto& id : targets) {
+      auto node = id;
+      for_each_main(id, [&] (const auto& main) {
+        if(counts[main] != targets.size()) {
+          node = main;
+        }
+      });
+      if(visited.insert(node).second) {
+        nodes.push_back(node);
+      }
+    }
     return nodes;
   }
 
@@ -196,7 +235,7 @@ std::unique_ptr<Command> CommandRegistry::make(std::string_view name,
     throw std::out_of_range("Unknown command: " + std::string(name));
   }
   auto& [factory, scope] = entry->second;
-  if(scope == CommandScope::EDITABLE) {
+  if(scope == CommandScope::EDITABLE || scope == CommandScope::WHOLE_MAINS) {
     if(m_editable.m_document != &document ||
         m_editable.m_version != document.get_version() ||
         m_editable.m_targets != targets) {
@@ -204,6 +243,13 @@ std::unique_ptr<Command> CommandRegistry::make(std::string_view name,
       m_editable.m_version = document.get_version();
       m_editable.m_targets = targets;
       m_editable.m_nodes = get_editable(document, targets);
+      m_editable.m_whole.reset();
+    }
+    if(scope == CommandScope::WHOLE_MAINS) {
+      if(!m_editable.m_whole) {
+        m_editable.m_whole = get_whole_mains(document, m_editable.m_nodes);
+      }
+      return factory(document, *m_editable.m_whole);
     }
     return factory(document, m_editable.m_nodes);
   } else if(scope == CommandScope::UNLOCKED_CONTAINERS) {
@@ -222,7 +268,7 @@ void Rellu::add_standard_commands(
   registry.add("edit.duplicate", make_duplicate);
   registry.add("object.mask", [=] (const auto& document, const auto& targets) {
     return make_mask_command(document, targets, measurer);
-  }, CommandScope::EDITABLE);
+  }, CommandScope::WHOLE_MAINS);
   registry.add("object.stack.make_background",
     [=] (const auto& document, const auto& targets) {
       return make_stack_background_command(document, targets, false, measurer);
@@ -231,7 +277,8 @@ void Rellu::add_standard_commands(
     [=] (const auto& document, const auto& targets) {
       return make_stack_background_command(document, targets, true, measurer);
     }, CommandScope::UNLOCKED_CONTAINERS);
-  registry.add("object.group", make_group_factory(measurer));
+  registry.add("object.group", make_group_factory(measurer),
+    CommandScope::WHOLE_MAINS);
   registry.add("object.ungroup",
     [=] (const auto& document, const auto& targets) {
       return make_ungroup(document, targets, measurer);
