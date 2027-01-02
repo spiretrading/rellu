@@ -9417,6 +9417,60 @@ namespace {
         return margins;
       }
 
+      bool order_own_items(const Context& context, const NodeId& id,
+          const NodeId& source, const Stack& stack) {
+        auto is_vertical = stack.m_orientation == Orientation::VERTICAL;
+        auto items = std::vector(m_document->get(id).m_children);
+        if(stack.m_has_background && !items.empty()) {
+          items.erase(items.begin());
+        }
+        std::ranges::reverse(items);
+        auto intervals =
+          std::unordered_map<NodeId, std::pair<double, double>>();
+        for(auto& item : items) {
+          auto shown = resolve(*m_document, item);
+          auto bounds = measure_item(item);
+          if(bounds && shown && shown->m_header.m_is_visible) {
+            intervals.emplace(item, is_vertical ?
+              std::pair(bounds->get_top(), bounds->get_bottom()) :
+              std::pair(bounds->get_left(), bounds->get_right()));
+          }
+        }
+        auto is_before = [&] (const auto& left, const auto& right) {
+          return left.second < right.first ||
+            is_near(left.second, right.first);
+        };
+        auto count = m_document->get(id).m_children.size();
+        auto is_changed = false;
+        for(auto& item : std::vector(items) | std::views::reverse) {
+          auto interval = intervals.find(item);
+          if(interval == intervals.end() ||
+              is_arranged_alike(context, item, source)) {
+            continue;
+          }
+          auto index = static_cast<std::size_t>(
+            std::ranges::find(items, item) - items.begin());
+          auto position = index;
+          for(auto i = index + 1; i != items.size(); ++i) {
+            auto next = intervals.find(items[i]);
+            if(next == intervals.end()) {
+              continue;
+            } else if(!is_before(next->second, interval->second)) {
+              break;
+            }
+            position = i;
+          }
+          if(position == index) {
+            continue;
+          }
+          std::rotate(items.begin() + index, items.begin() + index + 1,
+            items.begin() + position + 1);
+          m_transaction->move(item, id, count - position - 1);
+          is_changed = true;
+        }
+        return is_changed;
+      }
+
       bool is_made_stack(const NodeId& source) {
         auto former = find_unchanged(source);
         auto former_group = former ? former->get_group() : nullptr;
@@ -9513,6 +9567,9 @@ namespace {
             stack.m_has_background = false;
             properties.push_back(BACKGROUND_PROPERTY);
           }
+        }
+        if(order_own_items(context, id, source, stack)) {
+          m_sources.push_back(Event(id, ChangeMask::CHILDREN));
         }
         auto margins = measure_margins(id, stack);
         if(properties.empty() && margins.empty()) {
@@ -10500,7 +10557,7 @@ namespace {
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
         auto axis = find_stack_axis(id);
-        if(!axis) {
+        if(!axis || is_inserted(id)) {
           return transform;
         }
         auto current = get_transform(*m_document, id);
