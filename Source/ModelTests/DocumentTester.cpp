@@ -91,6 +91,43 @@ TEST_SUITE("Document") {
     REQUIRE(!document.get_modified_since(count + 1));
   }
 
+  TEST_CASE("structure_count") {
+    auto document = Document();
+    auto count = document.get_structure_count();
+    auto is_changed = [&] {
+      auto previous = count;
+      count = document.get_structure_count();
+      return count != previous;
+    };
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header("Group"), Group());
+    REQUIRE(is_changed());
+    auto first = transaction.append(
+      group, make_header("First"), make_rectangle_shape(10, 20));
+    transaction.append(
+      group, make_header("Second"), make_rectangle_shape(10, 20));
+    REQUIRE(is_changed());
+    transaction.move(first, group, 1);
+    REQUIRE(is_changed());
+    transaction.move(first, NodeId(), 0);
+    REQUIRE(is_changed());
+    auto tree = transaction.insert_root(make_header("Tree"), Group());
+    REQUIRE(is_changed());
+    transaction.remove(tree);
+    REQUIRE(is_changed());
+    auto header = document.get(first).m_header;
+    header.m_transform = make_translation(5, 5);
+    transaction.replace_header(header);
+    REQUIRE(!is_changed());
+    transaction.commit();
+    REQUIRE(!is_changed());
+    document.undo();
+    REQUIRE(is_changed());
+    document.redo();
+    REQUIRE(is_changed());
+  }
+
   TEST_CASE("forgotten_modifications") {
     auto document = Document();
     auto id = NodeId();

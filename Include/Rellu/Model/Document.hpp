@@ -124,6 +124,12 @@ namespace Rellu {
       std::optional<std::span<const NodeId>> get_modified_since(
         std::uint64_t count) const;
 
+      /**
+       * Returns a number that changes whenever a node is added, removed,
+       * moved or reordered, or a change is undone, redone or rolled back.
+       */
+      std::uint64_t get_structure_count() const;
+
       /** Returns <code>true</code> iff there is a change to undo. */
       bool can_undo() const;
 
@@ -229,6 +235,7 @@ namespace Rellu {
       std::uint64_t m_version;
       std::vector<NodeId> m_modifications;
       std::uint64_t m_modification_base;
+      std::uint64_t m_structure_count;
       bool m_is_publishing;
       bool m_has_transaction;
 

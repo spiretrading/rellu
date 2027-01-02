@@ -14,6 +14,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Command.hpp"
 #include "Rellu/Commands/Compounds.hpp"
+#include "Rellu/Commands/InstanceIndex.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/Signal.hpp"
 #include "Rellu/Geometry/Point.hpp"
@@ -294,6 +295,7 @@ namespace Rellu {
       std::vector<NodeId> m_placed;
       std::unordered_set<NodeId> m_unedited_mains;
       BoundsCache m_bounds_cache;
+      InstanceIndex m_instance_index;
       std::size_t m_hold;
       std::optional<Point> m_pointer;
       SettleProvider m_settle_provider;

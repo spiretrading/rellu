@@ -66,6 +66,7 @@ Document::Document()
     m_transactions(0),
     m_version(0),
     m_modification_base(0),
+    m_structure_count(0),
     m_is_publishing(false),
     m_has_transaction(false) {}
 
@@ -131,6 +132,10 @@ std::optional<std::span<const NodeId>> Document::get_modified_since(
   }
   return std::span<const NodeId>(m_modifications).subspan(
     static_cast<std::size_t>(count - m_modification_base));
+}
+
+std::uint64_t Document::get_structure_count() const {
+  return m_structure_count;
 }
 
 bool Document::can_undo() const {
@@ -246,6 +251,7 @@ void Document::modify(const NodeId& id) {
 
 void Document::swap(Revision& revision) {
   ++m_version;
+  ++m_structure_count;
   revision.clear_index();
   for(auto& entry : revision.m_nodes) {
     modify(entry.first);
