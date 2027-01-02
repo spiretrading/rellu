@@ -918,10 +918,14 @@ LayersPanel::LayersPanel(QWidget* parent)
       if(m_is_synchronizing || m_model->is_updating()) {
         return;
       }
+      auto is_selected = m_results->selectionModel()->isSelected(current);
+      if(current.isValid() && !is_selected) {
+        return;
+      }
+      auto source = QPersistentModelIndex(
+        m_results_model->mapToSource(current));
       on_result_selection();
-      auto source = m_results_model->mapToSource(current);
-      if(m_activation_handler && source.isValid() &&
-          m_results->selectionModel()->isSelected(current)) {
+      if(m_activation_handler && source.isValid() && is_selected) {
         m_activation_handler(m_model->get_id(source));
       }
     });

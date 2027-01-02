@@ -701,6 +701,40 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(results.selectionModel()->selectedRows().size() == 600);
   }
 
+  TEST_CASE("search_result_click") {
+    auto document = Document();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 100; ++i) {
+        layers.push_back(transaction.append(
+          root, make_header("Layer"), make_rectangle_shape(10, 10)));
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 400);
+    panel.show();
+    panel.set_search("layer");
+    QCoreApplication::processEvents();
+    auto& selection = editor.get_selection();
+    selection.select(
+      std::vector{layers[97], layers[99], layers[95]}, layers[97]);
+    auto& results = panel.get_results();
+    auto& model = *results.model();
+    auto row = model.index(model.rowCount() - 3, LayersModel::NAME);
+    results.scrollTo(row);
+    click(results, row, false);
+    REQUIRE(selection.get_nodes() == std::vector{layers[2]});
+    REQUIRE(panel.get_current() == layers[2]);
+  }
+
   TEST_CASE("search") {
     auto document = Document();
     auto ids = build_test_document(document);
