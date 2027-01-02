@@ -826,10 +826,9 @@ namespace {
       plan.m_margins->m_initial != entries || desired != children ||
       plan.m_margins->m_had_background != stack.m_has_background;
     for(auto i = std::size_t(0); i != items.size(); ++i) {
-      if(i + 1 == items.size()) {
-        if(!is_restructured) {
-          continue;
-        }
+      if(i + 1 == items.size() && !is_restructured) {
+        continue;
+      } else if(items[i] == entries.back()) {
         spacing.erase(items[i]);
         if(set_property_overridden(document, *context.m_transaction, items[i],
             MARGIN_PROPERTY, false)) {

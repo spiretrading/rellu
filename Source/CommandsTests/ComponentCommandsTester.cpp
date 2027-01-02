@@ -8894,6 +8894,49 @@ TEST_SUITE("ComponentCommands") {
       Rect(last_place.m_x, last_place.m_y, 10, 10));
   }
 
+  TEST_CASE("gap_kept_by_grid_before_hidden_last_item") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto middle = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(40, 40)), Group());
+      last = transaction.append(row,
+        make_header("Last", make_translation(53, 0)),
+        make_rectangle_shape(20, 20));
+      middle = transaction.append(row,
+        make_header("Middle", make_translation(30, 0)),
+        make_rectangle_shape(20, 20));
+      transaction.append(row, make_header("First"),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, row);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 40);
+    history.execute(
+      std::make_unique<SetVisibilityCommand>(std::vector{last}, false));
+    require_undoable(
+      history, std::make_unique<RepeatGridCommand>(std::vector{middle}));
+    edit(history, last,
+      std::make_unique<SetVisibilityCommand>(std::vector{last}, true));
+    for(auto& stack : {row, copy}) {
+      auto start = get_world_bounds(document, stack)->m_x;
+      auto& children = document.get(stack).m_children;
+      REQUIRE(children.size() == 3);
+      REQUIRE(
+        get_world_bounds(document, children[1])->m_x == start + 30);
+      REQUIRE(
+        get_world_bounds(document, children[0])->m_x == start + 53);
+    }
+  }
+
   TEST_CASE("nested_copy_keeps_padding") {
     auto document = Document();
     auto parts = build_parts(document);
