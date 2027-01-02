@@ -3906,6 +3906,49 @@ namespace {
         m_is_following_layouts = true;
       }
 
+      void keep_backgrounds(const ChangeSet& changes, const ChangeSet& edits) {
+        auto mask = ChangeMask::TRANSFORM | ChangeMask::GEOMETRY;
+        auto changed = IdSet();
+        for(auto& change : changes.m_modified) {
+          if(is_set(change.m_mask, mask)) {
+            changed.insert(change.m_id);
+          }
+        }
+        auto backgrounds = std::unordered_map<NodeId, bool>();
+        for(auto& edit : edits.m_modified) {
+          if(!is_set(edit.m_mask, mask)) {
+            continue;
+          }
+          auto background = find_background_around(edit.m_id);
+          if(background.is_nil()) {
+            continue;
+          }
+          if(!backgrounds.contains(background)) {
+            auto mirrored = find_mirrored_cells(background);
+            auto is_kept = !std::ranges::all_of(mirrored,
+              [&] (const auto& id) {
+                return has_changed_layer(id, changed);
+              });
+            for(auto& id : mirrored) {
+              backgrounds.emplace(id, is_kept);
+            }
+          }
+          if(!backgrounds.at(background)) {
+            continue;
+          }
+          for(auto& dependent : get_dependents(find_tree(edit.m_id))) {
+            for(auto& copy :
+                get_materialized_copies(dependent, edit.m_id)) {
+              if(changed.contains(copy) && is_in_own_padding(copy) &&
+                  !has_same_place(edit.m_id, copy)) {
+                m_kept_layers.insert(copy);
+              }
+            }
+          }
+        }
+        m_materialized_inverses.clear();
+      }
+
       void run(const ChangeSet& changes, const TextMeasurer& measurer,
           const std::unordered_set<NodeId>& unedited) {
         m_measurer = &measurer;
@@ -4546,6 +4589,7 @@ namespace {
       std::unordered_map<NodeId, bool> m_arranged_stacks;
       std::unordered_set<NodeId> m_changed_trees;
       std::unordered_set<NodeId> m_kept_places;
+      IdSet m_kept_layers;
       std::unordered_map<NodeId, std::unordered_map<NodeId, Names>>
         m_recorded_cells;
       std::optional<Context> m_stored;
@@ -9419,6 +9463,11 @@ namespace {
           mask = mask & static_cast<ChangeMask>(
             ~static_cast<std::uint32_t>(ChangeMask::TRANSFORM));
         }
+        if(m_kept_layers.contains(id)) {
+          mask = mask & static_cast<ChangeMask>(
+            ~static_cast<std::uint32_t>(
+              ChangeMask::TRANSFORM | ChangeMask::GEOMETRY));
+        }
         if(is_set(mask, ChangeMask::ROLES)) {
           resize_unlinked(context, id, source);
           node = m_document->find(id);
@@ -10560,6 +10609,85 @@ namespace {
           group->m_padding->m_is_content_aware &&
           group->m_padding->m_has_background &&
           parent->m_children.size() > 1 && parent->m_children.front() == id;
+      }
+
+      NodeId find_background_around(const NodeId& id) const {
+        auto node = m_document->find(id);
+        for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+          node = m_document->find(node->m_parent);
+          if(!node || !node->get_group() ||
+              node->get_group()->m_repeat_grid) {
+            return NodeId();
+          }
+          if(is_background(node->get_id())) {
+            return node->get_id();
+          }
+        }
+        return NodeId();
+      }
+
+      std::vector<NodeId> find_mirrored_cells(const NodeId& id) const {
+        auto path = std::vector<std::optional<std::size_t>>();
+        auto length = std::size_t(0);
+        auto root = id;
+        auto node = m_document->find(id);
+        for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+          auto parent = m_document->find(node->m_parent);
+          if(!parent) {
+            break;
+          }
+          auto group = parent->get_group();
+          if(group && group->m_repeat_grid) {
+            path.push_back(std::nullopt);
+            length = path.size();
+            root = parent->get_id();
+          } else {
+            path.push_back(
+              std::ranges::find(parent->m_children, node->get_id()) -
+                parent->m_children.begin());
+          }
+          node = parent;
+        }
+        path.resize(length);
+        auto mirrored = std::vector{root};
+        for(auto& index : path | std::views::reverse) {
+          auto layers = std::vector<NodeId>();
+          for(auto& layer : mirrored) {
+            auto& children = m_document->get(layer).m_children;
+            if(!index) {
+              layers.insert(layers.end(), children.begin(), children.end());
+            } else if(*index < children.size()) {
+              layers.push_back(children[*index]);
+            }
+          }
+          mirrored = std::move(layers);
+        }
+        return mirrored;
+      }
+
+      bool has_changed_layer(const NodeId& id, const IdSet& changed) const {
+        return changed.contains(id) || std::ranges::any_of(
+          m_document->get(id).m_children, [&] (const auto& child) {
+            return has_changed_layer(child, changed);
+          });
+      }
+
+      bool is_in_own_padding(const NodeId& id) const {
+        auto background = find_background_around(id);
+        return !background.is_nil() && !m_document->get(
+          m_document->get(background).m_parent).get_reference();
+      }
+
+      bool has_same_place(const NodeId& left, const NodeId& right) const {
+        auto first = resolve(*m_document, left);
+        auto second = resolve(*m_document, right);
+        if(!first || !second || get_transform(*m_document, left) !=
+            get_transform(*m_document, right)) {
+          return false;
+        }
+        auto shape = first->get_shape();
+        auto other = second->get_shape();
+        return !shape || !other || shape->m_geometry == other->m_geometry;
       }
 
       bool was_background(const NodeId& id) {
@@ -13877,6 +14005,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     auto refresh = Refresh(document, &transaction);
     refresh.keep_own_paddings(is_padding_followed);
     refresh.follow_layouts();
+    refresh.keep_backgrounds(changes, repeated);
     refresh.run(repeated, measurer, std::unordered_set<NodeId>());
     padded.insert(refresh.get_padded().begin(), refresh.get_padded().end());
     refresh.record_structures(restructured);
