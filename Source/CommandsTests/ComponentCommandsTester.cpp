@@ -15749,8 +15749,11 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("repeat_grid_within_cells_resized_in_copy_and_main") {
-    for(auto index : {0, 1}) {
+    for(auto variant : {0, 1, 2, 3}) {
+      auto index = variant % 2;
+      auto is_stored = variant / 2 != 0;
       CAPTURE(index);
+      CAPTURE(is_stored);
       auto document = Document();
       auto parts = build_parts(document);
       auto row = NodeId();
@@ -15791,8 +15794,19 @@ TEST_SUITE("ComponentCommands") {
       history.execute(make_instance_edit(document, std::vector{grid},
         std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 40))));
       require_xd_form(document);
-      history.execute(std::make_unique<ResizeRepeatGridCommand>(
-        get_grids(row)[index], Size(100, 100)));
+      if(is_stored) {
+        auto state = static_cast<const AddStateCommand&>(*history.execute(
+          std::make_unique<AddStateCommand>(
+            component, "Hover State", StateKind::HOVER))).get_state();
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{row}, component));
+        history.execute(std::make_unique<SetInstanceStateCommand>(
+          std::vector{copy}, state));
+        require_xd_form(document);
+      }
+      grid = get_grids(row)[index];
+      history.execute(make_instance_edit(document, std::vector{grid},
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(100, 100))));
       require_xd_form(document);
       history.undo();
       require_xd_form(document);

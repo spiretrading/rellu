@@ -5319,7 +5319,8 @@ namespace {
         auto layers = std::unordered_map<NodeId, std::vector<NodeId>>();
         auto sync_map = get_sync_map(context);
         if(!sync_map || recorded.empty() ||
-            context.m_kind != ContextKind::INSTANCE) {
+            context.m_kind != ContextKind::INSTANCE &&
+            context.m_kind != ContextKind::COPY) {
           return layers;
         }
         for(auto& entry : recorded) {
@@ -5340,10 +5341,10 @@ namespace {
       void detach_duplicates(const Context& context,
           const std::vector<std::pair<NodeId, NodeId>>& recorded) {
         auto layers = find_duplicates(context, recorded);
-        auto& overrides = get_instance_role(
-          m_document->get(context.m_root))->m_overrides;
-        auto added = std::unordered_set<NodeId>(
-          overrides.m_added.begin(), overrides.m_added.end());
+        auto added = std::unordered_set<NodeId>();
+        if(auto overrides = get_overrides(context)) {
+          added.insert(overrides->m_added.begin(), overrides->m_added.end());
+        }
         auto is_added = [&] (const NodeId& id) {
           for(auto node = m_document->find(id);
               node && node->get_id() != context.m_root;
