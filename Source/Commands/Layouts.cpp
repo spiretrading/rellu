@@ -87,6 +87,7 @@ namespace {
     const std::unordered_set<ComponentId>* m_components = nullptr;
     bool m_is_followed = false;
     std::unordered_map<NodeId, bool>* m_grids = nullptr;
+    const std::unordered_set<NodeId>* m_restructured = nullptr;
   };
 
   struct Baseline {
@@ -4136,6 +4137,7 @@ namespace {
       auto cells = document.get(grid).m_children;
       for(auto i = std::size_t(0); i != cells.size(); ++i) {
         if(cells[i] != source &&
+            !context.m_restructured->contains(cells[i]) &&
             is_repeat_grid_shown(document, cells[i]) == is_grid) {
           auto is_nested = grid != id && i == index;
           if(!edit || !copy_edit(context, analysis, originals, *edit,
@@ -5553,6 +5555,7 @@ namespace {
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
     context.m_grids = &grids;
+    context.m_restructured = &options.m_restructured;
     auto sources = EditedSources(document, options.m_edited);
     try {
       for(auto& id : cleared) {

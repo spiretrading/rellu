@@ -13,6 +13,8 @@
 using namespace Rellu;
 
 namespace {
+  const auto MAXIMUM_DEPTH = 8;
+
   bool is_in_main_or_grid(const Document& document, const NodeId& id) {
     auto node = document.find(id);
     auto payload = node ? node->get_group() : nullptr;
@@ -26,6 +28,70 @@ namespace {
       }
     }
     return false;
+  }
+
+  bool has_own_cells(const Document& document, const Node& grid) {
+    for(auto node = &grid; node; node = document.find(node->m_parent)) {
+      auto role = get_instance_role(*node);
+      if(role && std::ranges::any_of(role->m_overrides.m_added,
+          [&] (const auto& id) {
+            auto layer = document.find(id);
+            return layer && layer->m_parent == grid.get_id();
+          })) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void keep_changes_beside_own_cells(
+      const Document& document, ChangeSet& changes) {
+    auto grids = std::unordered_map<NodeId, bool>();
+    auto is_apart = [&] (const NodeId& id) {
+      auto node = document.find(id);
+      while(node && !node->m_parent.is_nil()) {
+        node = document.find(node->m_parent);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_repeat_grid) {
+          continue;
+        }
+        auto [entry, is_added] = grids.try_emplace(node->get_id(), false);
+        if(is_added) {
+          entry->second = has_own_cells(document, *node);
+        }
+        if(entry->second) {
+          return false;
+        }
+      }
+      return true;
+    };
+    std::erase_if(changes.m_inserted, is_apart);
+    std::erase_if(changes.m_moved, is_apart);
+    std::erase_if(changes.m_modified, [&] (const auto& change) {
+      return is_apart(change.m_id);
+    });
+  }
+
+  void add_restructured_cells(const Document& document,
+      const ChangeSet& changes, std::unordered_set<NodeId>& cells) {
+    auto add = [&] (const NodeId& id) {
+      auto node = document.find(id);
+      while(node && !node->m_parent.is_nil()) {
+        auto parent = document.find(node->m_parent);
+        auto group = parent ? parent->get_group() : nullptr;
+        if(group && group->m_repeat_grid) {
+          cells.insert(node->get_id());
+        }
+        node = parent;
+      }
+    };
+    std::ranges::for_each(changes.m_inserted, add);
+    std::ranges::for_each(changes.m_moved, add);
+    for(auto& change : changes.m_modified) {
+      if(is_set(change.m_mask, ChangeMask::CHILDREN)) {
+        add(change.m_id);
+      }
+    }
   }
 
   class Guard {
@@ -673,9 +739,13 @@ void History::synchronize() {
   m_signal();
 }
 
-void History::follow_component_layouts(
-    ChangeSet& laid_out, const std::unordered_set<NodeId>& stacks) {
+void History::follow_component_layouts(ChangeSet& laid_out,
+    const std::unordered_set<NodeId>& stacks, const ChangeSet& changes,
+    int depth) {
   m_changes = ChangeSet();
+  auto inserted = laid_out.m_inserted.size();
+  auto moved = laid_out.m_moved.size();
+  auto modified = laid_out.m_modified.size();
   auto padded = std::unordered_set<NodeId>();
   auto fitted = std::unordered_set<NodeId>();
   if(!refresh_component_layouts(*m_document, laid_out, m_layout.m_measurer,
@@ -684,6 +754,19 @@ void History::follow_component_layouts(
     return;
   }
   auto pushed = ChangeSet();
+  pushed.m_inserted.assign(
+    laid_out.m_inserted.begin() + inserted, laid_out.m_inserted.end());
+  pushed.m_moved.assign(
+    laid_out.m_moved.begin() + moved, laid_out.m_moved.end());
+  pushed.m_modified.assign(
+    laid_out.m_modified.begin() + modified, laid_out.m_modified.end());
+  keep_changes_beside_own_cells(*m_document, pushed);
+  auto is_beside_own_cells = !pushed.m_inserted.empty() ||
+    !pushed.m_moved.empty() || !pushed.m_modified.empty();
+  if(is_beside_own_cells) {
+    add_restructured_cells(*m_document, changes, m_layout.m_restructured);
+    add_restructured_cells(*m_document, laid_out, m_layout.m_restructured);
+  }
   for(auto& change : std::exchange(m_changes, ChangeSet()).m_modified) {
     if(is_set(change.m_mask, ChangeMask::ROLES) &&
         !is_in_main_or_grid(*m_document, change.m_id)) {
@@ -701,12 +784,22 @@ void History::follow_component_layouts(
   padded.merge(fitted);
   m_layout.m_padded = std::move(padded);
   auto ignored = std::unordered_set<NodeId>();
-  auto is_laid_out = !pushed.m_modified.empty() &&
+  auto is_laid_out =
     refresh_layouts(*m_document, pushed, m_layout, ignored, m_grids);
+  m_layout.m_restructured.clear();
   m_layout.m_padded.clear();
   if(is_laid_out) {
     auto again = std::exchange(m_changes, ChangeSet());
     refresh_compounds(*m_document, again, m_filter, m_outliner);
+    if(is_beside_own_cells) {
+      refresh_sync_maps(*m_document, again);
+      if(depth != MAXIMUM_DEPTH) {
+        auto previous = changes;
+        append(previous, laid_out);
+        follow_component_layouts(
+          again, std::unordered_set<NodeId>(), previous, depth + 1);
+      }
+    }
     append(laid_out, again);
   }
 }
@@ -778,7 +871,7 @@ bool History::refresh(bool is_merged) {
       return false;
     }
     refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-    follow_component_layouts(laid_out, stacks);
+    follow_component_layouts(laid_out, stacks, changes);
     append(changes, laid_out);
   }
   m_changes = ChangeSet();
@@ -813,7 +906,7 @@ bool History::refresh(bool is_merged) {
         return false;
       }
       refresh_compounds(*m_document, laid_out, m_filter, m_outliner);
-      follow_component_layouts(laid_out, stacks);
+      follow_component_layouts(laid_out, stacks, changes);
       append(changes, laid_out);
     }
     m_changes = ChangeSet();

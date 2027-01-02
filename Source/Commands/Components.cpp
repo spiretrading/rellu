@@ -13735,6 +13735,15 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   return true;
 }
 
+bool Rellu::refresh_sync_maps(Document& document, ChangeSet& changes) {
+  if(changes.m_inserted.empty() && changes.m_moved.empty()) {
+    return false;
+  }
+  return append(changes, amend(document, [&] (auto& transaction) {
+    Refresh(document, &transaction).conform(changes);
+  }));
+}
+
 bool Rellu::refresh_resized_instances(Document& document, ChangeSet& changes,
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     bool is_merged) {
