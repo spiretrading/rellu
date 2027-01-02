@@ -746,7 +746,7 @@ bool SelectionHandles::press(ToolContext& context, const PointerEvent& event) {
   }
   if(auto grab = find_grab(context, position)) {
     m_cursor = *hover(context, position);
-    m_nodes = get_movable_nodes(context);
+    m_nodes = get_movable(context);
     m_box = *get_box(context);
     m_handle = grab->m_handle;
     m_is_scroll_drag =
@@ -856,7 +856,7 @@ void SelectionHandles::cancel(ToolContext& context) {
 
 bool SelectionHandles::fit_text(ToolContext& context, Point position) {
   auto& document = context.get_document();
-  auto nodes = get_movable_nodes(context);
+  auto nodes = get_movable(context);
   if(nodes.size() != 1 ||
       context.get_editor().get_selection().get_nodes().size() != 1 ||
       !is_area_text(document, nodes.front())) {
@@ -972,7 +972,7 @@ void SelectionHandles::draw(const ToolContext& context,
   }
   if(m_cached_box) {
     draw_box(
-      context, *m_cached_box, overlay, !get_movable_nodes(context).empty());
+      context, *m_cached_box, overlay, !get_movable(context).empty());
     if(auto instance = find_selected_instance(context)) {
       auto corners = to_view(view, m_cached_box->get_corners());
       if(distance(corners[0], corners[1]) >= COMPONENT_BADGE_SIDE ||
@@ -1049,14 +1049,12 @@ void SelectionHandles::update_cache(const ToolContext& context) const {
   if(m_revision == context.get_revision() && m_cached_nodes == nodes) {
     return;
   }
-  if(m_revision != context.get_revision()) {
-    m_bounds_cache.clear();
-  }
   m_revision = context.get_revision();
   m_cached_nodes = nodes;
+  m_movable_nodes = get_movable_nodes(context);
   auto& document = context.get_document();
   auto& measurer = context.get_text_measurer();
-  auto memo = BoundsMemo(document, m_bounds_cache);
+  auto memo = BoundsMemo(document, context.get_bounds_cache(), measurer);
   m_cached_box = get_selection_box(document, nodes, measurer);
   m_is_overflowing =
     nodes.size() == 1 && has_hidden_lines(document, nodes.front());
@@ -1073,9 +1071,15 @@ void SelectionHandles::update_cache(const ToolContext& context) const {
   }
 }
 
+const std::vector<NodeId>& SelectionHandles::get_movable(
+    const ToolContext& context) const {
+  update_cache(context);
+  return m_movable_nodes;
+}
+
 bool SelectionHandles::is_locked_selection(const ToolContext& context) const {
   auto& nodes = context.get_editor().get_selection().get_nodes();
-  return !nodes.empty() && get_movable_nodes(context).empty() &&
+  return !nodes.empty() && get_movable(context).empty() &&
     std::any_of(nodes.begin(), nodes.end(), [&] (const auto& id) {
       return is_locked_node(context.get_document(), id);
     });
@@ -1134,7 +1138,7 @@ SelectionHandles::Hover SelectionHandles::find_hover(
 
 HandleLayout SelectionHandles::get_layout(
     const ToolContext& context, const SelectionBox& box) const {
-  return get_handle_layout(context.get_document(), get_movable_nodes(context),
+  return get_handle_layout(context.get_document(), get_movable(context),
     get_size(to_view(context.get_view(), box.get_corners())),
     context.get_zoom(), m_scroll_handle);
 }
@@ -1142,7 +1146,7 @@ HandleLayout SelectionHandles::get_layout(
 std::optional<HandleHit> SelectionHandles::find_grab(
     const ToolContext& context, Point position) const {
   auto box = get_box(context);
-  if(!box || get_movable_nodes(context).empty() ||
+  if(!box || get_movable(context).empty() ||
       get_line_handles(context)) {
     return std::nullopt;
   }
@@ -1155,7 +1159,7 @@ std::optional<SelectionHandles::RadiusHandles>
     SelectionHandles::get_radius_handles(const ToolContext& context) const {
   auto& document = context.get_document();
   auto& nodes = context.get_editor().get_selection().get_nodes();
-  if(nodes.size() != 1 || get_movable_nodes(context).size() != 1) {
+  if(nodes.size() != 1 || get_movable(context).size() != 1) {
     return std::nullopt;
   }
   auto node = document.find(nodes.front());
@@ -1241,7 +1245,7 @@ std::optional<SelectionHandles::PolygonHandles>
     SelectionHandles::get_polygon_handles(const ToolContext& context) const {
   auto& document = context.get_document();
   auto& nodes = context.get_editor().get_selection().get_nodes();
-  if(nodes.size() != 1 || get_movable_nodes(context).size() != 1) {
+  if(nodes.size() != 1 || get_movable(context).size() != 1) {
     return std::nullopt;
   }
   auto node = document.find(nodes.front());
@@ -1508,7 +1512,7 @@ std::optional<SelectionHandles::LineHandles>
     SelectionHandles::get_line_handles(const ToolContext& context) const {
   auto& document = context.get_document();
   auto& nodes = context.get_editor().get_selection().get_nodes();
-  if(nodes.size() != 1 || get_movable_nodes(context).size() != 1) {
+  if(nodes.size() != 1 || get_movable(context).size() != 1) {
     return std::nullopt;
   }
   auto node = document.find(nodes.front());

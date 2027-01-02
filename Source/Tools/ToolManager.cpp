@@ -271,6 +271,8 @@ CanvasOverlay ToolManager::draw() {
   auto overlay = CanvasOverlay();
   auto highlights = std::unordered_set<NodeId>();
   auto& document = m_editor->get_document();
+  auto memo = BoundsMemo(
+    document, m_context.get_bounds_cache(), m_context.get_text_measurer());
   for(auto& id : m_editor->get_selection().get_nodes()) {
     if(auto node = document.find(id); node && node->get_artboard()) {
       highlights.insert(id);

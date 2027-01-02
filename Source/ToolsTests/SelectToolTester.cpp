@@ -8,6 +8,7 @@
 #include "Rellu/Commands/CornerRadiusCommands.hpp"
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
+#include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -2942,6 +2943,77 @@ TEST_SUITE("SelectTool") {
     REQUIRE(slots.front().m_y == doctest::Approx(120));
     tools.release(make_event(Point(150, 130), Qt::LeftButton, Qt::NoButton,
       Qt::NoModifier));
+  }
+
+  TEST_CASE("selection_measured_once") {
+    for(auto is_multiple : {false, true}) {
+      CAPTURE(is_multiple);
+      auto document = Document();
+      auto board = build_board(document);
+      auto text = NodeId();
+      {
+        auto transaction = Transaction(document);
+        for(auto i = 0; i != 3; ++i) {
+          auto group =
+            transaction.append(board.m_group, make_header("Row"), Group());
+          text = transaction.append(
+            group, make_header("Label"), make_text(u"Label"));
+        }
+        transaction.commit();
+      }
+      auto count = 0;
+      auto editor = Editor(document);
+      auto tools = ToolManager(editor, [&] (const auto& text) {
+        ++count;
+        return Rect(0, 0, 200, 30);
+      });
+      tools.set_view(Matrix(), 1, Size(1000, 800));
+      auto nodes = std::vector{board.m_group};
+      if(is_multiple) {
+        nodes.push_back(board.m_rectangle);
+      }
+      editor.get_selection().select(nodes);
+      tools.draw();
+      editor.execute(std::make_unique<SetOpacityCommand>(nodes, 0.75));
+      tools.draw();
+      count = 0;
+      editor.execute(std::make_unique<SetOpacityCommand>(nodes, 0.5));
+      tools.draw();
+      REQUIRE(count == 0);
+      editor.execute(
+        std::make_unique<SetOpacityCommand>(std::vector{text}, 0.5));
+      tools.draw();
+      REQUIRE(count == nodes.size());
+      if(!is_multiple) {
+        count = 0;
+        auto centers = get_handle_centers(tools.draw());
+        type(tools, Qt::Key_Right);
+        for(auto& center : centers) {
+          center.m_x += 1;
+        }
+        REQUIRE(get_handle_centers(tools.draw()) == centers);
+      }
+      auto get_bottom = [&] {
+        return std::ranges::max(
+          get_handle_centers(tools.draw()), {}, &Point::m_y).m_y;
+      };
+      auto bottom = get_bottom();
+      tools.get_context().set_text_measurer([] (const auto& text) {
+        return Rect(0, 0, 200, 190);
+      });
+      REQUIRE(get_bottom() > bottom);
+      auto header = document.get(board.m_group).m_header;
+      header.m_is_locked = true;
+      auto transaction = Transaction(document);
+      transaction.replace_header(header);
+      if(is_multiple) {
+        header = document.get(board.m_rectangle).m_header;
+        header.m_is_locked = true;
+        transaction.replace_header(header);
+      }
+      transaction.commit();
+      REQUIRE(get_handle_centers(tools.draw()).empty());
+    }
   }
 
   TEST_CASE("repeat_grid_cells") {

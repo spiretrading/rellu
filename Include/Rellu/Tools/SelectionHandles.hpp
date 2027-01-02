@@ -355,12 +355,13 @@ namespace Rellu {
       ToolCursor m_cursor;
       mutable std::optional<std::uint64_t> m_revision;
       mutable std::vector<NodeId> m_cached_nodes;
-      mutable BoundsCache m_bounds_cache;
+      mutable std::vector<NodeId> m_movable_nodes;
       mutable std::optional<SelectionBox> m_cached_box;
       mutable bool m_is_overflowing;
       mutable std::vector<SelectionBox> m_cached_outlines;
 
       void update_cache(const ToolContext& context) const;
+      const std::vector<NodeId>& get_movable(const ToolContext& context) const;
       void record_constraints(const ToolContext& context);
       void draw_constraints(
         const ToolContext& context, CanvasOverlay& overlay) const;

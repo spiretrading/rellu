@@ -91,6 +91,12 @@ namespace Rellu {
        */
       void set_text_measurer(TextMeasurer measurer);
 
+      /**
+       * Returns the bounds the tools measured with the function measuring
+       * text, to use again until the nodes they cover are modified.
+       */
+      BoundsCache& get_bounds_cache() const;
+
       /** Returns the locale written in rich text copied from text. */
       const RichTextLocale& get_rich_text_locale() const;
 
@@ -371,6 +377,7 @@ namespace Rellu {
       NodeId m_handed_path;
       std::vector<AnchorIndex> m_handed_anchors;
       std::uint64_t m_revision;
+      mutable BoundsCache m_bounds_cache;
       GuideSettings m_guide_settings;
       GridSettings m_grid_settings;
       std::optional<GuideReference> m_dragged_guide;
