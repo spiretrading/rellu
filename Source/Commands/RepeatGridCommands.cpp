@@ -920,7 +920,7 @@ void Rellu::add_repeat_grid_commands(
       return nullptr;
     }
     return std::make_unique<RepeatGridCommand>(std::move(nodes), measurer);
-  });
+  }, CommandScope::WHOLE_MAINS);
 }
 
 TextSeriesCommand::TextSeriesCommand(
