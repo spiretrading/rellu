@@ -3838,6 +3838,11 @@ namespace {
     auto is_changed = std::exchange(context.m_is_changed, false);
     synchronize_children(
       context, analysis, originals, sync, source, target, 0);
+    if(auto group = document.get(source).get_group();
+        group && is_new_layout(context, originals, source, *group)) {
+      copy_changes(context, analysis, originals, source, target,
+        ChangeMask::ROLES, is_nested);
+    }
     for(auto& displaced : sync.m_displaced) {
       auto node = document.find(displaced.first);
       if(node && node->m_parent == displaced.second) {

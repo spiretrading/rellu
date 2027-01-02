@@ -7,6 +7,7 @@
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
+#include "Rellu/Commands/StackCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/StyleCommands.hpp"
 #include "Rellu/Commands/TextCommands.hpp"
@@ -1429,6 +1430,53 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(!document.get(copy).m_header.m_has_custom_name);
     REQUIRE(document.get(copy).m_header.m_name == "C");
     REQUIRE(document.get(edited).m_header.m_name == "Label");
+  }
+
+  TEST_CASE("layout_of_cell") {
+    auto document = Document();
+    auto board = build_board(document);
+    {
+      auto transaction = Transaction(document);
+      transaction.append(board.m_group,
+        make_header("Dot", make_translation(10, 10)),
+        make_rectangle_shape(6, 6));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+      std::make_unique<RepeatGridCommand>(
+        std::vector{board.m_group}))).get_grid();
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(130, 30)));
+    auto require_layouts = [&] (bool has_padding, bool has_stack) {
+      REQUIRE(document.get(grid).m_children.size() == 3);
+      auto& first =
+        *document.get(document.get(grid).m_children[0]).get_group();
+      for(auto& cell : document.get(grid).m_children) {
+        auto& group = *document.get(cell).get_group();
+        REQUIRE(static_cast<bool>(group.m_padding) == has_padding);
+        REQUIRE(static_cast<bool>(group.m_stack) == has_stack);
+        REQUIRE(group.m_padding == first.m_padding);
+      }
+    };
+    auto cell = document.get(grid).m_children[1];
+    require_layouts(false, false);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{cell}, true, estimate_text_bounds));
+    require_layouts(true, false);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{cell}, false, estimate_text_bounds));
+    require_layouts(false, false);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{cell}, Orientation::HORIZONTAL, estimate_text_bounds));
+    require_layouts(false, true);
+    history.undo();
+    require_layouts(false, false);
+    history.undo();
+    require_layouts(true, false);
+    history.undo();
+    require_layouts(false, false);
   }
 
   TEST_CASE("measurer") {
