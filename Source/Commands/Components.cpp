@@ -9996,6 +9996,21 @@ namespace {
           find(corner.m_y, overflow.m_y, bounds->m_y));
       }
 
+      bool has_moved_content(
+          const Context& context, const NodeId& copy, const NodeId& source) {
+        if(!is_padded(copy) ||
+            !contains(get_overridden(context, copy), "contentPadding")) {
+          return false;
+        }
+        index_unchanged();
+        return std::ranges::any_of(m_document->get(source).m_children |
+          std::views::drop(1), [&] (const auto& child) {
+            auto original = resolve(*m_document, child);
+            return original && !is_inserted(child) && !is_near(
+              find_former_transform(child), original->m_header.m_transform);
+          });
+      }
+
       Point find_kept_shift(const Context& context, const NodeId& source,
           const Document& layout, Point shift) {
         if(std::abs(shift.m_x) <= SIZE_TOLERANCE &&
@@ -10049,7 +10064,7 @@ namespace {
             if(placed->get_shape()) {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
-            } else {
+            } else if(!has_moved_content(context, copies.front(), source)) {
               auto overflow = depth == 0 ? offset : Point(0, 0);
               shift = find_shift(copies.front(), find_kept_corner(context,
                 copies.front(), source, layout, bounds->get_top_left(),

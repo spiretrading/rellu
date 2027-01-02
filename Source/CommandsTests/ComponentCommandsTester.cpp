@@ -3664,7 +3664,7 @@ TEST_SUITE("ComponentCommands") {
         Rect(left + 7, 303, 280, 70), Rect(left + 87, 311, 120, 48)};
       REQUIRE(measure() == before);
       if(is_overflowing && !is_framed) {
-        after = before;
+        after = {Rect(left - 3, 303, 280, 70), Rect(left + 77, 311, 120, 48)};
       }
       auto layers = document.get_children(button);
       edit(history, layers.front(),
