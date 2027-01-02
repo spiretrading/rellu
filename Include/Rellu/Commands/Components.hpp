@@ -451,6 +451,16 @@ namespace Rellu {
     std::unordered_set<NodeId>& padded, std::unordered_set<NodeId>& fitted);
 
   /**
+   * Records which layers of their mains the layers a layout added to component
+   * instances follow, as part of the most recent revision.
+   * @param document The document changed.
+   * @param changes The changes the layout made, to which the changes made
+   *        here are appended.
+   * @return <code>true</code> iff anything changed.
+   */
+  bool refresh_sync_maps(Document& document, ChangeSet& changes);
+
+  /**
    * Lays out the component instances and states of a size other than the one
    * of the tree they mirror whose layout the most recent revision changed,
    * as part of that revision, as Adobe XD does: their layers take the places
