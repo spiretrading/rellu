@@ -925,13 +925,17 @@ void OutlineStrokeCommand::outline(const Document& document,
 void Rellu::add_path_commands(
     CommandRegistry& registry, TextOutliner outliner) {
   registry.add("object.path.add",
-    make_boolean_factory(CompoundOperation::UNION, outliner));
+    make_boolean_factory(CompoundOperation::UNION, outliner),
+    CommandScope::WHOLE_MAINS);
   registry.add("object.path.subtract",
-    make_boolean_factory(CompoundOperation::SUBTRACT, outliner));
+    make_boolean_factory(CompoundOperation::SUBTRACT, outliner),
+    CommandScope::WHOLE_MAINS);
   registry.add("object.path.intersect",
-    make_boolean_factory(CompoundOperation::INTERSECT, outliner));
+    make_boolean_factory(CompoundOperation::INTERSECT, outliner),
+    CommandScope::WHOLE_MAINS);
   registry.add("object.path.exclude",
-    make_boolean_factory(CompoundOperation::EXCLUDE, outliner));
+    make_boolean_factory(CompoundOperation::EXCLUDE, outliner),
+    CommandScope::WHOLE_MAINS);
   registry.add("object.path.convert", make_convert(outliner));
   registry.add("object.path.outline_stroke",
     make_outline_stroke(std::move(outliner)));

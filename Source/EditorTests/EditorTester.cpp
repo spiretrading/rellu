@@ -2,6 +2,9 @@
 #include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/ComponentCommands.hpp"
+#include "Rellu/Commands/Components.hpp"
+#include "Rellu/Commands/CreationCommands.hpp"
+#include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -330,6 +333,72 @@ TEST_SUITE("Editor") {
     REQUIRE(editor.execute(registry, "object.group"));
     REQUIRE(document.get_children(nested) ==
       std::vector{selection.get_primary(), copies.back()});
+  }
+
+  TEST_CASE("wrap_across_mains") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto artboard = Artboard();
+    artboard.m_frame = Rect(0, 0, 400, 300);
+    auto board = transaction.append(NodeId(), make_header("Board"), artboard);
+    auto add = [&] (const NodeId& parent, const std::string& name) {
+      return transaction.append(
+        parent, make_header(name), make_rectangle_shape(40, 20));
+    };
+    auto outer = transaction.append(board, make_header("Outer"), Group());
+    auto first = add(outer, "First");
+    auto inner = transaction.append(outer, make_header("Inner"), Group());
+    auto deep = add(inner, "Deep");
+    auto rest = add(inner, "Rest");
+    auto above = add(board, "Above");
+    transaction.commit();
+    document.clear_history();
+    auto editor = Editor(document);
+    auto registry = make_registry();
+    add_repeat_grid_commands(registry);
+    add_component_commands(registry);
+    add_scroll_group_commands(registry);
+    inner = editor.execute(std::make_unique<MakeComponentCommand>(
+      std::vector{inner}))->get_selection()->front();
+    auto command = static_cast<const MakeComponentCommand*>(editor.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{outer})));
+    outer = command->get_selection()->front();
+    auto component = command->get_component();
+    auto instance = static_cast<const InsertInstanceCommand&>(*editor.execute(
+      std::make_unique<InsertInstanceCommand>(
+        component, board, make_translation(0, 100)))).get_instance();
+    auto& selection = editor.get_selection();
+    auto& context = editor.get_context();
+    for(auto& layers : {std::vector{first, above}, std::vector{deep, above},
+        std::vector{above, first, deep}}) {
+      for(auto& name : std::vector<std::string>{"object.group", "object.mask",
+          "object.repeat_grid", "object.make_component",
+          "object.scroll_group.vertical"}) {
+        CAPTURE(name);
+        context.enclose({});
+        selection.select(layers);
+        auto before = take_snapshot(document);
+        REQUIRE(editor.execute(registry, name));
+        REQUIRE(is_ancestor(document, selection.get_primary(), outer));
+        REQUIRE(document.get_children(outer) == std::vector{first, inner});
+        REQUIRE(document.get_children(inner) == std::vector{deep, rest});
+        editor.execute(std::make_unique<InsertNodeCommand>("Rectangle",
+          outer, make_header("Added"), make_rectangle_shape(4, 4)));
+        auto is_main = get_instance_role(document.get(outer))->m_is_main;
+        REQUIRE(document.get_children(instance).size() == (is_main ? 3 : 2));
+        REQUIRE(editor.undo());
+        REQUIRE(editor.undo());
+        REQUIRE(take_snapshot(document) == before);
+        REQUIRE(selection.get_nodes() == layers);
+      }
+    }
+    REQUIRE(context.enter(outer));
+    selection.select({first, deep});
+    REQUIRE(editor.execute(registry, "object.group"));
+    REQUIRE(document.get_children(outer) ==
+      std::vector{inner, selection.get_primary()});
+    REQUIRE(document.get_children(selection.get_primary()) ==
+      std::vector{first, deep});
   }
 
   TEST_CASE("undo_without_records") {

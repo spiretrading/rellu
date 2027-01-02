@@ -320,8 +320,9 @@ namespace Rellu {
       bool refresh(bool is_merged);
       Rect measure(const Text& text);
       void forget_measurements();
-      void follow_component_layouts(
-        ChangeSet& laid_out, const std::unordered_set<NodeId>& stacks);
+      void follow_component_layouts(ChangeSet& laid_out,
+        const std::unordered_set<NodeId>& stacks, const ChangeSet& changes,
+        int depth = 0);
       void hold_sizes(const ChangeSet& changes);
       void release_sizes();
       bool settle(std::vector<NodeId> nodes);

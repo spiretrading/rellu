@@ -2150,6 +2150,19 @@ void Rellu::materialize_references(const Document& document,
   }
 }
 
+void Rellu::detach_layer(
+    const Document& document, Transaction& transaction, const NodeId& id) {
+  if(document.get(id).get_reference()) {
+    materialize_reference(document, transaction, id);
+  }
+  if(get_instance_role(document.get(id))) {
+    return;
+  }
+  for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+    detach_layer(document, transaction, child);
+  }
+}
+
 namespace {
   bool has_instance_references(const Document& document, const NodeId& id,
       bool is_inside, int depth) {
@@ -4156,6 +4169,14 @@ namespace {
         });
       }
 
+      bool has_own_cells(const NodeId& id) const {
+        auto group = m_document->get(id).get_group();
+        auto context =
+          group && group->m_repeat_grid ? find_context(id) : std::nullopt;
+        return context && context->m_kind != ContextKind::MASTER &&
+          has_any(get_overridden(*context, id), STRUCTURE_PROPERTIES);
+      }
+
       std::vector<NodeId> drop_repeated(
           const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
@@ -4176,7 +4197,8 @@ namespace {
         for(auto& id : changes.m_inserted) {
           auto node = m_document->find(id);
           if(node && !node->m_parent.is_nil() &&
-              is_following(node->m_parent)) {
+              is_following(node->m_parent) &&
+              !has_own_cells(node->m_parent)) {
             dropped.push_back(id);
           }
         }
@@ -5299,6 +5321,80 @@ namespace {
             }
           });
         }
+        changed.erase(std::remove_if(std::execution::par, changed.begin(),
+          changed.end(), [&] (const auto& entries) {
+            return
+              find_duplicates(entries->m_context, entries->m_sources).empty();
+          }), changed.end());
+        for(auto& entries : changed) {
+          detach_duplicates(entries->m_context, entries->m_sources);
+        }
+      }
+
+      std::unordered_map<NodeId, std::vector<NodeId>> find_duplicates(
+          const Context& context,
+          const std::vector<std::pair<NodeId, NodeId>>& recorded) const {
+        auto layers = std::unordered_map<NodeId, std::vector<NodeId>>();
+        auto sync_map = get_sync_map(context);
+        if(!sync_map || recorded.empty() ||
+            context.m_kind != ContextKind::INSTANCE) {
+          return layers;
+        }
+        for(auto& entry : recorded) {
+          layers.try_emplace(entry.second);
+        }
+        for(auto& entry : *sync_map) {
+          if(auto layer = layers.find(entry.second);
+              layer != layers.end() && m_document->find(entry.first)) {
+            layer->second.push_back(entry.first);
+          }
+        }
+        std::erase_if(layers, [] (const auto& entry) {
+          return entry.second.size() < 2;
+        });
+        return layers;
+      }
+
+      void detach_duplicates(const Context& context,
+          const std::vector<std::pair<NodeId, NodeId>>& recorded) {
+        auto layers = find_duplicates(context, recorded);
+        auto& overrides = get_instance_role(
+          m_document->get(context.m_root))->m_overrides;
+        auto added = std::unordered_set<NodeId>(
+          overrides.m_added.begin(), overrides.m_added.end());
+        auto is_added = [&] (const NodeId& id) {
+          for(auto node = m_document->find(id);
+              node && node->get_id() != context.m_root;
+              node = m_document->find(node->m_parent)) {
+            if(added.contains(node->get_id())) {
+              return true;
+            }
+          }
+          return false;
+        };
+        auto detached = std::vector<NodeId>();
+        for(auto& entry : recorded) {
+          auto layer = layers.find(entry.second);
+          if(layer == layers.end()) {
+            continue;
+          }
+          auto& copies = layer->second;
+          auto kept = std::ranges::find_if_not(copies, is_added);
+          if(kept == copies.end()) {
+            kept = copies.begin();
+          }
+          for(auto i = copies.begin(); i != copies.end(); ++i) {
+            if(i != kept) {
+              detach(*i, detached);
+            }
+          }
+          layers.erase(layer);
+        }
+        edit_sync_map(context, [&] (auto& sync_map) {
+          for(auto& id : detached) {
+            sync_map.erase(id);
+          }
+        });
       }
 
       std::vector<CopiedSource> find_copied_sources(
@@ -9984,7 +10080,7 @@ namespace {
           });
       }
 
-      Point find_shift(const NodeId& id, Point corner,
+      Point find_shift(const NodeId& id, Point corner, Point overflow,
           const TextMeasurer& measurer) const {
         if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
             is_padded(id) && has_mirrored_layer(id)) {
@@ -9995,11 +10091,29 @@ namespace {
         if(!bounds) {
           return Point(0, 0);
         }
-        auto find = [] (double corner, double start) {
-          return std::abs(start) < std::abs(start - corner) ? -corner : 0;
+        auto find = [] (double corner, double overflow, double start) {
+          auto distance = std::abs(start);
+          return distance < std::abs(start - corner) &&
+            distance <= std::abs(start - corner + overflow) + SIZE_TOLERANCE ?
+              -corner : 0;
         };
-        return Point(
-          find(corner.m_x, bounds->m_x), find(corner.m_y, bounds->m_y));
+        return Point(find(corner.m_x, overflow.m_x, bounds->m_x),
+          find(corner.m_y, overflow.m_y, bounds->m_y));
+      }
+
+      bool has_moved_content(
+          const Context& context, const NodeId& copy, const NodeId& source) {
+        if(!is_padded(copy) ||
+            !contains(get_overridden(context, copy), "contentPadding")) {
+          return false;
+        }
+        index_unchanged();
+        return std::ranges::any_of(m_document->get(source).m_children |
+          std::views::drop(1), [&] (const auto& child) {
+            auto original = resolve(*m_document, child);
+            return original && !is_inserted(child) && !is_near(
+              find_former_transform(child), original->m_header.m_transform);
+          });
       }
 
       Point find_kept_shift(const Context& context, const NodeId& source,
@@ -10055,10 +10169,11 @@ namespace {
             if(placed->get_shape()) {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
-            } else {
+            } else if(!has_moved_content(context, copies.front(), source)) {
+              auto overflow = depth == 0 ? offset : Point(0, 0);
               shift = find_shift(copies.front(), find_kept_corner(context,
                 copies.front(), source, layout, bounds->get_top_left(),
-                measurer), measurer);
+                measurer), overflow, measurer);
             }
           }
         }
@@ -11111,7 +11226,10 @@ namespace {
         }
         if(auto source = get_source(context, id); was_cell(source)) {
           auto values = resolve(*m_document, source);
-          if(values && !has_own_layout(context, id, *values)) {
+          if(values && has_own_layout(context, id, *values)) {
+            hold_place(context, id, source);
+            m_kept_places.insert(id);
+          } else if(values) {
             set_place(id, find_main_place(find_shown_mains(context), source,
               values->m_header.m_transform));
           }
@@ -11203,7 +11321,6 @@ namespace {
         auto former_source = find_former(source);
         auto parent = m_document->get(id).m_parent;
         if(!former || !former_source ||
-            !m_document->find(former_source->m_parent) ||
             !find_former(m_document->get(source).m_parent) ||
             parent != context.m_root && !find_former(parent)) {
           return;
@@ -13722,6 +13839,15 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     Refresh(document, &transaction).conform(changes);
   }));
   return true;
+}
+
+bool Rellu::refresh_sync_maps(Document& document, ChangeSet& changes) {
+  if(changes.m_inserted.empty() && changes.m_moved.empty()) {
+    return false;
+  }
+  return append(changes, amend(document, [&] (auto& transaction) {
+    Refresh(document, &transaction).conform(changes);
+  }));
 }
 
 bool Rellu::refresh_resized_instances(Document& document, ChangeSet& changes,

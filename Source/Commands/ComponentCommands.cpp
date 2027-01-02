@@ -3403,7 +3403,7 @@ void Rellu::add_component_commands(
       return nullptr;
     }
     return std::make_unique<MakeComponentCommand>(std::move(nodes), measurer);
-  });
+  }, CommandScope::WHOLE_MAINS);
   registry.add("object.ungroup_component",
     [=] (const auto& document, const auto& targets) {
       return make_ungroup_component(document, targets, measurer);

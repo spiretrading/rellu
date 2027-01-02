@@ -255,6 +255,9 @@ void Scene::set_revealed(const NodeId& id) {
 }
 
 void Scene::build_ghosts() {
+  if(m_ghost_drawings.empty()) {
+    m_is_ghost_estimated = false;
+  }
   m_ghost_lists.clear();
   m_reveal_list = nullptr;
   m_builder.set_text_transform(m_text_transform);
