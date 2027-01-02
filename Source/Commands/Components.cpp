@@ -8989,7 +8989,8 @@ namespace {
             target.m_header.m_transform = *framed;
           }
         }
-        if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
+        if(values && !is_laid_out &&
+            is_set(mask, ChangeMask::ROLES | ChangeMask::GEOMETRY) &&
             copy_mask(target, *values, find_unchanged(source),
               get_overrides(context))) {
           is_assigned = true;
@@ -10947,8 +10948,14 @@ namespace {
       }
 
       bool has_own_mask(const NodeId& id, const NodeId& source) {
-        auto copy = find_previous(id);
-        auto original = find_previous(source);
+        auto copy = find_unchanged(id);
+        if(!copy) {
+          copy = m_document->find(id);
+        }
+        auto original = find_unchanged(source);
+        if(!original) {
+          original = m_document->find(source);
+        }
         auto group = copy ? copy->get_group() : nullptr;
         auto source_group = original ? original->get_group() : nullptr;
         return !group || !group->m_mask || !source_group ||

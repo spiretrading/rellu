@@ -5341,18 +5341,51 @@ TEST_SUITE("ComponentCommands") {
         TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
     };
     resize(copy, 150);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      outer, "Open", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto open = add_instance(history, outer, parts.m_artboard, 200, 120);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{open}, state));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, StateId()));
+    auto tree = document.get_resources().m_components.at(outer).
+      m_states.front().m_tree;
     auto find_clip = [&] (const NodeId& root) {
       auto button = find_nested(document, root, inner);
       return document.get(
         document.get(button).m_children.back()).m_children.front();
     };
-    {
+    for(auto& root : {copy, tree, open}) {
       auto transaction = Transaction(document);
-      auto id = find_clip(copy);
+      auto id = find_clip(root);
       auto payload = *resolve_node(document, id).get_group();
       payload.m_mask->m_shapes.front().m_id = generate_node_id();
       auto header = document.get(id).m_header;
       transaction.replace_node(header, payload);
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      auto button = find_nested(document, tree, inner);
+      auto payload = *document.get(button).get_group();
+      auto& sync_map = payload.m_component_instance->m_sync_map;
+      auto pending = document.get(button).m_children;
+      while(!pending.empty()) {
+        auto node = resolve_node(document, pending.back());
+        node.m_header.m_id = pending.back();
+        pending.pop_back();
+        transaction.replace_node(node.m_header, node.m_payload);
+        sync_map.insert_or_assign(node.m_header.m_id, generate_node_id());
+        auto& children = document.get(node.m_header.m_id).m_children;
+        pending.insert(pending.end(), children.begin(), children.end());
+      }
+      transaction.replace_payload(button, payload);
+      transaction.edit_component(outer, [&] (auto& component) {
+        for(auto& entry : sync_map) {
+          component.m_states.front().m_sync_map.erase(entry.first);
+        }
+      });
       transaction.commit();
     }
     auto get_width = [&] (const NodeId& root) {
@@ -5364,7 +5397,7 @@ TEST_SUITE("ComponentCommands") {
     auto before = take_snapshot(document);
     resize(find_nested(document, parts.m_group, inner), 39);
     auto master = document.get_resources().m_components.at(outer).m_master;
-    for(auto& root : {parts.m_group, master, copy}) {
+    for(auto& root : {parts.m_group, master, copy, tree, open}) {
       REQUIRE(get_width(root) == doctest::Approx(29));
     }
     REQUIRE(get_width(wide) == doctest::Approx(40));
