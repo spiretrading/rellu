@@ -9544,6 +9544,87 @@ TEST_SUITE("ComponentCommands") {
     require_places(12);
   }
 
+  TEST_CASE("stack_beside_layers_added_in_copy") {
+    for(auto orientation :
+        {Orientation::HORIZONTAL, Orientation::VERTICAL}) {
+      CAPTURE(orientation);
+      auto is_horizontal = orientation == Orientation::HORIZONTAL;
+      auto place = [&] (double position, double length) {
+        return is_horizontal ? Rect(position, 0, length, 10) :
+          Rect(0, position, 10, length);
+      };
+      auto make_place = [&] (std::string name, double position) {
+        auto bounds = place(position, 20);
+        return make_header(std::move(name),
+          make_translation(bounds.get_left(), bounds.get_top()));
+      };
+      auto make_shape = [&] {
+        return is_horizontal ? make_rectangle_shape(20, 10) :
+          make_rectangle_shape(10, 20);
+      };
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto row = NodeId();
+      auto first = NodeId();
+      auto second = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        row = transaction.append(card, make_header("Row"), Group());
+        first = transaction.append(
+          row, make_place("First", 0), make_shape());
+        second = transaction.append(
+          row, make_place("Second", 60), make_shape());
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy =
+        add_instance(history, component, parts.m_artboard, 200, 300);
+      auto find_item = [&] (const NodeId& id) {
+        return find_copy(document, copy, get_master_node(document, card, id));
+      };
+      auto add = [&] (std::string name, double position) {
+        auto command = history.execute(std::make_unique<InsertNodeCommand>(
+          "Insert", find_item(row), make_place(std::move(name), position),
+          make_shape()));
+        return static_cast<const InsertNodeCommand&>(*command).get_node();
+      };
+      auto last = add("Last", 90);
+      auto middle = add("Middle", 30);
+      auto require_places = [&] (double growth) {
+        CAPTURE(growth);
+        auto require_place = [&] (
+            const NodeId& id, double position, double length) {
+          REQUIRE(*get_world_bounds(document, id) == (is_horizontal ?
+            Rect(200 + position, 300, length, 10) :
+            Rect(200, 300 + position, 10, length)));
+        };
+        require_place(find_item(first), 0, 20 + growth);
+        require_place(middle, 30 + growth, 20);
+        require_place(find_item(second), 60 + growth, 20);
+        require_place(last, 90 + growth, 20);
+      };
+      require_places(0);
+      history.execute(std::make_unique<SetStackCommand>(
+        std::vector{row}, orientation, estimate_text_bounds));
+      require_places(0);
+      edit(history, row,
+        make_bounds_command(document, first, place(0, 32)));
+      require_places(12);
+      REQUIRE(history.undo());
+      require_places(0);
+      REQUIRE(history.undo());
+      require_places(0);
+      REQUIRE(history.redo());
+      REQUIRE(history.redo());
+      require_places(12);
+    }
+  }
+
   TEST_CASE("stack_of_background_deleted_in_copy") {
     auto document = Document();
     auto parts = build_parts(document);
