@@ -254,6 +254,17 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Replaces the references among a layer of a component instance and its
+   * descendants with layers of the instance's own, keeping those of the
+   * instances it holds.
+   * @param document The document holding the layer.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param id The layer's id.
+   */
+  void detach_layer(
+    const Document& document, Transaction& transaction, const NodeId& id);
+
+  /**
    * Copies the layers within a boolean group for its use as a mask.
    * @param document The document holding the boolean group.
    * @param id The boolean group's id.

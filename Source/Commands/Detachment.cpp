@@ -26,6 +26,14 @@ namespace {
     NodeId m_state;
   };
 
+  struct OuterSource {
+    NodeId m_instance;
+    NodeId m_state;
+    NodeId m_layer;
+    NodeId m_source;
+    bool m_is_separate;
+  };
+
   struct InheritedState {
     NodeId m_instance;
     NodeId m_source;
@@ -87,9 +95,42 @@ namespace {
     return id;
   }
 
+  void collect_trees(const Document& document,
+      std::vector<ComponentId> components, std::unordered_set<NodeId>& trees) {
+    auto& resources = document.get_resources().m_components;
+    auto added = std::unordered_set<ComponentId>();
+    for(auto i = std::size_t(0); i != components.size(); ++i) {
+      auto component = resources.find(components[i]);
+      if(component == resources.end() ||
+          !added.insert(component->first).second) {
+        continue;
+      }
+      auto nested = std::vector<NodeId>({component->second.m_master});
+      for(auto& state : component->second.m_states) {
+        nested.push_back(state.m_tree);
+      }
+      while(!nested.empty()) {
+        auto id = nested.back();
+        nested.pop_back();
+        auto node = document.find(id);
+        if(!node || (node->m_parent.is_nil() && !trees.insert(id).second)) {
+          continue;
+        }
+        if(auto group = node->get_group();
+            group && group->m_component_instance) {
+          components.push_back(group->m_component_instance->m_component);
+          for(auto& state : group->m_component_instance->m_states) {
+            nested.push_back(state.m_tree);
+          }
+        }
+        nested.insert(
+          nested.end(), node->m_children.begin(), node->m_children.end());
+      }
+    }
+  }
+
   std::vector<Stray> find_strays(
       const Document& document, const std::vector<NodeId>& roots) {
-    auto& resources = document.get_resources().m_components;
     auto strays = std::vector<Stray>();
     auto components = std::vector<ComponentId>();
     auto trees = std::unordered_set<NodeId>();
@@ -125,35 +166,7 @@ namespace {
     if(strays.empty()) {
       return strays;
     }
-    auto added = std::unordered_set<ComponentId>();
-    for(auto i = std::size_t(0); i != components.size(); ++i) {
-      auto component = resources.find(components[i]);
-      if(component == resources.end() ||
-          !added.insert(component->first).second) {
-        continue;
-      }
-      auto nested = std::vector<NodeId>({component->second.m_master});
-      for(auto& state : component->second.m_states) {
-        nested.push_back(state.m_tree);
-      }
-      while(!nested.empty()) {
-        auto id = nested.back();
-        nested.pop_back();
-        auto node = document.find(id);
-        if(!node || (node->m_parent.is_nil() && !trees.insert(id).second)) {
-          continue;
-        }
-        if(auto group = node->get_group();
-            group && group->m_component_instance) {
-          components.push_back(group->m_component_instance->m_component);
-          for(auto& state : group->m_component_instance->m_states) {
-            nested.push_back(state.m_tree);
-          }
-        }
-        nested.insert(
-          nested.end(), node->m_children.begin(), node->m_children.end());
-      }
-    }
+    collect_trees(document, std::move(components), trees);
     std::erase_if(strays, [&] (const auto& stray) {
       auto& source = document.get(stray.m_reference).get_reference()->m_source;
       return !document.find(source) ||
@@ -170,6 +183,110 @@ namespace {
     auto group = document.get(id).get_group();
     return group && group->m_component_instance ?
       &*group->m_component_instance : nullptr;
+  }
+
+  bool is_separate(const Document& document, NodeId source,
+      const std::unordered_set<NodeId>& trees) {
+    for(auto i = 0; i != MAXIMUM_LINKS && document.find(source); ++i) {
+      if(trees.contains(get_root(document, source))) {
+        return false;
+      }
+      auto role = find_role(document,
+        find_instance(document, document.get(source).m_parent));
+      if(!role) {
+        return true;
+      }
+      auto entry = role->m_sync_map.find(source);
+      if(entry == role->m_sync_map.end()) {
+        return true;
+      }
+      source = entry->second;
+    }
+    return true;
+  }
+
+  std::vector<OuterSource> find_outer_sources(
+      const Document& document, const std::vector<NodeId>& roots) {
+    auto components = std::vector<ComponentId>();
+    auto trees = std::unordered_set<NodeId>();
+    auto instances = std::vector<NodeId>();
+    auto pending = roots;
+    while(!pending.empty()) {
+      auto id = pending.back();
+      pending.pop_back();
+      auto node = document.find(id);
+      if(!node) {
+        continue;
+      }
+      if(auto role = get_instance_role(*node)) {
+        instances.push_back(id);
+        components.push_back(role->m_component);
+        for(auto& state : role->m_states) {
+          if(trees.insert(state.m_tree).second) {
+            pending.push_back(state.m_tree);
+          }
+        }
+      }
+      pending.insert(
+        pending.end(), node->m_children.begin(), node->m_children.end());
+    }
+    collect_trees(document, std::move(components), trees);
+    auto sources = std::vector<OuterSource>();
+    for(auto& instance : instances) {
+      auto add = [&] (const SyncMap& sync_map, const NodeId& state) {
+        for(auto& entry : sync_map) {
+          if(document.find(entry.second) &&
+              !trees.contains(get_root(document, entry.second))) {
+            sources.push_back(OuterSource(
+              instance, state, entry.first, entry.second,
+              is_separate(document, entry.second, trees)));
+          }
+        }
+      };
+      auto& role = *find_role(document, instance);
+      add(role.m_sync_map, NodeId());
+      for(auto& state : role.m_states) {
+        add(state.m_sync_map, state.m_tree);
+      }
+    }
+    return sources;
+  }
+
+  void separate_layers(const Document& document, Transaction& transaction,
+      const std::vector<OuterSource>& sources) {
+    auto instances = std::map<NodeId, std::vector<OuterSource>>();
+    auto separated = std::unordered_set<NodeId>();
+    for(auto& source : sources) {
+      auto layer = document.find(source.m_layer);
+      if(source.m_is_separate && layer && !layer->get_reference()) {
+        separated.insert(source.m_layer);
+        instances[source.m_instance].push_back(source);
+      }
+    }
+    for(auto& entry : instances) {
+      auto payload = *document.get(entry.first).get_group();
+      auto& role = *payload.m_component_instance;
+      auto separate = [&] (const NodeId& layer, auto& state) {
+        state.m_sync_map.erase(layer);
+        auto& added = state.m_overrides.m_added;
+        if(!separated.contains(document.get(layer).m_parent) &&
+            !std::ranges::contains(added, layer)) {
+          added.push_back(layer);
+        }
+      };
+      for(auto& source : entry.second) {
+        if(source.m_state.is_nil()) {
+          separate(source.m_layer, role);
+        } else {
+          for(auto& state : role.m_states) {
+            if(state.m_tree == source.m_state) {
+              separate(source.m_layer, state);
+            }
+          }
+        }
+      }
+      transaction.replace_payload(entry.first, std::move(payload));
+    }
   }
 
   void inherit(const Document& document, Transaction& transaction,
@@ -396,7 +513,8 @@ namespace {
 
   void duplicate(const Document& document,
       const std::vector<NodeId>& roots,
-      const std::vector<InheritedState>& inherited, Document& copy) {
+      const std::vector<InheritedState>& inherited,
+      const std::vector<OuterSource>& sources, Document& copy) {
     auto& resources = document.get_resources().m_components;
     auto components = std::unordered_set<ComponentId>();
     auto trees = std::vector<NodeId>();
@@ -404,6 +522,9 @@ namespace {
     auto pending = roots;
     for(auto& state : inherited) {
       pending.push_back(get_root(document, state.m_source));
+    }
+    for(auto& source : sources) {
+      pending.push_back(get_root(document, source.m_source));
     }
     while(!pending.empty()) {
       auto id = pending.back();
@@ -465,17 +586,19 @@ namespace {
 
 void Rellu::duplicate_layers(const Document& document,
     const std::vector<NodeId>& roots, Document& copy) {
-  duplicate(document, roots, {}, copy);
+  duplicate(document, roots, {}, {}, copy);
 }
 
 std::unique_ptr<Document> Rellu::detach_layers(
     const Document& document, const std::vector<NodeId>& roots) {
   auto states = find_inherited_states(document, roots);
-  if(states.empty() && find_strays(document, roots).empty()) {
+  auto sources = find_outer_sources(document, roots);
+  if(states.empty() && find_strays(document, roots).empty() &&
+      std::ranges::none_of(sources, &OuterSource::m_is_separate)) {
     return nullptr;
   }
   auto detached = std::make_unique<Document>();
-  duplicate(document, roots, states, *detached);
+  duplicate(document, roots, states, sources, *detached);
   auto transaction = Transaction(*detached);
   add_inherited_states(*detached, transaction, states);
   for(auto i = 0; i != MAXIMUM_LINKS; ++i) {
@@ -503,6 +626,7 @@ std::unique_ptr<Document> Rellu::detach_layers(
       }
     }
   }
+  separate_layers(*detached, transaction, sources);
   transaction.commit();
   return detached;
 }
