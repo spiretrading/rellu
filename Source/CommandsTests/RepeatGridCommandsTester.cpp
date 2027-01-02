@@ -3,6 +3,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -1059,6 +1060,117 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(take_snapshot(document) == before);
     REQUIRE(history.redo());
     REQUIRE(take_snapshot(document) == after);
+  }
+
+  TEST_CASE("added_layer_in_main_with_many_copies") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 300)));
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 10; ++i) {
+      copies.push_back(static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{main},
+          Point(0, 400 * (i + 1))))).get_copies().front());
+    }
+    auto get_cells = [&] (const NodeId& instance) {
+      return document.get(document.get(instance).m_children.front()).
+        m_children;
+    };
+    auto insert = [&] (const NodeId& parent) {
+      return std::make_unique<InsertNodeCommand>("Rectangle", parent,
+        make_header("Added"), make_rectangle_shape(5, 5));
+    };
+    auto changed = get_cells(copies.back()).front();
+    history.execute(
+      make_instance_edit(document, std::vector{changed}, insert(changed)));
+    auto cells = get_cells(main);
+    auto count = document.get(cells.front()).m_children.size();
+    auto own_count = document.get(changed).m_children.size();
+    REQUIRE(own_count == count + 1);
+    auto before = take_snapshot(document);
+    auto modifications = document.get_modification_count();
+    history.execute(insert(cells[1]));
+    modifications = document.get_modification_count() - modifications;
+    REQUIRE(get_cells(main) == cells);
+    for(auto& cell : cells) {
+      REQUIRE(document.get(cell).m_children.size() == count + 1);
+    }
+    for(auto& copy : copies) {
+      REQUIRE(get_cells(copy).size() == cells.size());
+      for(auto& cell : get_cells(copy)) {
+        REQUIRE(document.get(cell).m_children.size() ==
+          (copy == copies.back() ? own_count : count) + 1);
+      }
+    }
+    REQUIRE(modifications < 5 * copies.size() * cells.size());
+    auto after = take_snapshot(document);
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(history.redo());
+    REQUIRE(take_snapshot(document) == after);
+  }
+
+  TEST_CASE("added_layer_in_empty_group_of_main") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(100, 100)));
+    auto insert = [&] (const NodeId& parent, const Payload& payload) {
+      return std::make_unique<InsertNodeCommand>(
+        "Layer", parent, make_header("Added"), payload);
+    };
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto copy = static_cast<const DuplicateCommand&>(*history.execute(
+      std::make_unique<DuplicateCommand>(
+        std::vector{main}, Point(0, 400)))).get_copies().front();
+    history.execute(
+      insert(document.get(grid).m_children.front(), Group()));
+    auto component =
+      get_instance_role(document.get(main))->m_component;
+    auto master =
+      document.get_resources().m_components.at(component).m_master;
+    auto get_group = [&] (const NodeId& root, std::size_t index) {
+      auto cell = find_rendered_node(
+        document, document.get(root).m_children.front())->m_children[index];
+      return find_rendered_node(document, cell)->m_children.back();
+    };
+    auto require_cells = [&] (const NodeId& root, std::size_t count,
+        const Size& size) {
+      auto grid = find_rendered_node(
+        document, document.get(root).m_children.front());
+      REQUIRE(grid->get_group()->m_repeat_grid->m_cell_size == size);
+      REQUIRE(grid->m_children.size() == 4);
+      for(auto i = std::size_t(0); i != grid->m_children.size(); ++i) {
+        REQUIRE(find_rendered_node(
+          document, get_group(root, i))->m_children.size() == count);
+      }
+    };
+    auto shape = make_rectangle_shape(60, 70);
+    auto before = take_snapshot(document);
+    history.execute(insert(get_group(main, 1), shape));
+    for(auto& root : {main, master, copy}) {
+      require_cells(root, 1, Size(60, 70));
+    }
+    auto after = take_snapshot(document);
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(history.redo());
+    REQUIRE(take_snapshot(document) == after);
+    REQUIRE(history.undo());
+    auto group = get_group(copy, 1);
+    history.execute(make_instance_edit(
+      document, std::vector{group}, insert(group, shape)));
+    require_cells(copy, 1, Size(60, 70));
+    require_cells(main, 0, Size(40, 40));
+    require_cells(master, 0, Size(40, 40));
   }
 
   TEST_CASE("dropped_series") {

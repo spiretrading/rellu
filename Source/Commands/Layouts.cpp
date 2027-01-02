@@ -3572,6 +3572,18 @@ namespace {
     if(counterparts.size() != previous.size()) {
       return;
     }
+    if(auto reference = document.get(target).get_reference();
+        reference && !reference->m_has_children && previous.empty() &&
+          !children.empty()) {
+      if(context.m_is_followed) {
+        return;
+      }
+      context.m_is_changed = true;
+      if(!materialize_reference(
+          document, *context.m_transaction, target).empty()) {
+        return;
+      }
+    }
     auto indexes = std::unordered_map<NodeId, std::size_t>();
     for(auto i = std::size_t(0); i != previous.size(); ++i) {
       indexes.emplace(previous[i], i);
@@ -3921,6 +3933,67 @@ namespace {
       node = context.m_document->find(node->m_parent);
     }
     return false;
+  }
+
+  bool is_mirrored(const Context& context, const NodeId& id) {
+    auto is_following = false;
+    auto node = context.m_document->find(id);
+    for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+      if(auto role = get_instance_role(*node)) {
+        auto& overrides = role->m_overrides;
+        is_following = is_following ||
+          context.m_components->contains(role->m_component);
+        if(!overrides.m_added.empty() || !overrides.m_removed.empty() ||
+            !overrides.m_reordered.empty() ||
+            overrides.m_properties.contains(id)) {
+          return false;
+        }
+      }
+      node = context.m_document->find(node->m_parent);
+    }
+    return is_following;
+  }
+
+  bool has_filled_group(const Document& document, const Analysis& analysis) {
+    auto& inserted = analysis.m_inserted;
+    auto parents = IdSet();
+    auto is_filled = false;
+    inserted.for_each([&] (const auto& id) {
+      auto node = document.find(id);
+      auto parent = node ? document.find(node->m_parent) : nullptr;
+      if(is_filled || !parent || inserted.contains(parent->get_id()) ||
+          !parents.insert(parent->get_id())) {
+        return;
+      }
+      is_filled = std::ranges::all_of(parent->m_children,
+        [&] (const auto& child) {
+          return inserted.contains(child);
+        });
+    });
+    return is_filled;
+  }
+
+  bool is_inserting_into_cells(const Document& document,
+      const ChangeSet& changes, const Analysis& analysis) {
+    if(changes.m_inserted.empty() || !changes.m_moved.empty() ||
+        !changes.m_removed.empty() || has_filled_group(document, analysis)) {
+      return false;
+    }
+    return std::ranges::all_of(analysis.m_entries, [&] (const auto& entry) {
+      auto node = document.find(entry.first);
+      auto group = node ? node->get_group() : nullptr;
+      if(!group || !group->m_repeat_grid || entry.second.m_cells.size() != 1) {
+        return false;
+      }
+      for(auto depth = 0; node && depth != MAXIMUM_DEPTH; ++depth) {
+        node = document.find(node->m_parent);
+        auto parent = node ? node->get_group() : nullptr;
+        if(parent && parent->m_repeat_grid) {
+          return false;
+        }
+      }
+      return true;
+    });
   }
 
   void synchronize_grids(Context& context, const Analysis& analysis,
@@ -5390,6 +5463,8 @@ namespace {
           baselines.emplace(kept[i], std::move(*measured[i]));
         }
       }
+      auto is_inserting =
+        is_inserting_into_cells(document, changes, analysis);
       for(auto& id : groups) {
         auto& entry = analysis.m_entries.at(id);
         if(entry.m_reshaped.empty() &&
@@ -5412,7 +5487,8 @@ namespace {
           if(auto cell = cells.find(id); cell != cells.end()) {
             original = cell->second;
           }
-          if(!entry.m_cells.empty()) {
+          if(!entry.m_cells.empty() &&
+              !(is_inserting && is_mirrored(context, id))) {
             auto& children = node->m_children;
             auto source = std::find_first_of(children.begin(), children.end(),
               entry.m_cells.begin(), entry.m_cells.end());
