@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 #include <doctest/doctest.h>
 #include <QApplication>
@@ -47,17 +48,18 @@ namespace {
     }
   };
 
-  void click(QTreeView& view, const QModelIndex& index, bool is_icon) {
+  void click(QTreeView& view, const QModelIndex& index, bool is_icon,
+      Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     auto rect = view.visualRect(index);
     auto point = QPointF(is_icon ? rect.left() + 4 : rect.center().x(),
       rect.center().y());
     auto press = QMouseEvent(QEvent::MouseButtonPress, point,
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
-      Qt::NoModifier);
+      modifiers);
     QCoreApplication::sendEvent(view.viewport(), &press);
     auto release = QMouseEvent(QEvent::MouseButtonRelease, point,
       view.viewport()->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
-      Qt::NoModifier);
+      modifiers);
     QCoreApplication::sendEvent(view.viewport(), &release);
   }
 
@@ -475,6 +477,228 @@ TEST_SUITE("LayersPanel") {
     rows.select(range,
       QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     REQUIRE(selection.get_nodes() == std::vector{ids.m_ellipse, ids.m_card});
+  }
+
+  TEST_CASE("deselected_row") {
+    auto document = Document();
+    auto layers = std::vector<std::vector<NodeId>>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 3; ++i) {
+        auto group =
+          transaction.append(root, make_header("Group"), Group());
+        layers.emplace_back();
+        for(auto j = 0; j != 3; ++j) {
+          layers.back().push_back(transaction.append(
+            group, make_header("Layer"), make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& selection = editor.get_selection();
+    auto nodes = std::vector<NodeId>();
+    for(auto& group : layers) {
+      nodes.insert(nodes.end(), group.begin(), group.end());
+    }
+    selection.select(nodes);
+    auto& view = panel.get_view();
+    auto& model = panel.get_model();
+    click(view, model.find(layers[1][1]), false, Qt::ControlModifier);
+    std::erase(nodes, layers[1][1]);
+    REQUIRE(selection.get_nodes() == nodes);
+    REQUIRE(view.selectionModel()->selectedIndexes().size() ==
+      LayersModel::COLUMN_COUNT * static_cast<int>(nodes.size()));
+    for(auto& node : nodes) {
+      REQUIRE(view.selectionModel()->isSelected(model.find(node)));
+    }
+  }
+
+  TEST_CASE("range_end") {
+    auto document = Document();
+    auto groups = std::vector<NodeId>();
+    auto layers = std::vector<std::vector<NodeId>>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 3; ++i) {
+        groups.push_back(
+          transaction.append(root, make_header("Group"), Group()));
+        layers.emplace_back();
+        for(auto j = 0; j != 3; ++j) {
+          layers.back().push_back(transaction.append(
+            groups.back(), make_header("Layer"),
+            make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& view = panel.get_view();
+    auto& model = panel.get_model();
+    auto& selection = editor.get_selection();
+    view.expandAll();
+    auto extend = [&] (Qt::Key key) {
+      auto event = QKeyEvent(QEvent::KeyPress, key, Qt::ShiftModifier);
+      QCoreApplication::sendEvent(&view, &event);
+    };
+    auto require_range = [&] (std::vector<NodeId> ids) {
+      REQUIRE(selection.get_primary() == ids.back());
+      REQUIRE(model.get_id(view.currentIndex()) == ids.back());
+      auto nodes = selection.get_nodes();
+      std::ranges::sort(nodes);
+      std::ranges::sort(ids);
+      REQUIRE(nodes == ids);
+    };
+    click(view, model.find(layers[2][1]), false);
+    auto range = std::vector{layers[2][1], layers[2][0], layers[1][2],
+      layers[1][1], layers[1][0], layers[0][2], layers[0][1], layers[0][0]};
+    extend(Qt::Key_End);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.back() = groups[0];
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.pop_back();
+    extend(Qt::Key_Up);
+    require_range(range);
+    range.push_back(groups[0]);
+    extend(Qt::Key_Down);
+    require_range(range);
+    range.back() = layers[0][2];
+    extend(Qt::Key_Down);
+    require_range(range);
+  }
+
+  TEST_CASE("many_selected_rows") {
+    auto document = Document();
+    auto groups = std::vector<NodeId>();
+    auto layers = std::vector<std::vector<NodeId>>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 200; ++i) {
+        auto header = make_header("Group");
+        header.m_is_locked = i % 7 == 0;
+        header.m_is_visible = i % 5 != 0;
+        groups.push_back(transaction.append(root, header, Group()));
+        layers.emplace_back();
+        for(auto j = 0; j != 3; ++j) {
+          auto header = make_header("Layer");
+          header.m_is_locked = j == 1;
+          header.m_is_visible = j != 2;
+          layers.back().push_back(transaction.append(
+            groups.back(), header, make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& selection = editor.get_selection();
+    selection.select(layers.back().back());
+    auto& model = panel.get_model();
+    auto& view = panel.get_view();
+    view.expandAll();
+    auto is_collapsed = [] (auto i) {
+      return i % 10 == 4;
+    };
+    for(auto i = 0; i != 200; ++i) {
+      view.setExpanded(model.find(groups[i]), !is_collapsed(i));
+    }
+    auto expected = std::unordered_set<NodeId>();
+    for(auto i = 0; i != 200; ++i) {
+      if(is_collapsed(i)) {
+        expected.insert(groups[i]);
+      } else {
+        expected.insert(layers[i].begin(), layers[i].end());
+      }
+    }
+    auto require_selected = [&] (const std::unordered_set<NodeId>& ids) {
+      auto& nodes = selection.get_nodes();
+      REQUIRE(nodes.size() == ids.size());
+      REQUIRE(std::unordered_set<NodeId>(nodes.begin(), nodes.end()) == ids);
+      auto rows = view.selectionModel()->selectedRows(LayersModel::NAME);
+      REQUIRE(rows.size() == static_cast<int>(ids.size()));
+      for(auto& row : rows) {
+        REQUIRE(ids.contains(model.get_id(row)));
+      }
+    };
+    auto require_collapsed = [&] {
+      for(auto i = 0; i != 200; ++i) {
+        REQUIRE(view.isExpanded(model.find(groups[i])) == !is_collapsed(i));
+      }
+    };
+    auto press = [&] (const NodeId& id, Qt::KeyboardModifiers modifiers) {
+      view.scrollTo(model.find(id));
+      click(view, model.find(id), false, modifiers);
+    };
+    auto extend = [&] {
+      auto event =
+        QKeyEvent(QEvent::KeyPress, Qt::Key_End, Qt::ShiftModifier);
+      QCoreApplication::sendEvent(&view, &event);
+    };
+    press(layers[199][2], Qt::NoModifier);
+    extend();
+    require_selected(expected);
+    require_collapsed();
+    press(layers[150][1], Qt::ControlModifier);
+    auto remaining = expected;
+    remaining.erase(layers[150][1]);
+    require_selected(remaining);
+    selection.clear();
+    require_selected({});
+    selection.select(std::vector<NodeId>(expected.begin(), expected.end()));
+    require_selected(expected);
+    require_collapsed();
+    press(layers[150][2], Qt::NoModifier);
+    require_selected({layers[150][2]});
+    extend();
+    for(auto i = 151; i != 200; ++i) {
+      expected.erase(groups[i]);
+      for(auto& layer : layers[i]) {
+        expected.erase(layer);
+      }
+    }
+    require_selected(expected);
+    selection.select_all(document.get(groups[0]).m_parent);
+    require_selected(std::unordered_set<NodeId>(groups.begin(), groups.end()));
+    panel.set_search("layer");
+    auto& results = panel.get_results();
+    auto last = results.model()->rowCount() - 1;
+    REQUIRE(last == 600);
+    click(results, results.model()->index(1, LayersModel::NAME), false);
+    auto event =
+      QKeyEvent(QEvent::KeyPress, Qt::Key_End, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(&results, &event);
+    REQUIRE(selection.get_size() == 600);
+    REQUIRE(results.selectionModel()->selectedRows().size() == 600);
   }
 
   TEST_CASE("search") {

@@ -3,7 +3,9 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -16,6 +18,7 @@
 #include "Rellu/Commands/TransformCommands.hpp"
 #include "Rellu/Geometry/Path.hpp"
 #include "Rellu/Geometry/Shapes.hpp"
+#include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
 
 using namespace Rellu;
@@ -99,6 +102,9 @@ namespace {
   void reshape(const Document& document, Transaction& transaction,
     const NodeId& id, const Matrix& transform, Matrix local, Matrix composed,
     const TextMeasurer& measurer);
+
+  void own_transform(const Document& document, Transaction& transaction,
+    const NodeId& id);
 
   bool is_point_text(const Node& node) {
     auto text = node.get_text();
@@ -296,6 +302,7 @@ namespace {
       auto transform = get_transform(document, child);
       auto composed = reflection * transform;
       if(auto inverse = invert(transform)) {
+        own_transform(document, transaction, child);
         reshape(document, transaction, child, transform,
           *inverse * reflection * transform, composed, measurer);
       } else {
@@ -359,6 +366,7 @@ namespace {
       auto transform = get_transform(document, child);
       auto composed = matrix * transform;
       if(auto inverse = invert(transform)) {
+        own_transform(document, transaction, child);
         reshape(document, transaction, child, transform,
           *inverse * matrix * transform, composed, measurer);
       } else {
@@ -697,9 +705,19 @@ namespace {
         frame.m_height - 2 * WITNESS_MARGIN), measurer, 0);
   }
 
+  std::vector<NodeId> get_artboards(const Document& document) {
+    auto artboards = std::vector<NodeId>();
+    for(auto& child : document.get_canvas()) {
+      if(document.get(child).get_artboard()) {
+        artboards.push_back(child);
+      }
+    }
+    return artboards;
+  }
+
   NodeId choose_artboard(const Document& document, const NodeId& parent,
-      const Rect& bounds, const std::vector<NodeId>& candidates,
-      std::optional<Point> pointer) {
+      const Rect& bounds, const std::vector<NodeId>& artboards,
+      const std::vector<NodeId>& candidates, std::optional<Point> pointer) {
     if(candidates.size() == 1) {
       return candidates.front();
     } else if(candidates.empty()) {
@@ -709,18 +727,44 @@ namespace {
       return parent;
     }
     if(pointer) {
-      auto& canvas = document.get_canvas();
-      for(auto i = canvas.rbegin(); i != canvas.rend(); ++i) {
-        auto artboard = document.get(*i).get_artboard();
-        if(artboard && artboard->m_frame.contains(*pointer)) {
-          if(overlaps(bounds, artboard->m_frame)) {
-            return *i;
+      for(auto& id : std::views::reverse(artboards)) {
+        auto& frame = document.get(id).get_artboard()->m_frame;
+        if(frame.contains(*pointer)) {
+          if(overlaps(bounds, frame)) {
+            return id;
           }
           break;
         }
       }
     }
     return candidates.back();
+  }
+
+  NodeId find_overlapped_artboard(const Document& document, const NodeId& id,
+      const std::vector<NodeId>& artboards, std::optional<Point> pointer,
+      const TextMeasurer& measurer) {
+    auto& node = document.get(id);
+    if(is_kept_on_artboard(document, node, measurer)) {
+      return node.m_parent;
+    }
+    auto outline =
+      get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
+    if(!outline || outline->m_width == 0 && outline->m_height == 0) {
+      return node.m_parent;
+    }
+    auto bounds = get_world_bounds(document, id, BoundsType::VISUAL, measurer);
+    if(!bounds) {
+      return node.m_parent;
+    }
+    auto candidates = std::vector<NodeId>();
+    for(auto& artboard : artboards) {
+      if(artboard != id &&
+          overlaps(*bounds, document.get(artboard).get_artboard()->m_frame)) {
+        candidates.push_back(artboard);
+      }
+    }
+    return choose_artboard(
+      document, node.m_parent, *bounds, artboards, candidates, pointer);
   }
 
   void own_transform(const Document& document, Transaction& transaction,
@@ -857,28 +901,8 @@ void Rellu::update_artboard_contents(
 NodeId Rellu::find_artboard_parent(const Document& document,
     const NodeId& id, std::optional<Point> pointer,
     const TextMeasurer& measurer) {
-  auto& node = document.get(id);
-  if(is_kept_on_artboard(document, node, measurer)) {
-    return node.m_parent;
-  }
-  auto outline =
-    get_world_bounds(document, id, BoundsType::GEOMETRY, measurer);
-  if(!outline || outline->m_width == 0 && outline->m_height == 0) {
-    return node.m_parent;
-  }
-  auto bounds = get_world_bounds(document, id, BoundsType::VISUAL, measurer);
-  if(!bounds) {
-    return node.m_parent;
-  }
-  auto candidates = std::vector<NodeId>();
-  for(auto& child : document.get_canvas()) {
-    auto artboard = document.get(child).get_artboard();
-    if(child != id && artboard && overlaps(*bounds, artboard->m_frame)) {
-      candidates.push_back(child);
-    }
-  }
-  return choose_artboard(document, node.m_parent, *bounds, candidates,
-    pointer);
+  return find_overlapped_artboard(
+    document, id, get_artboards(document), pointer, measurer);
 }
 
 std::vector<NodeId> Rellu::get_settled_nodes(
@@ -887,9 +911,10 @@ std::vector<NodeId> Rellu::get_settled_nodes(
     ChangeMask::GEOMETRY | ChangeMask::TEXT | ChangeMask::CHILDREN |
     ChangeMask::REFERENCE;
   auto nodes = std::vector<NodeId>();
+  auto visited = IdSet();
   auto add = [&] (const NodeId& id) {
     auto node = document.find(id);
-    if(!node || std::find(nodes.begin(), nodes.end(), id) != nodes.end()) {
+    if(!node || !visited.insert(id)) {
       return;
     }
     if(node->m_parent.is_nil() ? document.is_on_canvas(id) :
@@ -915,11 +940,13 @@ std::vector<NodeId> Rellu::settle_nodes(const Document& document,
     Transaction& transaction, const std::vector<NodeId>& nodes,
     std::optional<Point> pointer, const TextMeasurer& measurer,
     const SettleExemption& exemption) {
-  auto targets = std::vector<std::pair<NodeId, NodeId>>();
-  auto is_listed = [&] (const NodeId& id) {
-    return std::any_of(targets.begin(), targets.end(),
-      [&] (const auto& target) { return target.first == id; });
+  auto moved = std::vector<NodeId>();
+  auto parents = std::unordered_map<NodeId, NodeId>();
+  auto add = [&] (const NodeId& id, const NodeId& parent) {
+    moved.push_back(id);
+    parents.emplace(id, parent);
   };
+  auto targets = get_artboards(document);
   auto artboards = std::vector<NodeId>();
   auto checked = std::unordered_set<NodeId>();
   for(auto& id : nodes) {
@@ -931,16 +958,17 @@ std::vector<NodeId> Rellu::settle_nodes(const Document& document,
       artboards.push_back(top);
       continue;
     }
-    auto parent = find_artboard_parent(document, top, pointer, measurer);
+    auto parent =
+      find_overlapped_artboard(document, top, targets, pointer, measurer);
     auto& current = document.get(top).m_parent;
     if(parent != current && !(parent.is_nil() && exemption &&
         exemption(document, top))) {
-      targets.emplace_back(top, parent);
+      add(top, parent);
     }
   }
   if(!artboards.empty()) {
     for(auto& child : document.get_canvas()) {
-      if(document.get(child).get_artboard() || is_listed(child)) {
+      if(document.get(child).get_artboard() || parents.contains(child)) {
         continue;
       }
       auto bounds =
@@ -955,23 +983,27 @@ std::vector<NodeId> Rellu::settle_nodes(const Document& document,
         }
       }
       sort_by_z_order(document, candidates);
-      auto parent =
-        choose_artboard(document, NodeId(), *bounds, candidates, pointer);
+      auto parent = choose_artboard(
+        document, NodeId(), *bounds, targets, candidates, pointer);
       if(!parent.is_nil()) {
-        targets.emplace_back(child, parent);
+        add(child, parent);
       }
     }
   }
-  auto moved = std::vector<NodeId>();
-  for(auto& target : targets) {
-    moved.push_back(target.first);
-  }
   sort_by_z_order(document, moved);
+  auto destinations = std::vector<NodeId>();
+  auto arrivals = std::unordered_map<NodeId, std::vector<NodeId>>();
   for(auto& id : moved) {
-    auto i = std::find_if(targets.begin(), targets.end(),
-      [&] (const auto& target) { return target.first == id; });
-    auto count = document.get_children(i->second).size();
-    ReparentCommand(std::vector{id}, i->second, count).apply(
+    auto& parent = parents.at(id);
+    auto& nodes = arrivals[parent];
+    if(nodes.empty()) {
+      destinations.push_back(parent);
+    }
+    nodes.push_back(id);
+  }
+  for(auto& parent : destinations) {
+    auto count = document.get_children(parent).size();
+    ReparentCommand(std::move(arrivals.at(parent)), parent, count).apply(
       document, transaction);
   }
   return moved;

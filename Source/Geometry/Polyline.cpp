@@ -6,8 +6,10 @@
 #include <utility>
 #include <vector>
 #include "Rellu/Geometry/Polyline.hpp"
+#include "Subdivision.hpp"
 
 using namespace Rellu;
+using namespace Rellu::Details;
 
 namespace {
   int get_subdivisions(double deviation, double tolerance) {
@@ -29,9 +31,7 @@ namespace {
 
   void add_cubic(std::vector<Point>& points, Point start, Point first,
       Point second, Point end, double tolerance) {
-    auto curvature = std::max(length(start - 2 * first + second),
-      length(first - 2 * second + end));
-    auto count = get_subdivisions(3 * curvature / 4, tolerance);
+    auto count = count_subdivisions(start, first, second, end, tolerance);
     for(auto i = 1; i < count; ++i) {
       auto t = static_cast<double>(i) / count;
       auto s = 1 - t;
@@ -347,6 +347,13 @@ Path Rellu::fit_curves(
     }
   }
   return path;
+}
+
+int Details::count_subdivisions(Point start, Point first, Point second,
+    Point end, double tolerance) {
+  auto curvature = std::max(length(start - 2 * first + second),
+    length(first - 2 * second + end));
+  return get_subdivisions(3 * curvature / 4, tolerance);
 }
 
 std::vector<Polyline> Rellu::flatten(const Path& path, double tolerance) {

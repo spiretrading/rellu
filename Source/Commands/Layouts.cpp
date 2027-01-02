@@ -7,9 +7,11 @@
 #include <execution>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string_view>
@@ -35,6 +37,7 @@ using namespace Rellu;
 namespace {
   constexpr auto TOLERANCE = 1e-6;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
+  constexpr auto MINIMUM_BACKGROUND_SIZE = 1.0;
   constexpr auto MAXIMUM_DEPTH = 256;
   constexpr auto MAXIMUM_CELLS = 100000;
   constexpr auto MAXIMUM_REPEAT_LINES = 800;
@@ -110,6 +113,7 @@ namespace {
     std::unordered_set<NodeId> m_released;
     bool m_is_detached = false;
     bool m_is_copied = false;
+    bool m_has_lead = false;
     std::optional<bool> m_is_restructured;
     double m_shift = 0;
     NodeId m_kept;
@@ -331,7 +335,7 @@ namespace {
       return std::nullopt;
     }
     return get_bounds(document, id, get_transform(document, id),
-      BoundsType::GEOMETRY, measurer);
+      BoundsType::LAYOUT, measurer);
   }
 
   Rect expand_by_padding(
@@ -458,10 +462,26 @@ namespace {
       auto right = before.get_right() + content.get_right() - old.get_right();
       auto bottom =
         before.get_bottom() + content.get_bottom() - old.get_bottom();
-      target = Rect(left, top, right - left, bottom - top);
+      auto width = old.m_width + padding.m_left + padding.m_right;
+      auto height = old.m_height + padding.m_top + padding.m_bottom;
+      if(width >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_x = left;
+        target.m_width = right - left;
+      }
+      if(height >= MINIMUM_BACKGROUND_SIZE) {
+        target.m_y = top;
+        target.m_height = bottom - top;
+      }
     }
     auto current = measure_child(document, background, *context.m_measurer);
-    if(!current || is_near(*current, target)) {
+    if(!current) {
+      return;
+    }
+    target.m_width = std::max(
+      target.m_width, std::min(current->m_width, MINIMUM_BACKGROUND_SIZE));
+    target.m_height = std::max(
+      target.m_height, std::min(current->m_height, MINIMUM_BACKGROUND_SIZE));
+    if(is_near(*current, target)) {
       return;
     }
     if(document.get(background).get_reference() &&
@@ -704,16 +724,33 @@ namespace {
           order.push_back(entry);
         }
       }
-      for(auto& item : moved) {
-        auto key = get_center(bounds.at(item));
-        auto position = std::find_if(order.begin(), order.end(),
-          [&] (const auto& other) {
-            auto rect = bounds.find(other);
-            return rect != bounds.end() && !plan.m_moved.contains(other) &&
-              get_center(rect->second) > key;
-          });
-        order.insert(position, item);
+      auto reaches = std::vector<double>();
+      auto reach = -std::numeric_limits<double>::infinity();
+      for(auto& entry : order) {
+        if(auto rect = bounds.find(entry); rect != bounds.end()) {
+          reach = std::max(reach, get_center(rect->second));
+        }
+        reaches.push_back(reach);
       }
+      auto arrivals = std::vector<std::pair<std::size_t, NodeId>>();
+      for(auto& item : moved) {
+        auto position = std::ranges::upper_bound(
+          reaches, get_center(bounds.at(item)));
+        arrivals.emplace_back(position - reaches.begin(), item);
+      }
+      std::ranges::stable_sort(
+        arrivals, {}, &std::pair<std::size_t, NodeId>::first);
+      auto merged = std::vector<NodeId>();
+      auto arrival = arrivals.begin();
+      for(auto i = std::size_t(0); i <= order.size(); ++i) {
+        for(; arrival != arrivals.end() && arrival->first == i; ++arrival) {
+          merged.push_back(arrival->second);
+        }
+        if(i != order.size()) {
+          merged.push_back(order[i]);
+        }
+      }
+      order = std::move(merged);
       auto get_shown = [&] (auto items) {
         std::erase_if(items, [&] (const auto& item) {
           return !bounds.contains(item);
@@ -813,16 +850,12 @@ namespace {
         for(auto& item : baseline->m_order) {
           auto value = get_start(baseline->m_bounds.at(item));
           start = start ? std::min(*start, value) : value;
+          if(item == items.front() && item == baseline->m_order.front()) {
+            break;
+          }
         }
         if(start) {
           *start -= plan.m_shift;
-          auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
-            return plan.m_followed.contains(item);
-          });
-          if(anchor != items.end()) {
-            *start += get_start(bounds.at(*anchor)) -
-              get_start(baseline->m_bounds.at(*anchor));
-          }
         }
         if(!plan.m_kept.is_nil() && items.front() == plan.m_kept) {
           start = get_start(bounds.at(plan.m_kept));
@@ -879,7 +912,34 @@ namespace {
         return get_start(baseline->m_bounds.at(item)) -
           (get_start(old_previous) + get_extent(old_previous));
       };
+      auto anchor = std::ranges::find_if(items, [&] (const auto& item) {
+        return plan.m_followed.contains(item);
+      });
+      if(start && baseline && plan.m_released.empty() &&
+          anchor != items.end() && items.front() != plan.m_kept) {
+        if(anchor != items.begin() &&
+            baseline->m_bounds.contains(items.front())) {
+          auto& previous = bounds.at(*(anchor - 1));
+          auto place = get_start(previous) + get_extent(previous) +
+            get_gap(*(anchor - 1), *anchor);
+          if(std::abs(place - get_start(bounds.at(*anchor))) <= TOLERANCE) {
+            anchor = items.begin();
+          }
+        }
+        *start += get_start(bounds.at(*anchor)) -
+          get_start(baseline->m_bounds.at(*anchor));
+      }
       auto position = start.value_or(get_start(bounds.at(items.front())));
+      if(plan.m_has_lead) {
+        auto offset = 0.0;
+        auto lead = 0.0;
+        for(auto i = std::size_t(1); i != items.size(); ++i) {
+          offset += get_extent(bounds.at(items[i - 1])) +
+            get_gap(items[i - 1], items[i]);
+          lead = std::max(lead, -offset);
+        }
+        position += lead;
+      }
       for(auto i = std::size_t(0); i != items.size(); ++i) {
         auto& item = items[i];
         auto& rect = bounds.at(item);
@@ -1083,8 +1143,9 @@ namespace {
     });
   }
 
-  bool measure_grid(Context& context, const Originals& originals,
-      const NodeId& id, const OriginalCell& original) {
+  std::optional<RepeatGrid> fit_grid(const Context& context,
+      const Originals& originals, const NodeId& id,
+      const OriginalCell& original) {
     auto& document = *context.m_document;
     auto& node = document.get(id);
     auto size = measure_cells(context, originals, node.m_children, false,
@@ -1093,7 +1154,7 @@ namespace {
           BoundsType::DRAW, *context.m_measurer);
       });
     if(!size) {
-      return false;
+      return std::nullopt;
     }
     auto grid = *node.get_group()->m_repeat_grid;
     auto resize = [] (double cell, double before, double after) {
@@ -1109,21 +1170,49 @@ namespace {
         cell_size.m_height, original.m_extent.m_height, size->m_height));
     if(is_near(size->m_width, grid.m_cell_size.m_width) &&
         is_near(size->m_height, grid.m_cell_size.m_height)) {
-      return false;
+      return std::nullopt;
     }
     grid.m_column_spacing -= size->m_width - grid.m_cell_size.m_width;
     grid.m_row_spacing -= size->m_height - grid.m_cell_size.m_height;
     grid.m_cell_size = *size;
-    auto payload = *node.get_group();
-    payload.m_repeat_grid = grid;
+    return grid;
+  }
+
+  bool resize_cells(Context& context, const NodeId& id,
+      const std::optional<RepeatGrid>& grid) {
+    if(!grid) {
+      return false;
+    }
+    auto payload = *context.m_document->get(id).get_group();
+    payload.m_repeat_grid = *grid;
     context.m_transaction->replace_payload(id, std::move(payload));
     context.m_is_changed = true;
     return true;
   }
 
+  void fit_grids(Context& context, const Originals& originals,
+      const std::vector<std::pair<NodeId, OriginalCell>>& grids) {
+    auto fitted = std::vector<std::optional<RepeatGrid>>(grids.size());
+    measure_items(context, grids.size(),
+      [&] (const Context& context, std::size_t i) {
+        auto& [id, original] = grids[i];
+        auto node = context.m_document->find(id);
+        if(node && node->get_group() && node->get_group()->m_repeat_grid) {
+          fitted[i] = fit_grid(context, originals, id, original);
+        }
+      });
+    for(auto i = std::size_t(0); i != grids.size(); ++i) {
+      auto is_resized = resize_cells(context, grids[i].first, fitted[i]);
+      if(context.m_grids) {
+        (*context.m_grids)[grids[i].first] |= is_resized;
+      }
+    }
+  }
+
   void arrange_grid(Context& context, const Originals& originals,
       const NodeId& id, bool is_measured,
-      const std::optional<OriginalCell>& original) {
+      const std::optional<OriginalCell>& original,
+      std::vector<std::pair<NodeId, OriginalCell>>* unfitted = nullptr) {
     auto& document = *context.m_document;
     auto node = document.find(id);
     if(!node || !node->get_group() || !node->get_group()->m_repeat_grid) {
@@ -1153,9 +1242,10 @@ namespace {
       }
     }
     if(is_measured && original) {
-      auto is_resized = measure_grid(context, originals, id, *original);
-      if(context.m_grids) {
-        (*context.m_grids)[id] |= is_resized;
+      if(unfitted) {
+        unfitted->emplace_back(id, *original);
+      } else {
+        fit_grids(context, originals, {{id, *original}});
       }
     }
   }
@@ -1262,29 +1352,30 @@ namespace {
 
   std::optional<Rect> get_original_bounds(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
-      int depth, BoundsType type = BoundsType::GEOMETRY,
-      Following following = Following::NONE) {
+      int depth, BoundsType type = BoundsType::LAYOUT,
+      Following following = Following::NONE, bool is_background = false) {
     auto& document = *context.m_document;
     if(depth > MAXIMUM_DEPTH) {
       return std::nullopt;
     }
-    auto is_cell = depth == 0 && type == BoundsType::DRAW;
+    auto is_counted =
+      is_background || depth == 0 && type == BoundsType::DRAW;
     if(following != Following::DEEP && !originals.m_dirty.contains(id) &&
         !get_pass_originals(context).m_dirty.contains(id) &&
         (following == Following::NONE ||
           !is_recorded(context, originals, id))) {
-      if(!is_cell && !is_shown(document, id)) {
+      if(!is_counted && !is_shown(document, id)) {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
         type, *context.m_measurer);
     }
     auto record = find_original(context, originals, id);
-    if(!record || !is_cell && !record->m_header.m_is_visible) {
+    if(!record || !is_counted && !record->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto source = find_original_source(context, originals, record);
-    if(!source || !is_cell && !source->m_header.m_is_visible) {
+    if(!source || !is_counted && !source->m_header.m_is_visible) {
       return std::nullopt;
     }
     auto matrix =
@@ -1317,14 +1408,17 @@ namespace {
     auto is_own = record == source || record->get_reference()->m_has_children;
     auto is_framed = group && group->m_repeat_grid && !is_scrolled &&
       type != BoundsType::DRAW;
-    for(auto& child : is_own ? record->m_children : source->m_children) {
-      bounds = unite(bounds, get_original_bounds(
-        context, originals, child, inner, depth + 1, type, following));
+    auto& contents = is_own ? record->m_children : source->m_children;
+    auto background = type == BoundsType::LAYOUT && group &&
+      !contents.empty() && has_padded_background(*group) ?
+      contents.front() : NodeId();
+    for(auto& child : contents) {
+      bounds = unite(bounds, get_original_bounds(context, originals, child,
+        inner, depth + 1, type, following, child == background));
       if(is_framed && bounds) {
         break;
       }
     }
-    auto& contents = is_own ? record->m_children : source->m_children;
     if(!bounds && type != BoundsType::DRAW && !contents.empty()) {
       if(is_scrolled) {
         bounds = get_scroll_viewport(*group->m_scroll_group);
@@ -1354,7 +1448,7 @@ namespace {
 
   std::optional<Rect> get_original_child_bounds(const Context& context,
       const Originals& originals, const NodeId& parent, const NodeId& id,
-      BoundsType type = BoundsType::GEOMETRY,
+      BoundsType type = BoundsType::LAYOUT,
       Following following = Following::NONE) {
     auto record = find_original(context, originals, id);
     if(!record || record->m_parent != parent) {
@@ -1444,7 +1538,7 @@ namespace {
     }
     auto measure = [&] (const auto& child, auto following) {
       auto bounds = get_original_child_bounds(
-        context, originals, id, child, BoundsType::GEOMETRY, following);
+        context, originals, id, child, BoundsType::LAYOUT, following);
       if(bounds && group->m_stack) {
         auto item = find_original(context, originals, child);
         *bounds = get_item_bounds(
@@ -1457,7 +1551,7 @@ namespace {
     if(!is_fitted && !background.is_nil() &&
         !find_mirrored_node(*context.m_document, background).is_nil()) {
       auto before = get_original_child_bounds(context, originals, id,
-        background, BoundsType::GEOMETRY, Following::DEEP);
+        background, BoundsType::LAYOUT, Following::DEEP);
       auto now =
         measure_child(*context.m_document, background, *context.m_measurer);
       is_fitted = before && now && !is_near(*before, *now);
@@ -1517,7 +1611,7 @@ namespace {
     }
     if(!background.is_nil()) {
       baseline.m_background = get_original_child_bounds(
-        context, originals, id, background, BoundsType::GEOMETRY,
+        context, originals, id, background, BoundsType::LAYOUT,
         Following::DIRECT);
       if(auto entry = originals.get_records().find(background);
           entry != originals.get_records().end()) {
@@ -1675,6 +1769,148 @@ namespace {
     }
     return source;
   }
+
+  class EditedSources {
+    public:
+      EditedSources(const Document& document,
+        const std::unordered_set<NodeId>& edited)
+        : m_document(&document),
+          m_edited(&edited),
+          m_count(0),
+          m_is_built(false),
+          m_is_searched(false) {}
+
+      const std::unordered_set<NodeId>& get_edited() const {
+        return *m_edited;
+      }
+
+      bool is_first_search() {
+        return !m_is_built && !std::exchange(m_is_searched, true);
+      }
+
+      auto find(const NodeId& source) {
+        update();
+        return std::ranges::equal_range(
+          m_layers, source, {}, &std::pair<NodeId, NodeId>::first) |
+          std::views::values;
+      }
+
+    private:
+      struct Link {
+        NodeId m_parent;
+        std::optional<SyncMap> m_sync_map;
+        bool m_is_present;
+      };
+      const Document* m_document;
+      const std::unordered_set<NodeId>* m_edited;
+      std::vector<std::pair<NodeId, NodeId>> m_layers;
+      IdMap<NodeId> m_mirrors;
+      IdMap<Link> m_links;
+      std::uint64_t m_count;
+      bool m_is_built;
+      bool m_is_searched;
+
+      void add_links(const NodeId& id) {
+        auto current = id;
+        while(!current.is_nil() && !m_links.contains(current)) {
+          auto link = Link(NodeId(), std::nullopt, false);
+          auto node = m_document->find(current);
+          if(node) {
+            link.m_parent = node->m_parent;
+            link.m_is_present = true;
+            if(auto role = get_instance_role(*node)) {
+              link.m_sync_map = role->m_sync_map;
+            }
+          }
+          auto parent = link.m_parent;
+          m_links.emplace(current, std::move(link));
+          current = parent;
+        }
+      }
+
+      NodeId get_mirror(const NodeId& id) {
+        auto entry = m_mirrors.find(id);
+        if(entry == m_mirrors.end()) {
+          add_links(id);
+          entry = m_mirrors.emplace(id, find_mirror(*m_document, id)).first;
+        }
+        return entry->second;
+      }
+
+      bool is_mirror_changed(const NodeId& id) const {
+        auto entry = m_mirrors.find(id);
+        return entry != m_mirrors.end() &&
+          find_mirror(*m_document, id) != entry->second;
+      }
+
+      bool is_relinked(const NodeId& id) {
+        auto entry = m_links.find(id);
+        if(entry == m_links.end()) {
+          return false;
+        }
+        auto& link = entry->second;
+        auto node = m_document->find(id);
+        if(!node) {
+          return link.m_is_present;
+        }
+        auto role = get_instance_role(*node);
+        if(!link.m_is_present || node->m_parent != link.m_parent ||
+            !role != !link.m_sync_map) {
+          return true;
+        }
+        auto is_changed = is_mirror_changed(id);
+        if(role) {
+          auto check = [&] (const auto& entry) {
+            is_changed = is_changed || is_mirror_changed(entry.first);
+          };
+          role->m_sync_map.for_each_change(*link.m_sync_map, check);
+          link.m_sync_map->for_each_change(role->m_sync_map, check);
+          link.m_sync_map = role->m_sync_map;
+        }
+        return is_changed;
+      }
+
+      void build() {
+        m_layers.clear();
+        m_mirrors = IdMap<NodeId>();
+        m_links = IdMap<Link>();
+        m_layers.reserve(m_edited->size());
+        m_mirrors.reserve(m_edited->size());
+        m_links.reserve(m_edited->size());
+        for(auto& layer : *m_edited) {
+          add_links(layer);
+          if(!m_document->find(layer)) {
+            continue;
+          }
+          auto source = layer;
+          for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+            auto mirror = get_mirror(source);
+            if(mirror.is_nil() || mirror == source) {
+              break;
+            }
+            source = mirror;
+          }
+          m_layers.emplace_back(source, layer);
+        }
+        std::ranges::stable_sort(
+          m_layers, {}, &std::pair<NodeId, NodeId>::first);
+      }
+
+      void update() {
+        auto count = m_document->get_modification_count();
+        if(m_is_built && count == m_count) {
+          return;
+        }
+        auto modified = m_is_built ?
+          m_document->get_modified_since(m_count) : std::nullopt;
+        if(!modified || std::ranges::any_of(*modified,
+            [&] (const auto& id) { return is_relinked(id); })) {
+          build();
+          m_is_built = true;
+        }
+        m_count = count;
+      }
+  };
 
   const ComponentInstance* find_shown_role(
       const Document& document, const NodeId& id) {
@@ -1872,29 +2108,35 @@ namespace {
   }
 
   NodeId find_followed_main(const Document& document,
-      const LayoutOptions& options, const NodeId& id) {
+      EditedSources& sources, const NodeId& id) {
     auto source = find_shown_source(document, id);
-    for(auto& edited : options.m_edited) {
-      if(edited == id || !document.find(edited)) {
-        continue;
+    auto find_main = [&] (const auto& layers) {
+      for(auto& edited : layers) {
+        if(edited == id || !document.find(edited)) {
+          continue;
+        }
+        auto owner = find_instance(document, document.get(edited).m_parent);
+        if(!owner.is_nil() &&
+            get_instance_role(document.get(owner))->m_is_main &&
+            find_shown_source(document, edited) == source) {
+          return document.get(edited).m_parent;
+        }
       }
-      auto owner = find_instance(document, document.get(edited).m_parent);
-      if(!owner.is_nil() &&
-          get_instance_role(document.get(owner))->m_is_main &&
-          find_shown_source(document, edited) == source) {
-        return document.get(edited).m_parent;
-      }
+      return NodeId();
+    };
+    if(sources.is_first_search()) {
+      return find_main(sources.get_edited());
     }
-    return NodeId();
+    return find_main(sources.find(source));
   }
 
   NodeId find_followed_in_frame(const Document& document,
-      const LayoutOptions& options, const NodeId& id) {
+      EditedSources& sources, const NodeId& id) {
     auto& node = document.get(id);
     if(node.get_reference() || node.m_children.size() < 2) {
       return NodeId();
     }
-    auto main = find_followed_main(document, options, node.m_children.front());
+    auto main = find_followed_main(document, sources, node.m_children.front());
     if(main.is_nil() || !std::all_of(
         node.m_children.begin() + 1, node.m_children.end(),
         [&] (const auto& child) {
@@ -1908,12 +2150,13 @@ namespace {
   }
 
   bool follow_main_padding(Context& context, const Originals& originals,
-      const LayoutOptions& options, const NodeId& id) {
+      const LayoutOptions& options, EditedSources& sources,
+      const NodeId& id) {
     if(options.m_padded.contains(id)) {
       return false;
     }
     auto& document = *context.m_document;
-    auto main = find_followed_in_frame(document, options, id);
+    auto main = find_followed_in_frame(document, sources, id);
     if(main.is_nil()) {
       return false;
     }
@@ -1998,15 +2241,10 @@ namespace {
   }
 
   bool is_edited_layer(const Document& document,
-      const std::unordered_set<NodeId>& edited, const NodeId& id) {
-    if(edited.contains(id)) {
-      return true;
-    }
-    auto source = find_shown_source(document, id);
-    return std::ranges::any_of(edited, [&] (const auto& layer) {
-      return document.find(layer) &&
-        find_shown_source(document, layer) == source;
-    });
+      const std::unordered_set<NodeId>& edited, EditedSources& sources,
+      const NodeId& id) {
+    return edited.contains(id) ||
+      !sources.find(find_shown_source(document, id)).empty();
   }
 
   bool is_hidden_spacing_followed(const Context& context,
@@ -2026,8 +2264,8 @@ namespace {
   }
 
   void keep_places(Context& context, const Originals& originals,
-      const LayoutOptions& options, const Entry& entry, const NodeId& id,
-      const Baseline* baseline) {
+      const LayoutOptions& options, EditedSources& sources,
+      const Entry& entry, const NodeId& id, const Baseline* baseline) {
     auto& document = *context.m_document;
     auto stack = *document.get(id).get_group()->m_stack;
     auto children = document.get(id).m_children;
@@ -2035,7 +2273,7 @@ namespace {
       children.front() : NodeId();
     for(auto& child : children) {
       if(find_mirrored_node(document, child).is_nil() ||
-          is_edited_layer(document, options.m_edited, child)) {
+          is_edited_layer(document, options.m_edited, sources, child)) {
         continue;
       }
       if(child == background) {
@@ -3553,7 +3791,8 @@ namespace {
 
   void propagate(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source,
-      const NodeId& target, bool is_nested) {
+      const NodeId& target, bool is_nested,
+      std::vector<std::pair<NodeId, OriginalCell>>& unfitted) {
     auto& document = *context.m_document;
     auto sync = CellSync(source, target, {}, {}, is_nested);
     match_cells(context, analysis, originals, source, target, 0, sync);
@@ -3590,8 +3829,14 @@ namespace {
         }
       }
       if(group->m_repeat_grid) {
-        arrange_grid(
-          context, originals, layout.m_counterpart, true, layout.m_cell);
+        auto next = layouts.begin() + (&layout - layouts.data()) + 1;
+        auto has_reference = std::any_of(next, layouts.end(),
+          [&] (const auto& layout) {
+            auto node = document.find(layout.m_counterpart);
+            return node && node->get_reference();
+          });
+        arrange_grid(context, originals, layout.m_counterpart, true,
+          layout.m_cell, has_reference ? nullptr : &unfitted);
       } else if(group->m_stack) {
         auto& entry = analysis.m_entries.at(layout.m_id);
         auto plan = StackPlan();
@@ -3686,6 +3931,7 @@ namespace {
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     auto is_grid = is_repeat_grid_shown(document, source);
+    auto unfitted = std::vector<std::pair<NodeId, OriginalCell>>();
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
       auto is_arranged = grid != id && analysis.m_entries.at(id).m_is_changed;
@@ -3696,13 +3942,14 @@ namespace {
         if(cells[i] != source &&
             is_repeat_grid_shown(document, cells[i]) == is_grid) {
           propagate(context, analysis, originals, source, cells[i],
-            grid != id && i == index);
+            grid != id && i == index, unfitted);
         }
       }
       if(is_arranged) {
-        arrange_grid(context, originals, grid, true, original);
+        arrange_grid(context, originals, grid, true, original, &unfitted);
       }
     }
+    fit_grids(context, originals, unfitted);
   }
 
   bool is_compound(const Node& node) {
@@ -4927,36 +5174,50 @@ bool Rellu::refresh_cell_sizes(Document& document,
   auto originals = make_originals(document);
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &measurer, false);
-  auto measure = [&] (const NodeId& id) {
-    auto node = document.find(id);
-    auto group = node ? node->get_group() : nullptr;
-    if(!group || !group->m_repeat_grid) {
-      return false;
-    }
-    auto original =
-      get_original_cell(context, originals, id, Following::DEEP);
-    return original && measure_grid(context, originals, id, *original);
-  };
   auto resized = std::unordered_set<NodeId>();
+  auto measure = [&] (const std::vector<NodeId>& ids) {
+    auto fitted = std::vector<std::optional<RepeatGrid>>(ids.size());
+    measure_items(context, ids.size(),
+      [&] (const Context& context, std::size_t i) {
+        fitted[i] = std::nullopt;
+        auto node = document.find(ids[i]);
+        auto group = node ? node->get_group() : nullptr;
+        if(!group || !group->m_repeat_grid) {
+          return;
+        }
+        if(auto original = get_original_cell(
+            context, originals, ids[i], Following::DEEP)) {
+          fitted[i] = fit_grid(context, originals, ids[i], *original);
+        }
+      });
+    for(auto i = std::size_t(0); i != ids.size(); ++i) {
+      if(resize_cells(context, ids[i], fitted[i])) {
+        resized.insert(ids[i]);
+      }
+    }
+  };
+  auto arranged = std::vector<NodeId>();
   for(auto& grid : grids) {
-    if(measure(grid.first) || grid.second) {
+    arranged.push_back(grid.first);
+    if(grid.second) {
       resized.insert(grid.first);
     }
   }
+  measure(arranged);
   if(!resized.empty()) {
     auto sources = find_linked_grids(document, grids);
     auto count = std::size_t(0);
     while(count != sources.size()) {
       count = sources.size();
+      auto following = std::vector<NodeId>();
       std::erase_if(sources, [&] (const auto& entry) {
         if(!resized.contains(entry.second)) {
           return false;
         }
-        if(measure(entry.first)) {
-          resized.insert(entry.first);
-        }
+        following.push_back(entry.first);
         return true;
       });
+      measure(following);
     }
   }
   if(!context.m_is_changed) {
@@ -5075,6 +5336,7 @@ namespace {
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
     context.m_grids = &grids;
+    auto sources = EditedSources(document, options.m_edited);
     try {
       for(auto& id : cleared) {
         auto margin = has_own_margin(document, id) ?
@@ -5229,9 +5491,10 @@ namespace {
             plan.m_is_copied = true;
             plan.m_moved.clear();
           }
+          plan.m_has_lead = !plan.m_baseline;
           arrange_stack(context, id, plan);
           if(is_hidden) {
-            keep_places(context, originals, options, entry, id,
+            keep_places(context, originals, options, sources, entry, id,
               plan.m_baseline ? &*plan.m_baseline : nullptr);
           } else if(plan.m_shift != 0) {
             shifted.push_back(id);
@@ -5239,7 +5502,8 @@ namespace {
         } else if(payload.m_padding && entry.m_is_changed) {
           if(is_background_edited(context, originals, options, id)) {
             derive_padding(context, id);
-          } else if(!follow_main_padding(context, originals, options, id) &&
+          } else if(!follow_main_padding(
+              context, originals, options, sources, id) &&
               !is_rotation_followed(context, originals, options, id)) {
             arrange_padding(context, id,
               baseline != baselines.end() ? &baseline->second : nullptr);

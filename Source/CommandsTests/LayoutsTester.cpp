@@ -1,5 +1,7 @@
 #include <cmath>
 #include <numbers>
+#include <ranges>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/AlignCommands.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -804,6 +806,47 @@ TEST_SUITE("Layouts") {
     require_frame(document, background, Rect(0, -1, 43, 16));
   }
 
+  TEST_CASE("stack_reorder_of_several") {
+    auto document = Document();
+    auto items = std::vector<NodeId>(6);
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::VERTICAL);
+    auto stack = transaction.append(NodeId(), make_header("Stack"), group);
+    for(auto i = std::size_t(6); i-- != 0;) {
+      items[i] = transaction.append(stack,
+        make_header("Item", make_translation(0, 30.0 * i)),
+        make_rectangle_shape(40, 20));
+    }
+    auto payload = *document.get(stack).get_group();
+    for(auto i = std::size_t(0); i != 5; ++i) {
+      payload.m_stack->m_spacing.emplace(items[i], 10);
+    }
+    transaction.replace_payload(stack, payload);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto require_order = [&] (const std::vector<std::size_t>& moved,
+        double offset, const std::vector<std::size_t>& order) {
+      auto nodes = std::vector<NodeId>();
+      for(auto i : moved) {
+        nodes.push_back(items[i]);
+      }
+      require_undoable(history,
+        std::make_unique<TranslateCommand>(nodes, Point(0, offset)));
+      auto children = std::vector<NodeId>();
+      for(auto i : order | std::views::reverse) {
+        children.push_back(items[i]);
+      }
+      REQUIRE(document.get(stack).m_children == children);
+      history.undo();
+    };
+    require_order({0, 1}, 75, {2, 0, 3, 1, 4, 5});
+    require_order({5, 4}, -125, {4, 0, 5, 1, 2, 3});
+    require_order({3, 2}, 115, {0, 1, 4, 5, 2, 3});
+    require_order({0, 2, 4}, 200, {1, 3, 5, 0, 2, 4});
+  }
+
   TEST_CASE("reverted_stack_move") {
     auto document = Document();
     auto scene = build_stack(document, Orientation::VERTICAL);
@@ -1465,6 +1508,61 @@ TEST_SUITE("Layouts") {
     require_stacks({90, 50, 0}, 110);
   }
 
+  TEST_CASE("many_nested_repeat_grids") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group =
+      transaction.append(NodeId(), make_header("Group"), Group());
+    transaction.append(
+      group, make_header("Left"), make_rectangle_shape(20, 20));
+    transaction.append(group, make_header("Right", make_translation(20, 0)),
+      make_rectangle_shape(20, 20));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    auto repeat = [&] (const NodeId& id, Size size) {
+      auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{id}))).get_grid();
+      history.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, size));
+      return grid;
+    };
+    auto inner = repeat(group, Size(150, 20));
+    auto count = document.get(inner).m_children.size();
+    auto outer = repeat(inner, Size(2000, 20));
+    REQUIRE(count > 1);
+    REQUIRE(document.get(outer).m_children.size() > 8);
+    auto find_grid = [&] (NodeId id) {
+      while(!document.get(id).get_group()->m_repeat_grid) {
+        id = document.get(id).m_children.front();
+      }
+      return id;
+    };
+    auto require_width = [&] (double width) {
+      for(auto& cell : document.get(outer).m_children) {
+        auto grid = find_grid(cell);
+        REQUIRE(document.get(grid).m_children.size() == count);
+        REQUIRE(document.get(grid).get_group()->m_repeat_grid->
+          m_cell_size == Size(width, 20));
+      }
+    };
+    require_width(40);
+    auto item = document.get(
+      find_grid(document.get(outer).m_children[2])).m_children[1];
+    while(document.get(item).get_group()) {
+      item = document.get(item).m_children.back();
+    }
+    for(auto i = 1; i != 4; ++i) {
+      history.merge(std::make_unique<TranslateCommand>(
+        std::vector{item}, Point(5, 0), "Move"));
+      require_width(40 + 5 * i);
+    }
+    REQUIRE(history.undo());
+    require_width(40);
+    REQUIRE(history.redo());
+    require_width(55);
+  }
+
   TEST_CASE("padding_background_gain") {
     auto document = Document();
     auto transaction = Transaction(document);
@@ -1541,6 +1639,55 @@ TEST_SUITE("Layouts") {
       history.undo();
       REQUIRE(has_background());
     }
+  }
+
+  TEST_CASE("hidden_background_in_stack_item") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = Group();
+    group.m_stack = Stack(Orientation::HORIZONTAL);
+    auto stack = transaction.append(NodeId(), make_header("Row"), group);
+    auto padded = Group();
+    padded.m_padding = Padding(Margins(4, 4, 4, 4), true, true);
+    auto items = std::vector<NodeId>();
+    for(auto i = 3; i >= 0; --i) {
+      auto item = transaction.append(
+        stack, make_header("Chip", make_translation(24 * i, 0)), padded);
+      auto header = make_header("Edge");
+      header.m_is_visible = false;
+      transaction.append(item, header, make_rectangle_shape(20, 20));
+      transaction.append(item, make_header("Dot", make_translation(4, 4)),
+        make_rectangle_shape(12, 12));
+      items.insert(items.begin(), item);
+    }
+    for(auto i = std::size_t(0); i + 1 < items.size(); ++i) {
+      group.m_stack->m_spacing.emplace(items[i], 4);
+    }
+    transaction.replace_payload(stack, group);
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    REQUIRE(get_bounds(document, items[0], Matrix(), BoundsType::GEOMETRY) ==
+      Rect(4, 4, 12, 12));
+    REQUIRE(get_bounds(document, items[0], Matrix(), BoundsType::LAYOUT) ==
+      Rect(0, 0, 20, 20));
+    history.execute(
+      std::make_unique<DeleteCommand>(std::vector{items[1]}));
+    REQUIRE(get_transform(document, items[0]) == Matrix());
+    REQUIRE(get_transform(document, items[2]) == make_translation(24, 0));
+    REQUIRE(get_transform(document, items[3]) == make_translation(48, 0));
+    history.execute(make_bounds_command(document,
+      document.get(items[0]).m_children.back(), Rect(0, 0, 22, 12)));
+    require_frame(document, document.get(items[0]).m_children.front(),
+      Rect(0, 0, 30, 20));
+    REQUIRE(get_transform(document, items[2]) == make_translation(34, 0));
+    REQUIRE(get_transform(document, items[3]) == make_translation(58, 0));
+    REQUIRE(history.undo());
+    REQUIRE(history.undo());
+    REQUIRE(get_transform(document, items[2]) == make_translation(48, 0));
+    history.execute(std::make_unique<SetVisibilityCommand>(
+      std::vector{document.get(items[0]).m_children.front()}, true));
+    REQUIRE(get_transform(document, items[1]) == make_translation(24, 0));
   }
 
   TEST_CASE("nested_stacks") {

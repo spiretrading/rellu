@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
+#include "Rellu/Geometry/BooleanOperation.hpp"
 #include "Rellu/Geometry/Shapes.hpp"
 #include "Rellu/Geometry/SvgPath.hpp"
 #include "Rellu/Io/XdImporters.hpp"
@@ -1639,6 +1640,37 @@ TEST_SUITE("XdWriter") {
     REQUIRE(rewritten.value("children"_L1).toArray().first().toObject().value(
       "shape"_L1).toObject().value("path"_L1).toString().toStdString() ==
         to_svg_path(path));
+  }
+
+  TEST_CASE("curved_compound") {
+    auto document = Document();
+    auto circle = Shape();
+    circle.m_geometry = EllipseShape(Point(20, 20), 20, 20);
+    auto operands = std::array{make_circle(Point(20, 20), 20),
+      transform(make_circle(Point(20, 20), 20), make_translation(25, 5))};
+    auto compound = Shape();
+    compound.m_geometry = CompoundShape(CompoundOperation::UNION,
+      Shared(combine_curves(operands, BooleanOperation::ADD, 0.01)));
+    auto transaction = Transaction(document);
+    auto id = transaction.append(NodeId(), make_header("Union"), compound);
+    transaction.append(id, make_header("Left"), circle);
+    auto header = make_header("Right");
+    header.m_transform = make_translation(25, 5);
+    transaction.append(id, header, circle);
+    transaction.commit();
+    auto get_path = [&] (const QByteArray& bytes) {
+      return XdPackage(bytes).read_pasteboard().value(
+        "children"_L1).toArray().first().toObject().value(
+          "shape"_L1).toObject().value("path"_L1).toString();
+    };
+    auto bytes = write_xd(document);
+    auto path = get_path(bytes);
+    REQUIRE(path.count(u'C') == 8);
+    REQUIRE(path.count(u'L') == 0);
+    auto imported = Document();
+    auto report = import_package(bytes, imported);
+    REQUIRE(report.m_warnings.empty());
+    REQUIRE(get_path(write_xd(imported)) == path);
   }
 
   TEST_CASE("model_gaps") {

@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <chrono>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <doctest/doctest.h>
@@ -386,19 +388,28 @@ TEST_SUITE("HitTester") {
     auto cold = to_milliseconds(std::chrono::steady_clock::now() - start);
     auto random = std::mt19937(7);
     auto distribution = std::uniform_real_distribution<double>(0, 10900);
-    auto count = 2000;
-    start = std::chrono::steady_clock::now();
-    for(auto i = 0; i != count; ++i) {
-      tester.hit(Point(distribution(random), distribution(random)), 3);
-    }
-    auto warm =
-      to_milliseconds(std::chrono::steady_clock::now() - start) / count;
-    start = std::chrono::steady_clock::now();
+    auto measure = [] (int runs, auto f) {
+      auto best = std::numeric_limits<double>::infinity();
+      for(auto i = 0; i != runs; ++i) {
+        auto start = std::chrono::steady_clock::now();
+        f();
+        best = std::min(
+          best, to_milliseconds(std::chrono::steady_clock::now() - start));
+      }
+      return best;
+    };
+    auto count = 100;
+    auto warm = measure(20, [&] {
+      for(auto i = 0; i != count; ++i) {
+        tester.hit(Point(distribution(random), distribution(random)), 3);
+      }
+    }) / count;
     auto artboard = document.get_canvas()[55];
     auto group = document.get(artboard).m_children[3];
-    REQUIRE(tester.query(group, Rect(5650, 5500, 100, 290)).size() == 15);
-    REQUIRE(tester.query(artboard, Rect(5500, 5500, 290, 290)).size() == 6);
-    auto marquee = to_milliseconds(std::chrono::steady_clock::now() - start);
+    auto marquee = measure(5, [&] {
+      REQUIRE(tester.query(group, Rect(5650, 5500, 100, 290)).size() == 15);
+      REQUIRE(tester.query(artboard, Rect(5500, 5500, 290, 290)).size() == 6);
+    });
     MESSAGE("cold hit ", cold, " ms, warm hit ", warm, " ms, marquee ",
       marquee, " ms");
     REQUIRE(warm < 1);

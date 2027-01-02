@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -901,6 +902,28 @@ TEST_SUITE("PathCommands") {
     require_near(get_world_transform(document, board.m_bottom),
       make_translation(110, 110));
     REQUIRE(contains(*get_compound(document, outer).m_path, Point(115, 115)));
+  }
+
+  TEST_CASE("boolean_curves") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto registry = make_registry();
+    auto history = History(document);
+    auto count = [&] (const NodeId& id, SegmentType type) {
+      return std::ranges::count(get_compound(document, id).m_path->
+        get_segments(), type, &Segment::m_type);
+    };
+    auto id = static_cast<const BooleanCommand*>(history.execute(
+      registry.make("object.path.add", document,
+        std::vector{board.m_bottom, board.m_ellipse})))->get_compound();
+    REQUIRE(count(id, SegmentType::CUBIC) == 4);
+    auto original = *get_compound(document, id).m_path;
+    REQUIRE(history.execute(std::make_unique<TranslateCommand>(
+      std::vector{board.m_ellipse}, Point(-160, 30))));
+    REQUIRE(count(id, SegmentType::CUBIC) == 3);
+    REQUIRE(count(id, SegmentType::LINE) == 4);
+    REQUIRE(history.undo());
+    REQUIRE(*get_compound(document, id).m_path == original);
   }
 
   TEST_CASE("boolean_text_and_group") {

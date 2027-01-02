@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "Rellu/Model/ChangeSet.hpp"
@@ -215,6 +216,7 @@ namespace Rellu {
       struct Observers;
       NodeStore m_nodes;
       std::vector<NodeId> m_canvas;
+      std::unordered_set<NodeId> m_canvas_members;
       Resources m_resources;
       Prototype m_prototype;
       OpaqueData m_opaque;

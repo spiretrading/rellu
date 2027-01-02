@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <execution>
@@ -74,8 +75,8 @@ namespace Rellu {
     BoundsMeasurement(const Document& document, BoundsType type,
       const TextMeasurer& measurer, BoundsCache* cache);
     void note_reference(const NodeId& id);
-    void add_child(
-      const NodeId& id, const Matrix& parent, int depth, bool is_traced);
+    void add_child(const NodeId& id, const Matrix& parent, int depth,
+      bool is_traced, bool is_background = false);
     void add_content(const Node& source, const std::vector<NodeId>& children,
       const Matrix& matrix, int depth, bool is_traced);
     std::optional<Rect> measure_inner(const std::vector<NodeId>& children,
@@ -181,7 +182,7 @@ namespace {
       if(auto stroke = get_stroke_bounds(*path, *style.m_stroke, matrix)) {
         painted = unite(painted, *stroke);
       }
-    } else if(type != BoundsType::GEOMETRY) {
+    } else if(type != BoundsType::GEOMETRY && type != BoundsType::LAYOUT) {
       painted = inflate(bounds,
         get_stroke_extent(style.m_stroke, is_open) * get_scale(matrix));
     }
@@ -315,8 +316,8 @@ void BoundsMeasurement::note_reference(const NodeId& id) {
   }
 }
 
-void BoundsMeasurement::add_child(
-    const NodeId& id, const Matrix& parent, int depth, bool is_traced) {
+void BoundsMeasurement::add_child(const NodeId& id, const Matrix& parent,
+    int depth, bool is_traced, bool is_background) {
   m_depth = std::max(m_depth, depth);
   if(depth > MAXIMUM_DEPTH || (m_is_probing && m_accumulator.m_bounds)) {
     return;
@@ -329,7 +330,8 @@ void BoundsMeasurement::add_child(
     note_reference(id);
   }
   auto placement = place(*m_document, *node);
-  if(!placement || !placement->m_source->m_header.m_is_visible) {
+  if(!placement ||
+      !is_background && !placement->m_source->m_header.m_is_visible) {
     return;
   }
   auto matrix = parent * placement->m_transform;
@@ -412,8 +414,11 @@ void BoundsMeasurement::add_content(const Node& source,
       }
     }
   } else {
+    auto background = m_type == BoundsType::LAYOUT && group &&
+      !children.empty() && has_padded_background(*group) ?
+      children.front() : NodeId();
     for(auto& child : children) {
-      add_child(child, matrix, depth, is_traced);
+      add_child(child, matrix, depth, is_traced, child == background);
     }
   }
 }
@@ -533,6 +538,11 @@ Rect Rellu::get_scroll_frame(const ScrollGroup& scroll, const Rect& content) {
     frame.m_height = scroll.m_viewport.m_height;
   }
   return frame;
+}
+
+bool Rellu::has_padded_background(const Group& group) {
+  return group.m_padding && group.m_padding->m_is_content_aware &&
+    group.m_padding->m_has_background;
 }
 
 Matrix Rellu::get_transform(const Document& document, const NodeId& id) {
@@ -879,6 +889,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
   constexpr auto MINIMUM_COUNT = std::size_t(8);
   constexpr auto CHUNK_COUNT = std::size_t(32);
   constexpr auto MAXIMUM_CHUNK = std::size_t(16);
+  constexpr auto SERIAL_TIME = std::chrono::microseconds(50);
   if(count < MINIMUM_COUNT) {
     for(auto i = std::size_t(0); i != count; ++i) {
       measure(i, measurer);
@@ -886,6 +897,18 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
     return;
   }
   auto bounds = SharedBounds(document);
+  auto first = std::size_t(0);
+  {
+    auto memo = BoundsMemo(document, bounds);
+    auto end = std::chrono::steady_clock::now() + SERIAL_TIME;
+    while(first != count && std::chrono::steady_clock::now() < end) {
+      measure(first, measurer);
+      ++first;
+    }
+  }
+  if(first == count) {
+    return;
+  }
   auto mutex = std::mutex();
   auto error = std::exception_ptr();
   auto run = [&] (std::size_t count, auto measure_chunk) {
@@ -910,7 +933,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
   };
   auto texts = std::unordered_map<const Text*, Rect>();
   auto remaining = std::vector<std::size_t>();
-  run(count, [&] (auto start, auto end) {
+  run(count - first, [&] (auto start, auto end) {
     auto found = std::vector<const Text*>();
     auto collector = TextMeasurer([&] (const auto& text) {
       found.push_back(&text);
@@ -918,7 +941,7 @@ void Rellu::measure_nodes(const Document& document, std::size_t count,
     });
     auto memo = std::optional<BoundsMemo>();
     memo.emplace(document, bounds);
-    for(auto i = start; i != end; ++i) {
+    for(auto i = first + start; i != first + end; ++i) {
       measure(i, collector);
       if(!found.empty()) {
         memo.emplace(document, bounds);

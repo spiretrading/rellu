@@ -16,6 +16,7 @@ using namespace Rellu;
 
 namespace {
   constexpr auto MAXIMUM_RUNS = 32;
+  constexpr auto MAXIMUM_SCAN = std::size_t(32);
 
   struct Span {
     std::size_t m_first;
@@ -157,6 +158,25 @@ NodeId LayersModel::get_id(const QModelIndex& index) const {
 }
 
 QModelIndex LayersModel::find(const NodeId& id, int column) {
+  return find(id, column, nullptr);
+}
+
+std::vector<QModelIndex> LayersModel::find(const std::vector<NodeId>& ids) {
+  auto positions = Positions();
+  if(m_document) {
+    auto& canvas = m_document->get_canvas();
+    positions.m_canvas.insert(canvas.begin(), canvas.end());
+  }
+  auto indexes = std::vector<QModelIndex>();
+  indexes.reserve(ids.size());
+  for(auto& id : ids) {
+    indexes.push_back(find(id, NAME, &positions));
+  }
+  return indexes;
+}
+
+QModelIndex LayersModel::find(
+    const NodeId& id, int column, Positions* positions) {
   if(!m_document || id.is_nil()) {
     return QModelIndex();
   } else if(id == PASTEBOARD) {
@@ -169,6 +189,27 @@ QModelIndex LayersModel::find(const NodeId& id, int column) {
     return make_index(
       get_child(*m_root, static_cast<int>(row - rows.begin())), column);
   }
+  auto is_on_canvas = [&] (const NodeId& id) {
+    if(positions) {
+      return positions->m_canvas.contains(id);
+    }
+    return m_document->is_on_canvas(id);
+  };
+  auto find_row = [&] (const Item& item, const NodeId& id) {
+    auto& ids = item.m_child_ids;
+    if(!positions || ids.size() <= MAXIMUM_SCAN) {
+      auto row = std::find(ids.begin(), ids.end(), id);
+      return row == ids.end() ? -1 : static_cast<int>(row - ids.begin());
+    }
+    auto& rows = positions->m_rows[&item];
+    if(rows.empty()) {
+      for(auto i = std::size_t(0); i != ids.size(); ++i) {
+        rows.emplace(ids[i], static_cast<int>(i));
+      }
+    }
+    auto row = rows.find(id);
+    return row == rows.end() ? -1 : row->second;
+  };
   auto path = std::vector<NodeId>();
   auto current = id;
   while(!current.is_nil()) {
@@ -183,27 +224,25 @@ QModelIndex LayersModel::find(const NodeId& id, int column) {
     }
     current = node->m_parent;
   }
-  if(!m_document->is_on_canvas(path.back())) {
+  if(!is_on_canvas(path.back())) {
     return QModelIndex();
   }
   populate(*m_root);
   if(!m_document->get(path.back()).get_artboard() &&
-      std::ranges::contains(m_root->m_child_ids, PASTEBOARD)) {
+      find_row(*m_root, PASTEBOARD) != -1) {
     path.push_back(PASTEBOARD);
   }
   auto item = m_root.get();
   for(auto i = path.rbegin(); i != path.rend(); ++i) {
     populate(*item);
-    auto row = std::find(
-      item->m_child_ids.begin(), item->m_child_ids.end(), *i);
-    if(row == item->m_child_ids.end()) {
+    auto row = find_row(*item, *i);
+    if(row == -1) {
       return QModelIndex();
     }
     if(auto child = find_item(*i); child && child->m_parent != item) {
       return QModelIndex();
     }
-    item = &get_child(
-      *item, static_cast<int>(row - item->m_child_ids.begin()));
+    item = &get_child(*item, row);
   }
   return make_index(*item, column);
 }

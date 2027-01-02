@@ -77,6 +77,170 @@ TEST_SUITE("StackCommands") {
       std::vector{box.m_a, box.m_b, box.m_c});
   }
 
+  TEST_CASE("enable_without_children") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    transaction.commit();
+    document.clear_history();
+    auto original = document.get(group);
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(std::vector{group},
+      get_natural_orientation(document, group, estimate_text_bounds),
+      estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(!stack.m_has_background);
+    REQUIRE(stack.m_spacing.empty());
+    REQUIRE(history.undo());
+    REQUIRE(document.get(group) == original);
+  }
+
+  TEST_CASE("overlapping_children") {
+    auto document = Document();
+    auto group = NodeId();
+    auto items = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      group = transaction.append(
+        NodeId(), make_header("Box", make_translation(100, 100)), Group());
+      for(auto& [x, width, is_visible] : std::vector{
+          std::tuple(80, 20, true), std::tuple(30, 30, true),
+          std::tuple(85, 10, false), std::tuple(0, 40, true),
+          std::tuple(65, 5, false)}) {
+        auto header = make_header("Item", make_translation(x, 0));
+        header.m_is_visible = is_visible;
+        items.push_back(
+          transaction.append(group, header, make_rectangle_shape(width, 20)));
+      }
+      transaction.commit();
+      document.clear_history();
+    }
+    auto places = std::vector<Rect>();
+    for(auto& item : items) {
+      places.push_back(*get_world_bounds(document, item));
+    }
+    auto original = document.get(group);
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    auto& children = document.get(group).m_children;
+    REQUIRE(children.size() == 3);
+    REQUIRE(document.get(children[0]).m_children ==
+      std::vector{items[0], items[2]});
+    REQUIRE(children[1] == items[4]);
+    REQUIRE(document.get(children[2]).m_children ==
+      std::vector{items[1], items[3]});
+    REQUIRE(!stack.m_has_background);
+    REQUIRE(stack.m_spacing ==
+      std::map<NodeId, double>({{children[1], 0}, {children[2], 20}}));
+    for(auto i = std::size_t(0); i != items.size(); ++i) {
+      REQUIRE(*get_world_bounds(document, items[i]) == places[i]);
+    }
+    REQUIRE(history.undo());
+    REQUIRE(document.get(group) == original);
+    REQUIRE(document.get(items[1]).m_parent == group);
+  }
+
+  TEST_CASE("covering_child") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto background = transaction.append(
+      group, make_header("Background"), make_rectangle_shape(100, 40));
+    auto right = transaction.append(group,
+      make_header("Right", make_translation(60, 10)),
+      make_rectangle_shape(35, 20));
+    auto left = transaction.append(group,
+      make_header("Left", make_translation(10, 10)),
+      make_rectangle_shape(40, 25));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    REQUIRE(get_natural_orientation(
+      document, group, estimate_text_bounds) == Orientation::HORIZONTAL);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(document.get(group).m_children ==
+      std::vector{background, right, left});
+    REQUIRE(stack.m_has_background);
+    REQUIRE(stack.m_padding == Margins(10, 5, 5, 10));
+    REQUIRE(stack.m_spacing == std::map<NodeId, double>({{left, 10}}));
+    require_frame(document, background, Rect(0, 0, 100, 40));
+    require_frame(document, right, Rect(60, 10, 35, 20));
+  }
+
+  TEST_CASE("background_smaller_than_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto arrow = transaction.append(group,
+      make_header("Arrow", make_translation(9, 5)),
+      make_rectangle_shape(6, 6));
+    auto area = transaction.append(
+      group, make_header("Area"), make_rectangle_shape(25, 16));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::VERTICAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(stack.m_has_background);
+    REQUIRE(stack.m_padding == Margins(-5, -10, -5, -9));
+    require_frame(document, arrow, Rect(9, 5, 6, 6));
+    require_frame(document, area, Rect(0, 0, 25, 16));
+  }
+
+  TEST_CASE("padding_of_several_backgrounds") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    transaction.append(
+      group, make_header("Area"), make_rectangle_shape(94, 36));
+    auto band = transaction.append(group,
+      make_header("Band", make_translation(10, 11)),
+      make_rectangle_shape(73, 13));
+    auto left = transaction.append(group,
+      make_header("Left", make_translation(31, 22)),
+      make_rectangle_shape(3, 3));
+    auto right = transaction.append(group,
+      make_header("Right", make_translation(80, 10)),
+      make_rectangle_shape(3, 3));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    REQUIRE(get_padding(document, group) == Margins(10, 11, 11, 10));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{group}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(stack.m_has_background);
+    REQUIRE(stack.m_padding == Margins(10, 11, 11, 31));
+    require_frame(document, document.get(group).m_children.front(),
+      Rect(0, 0, 94, 36));
+    require_frame(document, band, Rect(10, 11, 73, 13));
+    require_frame(document, left, Rect(31, 22, 3, 3));
+    require_frame(document, right, Rect(80, 10, 3, 3));
+    history.undo();
+    REQUIRE(get_padding(document, group) == Margins(10, 11, 11, 10));
+    require_frame(document, band, Rect(10, 11, 73, 13));
+  }
+
+  TEST_CASE("direction_of_overlapping_children") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    transaction.append(
+      group, make_header("First"), make_rectangle_shape(100, 20));
+    transaction.append(group, make_header("Second", make_translation(60, 30)),
+      make_rectangle_shape(100, 20));
+    transaction.commit();
+    REQUIRE(get_natural_orientation(
+      document, group, estimate_text_bounds) == Orientation::VERTICAL);
+  }
+
   TEST_CASE("arrange_labels") {
     auto document = Document();
     auto box = build_box(document);
@@ -193,8 +357,8 @@ TEST_SUITE("StackCommands") {
     history.execute(std::make_unique<SetPaddingCommand>(
       std::vector{group}, true, estimate_text_bounds));
     REQUIRE(history.get_undo_label() == "Padding");
-    REQUIRE(get_padding(document, group) == Margins(10, 160, 190, 0));
-    require_frame(document, background, Rect(-5, 0, 305, 300));
+    REQUIRE(get_padding(document, group) == Margins(10, 160, 190, -5));
+    require_frame(document, background, Rect(0, 0, 300, 300));
     history.execute(std::make_unique<SetPaddingValueCommand>(
       std::vector{group}, PaddingSide::ALL, 10, estimate_text_bounds));
     REQUIRE(get_padding(document, group) == Margins(10, 10, 10, 10));
@@ -220,6 +384,27 @@ TEST_SUITE("StackCommands") {
       std::vector{group}, false, estimate_text_bounds));
     REQUIRE(!get_padding(document, group));
     REQUIRE(!get_group(document, group).m_padding);
+  }
+
+  TEST_CASE("padding_of_background_smaller_than_content") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    auto arrow = transaction.append(group,
+      make_header("Arrow", make_translation(9, 5)),
+      make_rectangle_shape(6, 6));
+    auto area = transaction.append(
+      group, make_header("Area"), make_rectangle_shape(25, 16));
+    transaction.commit();
+    document.clear_history();
+    auto history = History(document);
+    history.execute(std::make_unique<SetPaddingCommand>(
+      std::vector{group}, true, estimate_text_bounds));
+    auto& padding = *get_group(document, group).m_padding;
+    REQUIRE(padding.m_has_background);
+    REQUIRE(padding.m_padding == Margins(-5, -10, -5, -9));
+    require_frame(document, arrow, Rect(9, 5, 6, 6));
+    require_frame(document, area, Rect(0, 0, 25, 16));
   }
 
   TEST_CASE("content_aware_padding") {

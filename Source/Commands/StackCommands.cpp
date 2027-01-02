@@ -1,13 +1,15 @@
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
+#include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/StackCommands.hpp"
+#include "Rellu/Commands/StructureCommands.hpp"
 
 using namespace Rellu;
 
@@ -32,7 +34,7 @@ namespace {
   std::optional<Rect> measure(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     return get_bounds(document, id, get_transform(document, id),
-      BoundsType::GEOMETRY, measurer);
+      BoundsType::LAYOUT, measurer);
   }
 
   void relayout(const Document& document, Transaction& transaction,
@@ -43,71 +45,6 @@ namespace {
     } else if(group->m_padding) {
       layout_padding(document, transaction, id, measurer);
     }
-  }
-
-  void enable_stack(const Document& document, Transaction& transaction,
-      const NodeId& id, Orientation orientation,
-      const TextMeasurer& measurer) {
-    auto group = *document.get(id).get_group();
-    auto children = document.get(id).m_children;
-    auto is_vertical = orientation == Orientation::VERTICAL;
-    auto has_background = group.m_padding &&
-      group.m_padding->m_has_background && children.size() >= 2;
-    auto background = NodeId();
-    if(has_background) {
-      background = children.front();
-      children.erase(children.begin());
-    }
-    auto bounds = std::unordered_map<NodeId, Rect>();
-    auto items = std::vector<NodeId>();
-    auto others = std::vector<NodeId>();
-    for(auto i = children.rbegin(); i != children.rend(); ++i) {
-      auto rect = is_visible(document, *i) ?
-        measure(document, *i, measurer) : std::nullopt;
-      if(rect) {
-        bounds.emplace(*i, *rect);
-        items.push_back(*i);
-      } else {
-        others.push_back(*i);
-      }
-    }
-    auto get_start = [&] (const NodeId& item) {
-      auto& rect = bounds.at(item);
-      return is_vertical ? rect.m_y : rect.m_x;
-    };
-    std::stable_sort(items.begin(), items.end(),
-      [&] (const auto& left, const auto& right) {
-        return get_start(left) < get_start(right);
-      });
-    auto stack = Stack();
-    stack.m_orientation = orientation;
-    for(auto i = std::size_t(0); i + 1 < items.size(); ++i) {
-      auto& rect = bounds.at(items[i]);
-      auto end = is_vertical ? rect.get_bottom() : rect.get_right();
-      stack.m_spacing.emplace(items[i], get_start(items[i + 1]) - end);
-    }
-    if(has_background) {
-      stack.m_padding = group.m_padding->m_padding;
-      stack.m_has_background = true;
-    }
-    auto order = std::vector<NodeId>();
-    if(has_background) {
-      order.push_back(background);
-    }
-    order.insert(order.end(), others.rbegin(), others.rend());
-    order.insert(order.end(), items.rbegin(), items.rend());
-    reorder_children(document, transaction, id, order);
-    for(auto& child : order) {
-      if(document.get(child).m_header.m_stack_margin) {
-        auto header = document.get(child).m_header;
-        header.m_stack_margin = std::nullopt;
-        transaction.replace_header(std::move(header));
-      }
-    }
-    group.m_padding = std::nullopt;
-    group.m_stack = std::move(stack);
-    transaction.replace_payload(id, std::move(group));
-    layout_stack(document, transaction, id, measurer);
   }
 
   bool has_background_candidate(const Document& document, const NodeId& id,
@@ -136,7 +73,7 @@ namespace {
     return has_content;
   }
 
-  Margins measure_padding(const Document& document, const NodeId& id,
+  Margins measure_insets(const Document& document, const NodeId& id,
       const TextMeasurer& measurer) {
     auto& children = document.get(id).m_children;
     auto background = measure(document, children.front(), measurer);
@@ -152,10 +89,271 @@ namespace {
     if(!background || !content) {
       return Margins();
     }
-    return Margins(std::max(0.0, content->get_top() - background->get_top()),
-      std::max(0.0, background->get_right() - content->get_right()),
-      std::max(0.0, background->get_bottom() - content->get_bottom()),
-      std::max(0.0, content->get_left() - background->get_left()));
+    return Margins(content->get_top() - background->get_top(),
+      background->get_right() - content->get_right(),
+      background->get_bottom() - content->get_bottom(),
+      content->get_left() - background->get_left());
+  }
+
+  Margins measure_padding(const Document& document, const NodeId& id,
+      const TextMeasurer& measurer) {
+    auto insets = measure_insets(document, id, measurer);
+    return Margins(std::max(0.0, insets.m_top), std::max(0.0, insets.m_right),
+      std::max(0.0, insets.m_bottom), std::max(0.0, insets.m_left));
+  }
+
+  struct Item {
+    NodeId m_id;
+    Rect m_bounds;
+  };
+
+  struct Cluster {
+    double m_start;
+    double m_end;
+    std::vector<NodeId> m_items;
+  };
+
+  struct Content {
+    std::vector<NodeId> m_backgrounds;
+    std::vector<Item> m_items;
+    std::vector<Item> m_hidden;
+  };
+
+  double get_start(const Rect& bounds, Orientation orientation) {
+    return orientation == Orientation::VERTICAL ? bounds.get_top() :
+      bounds.get_left();
+  }
+
+  double get_end(const Rect& bounds, Orientation orientation) {
+    return orientation == Orientation::VERTICAL ? bounds.get_bottom() :
+      bounds.get_right();
+  }
+
+  Content find_content(const Document& document, const NodeId& id,
+      const TextMeasurer& measurer) {
+    auto content = Content();
+    auto& children = document.get(id).m_children;
+    for(auto& child : children) {
+      auto bounds = measure(document, child, measurer);
+      if(bounds && is_visible(document, child)) {
+        content.m_items.push_back(Item(child, *bounds));
+      } else {
+        auto transform = get_transform(document, child);
+        content.m_hidden.push_back(Item(child,
+          bounds.value_or(Rect(transform.m_tx, transform.m_ty, 0, 0))));
+      }
+    }
+    if(content.m_items.empty()) {
+      return content;
+    }
+    auto common = content.m_items.front().m_bounds;
+    auto left = common.get_left();
+    auto top = common.get_top();
+    auto right = common.get_right();
+    auto bottom = common.get_bottom();
+    for(auto& item : content.m_items) {
+      left = std::max(left, item.m_bounds.get_left());
+      top = std::max(top, item.m_bounds.get_top());
+      right = std::min(right, item.m_bounds.get_right());
+      bottom = std::min(bottom, item.m_bounds.get_bottom());
+    }
+    auto end = std::ranges::find_if(content.m_items, [&] (const auto& item) {
+      auto node = find_rendered_node(document, item.m_id);
+      return item.m_id == content.m_items.back().m_id ||
+        item.m_bounds.get_left() >= right ||
+        item.m_bounds.get_right() <= left ||
+        item.m_bounds.get_top() >= bottom ||
+        item.m_bounds.get_bottom() <= top || !node || !can_be_background(*node);
+    });
+    for(auto i = content.m_items.begin(); i != end; ++i) {
+      content.m_backgrounds.push_back(i->m_id);
+    }
+    content.m_items.erase(content.m_items.begin(), end);
+    return content;
+  }
+
+  std::vector<Cluster> find_clusters(
+      std::vector<Item> items, Orientation orientation) {
+    auto is_flat = [&] (const auto& item) {
+      return get_start(item.m_bounds, orientation) ==
+        get_end(item.m_bounds, orientation);
+    };
+    std::ranges::stable_sort(items, [&] (const auto& left, const auto& right) {
+      return std::pair(get_start(left.m_bounds, orientation),
+        !is_flat(left)) < std::pair(
+          get_start(right.m_bounds, orientation), !is_flat(right));
+    });
+    auto clusters = std::vector<Cluster>();
+    for(auto& item : items) {
+      auto start = get_start(item.m_bounds, orientation);
+      auto end = get_end(item.m_bounds, orientation);
+      if(!clusters.empty() && (start < clusters.back().m_end ||
+          start == end && start == clusters.back().m_start)) {
+        clusters.back().m_end = std::max(clusters.back().m_end, end);
+        clusters.back().m_items.push_back(item.m_id);
+      } else {
+        clusters.push_back(Cluster(start, end, std::vector{item.m_id}));
+      }
+    }
+    return clusters;
+  }
+
+  double get_spread(const std::vector<double>& lengths) {
+    auto spread = 0.0;
+    if(lengths.size() > 1) {
+      for(auto& length : lengths) {
+        spread -= length * std::log2(length + 1e-9);
+      }
+    }
+    return spread;
+  }
+
+  double get_score(const std::vector<Cluster>& clusters) {
+    auto lengths = std::vector<double>();
+    auto gaps = std::vector<double>();
+    auto length = 1e-9;
+    auto gap = 1e-9;
+    for(auto i = std::size_t(0); i != clusters.size(); ++i) {
+      lengths.push_back(clusters[i].m_end - clusters[i].m_start);
+      length += lengths.back();
+      if(i != 0) {
+        gaps.push_back(clusters[i].m_start - clusters[i - 1].m_end);
+        gap += gaps.back();
+      }
+    }
+    return get_spread(lengths) * (length + gap) / length +
+      get_spread(gaps) * (length + gap) / gap;
+  }
+
+  std::size_t find_next(const std::vector<double>& values, double value) {
+    return std::ranges::lower_bound(values, value) - values.begin();
+  }
+
+  std::size_t find_previous(
+      const std::vector<double>& values, double value) {
+    auto next = std::ranges::upper_bound(values, value);
+    return next == values.begin() ? values.size() :
+      next - values.begin() - 1;
+  }
+
+  void add_hidden_items(const std::vector<Item>& items,
+      Orientation orientation, std::vector<Cluster>& clusters) {
+    if(items.empty()) {
+      return;
+    }
+    if(clusters.size() <= 1) {
+      if(clusters.empty()) {
+        clusters.push_back(Cluster(0, 0, std::vector<NodeId>()));
+      }
+      for(auto& item : items) {
+        clusters.front().m_items.push_back(item.m_id);
+      }
+      return;
+    }
+    auto starts = std::vector<double>();
+    auto ends = std::vector<double>();
+    for(auto& cluster : clusters) {
+      starts.push_back(cluster.m_start);
+      ends.push_back(cluster.m_end);
+    }
+    auto lefts = std::vector(ends.begin(), ends.end() - 1);
+    auto rights = std::vector(starts.begin() + 1, starts.end());
+    auto count = lefts.size();
+    auto gaps = std::vector<std::vector<NodeId>>(count);
+    auto find_target = [&] (double start, double end) -> auto& {
+      auto previous = find_previous(lefts, start);
+      auto next = find_next(rights, end);
+      if(previous == next && next != count) {
+        return gaps[previous];
+      } else if(previous + 1 == next && next != count) {
+        return clusters[next].m_items;
+      } else if(previous == count - 1) {
+        return clusters.back().m_items;
+      } else if(next == 0) {
+        return clusters.front().m_items;
+      }
+      auto index = find_next(ends, end);
+      if(index != clusters.size() && index == find_previous(starts, start)) {
+        return clusters[index].m_items;
+      }
+      auto center = (start + end) / 2;
+      previous = find_previous(lefts, center);
+      next = find_next(rights, center);
+      if(previous == count) {
+        return gaps.front();
+      } else if(next == count) {
+        return gaps.back();
+      } else if(previous == next ||
+          center - lefts[previous] <= rights[next] - center) {
+        return gaps[previous];
+      }
+      return gaps[next];
+    };
+    for(auto& item : items) {
+      find_target(get_start(item.m_bounds, orientation),
+        get_end(item.m_bounds, orientation)).push_back(item.m_id);
+    }
+    for(auto i = count; i != 0; --i) {
+      if(!gaps[i - 1].empty()) {
+        clusters.insert(clusters.begin() + i,
+          Cluster(rights[i - 1], rights[i - 1], std::move(gaps[i - 1])));
+      }
+    }
+  }
+
+  NodeId pack(const Document& document, Transaction& transaction,
+      const std::vector<NodeId>& items, const TextMeasurer& measurer) {
+    if(items.size() == 1) {
+      return items.front();
+    }
+    auto command = GroupCommand(items, measurer);
+    command.apply(document, transaction);
+    return command.get_group();
+  }
+
+  void enable_stack(const Document& document, Transaction& transaction,
+      const NodeId& id, Orientation orientation,
+      const TextMeasurer& measurer) {
+    auto content = find_content(document, id, measurer);
+    auto clusters = find_clusters(std::move(content.m_items), orientation);
+    add_hidden_items(content.m_hidden, orientation, clusters);
+    auto is_background_kept = content.m_backgrounds.size() == 1 &&
+      content.m_backgrounds.front() == document.get(id).m_children.front();
+    auto stack = Stack();
+    stack.m_orientation = orientation;
+    auto order = std::vector<NodeId>();
+    for(auto i = std::size_t(0); i != clusters.size(); ++i) {
+      order.push_back(
+        pack(document, transaction, clusters[i].m_items, measurer));
+      if(i + 1 != clusters.size()) {
+        stack.m_spacing.emplace(
+          order.back(), clusters[i + 1].m_start - clusters[i].m_end);
+      }
+    }
+    if(!content.m_backgrounds.empty()) {
+      order.push_back(
+        pack(document, transaction, content.m_backgrounds, measurer));
+      stack.m_has_background = true;
+    }
+    std::ranges::reverse(order);
+    reorder_children(document, transaction, id, order);
+    for(auto& child : order) {
+      if(document.get(child).m_header.m_stack_margin) {
+        auto header = document.get(child).m_header;
+        header.m_stack_margin = std::nullopt;
+        transaction.replace_header(std::move(header));
+      }
+    }
+    auto group = *document.get(id).get_group();
+    if(stack.m_has_background) {
+      stack.m_padding = is_background_kept && group.m_padding &&
+        group.m_padding->m_has_background ? group.m_padding->m_padding :
+          measure_insets(document, id, measurer);
+    }
+    group.m_padding = std::nullopt;
+    group.m_stack = std::move(stack);
+    transaction.replace_payload(id, std::move(group));
+    layout_stack(document, transaction, id, measurer);
   }
 
   void set_side(Margins& margins, PaddingSide side, double value) {
@@ -321,7 +519,7 @@ void SetPaddingCommand::apply(
       group.m_stack->m_padding = measure_padding(document, id, m_measurer);
     } else if(has_background_candidate(document, id, m_measurer)) {
       group.m_padding =
-        Padding(measure_padding(document, id, m_measurer), true, true);
+        Padding(measure_insets(document, id, m_measurer), true, true);
     } else {
       group.m_padding = Padding(Margins(), true, false);
     }
@@ -380,24 +578,12 @@ Orientation Rellu::get_natural_orientation(const Document& document,
   if(!node) {
     return Orientation::VERTICAL;
   }
-  auto horizontal = std::optional<std::pair<double, double>>();
-  auto vertical = std::optional<std::pair<double, double>>();
-  for(auto& child : node->m_children) {
-    if(!is_visible(document, child)) {
-      continue;
-    }
-    if(auto rect = measure(document, child, measurer)) {
-      auto center = rect->get_center();
-      horizontal = horizontal ? std::pair(std::min(horizontal->first,
-        center.m_x), std::max(horizontal->second, center.m_x)) :
-        std::pair(center.m_x, center.m_x);
-      vertical = vertical ? std::pair(std::min(vertical->first, center.m_y),
-        std::max(vertical->second, center.m_y)) :
-        std::pair(center.m_y, center.m_y);
-    }
-  }
-  if(horizontal && vertical && horizontal->second - horizontal->first >
-      vertical->second - vertical->first) {
+  auto content = find_content(document, id, measurer);
+  auto horizontal = find_clusters(content.m_items, Orientation::HORIZONTAL);
+  auto vertical =
+    find_clusters(std::move(content.m_items), Orientation::VERTICAL);
+  if(vertical.size() <= 1 || horizontal.size() > 1 &&
+      get_score(horizontal) < get_score(vertical)) {
     return Orientation::HORIZONTAL;
   }
   return Orientation::VERTICAL;
