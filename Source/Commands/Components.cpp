@@ -10500,7 +10500,7 @@ namespace {
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
         auto axis = find_stack_axis(id);
-        if(!axis) {
+        if(!axis || is_inserted(id)) {
           return transform;
         }
         auto current = get_transform(*m_document, id);

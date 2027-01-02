@@ -9174,6 +9174,83 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_offsets(resized) == stacked);
   }
 
+  TEST_CASE("stack_of_overlapping_layers_in_copy_of_own_frame") {
+    for(auto orientation :
+        {Orientation::HORIZONTAL, Orientation::VERTICAL}) {
+      CAPTURE(orientation);
+      auto is_horizontal = orientation == Orientation::HORIZONTAL;
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto card = NodeId();
+      auto button = NodeId();
+      auto first = NodeId();
+      auto second = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(parts.m_artboard,
+          make_header("Card", make_translation(20, 100)), Group());
+        button = transaction.append(
+          card, make_header("Button", make_translation(-30, -40)), Group());
+        transaction.append(button, make_header("Plate",
+          make_translation(30, 40)), make_rectangle_shape(100, 40));
+        first = transaction.append(button, make_header("First",
+          is_horizontal ? make_translation(40, 44) : make_translation(34, 50)),
+          make_rectangle_shape(20, 8));
+        second = transaction.append(button, make_header("Second",
+          is_horizontal ? make_translation(45, 68) :
+            make_translation(106, 54)), make_rectangle_shape(20, 8));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto component = make_component(history, card);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+      history.execute(
+        make_bounds_command(document, copy,
+          is_horizontal ? Rect(0, 0, 100, 60) : Rect(0, 0, 160, 40)));
+      auto find_item = [&] (const NodeId& id) {
+        return find_copy(document, copy, get_master_node(document, card, id));
+      };
+      {
+        auto transaction = Transaction(document);
+        auto offset = [&] (const NodeId& id, double x, double y) {
+          auto transform =
+            make_translation(x, y) * get_transform(document, id);
+          if(auto source = document.get(id).get_reference()) {
+            auto reference = *source;
+            reference.m_transform = transform;
+            transaction.replace_payload(id, reference);
+          } else {
+            auto header = document.get(id).m_header;
+            header.m_transform = transform;
+            transaction.replace_header(header);
+          }
+        };
+        auto group = find_item(button);
+        offset(group, 30, 40);
+        for(auto& layer : document.get(group).m_children) {
+          offset(layer, -30, -40);
+        }
+        transaction.commit();
+      }
+      auto measure = [&] {
+        return std::vector{*get_world_bounds(document, copy),
+          *get_world_bounds(document, find_item(button)),
+          *get_world_bounds(document, find_item(first)),
+          *get_world_bounds(document, find_item(second))};
+      };
+      auto places = measure();
+      edit(history, card, std::make_unique<SetStackCommand>(
+        std::vector{button}, orientation, estimate_text_bounds));
+      REQUIRE(document.get(button).m_children.size() == 2);
+      REQUIRE(measure() == places);
+      REQUIRE(history.undo());
+      REQUIRE(measure() == places);
+      REQUIRE(history.redo());
+      REQUIRE(measure() == places);
+    }
+  }
+
   TEST_CASE("stack_of_hidden_layers_shown_in_copy") {
     auto document = Document();
     auto parts = build_parts(document);
