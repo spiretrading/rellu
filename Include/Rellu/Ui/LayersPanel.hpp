@@ -8,7 +8,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPoint>
+#include <QPointF>
 #include <QToolButton>
 #include <QTreeView>
 #include <QWidget>
@@ -255,10 +257,14 @@ namespace Rellu {
       bool m_is_pasteboard_open;
       bool m_is_results_stale;
       std::unordered_map<NodeId, int> m_matches;
+      NodeId m_pressed;
+      QPointF m_press_position;
       CurrentHandler m_current_handler;
       CurrentHandler m_activation_handler;
       ReleaseHandler m_release_handler;
 
+      void press(QTreeView& view, const QMouseEvent& event);
+      bool release(QTreeView& view, const QMouseEvent& event);
       void synchronize();
       QModelIndex select_rows();
       bool show_cells();
