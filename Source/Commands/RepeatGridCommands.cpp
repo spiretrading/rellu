@@ -503,6 +503,16 @@ void RepeatGridCommand::apply(
   auto container = find_rendered_node(document, parent);
   auto layout = container ? container->get_group() : nullptr;
   auto is_stacked = layout && layout->m_stack;
+  if(is_stacked && layout->m_stack->m_has_background) {
+    auto& siblings = document.get_children(parent);
+    auto rearmost = std::ranges::find_if(siblings, [&] (const auto& id) {
+      return !std::ranges::contains(nodes, id);
+    });
+    if(rearmost != siblings.begin() && rearmost != siblings.end()) {
+      index = std::max(index,
+        static_cast<std::size_t>(rearmost - siblings.begin()) + 1);
+    }
+  }
   if(is_cell) {
     if(is_stacked) {
       header.m_stack_margin = get_item_margin(document, nodes.front());
@@ -920,7 +930,7 @@ void Rellu::add_repeat_grid_commands(
       return nullptr;
     }
     return std::make_unique<RepeatGridCommand>(std::move(nodes), measurer);
-  });
+  }, CommandScope::WHOLE_MAINS);
 }
 
 TextSeriesCommand::TextSeriesCommand(

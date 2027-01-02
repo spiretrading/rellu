@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,6 +26,12 @@ namespace Rellu {
 
     /** The targets neither locked nor inside a locked container. */
     EDITABLE,
+
+    /**
+     * The targets EDITABLE lists, with a main component in place of its
+     * layers when other targets are outside of it.
+     */
+    WHOLE_MAINS,
 
     /** The targets not inside a locked container, locked or not. */
     UNLOCKED_CONTAINERS,
@@ -73,6 +80,7 @@ namespace Rellu {
         std::uint64_t m_version = 0;
         std::vector<NodeId> m_targets;
         std::vector<NodeId> m_nodes;
+        std::optional<std::vector<NodeId>> m_whole;
       };
       std::map<std::string, std::pair<CommandFactory, CommandScope>,
         std::less<>> m_factories;

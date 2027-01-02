@@ -1861,7 +1861,7 @@ namespace {
           edit(state.m_sync_map);
         });
       } else {
-        edit_role(document, transaction, record.m_instance, [&] (auto& role) {
+        change_role(document, transaction, record.m_instance, [&] (auto& role) {
           edit(role.m_sync_map);
         });
       }
@@ -2564,6 +2564,11 @@ namespace {
     std::size_t m_lookups = 0;
   };
 
+  struct RecloningLayer {
+    NodeId m_id;
+    bool m_is_inside;
+  };
+
   struct Arrangement {
     NodeId m_source;
     std::vector<NodeId> m_children;
@@ -3027,6 +3032,7 @@ namespace {
       IdMap<const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
       IdSet m_changed;
+      NodeId m_marked;
       std::unordered_map<NodeId, Measured> m_measured;
       Measurement m_measurement;
 
@@ -3090,7 +3096,7 @@ namespace {
         m_originals = &m_document->index_original_records();
         m_changed.reserve(records.size());
         for(auto& entry : records) {
-          mark(entry.first);
+          mark(entry.first, entry.second.get());
         }
       }
 
@@ -3106,29 +3112,32 @@ namespace {
           auto& entry = records[m_count];
           if(!m_originals->contains(entry.first) && m_records.emplace(
               entry.first, entry.second.get()).second) {
-            mark(entry.first);
+            mark(entry.first, entry.second.get());
           }
         }
         m_measurement.m_affected = IdMap<bool>();
       }
 
       void mark(const NodeId& id) {
-        if(m_changed.contains(id)) {
+        if(id.is_nil() || id == m_marked) {
+          return;
+        } else if(!m_changed.contains(id)) {
+          auto record = find_record(id);
+          mark(id, record ? *record : nullptr);
+        }
+        m_marked = id;
+      }
+
+      void mark(const NodeId& id, const Node* record) {
+        if(!m_changed.insert(id)) {
           return;
         }
-        auto pending = std::vector{id};
-        while(!pending.empty()) {
-          auto current = pending.back();
-          pending.pop_back();
-          if(current.is_nil() || !m_changed.insert(current)) {
-            continue;
-          }
-          if(auto record = find_record(current); record && *record) {
-            pending.push_back((*record)->m_parent);
-          }
-          if(auto node = m_document->find(current)) {
-            pending.push_back(node->m_parent);
-          }
+        if(record) {
+          mark(record->m_parent);
+        }
+        if(auto node = m_document->find(id);
+            node && !(record && record->m_parent == node->m_parent)) {
+          mark(node->m_parent);
         }
       }
 
@@ -4160,6 +4169,14 @@ namespace {
         });
       }
 
+      bool has_own_cells(const NodeId& id) const {
+        auto group = m_document->get(id).get_group();
+        auto context =
+          group && group->m_repeat_grid ? find_context(id) : std::nullopt;
+        return context && context->m_kind != ContextKind::MASTER &&
+          has_any(get_overridden(*context, id), STRUCTURE_PROPERTIES);
+      }
+
       std::vector<NodeId> drop_repeated(
           const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
@@ -4180,7 +4197,8 @@ namespace {
         for(auto& id : changes.m_inserted) {
           auto node = m_document->find(id);
           if(node && !node->m_parent.is_nil() &&
-              is_following(node->m_parent)) {
+              is_following(node->m_parent) &&
+              !has_own_cells(node->m_parent)) {
             dropped.push_back(id);
           }
         }
@@ -8150,6 +8168,13 @@ namespace {
         return invert(context, nodes);
       }
 
+      void index_copies(const Context& context) {
+        if(!m_inverses.contains(context.m_root)) {
+          get_copies(context, get_tree(context));
+          invert_mirror(context);
+        }
+      }
+
       void invert_mirror(const Context& context) {
         m_mirrored.erase(context.m_root);
         if(m_mirrors.erase(context.m_root) != 0) {
@@ -8213,12 +8238,19 @@ namespace {
 
       void prepare_copies(const std::vector<Context>& contexts) {
         auto unprepared = std::vector<const Context*>();
+        auto count = std::size_t(0);
         for(auto& context : contexts) {
           if(!m_inverses.contains(context.m_root) &&
               !m_mirrors.contains(context.m_root) &&
               !m_prepared_inverses.contains(context.m_root)) {
             unprepared.push_back(&context);
+            if(auto sync_map = get_sync_map(context)) {
+              count += sync_map->size();
+            }
           }
+        }
+        if(count < PARALLEL_LOOKUPS) {
+          return;
         }
         auto inverses =
           std::vector<std::optional<Inverse>>(unprepared.size());
@@ -8574,12 +8606,7 @@ namespace {
         auto stored = std::vector<StoredCopy>();
         if(is_structural) {
           m_materialized_inverses.clear();
-          auto stable = std::vector<Context>();
-          std::ranges::copy_if(dependents, std::back_inserter(stable),
-            [&] (const auto& dependent) {
-              return m_stable_contexts.contains(dependent.m_root);
-            });
-          prepare_copies(stable);
+          prepare_copies(dependents);
           stored = find_stored_copies(dependents, event.m_id);
         } else {
           prepare_materialized_copies(dependents);
@@ -9505,6 +9532,60 @@ namespace {
         return margins;
       }
 
+      bool order_own_items(const Context& context, const NodeId& id,
+          const NodeId& source, const Stack& stack) {
+        auto is_vertical = stack.m_orientation == Orientation::VERTICAL;
+        auto items = std::vector(m_document->get(id).m_children);
+        if(stack.m_has_background && !items.empty()) {
+          items.erase(items.begin());
+        }
+        std::ranges::reverse(items);
+        auto intervals =
+          std::unordered_map<NodeId, std::pair<double, double>>();
+        for(auto& item : items) {
+          auto shown = resolve(*m_document, item);
+          auto bounds = measure_item(item);
+          if(bounds && shown && shown->m_header.m_is_visible) {
+            intervals.emplace(item, is_vertical ?
+              std::pair(bounds->get_top(), bounds->get_bottom()) :
+              std::pair(bounds->get_left(), bounds->get_right()));
+          }
+        }
+        auto is_before = [&] (const auto& left, const auto& right) {
+          return left.second < right.first ||
+            is_near(left.second, right.first);
+        };
+        auto count = m_document->get(id).m_children.size();
+        auto is_changed = false;
+        for(auto& item : std::vector(items) | std::views::reverse) {
+          auto interval = intervals.find(item);
+          if(interval == intervals.end() ||
+              is_arranged_alike(context, item, source)) {
+            continue;
+          }
+          auto index = static_cast<std::size_t>(
+            std::ranges::find(items, item) - items.begin());
+          auto position = index;
+          for(auto i = index + 1; i != items.size(); ++i) {
+            auto next = intervals.find(items[i]);
+            if(next == intervals.end()) {
+              continue;
+            } else if(!is_before(next->second, interval->second)) {
+              break;
+            }
+            position = i;
+          }
+          if(position == index) {
+            continue;
+          }
+          std::rotate(items.begin() + index, items.begin() + index + 1,
+            items.begin() + position + 1);
+          m_transaction->move(item, id, count - position - 1);
+          is_changed = true;
+        }
+        return is_changed;
+      }
+
       bool is_made_stack(const NodeId& source) {
         auto former = find_unchanged(source);
         auto former_group = former ? former->get_group() : nullptr;
@@ -9601,6 +9682,9 @@ namespace {
             stack.m_has_background = false;
             properties.push_back(BACKGROUND_PROPERTY);
           }
+        }
+        if(order_own_items(context, id, source, stack)) {
+          m_sources.push_back(Event(id, ChangeMask::CHILDREN));
         }
         auto margins = measure_margins(id, stack);
         if(properties.empty() && margins.empty()) {
@@ -9997,7 +10081,7 @@ namespace {
           });
       }
 
-      Point find_shift(const NodeId& id, Point corner,
+      Point find_shift(const NodeId& id, Point corner, Point overflow,
           const TextMeasurer& measurer) const {
         if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
             is_padded(id) && has_mirrored_layer(id)) {
@@ -10008,11 +10092,29 @@ namespace {
         if(!bounds) {
           return Point(0, 0);
         }
-        auto find = [] (double corner, double start) {
-          return std::abs(start) < std::abs(start - corner) ? -corner : 0;
+        auto find = [] (double corner, double overflow, double start) {
+          auto distance = std::abs(start);
+          return distance < std::abs(start - corner) &&
+            distance <= std::abs(start - corner + overflow) + SIZE_TOLERANCE ?
+              -corner : 0;
         };
-        return Point(
-          find(corner.m_x, bounds->m_x), find(corner.m_y, bounds->m_y));
+        return Point(find(corner.m_x, overflow.m_x, bounds->m_x),
+          find(corner.m_y, overflow.m_y, bounds->m_y));
+      }
+
+      bool has_moved_content(
+          const Context& context, const NodeId& copy, const NodeId& source) {
+        if(!is_padded(copy) ||
+            !contains(get_overridden(context, copy), "contentPadding")) {
+          return false;
+        }
+        index_unchanged();
+        return std::ranges::any_of(m_document->get(source).m_children |
+          std::views::drop(1), [&] (const auto& child) {
+            auto original = resolve(*m_document, child);
+            return original && !is_inserted(child) && !is_near(
+              find_former_transform(child), original->m_header.m_transform);
+          });
       }
 
       Point find_kept_shift(const Context& context, const NodeId& source,
@@ -10068,10 +10170,11 @@ namespace {
             if(placed->get_shape()) {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
-            } else {
+            } else if(!has_moved_content(context, copies.front(), source)) {
+              auto overflow = depth == 0 ? offset : Point(0, 0);
               shift = find_shift(copies.front(), find_kept_corner(context,
                 copies.front(), source, layout, bounds->get_top_left(),
-                measurer), measurer);
+                measurer), overflow, measurer);
             }
           }
         }
@@ -10588,7 +10691,7 @@ namespace {
 
       Matrix keep_stacked(const NodeId& id, Matrix transform) const {
         auto axis = find_stack_axis(id);
-        if(!axis) {
+        if(!axis || is_inserted(id)) {
           return transform;
         }
         auto current = get_transform(*m_document, id);
@@ -11124,7 +11227,10 @@ namespace {
         }
         if(auto source = get_source(context, id); was_cell(source)) {
           auto values = resolve(*m_document, source);
-          if(values && !has_own_layout(context, id, *values)) {
+          if(values && has_own_layout(context, id, *values)) {
+            hold_place(context, id, source);
+            m_kept_places.insert(id);
+          } else if(values) {
             set_place(id, find_main_place(find_shown_mains(context), source,
               values->m_header.m_transform));
           }
@@ -11143,29 +11249,51 @@ namespace {
         auto original = get_tree_extent(get_tree(context));
         auto mains = find_shown_mains(context);
         if(extent && original && !has_same_layout(*extent, *original)) {
-          resync(context, mains, id, id, false, 0);
+          resync(context, mains, id, id);
           return;
         }
-        resync(context, mains, top, id, false, 0);
+        resync(context, mains, top, id);
       }
 
       void resync(const Context& context, const std::vector<Context>& mains,
-          const NodeId& id, const NodeId& moved, bool is_inside, int depth) {
+          const NodeId& id, const NodeId& moved) {
+        auto layers = std::vector<RecloningLayer>();
+        collect_recloned(id, moved, false, 0, layers);
+        auto is_followed = [&] (const auto& layer) {
+          return layer.m_id == moved ||
+            !is_place_inherited(context, mains, layer.m_id);
+        };
+        if(layers.size() < PARALLEL_LOOKUPS) {
+          std::erase_if(layers, std::not_fn(is_followed));
+        } else {
+          for(auto& main : mains) {
+            index_copies(main);
+          }
+          layers.erase(std::remove_if(std::execution::par, layers.begin(),
+            layers.end(), std::not_fn(is_followed)), layers.end());
+        }
+        for(auto& layer : layers) {
+          follow_main_place(
+            context, mains, layer.m_id, moved, layer.m_is_inside);
+        }
+      }
+
+      void collect_recloned(const NodeId& id, const NodeId& moved,
+          bool is_inside, int depth,
+          std::vector<RecloningLayer>& layers) const {
         if(depth == MAXIMUM_DEPTH) {
           return;
         }
-        if(id == moved || !is_place_inherited(context, mains, id)) {
-          follow_main_place(context, mains, id, moved, is_inside);
-        }
+        layers.push_back(RecloningLayer(id, is_inside));
         auto& current = m_document->get(id);
         auto reference = current.get_reference();
-        is_inside = is_inside || id == moved;
         if(get_instance_role(current) && id != moved ||
             reference && !reference->m_has_children) {
           return;
         }
-        for(auto& child : std::vector<NodeId>(current.m_children)) {
-          resync(context, mains, child, moved, is_inside, depth + 1);
+        for(auto& child : current.m_children) {
+          collect_recloned(
+            child, moved, is_inside || id == moved, depth + 1, layers);
         }
       }
 
@@ -11194,7 +11322,6 @@ namespace {
         auto former_source = find_former(source);
         auto parent = m_document->get(id).m_parent;
         if(!former || !former_source ||
-            !m_document->find(former_source->m_parent) ||
             !find_former(m_document->get(source).m_parent) ||
             parent != context.m_root && !find_former(parent)) {
           return;
@@ -12551,8 +12678,7 @@ namespace {
             if(!m_created.contains(id)) {
               resync(context, copy);
             } else if(is_released && has_own_frame(m_document->get(id))) {
-              resync(
-                context, find_shown_mains(context), copy, copy, false, 0);
+              resync(context, find_shown_mains(context), copy, copy);
             }
           }
           if(!is_referenced) {

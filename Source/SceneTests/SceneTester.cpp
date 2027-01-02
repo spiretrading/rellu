@@ -838,6 +838,40 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), flatten(fresh)));
   }
 
+  TEST_CASE("ghosts_settled_with_text") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 200, 200)));
+    auto group = transaction.append(
+      board, make_header(make_translation(50, 50)), Group());
+    transaction.append(group, make_header(),
+      make_shape(Rect(0, 0, 40, 20), make_color(255, 0, 0)));
+    transaction.append(group, make_header(make_translation(5, 30)),
+      make_text(u"Text"));
+    transaction.commit();
+    auto device = make_scale(1.5, 1.5);
+    auto region = Rect(0, 0, 300, 300);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_text_transform(device);
+    scene.set_ghosts({group});
+    scene.update();
+    for(auto& offset : {Point(7.25, 3), Point(110, 0), Point(-15, 0),
+        Point(0.5, 0), Point(-90, 0)}) {
+      displace(document, group, offset);
+      scene.update(region, std::chrono::hours(1));
+      REQUIRE(scene.is_current());
+      scene.rasterize(region, std::chrono::hours(1));
+      REQUIRE(scene.is_current());
+      REQUIRE(scene.is_rasterized());
+      auto fresh = Scene(document, TOLERANCE);
+      fresh.set_text_transform(device);
+      fresh.set_ghosts({group});
+      fresh.update();
+      REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+    }
+  }
+
   TEST_CASE("revealed") {
     auto document = Document();
     auto transaction = Transaction(document);

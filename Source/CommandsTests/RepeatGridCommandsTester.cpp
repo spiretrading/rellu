@@ -193,6 +193,87 @@ TEST_SUITE("RepeatGridCommands") {
     REQUIRE(document.get(stack).get_group()->m_stack);
   }
 
+  TEST_CASE("make_from_background") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto build = [&] (bool is_stacked, int count, bool is_grouped) {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      if(is_stacked) {
+        group.m_stack = Stack(Orientation::HORIZONTAL);
+        group.m_stack->m_padding = Margins(10, 10, 10, 10);
+        group.m_stack->m_has_background = true;
+      } else {
+        group.m_padding = Padding(Margins(10, 10, 10, 10), true, true);
+      }
+      auto row = transaction.append(board.m_artboard,
+        make_header("Row", make_translation(0, 100)), group);
+      auto size = Size(50 * count + 10, 60);
+      if(is_grouped) {
+        auto background =
+          transaction.append(row, make_header("Background"), Group());
+        transaction.append(background, make_header("Plate"),
+          make_rectangle_shape(size.m_width, size.m_height));
+      } else {
+        transaction.append(row, make_header("Background"),
+          make_rectangle_shape(size.m_width, size.m_height));
+      }
+      for(auto i = count - 1; i >= 0; --i) {
+        auto header = make_header(
+          "Item " + std::to_string(i + 1), make_translation(50 * i + 10, 10));
+        header.m_stack_margin = 10;
+        transaction.append(row, header, make_rectangle_shape(40, 40));
+      }
+      transaction.commit();
+      document.clear_history();
+      return row;
+    };
+    auto require_grid = [&] (const NodeId& row, std::vector<NodeId> nodes,
+        std::size_t index, const std::vector<double>& places) {
+      auto history = History(document);
+      auto original = document.get(row).m_children;
+      auto expected = original;
+      std::erase_if(expected, [&] (const auto& id) {
+        return std::ranges::contains(nodes, id);
+      });
+      auto grid = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(nodes))).get_grid();
+      expected.insert(expected.begin() + index, grid);
+      auto require_places = [&] {
+        REQUIRE(document.get(row).m_children == expected);
+        auto group = document.get(row).get_group();
+        if(group->m_stack) {
+          REQUIRE(group->m_stack->m_padding == Margins());
+          REQUIRE(!group->m_stack->m_has_background);
+        } else {
+          REQUIRE(*group->m_padding == Padding(Margins(), true));
+        }
+        auto actual = std::vector<double>();
+        for(auto& id : expected) {
+          actual.push_back(get_world_bounds(document, id)->m_x - 100);
+        }
+        REQUIRE(actual == places);
+      };
+      require_places();
+      history.undo();
+      REQUIRE(document.get(row).m_children == original);
+      history.redo();
+      require_places();
+    };
+    auto row = build(true, 4, false);
+    require_grid(row, {document.get(row).m_children[0]}, 1,
+      {380, 160, 110, 60, 10});
+    row = build(true, 1, false);
+    require_grid(row, {document.get(row).m_children[0]}, 1, {80, 10});
+    row = build(true, 2, true);
+    require_grid(row, {document.get(row).m_children[0]}, 1, {180, 60, 10});
+    row = build(true, 4, false);
+    auto children = document.get(row).m_children;
+    require_grid(row, {children[0], children[1]}, 1, {330, 110, 60, 10});
+    row = build(false, 2, false);
+    require_grid(row, {document.get(row).m_children[0]}, 0, {0, 60, 10});
+  }
+
   TEST_CASE("resize") {
     auto document = Document();
     auto board = build_board(document);
