@@ -317,8 +317,8 @@ namespace {
     auto content = find_content(document, id, measurer);
     auto clusters = find_clusters(std::move(content.m_items), orientation);
     add_hidden_items(content.m_hidden, orientation, clusters);
-    auto is_background_kept = content.m_backgrounds ==
-      std::vector{document.get(id).m_children.front()};
+    auto is_background_kept = content.m_backgrounds.size() == 1 &&
+      content.m_backgrounds.front() == document.get(id).m_children.front();
     auto stack = Stack();
     stack.m_orientation = orientation;
     auto order = std::vector<NodeId>();

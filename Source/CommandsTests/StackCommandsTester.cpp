@@ -77,6 +77,24 @@ TEST_SUITE("StackCommands") {
       std::vector{box.m_a, box.m_b, box.m_c});
   }
 
+  TEST_CASE("enable_without_children") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto group = transaction.append(NodeId(), make_header("Box"), Group());
+    transaction.commit();
+    document.clear_history();
+    auto original = document.get(group);
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(std::vector{group},
+      get_natural_orientation(document, group, estimate_text_bounds),
+      estimate_text_bounds));
+    auto& stack = *get_group(document, group).m_stack;
+    REQUIRE(!stack.m_has_background);
+    REQUIRE(stack.m_spacing.empty());
+    REQUIRE(history.undo());
+    REQUIRE(document.get(group) == original);
+  }
+
   TEST_CASE("overlapping_children") {
     auto document = Document();
     auto group = NodeId();
