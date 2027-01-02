@@ -8959,7 +8959,7 @@ namespace {
           for(auto& name : own) {
             add_name(kept, name);
           }
-          is_laid_out = true;
+          is_laid_out = has_own_mask(id, source);
         }
         if(is_set(mask, ChangeMask::GEOMETRY) && has_own_end(node, kept)) {
           for(auto& name : LINE_PROPERTIES) {
@@ -8991,7 +8991,8 @@ namespace {
             target.m_header.m_transform = *framed;
           }
         }
-        if(values && is_set(mask, ChangeMask::ROLES) && !is_laid_out &&
+        if(values && !is_laid_out &&
+            is_set(mask, ChangeMask::ROLES | ChangeMask::GEOMETRY) &&
             copy_mask(target, *values, find_unchanged(source),
               get_overrides(context))) {
           is_assigned = true;
@@ -10946,6 +10947,26 @@ namespace {
             !is_place && node.get_shape() && is_sized;
         });
         return names;
+      }
+
+      bool has_own_mask(const NodeId& id, const NodeId& source) {
+        auto copy = find_unchanged(id);
+        if(!copy) {
+          copy = m_document->find(id);
+        }
+        auto original = find_unchanged(source);
+        if(!original) {
+          original = m_document->find(source);
+        }
+        auto group = copy ? copy->get_group() : nullptr;
+        auto source_group = original ? original->get_group() : nullptr;
+        return !group || !group->m_mask || !source_group ||
+          !source_group->m_mask || !std::ranges::equal(
+            group->m_mask->m_shapes, source_group->m_mask->m_shapes,
+            [] (const auto& shape, const auto& source_shape) {
+              return is_near(shape.m_transform, source_shape.m_transform) &&
+                is_near(shape.m_geometry, source_shape.m_geometry);
+            });
       }
 
       std::unordered_set<NodeId> find_siblings(const NodeId& source) const {

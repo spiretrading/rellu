@@ -5286,6 +5286,125 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_mask(copy).m_transform == Matrix());
   }
 
+  TEST_CASE("mask_of_nested_copy_resized_in_main") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto icon = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto button = Group();
+      button.m_padding = Padding(Margins(5, 5, 5, 5), true, true);
+      icon =
+        transaction.append(parts.m_artboard, make_header("Icon"), button);
+      auto make_pinned = [] (std::string name, double offset) {
+        auto header =
+          make_header(std::move(name), make_translation(offset, offset));
+        header.m_constraints = Constraints();
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_left = true;
+        header.m_constraints.m_right = true;
+        return header;
+      };
+      transaction.append(
+        icon, make_pinned("Box", 0), make_rectangle_shape(26, 26));
+      auto holder = transaction.append(icon, make_pinned("Holder", 5), Group());
+      auto shape = MaskShape();
+      shape.m_id = generate_node_id();
+      shape.m_geometry = make_rectangle_shape(16, 16).m_geometry;
+      auto group = Group();
+      group.m_mask = Mask(std::vector{shape});
+      auto clip = transaction.append(holder, make_pinned("Clip", 0), group);
+      transaction.append(
+        clip, make_header("Sign"), make_rectangle_shape(16, 8));
+      transaction.commit();
+    }
+    auto history = History(document);
+    auto inner = make_component(history, icon);
+    auto nested = add_instance(history, inner, parts.m_group, 70, 5);
+    {
+      auto transaction = Transaction(document);
+      auto header = document.get(nested).m_header;
+      header.m_constraints.m_is_custom = true;
+      header.m_constraints.m_right = true;
+      header.m_constraints.m_width = true;
+      transaction.replace_header(header);
+      transaction.commit();
+    }
+    auto outer = make_component(history, parts.m_group);
+    auto copy = add_instance(history, outer, parts.m_artboard, 200, 0);
+    auto wide = add_instance(history, outer, parts.m_artboard, 200, 60);
+    auto resize = [&] (const NodeId& id, double width) {
+      auto bounds = *get_world_bounds(document, id);
+      edit(history, id, std::make_unique<TransformCommand>(std::vector{id},
+        make_rect_mapping(bounds,
+          Rect(bounds.m_x, bounds.m_y, width, bounds.m_height)), "Resize",
+        TransformMode::RESIZE, ResizeRule::RESPONSIVE, estimate_text_bounds));
+    };
+    resize(copy, 150);
+    auto added = history.execute(std::make_unique<AddStateCommand>(
+      outer, "Open", StateKind::NEW));
+    auto state = static_cast<const AddStateCommand&>(*added).get_state();
+    auto open = add_instance(history, outer, parts.m_artboard, 200, 120);
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{open}, state));
+    history.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{parts.m_group}, StateId()));
+    auto tree = document.get_resources().m_components.at(outer).
+      m_states.front().m_tree;
+    auto find_clip = [&] (const NodeId& root) {
+      auto button = find_nested(document, root, inner);
+      return document.get(
+        document.get(button).m_children.back()).m_children.front();
+    };
+    for(auto& root : {copy, tree, open}) {
+      auto transaction = Transaction(document);
+      auto id = find_clip(root);
+      auto payload = *resolve_node(document, id).get_group();
+      payload.m_mask->m_shapes.front().m_id = generate_node_id();
+      auto header = document.get(id).m_header;
+      transaction.replace_node(header, payload);
+      transaction.commit();
+    }
+    {
+      auto transaction = Transaction(document);
+      auto button = find_nested(document, tree, inner);
+      auto payload = *document.get(button).get_group();
+      auto& sync_map = payload.m_component_instance->m_sync_map;
+      auto pending = document.get(button).m_children;
+      while(!pending.empty()) {
+        auto node = resolve_node(document, pending.back());
+        node.m_header.m_id = pending.back();
+        pending.pop_back();
+        transaction.replace_node(node.m_header, node.m_payload);
+        sync_map.insert_or_assign(node.m_header.m_id, generate_node_id());
+        auto& children = document.get(node.m_header.m_id).m_children;
+        pending.insert(pending.end(), children.begin(), children.end());
+      }
+      transaction.replace_payload(button, payload);
+      transaction.edit_component(outer, [&] (auto& component) {
+        for(auto& entry : sync_map) {
+          component.m_states.front().m_sync_map.erase(entry.first);
+        }
+      });
+      transaction.commit();
+    }
+    auto get_width = [&] (const NodeId& root) {
+      return get_local_bounds(document, find_clip(root), BoundsType::GEOMETRY,
+        estimate_text_bounds)->m_width;
+    };
+    resize(find_nested(document, wide, inner), 50);
+    REQUIRE(get_width(wide) == doctest::Approx(40));
+    auto before = take_snapshot(document);
+    resize(find_nested(document, parts.m_group, inner), 39);
+    auto master = document.get_resources().m_components.at(outer).m_master;
+    for(auto& root : {parts.m_group, master, copy, tree, open}) {
+      REQUIRE(get_width(root) == doctest::Approx(29));
+    }
+    REQUIRE(get_width(wide) == doctest::Approx(40));
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+  }
+
   TEST_CASE("overflowing_instance") {
     auto document = Document();
     auto parts = build_parts(document);
