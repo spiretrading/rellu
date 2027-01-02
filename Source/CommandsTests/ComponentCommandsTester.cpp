@@ -1458,6 +1458,100 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("inner_repeat_grid_of_own_size_when_main_grid_widens") {
+    struct Dimensions {
+      int m_columns;
+      int m_rows;
+    };
+    for(auto& [former, own, current, expected] : {
+        std::tuple(Dimensions(1, 2), Dimensions(2, 2), Dimensions(2, 3),
+          Dimensions(2, 3)),
+        std::tuple(Dimensions(1, 2), Dimensions(5, 7), Dimensions(3, 1),
+          Dimensions(5, 7)),
+        std::tuple(Dimensions(2, 1), Dimensions(2, 2), Dimensions(3, 1),
+          Dimensions(3, 2))}) {
+      CAPTURE(own.m_columns);
+      CAPTURE(current.m_columns);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto board = NodeId();
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        board = transaction.append(parts.m_artboard,
+          make_header("Board", make_translation(20, 100)), Group());
+        card = transaction.append(board, make_header("Card"), Group());
+        transaction.append(
+          card, make_header("Box"), make_rectangle_shape(50, 30));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto make_grid = [&] (const NodeId& layer) {
+        return dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(
+            std::vector{layer}))).get_grid();
+      };
+      auto resize = [&] (const NodeId& grid, const Dimensions& dimensions) {
+        auto& repeat =
+          *resolve_node(document, grid).get_group()->m_repeat_grid;
+        return std::make_unique<ResizeRepeatGridCommand>(grid, Size(
+          dimensions.m_columns * (repeat.m_cell_size.m_width +
+            repeat.m_column_spacing) - repeat.m_column_spacing,
+          dimensions.m_rows * (repeat.m_cell_size.m_height +
+            repeat.m_row_spacing) - repeat.m_row_spacing));
+      };
+      auto grid = make_grid(card);
+      history.execute(resize(grid, former));
+      auto outer = make_grid(grid);
+      history.execute(resize(outer, Dimensions(2, 1)));
+      auto component = make_component(history, board);
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 900);
+      auto get_grids = [&] {
+        auto grids = std::vector<NodeId>();
+        for(auto& cell : document.get(
+            document.get(copy).m_children.front()).m_children) {
+          grids.push_back(is_shown_as_repeat_grid(document, cell) ?
+            cell : document.get(cell).m_children.front());
+        }
+        return grids;
+      };
+      auto wide = get_grids().front();
+      edit(history, wide, resize(wide, own));
+      auto require_cells = [&] (const Dimensions& dimensions) {
+        auto grids = get_grids();
+        REQUIRE(grids.size() == 2);
+        for(auto& grid : grids) {
+          auto& repeat =
+            *resolve_node(document, grid).get_group()->m_repeat_grid;
+          REQUIRE(repeat.m_column_count == dimensions.m_columns);
+          REQUIRE(repeat.m_row_count == dimensions.m_rows);
+          auto& cells = document.get(grid).m_children;
+          REQUIRE(static_cast<int>(cells.size()) ==
+            dimensions.m_columns * dimensions.m_rows);
+          auto origin = *get_world_bounds(document, cells.front());
+          for(auto i = 0; i != static_cast<int>(cells.size()); ++i) {
+            auto bounds = *get_world_bounds(document, cells[i]);
+            REQUIRE(bounds.m_x == doctest::Approx(origin.m_x +
+              i % dimensions.m_columns * (repeat.m_cell_size.m_width +
+                repeat.m_column_spacing)));
+            REQUIRE(bounds.m_y == doctest::Approx(origin.m_y +
+              i / dimensions.m_columns * (repeat.m_cell_size.m_height +
+                repeat.m_row_spacing)));
+            REQUIRE(bounds.get_size() == Size(50, 30));
+          }
+        }
+      };
+      require_cells(own);
+      history.execute(resize(grid, current));
+      require_cells(expected);
+      REQUIRE(history.undo());
+      require_cells(own);
+      REQUIRE(history.redo());
+      require_cells(expected);
+    }
+  }
+
   TEST_CASE("make_component") {
     auto document = Document();
     auto parts = build_parts(document);
