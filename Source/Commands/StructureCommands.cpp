@@ -281,24 +281,6 @@ namespace {
       !get_instance_role(document.get(host))->m_is_main;
   }
 
-  void cover_background(const Document& document, Transaction& transaction,
-      const NodeId& background) {
-    auto& node = document.get(background);
-    auto parent = document.find(node.m_parent);
-    auto group = parent ? parent->get_group() : nullptr;
-    if(!group || group->m_stack || !group->m_padding ||
-        !group->m_padding->m_has_background || !node.m_header.m_is_visible ||
-        parent->m_children.front() != background) {
-      return;
-    }
-    auto payload = *group;
-    auto& padding = payload.m_padding->m_padding;
-    padding = Margins(std::min(padding.m_top, 0.0),
-      std::min(padding.m_right, 0.0), std::min(padding.m_bottom, 0.0),
-      std::min(padding.m_left, 0.0));
-    transaction.replace_payload(parent->get_id(), std::move(payload));
-  }
-
   std::unique_ptr<Document> detach(
       const Document& document, const std::vector<NodeId>& roots) {
     if(std::ranges::none_of(roots, [&] (const auto& root) {
@@ -1289,11 +1271,6 @@ void DuplicateCommand::apply(
   }
   for(auto& copy : m_copies) {
     translate_node(document, transaction, copy, offset);
-  }
-  if(offset == Point()) {
-    for(auto& root : roots) {
-      cover_background(document, transaction, root);
-    }
   }
   if(m_mode == DuplicateMode::CLONE) {
     return;

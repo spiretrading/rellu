@@ -1283,8 +1283,7 @@ TEST_SUITE("ComponentCommands") {
         std::make_unique<GroupCommand>(layers)))).get_group();
     require_undoable(history, make_instance_edit(document,
       std::vector{grouped},
-      std::make_unique<DuplicateCommand>(
-        std::vector{grouped}, Point(10, 0))));
+      std::make_unique<DuplicateCommand>(std::vector{grouped})));
     auto& children = document.get(copy).m_children;
     REQUIRE(children.size() == 2);
     REQUIRE(children.front() == grouped);
@@ -10114,41 +10113,63 @@ TEST_SUITE("ComponentCommands") {
     auto parts = build_parts(document);
     auto menu = NodeId();
     auto background = NodeId();
+    auto list = NodeId();
     {
       auto transaction = Transaction(document);
       auto group = Group();
-      group.m_padding = Padding(Margins(5, 1, 5, 1), true, true);
+      group.m_padding = Padding(Margins(10, 10, 10, 10), true, true);
       menu = transaction.append(parts.m_artboard,
-        make_header("Menu", make_translation(20, 100)), group);
+        make_header("Menu", make_translation(40, 240)), group);
       background = transaction.append(
-        menu, make_header("Panel"), make_rectangle_shape(128, 244));
-      transaction.append(menu, make_header("List", make_translation(1, 5)),
-        make_rectangle_shape(126, 234));
+        menu, make_header("Panel"), make_rectangle_shape(140, 80));
+      list = transaction.append(menu,
+        make_header("List", make_translation(10, 10)),
+        make_rectangle_shape(120, 60));
       transaction.commit();
       document.clear_history();
     }
     auto history = History(document);
     auto component = make_component(history, menu);
-    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
-    auto get_panels = [&] {
-      auto panel = find_copy(
-        document, copy, get_master_node(document, menu, background));
-      return std::pair(*get_world_bounds(document, background),
-        *get_world_bounds(document, panel));
+    auto copy = add_instance(history, component, parts.m_artboard, 300, 240);
+    auto padded = add_instance(history, component, parts.m_artboard, 600, 240);
+    edit(history, padded, std::make_unique<SetPaddingValueCommand>(
+      std::vector{padded}, PaddingSide::ALL, 20, estimate_text_bounds));
+    auto require_places = [&] (const Rect& main_place, const Rect& copy_place,
+        const Rect& padded_place) {
+      auto require_place = [&] (
+          const NodeId& root, const Rect& place, double padding, double left) {
+        auto find_layer = [&] (const NodeId& id) {
+          return root == menu ? id : find_copy(
+            document, root, get_master_node(document, menu, id));
+        };
+        REQUIRE(
+          *get_world_bounds(document, find_layer(background)) == place);
+        REQUIRE(*get_world_bounds(document, find_layer(list)) ==
+          Rect(left, 250, 120, 60));
+        REQUIRE(
+          resolve_node(document, root).get_group()->m_padding->m_padding ==
+            Margins(padding, padding, padding, padding));
+      };
+      require_place(menu, main_place, 10, 50);
+      require_place(copy, copy_place, 10, 310);
+      require_place(padded, padded_place, 20, 610);
     };
-    auto panels = get_panels();
-    REQUIRE(panels.first == Rect(20, 100, 128, 244));
-    REQUIRE(panels.second == Rect(200, 100, 128, 244));
-    auto original = *document.get(menu).get_group()->m_padding;
+    require_places(Rect(40, 240, 140, 80), Rect(300, 240, 140, 80),
+      Rect(590, 230, 160, 100));
     auto duplicate = history.execute(std::make_unique<DuplicateCommand>(
       std::vector{background}))->get_selection()->front();
-    REQUIRE(get_panels() == panels);
-    REQUIRE(*get_world_bounds(document, duplicate) == panels.first);
-    REQUIRE(document.get(menu).get_group()->m_padding->m_padding == Margins());
+    REQUIRE(
+      *get_world_bounds(document, duplicate) == Rect(40, 240, 140, 80));
+    REQUIRE(document.get(menu).m_children.front() == background);
     REQUIRE(document.get(copy).m_children.size() == 3);
+    require_places(Rect(30, 230, 160, 100), Rect(290, 230, 160, 100),
+      Rect(580, 220, 180, 120));
     REQUIRE(history.undo());
-    REQUIRE(get_panels() == panels);
-    REQUIRE(*document.get(menu).get_group()->m_padding == original);
+    require_places(Rect(40, 240, 140, 80), Rect(300, 240, 140, 80),
+      Rect(590, 230, 160, 100));
+    REQUIRE(history.redo());
+    require_places(Rect(30, 230, 160, 100), Rect(290, 230, 160, 100),
+      Rect(580, 220, 180, 120));
   }
 
   TEST_CASE("grouped_background_in_main_with_state") {
