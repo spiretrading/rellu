@@ -5303,6 +5303,80 @@ namespace {
             }
           });
         }
+        changed.erase(std::remove_if(std::execution::par, changed.begin(),
+          changed.end(), [&] (const auto& entries) {
+            return
+              find_duplicates(entries->m_context, entries->m_sources).empty();
+          }), changed.end());
+        for(auto& entries : changed) {
+          detach_duplicates(entries->m_context, entries->m_sources);
+        }
+      }
+
+      std::unordered_map<NodeId, std::vector<NodeId>> find_duplicates(
+          const Context& context,
+          const std::vector<std::pair<NodeId, NodeId>>& recorded) const {
+        auto layers = std::unordered_map<NodeId, std::vector<NodeId>>();
+        auto sync_map = get_sync_map(context);
+        if(!sync_map || recorded.empty() ||
+            context.m_kind != ContextKind::INSTANCE) {
+          return layers;
+        }
+        for(auto& entry : recorded) {
+          layers.try_emplace(entry.second);
+        }
+        for(auto& entry : *sync_map) {
+          if(auto layer = layers.find(entry.second);
+              layer != layers.end() && m_document->find(entry.first)) {
+            layer->second.push_back(entry.first);
+          }
+        }
+        std::erase_if(layers, [] (const auto& entry) {
+          return entry.second.size() < 2;
+        });
+        return layers;
+      }
+
+      void detach_duplicates(const Context& context,
+          const std::vector<std::pair<NodeId, NodeId>>& recorded) {
+        auto layers = find_duplicates(context, recorded);
+        auto& overrides = get_instance_role(
+          m_document->get(context.m_root))->m_overrides;
+        auto added = std::unordered_set<NodeId>(
+          overrides.m_added.begin(), overrides.m_added.end());
+        auto is_added = [&] (const NodeId& id) {
+          for(auto node = m_document->find(id);
+              node && node->get_id() != context.m_root;
+              node = m_document->find(node->m_parent)) {
+            if(added.contains(node->get_id())) {
+              return true;
+            }
+          }
+          return false;
+        };
+        auto detached = std::vector<NodeId>();
+        for(auto& entry : recorded) {
+          auto layer = layers.find(entry.second);
+          if(layer == layers.end()) {
+            continue;
+          }
+          auto& copies = layer->second;
+          auto kept = std::ranges::find_if_not(copies, is_added);
+          if(kept == copies.end()) {
+            kept = copies.begin();
+          }
+          for(auto i = copies.begin(); i != copies.end(); ++i) {
+            if(i != kept) {
+              detach(*i, detached);
+            }
+          }
+          layers.erase(layer);
+        }
+        edit_sync_map(context, [&] (auto& sync_map) {
+          for(auto& id : detached) {
+            sync_map.erase(id);
+          }
+        });
       }
 
       std::vector<CopiedSource> find_copied_sources(

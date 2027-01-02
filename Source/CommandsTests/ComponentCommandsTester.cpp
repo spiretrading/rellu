@@ -15748,6 +15748,59 @@ TEST_SUITE("ComponentCommands") {
     require_xd_form(document);
   }
 
+  TEST_CASE("repeat_grid_within_cells_resized_in_copy_and_main") {
+    for(auto index : {0, 1}) {
+      CAPTURE(index);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto row = NodeId();
+      auto cell = NodeId();
+      {
+        auto transaction = Transaction(document);
+        row = transaction.append(parts.m_artboard,
+          make_header("Row", make_translation(20, 100)), Group());
+        cell = transaction.append(row, make_header("Cell"), Group());
+        transaction.append(
+          cell, make_header("Mat"), make_rectangle_shape(40, 40));
+        transaction.append(cell, make_header("Dot", make_translation(4, 4)),
+          make_rectangle_shape(6, 6));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto repeat = [&] (const NodeId& id, Size size) {
+        auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+          std::make_unique<RepeatGridCommand>(std::vector{id}))).get_grid();
+        history.execute(
+          std::make_unique<ResizeRepeatGridCommand>(grid, size));
+        return grid;
+      };
+      repeat(repeat(cell, Size(100, 40)), Size(100, 100));
+      auto component = make_component(history, row);
+      auto copy = add_instance(history, component, parts.m_artboard, 10, 10);
+      auto get_grids = [&] (const NodeId& root) {
+        auto grids = std::vector<NodeId>();
+        auto& cells =
+          document.get(document.get(root).m_children.front()).m_children;
+        for(auto& cell : cells) {
+          grids.push_back(document.get(cell).m_children.front());
+        }
+        return grids;
+      };
+      auto grid = get_grids(copy).front();
+      history.execute(make_instance_edit(document, std::vector{grid},
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 40))));
+      require_xd_form(document);
+      history.execute(std::make_unique<ResizeRepeatGridCommand>(
+        get_grids(row)[index], Size(100, 100)));
+      require_xd_form(document);
+      history.undo();
+      require_xd_form(document);
+      history.redo();
+      require_xd_form(document);
+    }
+  }
+
   TEST_CASE("edited_cell_of_main_missing_from_repeat_grid_of_copy") {
     for(auto variant : {0, 1, 2, 3}) {
       auto is_nested = variant % 2 != 0;
