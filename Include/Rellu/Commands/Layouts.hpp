@@ -1,5 +1,6 @@
 #ifndef RELLU_COMMANDS_LAYOUTS_HPP
 #define RELLU_COMMANDS_LAYOUTS_HPP
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -73,6 +74,63 @@ namespace Rellu {
 
     /** The components whose mains the edit changes. */
     std::unordered_set<ComponentId> m_components;
+  };
+
+  /**
+   * Keeps what was measured of a document as it was before its most recent
+   * revision, for as long as changes are only added to that revision. Text
+   * must be measured alike throughout.
+   */
+  class FormerState {
+    public:
+
+      /** Constructs an empty FormerState. */
+      FormerState();
+
+      ~FormerState();
+
+      /** Forgets everything kept, as needed once a new revision is made. */
+      void clear();
+
+    private:
+      friend class FormerStateMemo;
+      struct State;
+      std::unique_ptr<State> m_state;
+
+      FormerState(const FormerState&) = delete;
+      FormerState& operator =(const FormerState&) = delete;
+  };
+
+  /**
+   * Lets the functions recomputing layouts on the thread constructing it use
+   * a FormerState while it exists.
+   */
+  class FormerStateMemo {
+    public:
+
+      /**
+       * Constructs a FormerStateMemo.
+       * @param document The document whose layouts are recomputed.
+       * @param state The FormerState to use.
+       */
+      FormerStateMemo(const Document& document, FormerState& state);
+
+      ~FormerStateMemo();
+
+      /**
+       * Finds the state to use on the calling thread.
+       * @param document The document whose layouts are recomputed.
+       * @return The state, or <code>nullptr</code> if there is none.
+       */
+      static FormerState::State* find(const Document& document);
+
+    private:
+      const Document* m_document;
+      FormerState* m_state;
+      FormerStateMemo* m_previous;
+
+      FormerStateMemo(const FormerStateMemo&) = delete;
+      FormerStateMemo& operator =(const FormerStateMemo&) = delete;
   };
 
   /** The ways stacks keep Adobe XD from transforming a selection. */

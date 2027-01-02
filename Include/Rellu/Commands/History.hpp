@@ -296,6 +296,7 @@ namespace Rellu {
       std::unordered_set<NodeId> m_unedited_mains;
       BoundsCache m_bounds_cache;
       InstanceIndex m_instance_index;
+      FormerState m_former_state;
       std::size_t m_hold;
       std::optional<Point> m_pointer;
       SettleProvider m_settle_provider;

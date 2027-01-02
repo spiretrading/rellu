@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -35,6 +36,8 @@
 using namespace Rellu;
 
 namespace {
+  thread_local auto active_memo = static_cast<FormerStateMemo*>(nullptr);
+
   constexpr auto TOLERANCE = 1e-6;
   constexpr auto LAYOUT_TOLERANCE = 0.05;
   constexpr auto MINIMUM_BACKGROUND_SIZE = 1.0;
@@ -77,6 +80,120 @@ namespace {
     }
   };
 
+  enum class Following {
+    NONE,
+    DIRECT,
+    DEEP
+  };
+
+  struct FormerKey {
+    std::array<std::uint64_t, 6> m_matrix;
+    BoundsType m_type;
+    Following m_following;
+    bool m_is_counted;
+
+    bool operator ==(const FormerKey&) const = default;
+  };
+
+  enum class Lasting {
+    NEVER,
+    UNTIL_CHANGED,
+    ALWAYS
+  };
+
+  struct FormerMeasurement {
+    std::optional<Rect> m_bounds;
+    Lasting m_lasting;
+  };
+
+  class FormerBounds {
+    public:
+      void set_epoch(std::uint64_t epoch) {
+        m_epoch = epoch;
+      }
+
+      std::optional<FormerMeasurement> find(
+          const NodeId& id, const FormerKey& key, int depth) {
+        auto& shard = get_shard(id);
+        auto lock = std::lock_guard(shard.m_mutex);
+        auto entries = shard.m_entries.find(id);
+        if(entries == shard.m_entries.end()) {
+          return std::nullopt;
+        }
+        for(auto& entry : entries->second) {
+          if(entry.m_key == key && depth <= entry.m_depth &&
+              (entry.m_measurement.m_lasting == Lasting::ALWAYS ||
+                entry.m_epoch == m_epoch)) {
+            return entry.m_measurement;
+          }
+        }
+        return std::nullopt;
+      }
+
+      void store(const NodeId& id, const FormerKey& key, int depth,
+          const FormerMeasurement& measurement) {
+        constexpr auto ENTRY_LIMIT = std::size_t(6);
+        auto& shard = get_shard(id);
+        auto lock = std::lock_guard(shard.m_mutex);
+        auto& entries = shard.m_entries[id];
+        std::erase_if(entries, [&] (const auto& entry) {
+          return entry.m_measurement.m_lasting != Lasting::ALWAYS &&
+            entry.m_epoch != m_epoch;
+        });
+        if(entries.size() == ENTRY_LIMIT) {
+          entries.erase(entries.begin());
+        }
+        entries.push_back(Entry(key, depth, m_epoch, measurement));
+      }
+
+      bool is_untouched(const Document& document, const Originals& originals,
+          const NodeId& id, int depth = 0) {
+        auto& shard = get_shard(id);
+        {
+          auto lock = std::lock_guard(shard.m_mutex);
+          auto entry = shard.m_untouched.find(id);
+          if(entry != shard.m_untouched.end() &&
+              entry->second.first == m_epoch) {
+            return entry->second.second;
+          }
+        }
+        auto node = document.find(id);
+        if(!node || depth > MAXIMUM_DEPTH) {
+          return false;
+        }
+        auto reference = node->get_reference();
+        auto is_untouched = !originals.m_dirty.contains(id) && (!reference ||
+          this->is_untouched(
+            document, originals, reference->m_source, depth + 1)) &&
+          std::ranges::all_of(node->m_children, [&] (const auto& child) {
+            return this->is_untouched(document, originals, child, depth + 1);
+          });
+        auto lock = std::lock_guard(shard.m_mutex);
+        shard.m_untouched.insert_or_assign(
+          id, std::pair(m_epoch, is_untouched));
+        return is_untouched;
+      }
+
+    private:
+      struct Entry {
+        FormerKey m_key;
+        int m_depth;
+        std::uint64_t m_epoch;
+        FormerMeasurement m_measurement;
+      };
+      struct Shard {
+        std::mutex m_mutex;
+        IdMap<std::vector<Entry>> m_entries;
+        IdMap<std::pair<std::uint64_t, bool>> m_untouched;
+      };
+      std::uint64_t m_epoch = 0;
+      std::array<Shard, 64> m_shards;
+
+      Shard& get_shard(const NodeId& id) {
+        return m_shards[std::hash<NodeId>()(id) % m_shards.size()];
+      }
+  };
+
   struct Context {
     const Document* m_document;
     Transaction* m_transaction;
@@ -88,6 +205,8 @@ namespace {
     bool m_is_followed = false;
     std::unordered_map<NodeId, bool>* m_grids = nullptr;
     const std::unordered_set<NodeId>* m_restructured = nullptr;
+    FormerBounds* m_former_bounds = nullptr;
+    const bool* m_is_measured = nullptr;
   };
 
   struct Baseline {
@@ -1113,13 +1232,44 @@ namespace {
     }
   }
 
-  Originals make_originals(const Document& document) {
-    auto originals = Originals();
-    originals.m_shared = &document.index_original_records();
+  struct KeptOriginals {
+    std::shared_ptr<Originals> m_originals;
+    std::uint64_t m_structure_count = 0;
+    std::size_t m_undo_count = 0;
+    std::size_t m_record_count = 0;
+    NodeId m_last;
+    std::uint64_t m_epoch = 0;
+  };
+
+  std::shared_ptr<const Originals> make_originals(
+      const Document& document, KeptOriginals* kept) {
     auto& records = document.get_original_records();
-    originals.m_dirty.reserve(records.size());
-    for(auto& entry : records) {
-      add_original(document, originals, entry.first, entry.second.get());
+    auto count = std::size_t(0);
+    auto originals = std::shared_ptr<Originals>();
+    if(kept && kept->m_originals &&
+        kept->m_structure_count == document.get_structure_count() &&
+        kept->m_undo_count == document.get_undo_count() &&
+        kept->m_record_count <= records.size() &&
+        (kept->m_record_count == 0 ||
+          records[kept->m_record_count - 1].first == kept->m_last)) {
+      originals = kept->m_originals;
+      count = kept->m_record_count;
+    } else {
+      originals = std::make_shared<Originals>();
+      originals->m_dirty.reserve(records.size());
+    }
+    originals->m_shared = &document.index_original_records();
+    for(auto i = count; i != records.size(); ++i) {
+      add_original(
+        document, *originals, records[i].first, records[i].second.get());
+    }
+    if(kept) {
+      auto is_same =
+        kept->m_originals == originals && count == records.size();
+      *kept = KeptOriginals(originals, document.get_structure_count(),
+        document.get_undo_count(), records.size(),
+        records.empty() ? NodeId() : records.back().first,
+        kept->m_epoch + (is_same ? 0 : 1));
     }
     return originals;
   }
@@ -1141,7 +1291,18 @@ namespace {
     measure_nodes(*context.m_document, count, *context.m_measurer,
       [&] (auto i, const auto& measurer) {
         auto item_context = context;
-        item_context.m_measurer = &measurer;
+        if(&measurer == context.m_measurer) {
+          measure(item_context, i);
+          return;
+        }
+        auto is_measured = true;
+        auto item_measurer = TextMeasurer([&] (const auto& text) {
+          auto bounds = measurer(text);
+          is_measured = is_measured && bounds != Rect();
+          return bounds;
+        });
+        item_context.m_measurer = &item_measurer;
+        item_context.m_is_measured = &is_measured;
         measure(item_context, i);
       });
   }
@@ -1359,12 +1520,6 @@ namespace {
       });
   }
 
-  enum class Following {
-    NONE,
-    DIRECT,
-    DEEP
-  };
-
   bool is_recorded(
       const Context& context, const Originals& originals, NodeId id) {
     for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
@@ -1381,30 +1536,106 @@ namespace {
     return false;
   }
 
-  std::optional<Rect> get_original_bounds(const Context& context,
+  std::optional<Rect> measure_original(const Context& context,
+    const Originals& originals, const Node& record, const Matrix& parent,
+    int depth, BoundsType type, Following following, bool is_counted,
+    Lasting& lasting);
+
+  FormerMeasurement measure_current(const Context& context,
       const Originals& originals, const NodeId& id, const Matrix& parent,
-      int depth, BoundsType type = BoundsType::LAYOUT,
-      Following following = Following::NONE, bool is_background = false) {
+      int depth, BoundsType type, Following following, bool is_counted) {
     auto& document = *context.m_document;
-    if(depth > MAXIMUM_DEPTH) {
-      return std::nullopt;
-    }
-    auto is_counted =
-      is_background || depth == 0 && type == BoundsType::DRAW;
-    if(following != Following::DEEP && !originals.m_dirty.contains(id) &&
-        !get_pass_originals(context).m_dirty.contains(id) &&
-        (following == Following::NONE ||
-          !is_recorded(context, originals, id))) {
+    auto measure = [&] () -> std::optional<Rect> {
       if(!is_counted && !is_shown(document, id)) {
         return std::nullopt;
       }
       return get_bounds(document, id, parent * get_transform(document, id),
         type, *context.m_measurer);
+    };
+    auto former = context.m_former_bounds;
+    if(!former || !get_pass_originals(context).get_records().empty() ||
+        !former->is_untouched(document, originals, id)) {
+      return FormerMeasurement(measure(), Lasting::NEVER);
+    }
+    auto key = FormerKey(std::bit_cast<std::array<std::uint64_t, 6>>(parent),
+      type, following, is_counted);
+    if(auto measurement = former->find(id, key, depth)) {
+      return *measurement;
+    }
+    auto measurement = FormerMeasurement(measure(), Lasting::UNTIL_CHANGED);
+    if(context.m_is_measured && !*context.m_is_measured) {
+      measurement.m_lasting = Lasting::NEVER;
+    } else {
+      former->store(id, key, depth, measurement);
+    }
+    return measurement;
+  }
+
+  std::optional<Rect> get_original_bounds(const Context& context,
+      const Originals& originals, const NodeId& id, const Matrix& parent,
+      int depth, BoundsType type, Following following, bool is_background,
+      Lasting& lasting) {
+    if(depth > MAXIMUM_DEPTH) {
+      lasting = Lasting::NEVER;
+      return std::nullopt;
+    }
+    auto is_dirty = originals.m_dirty.contains(id);
+    auto is_counted =
+      is_background || depth == 0 && type == BoundsType::DRAW;
+    if(following != Following::DEEP && !is_dirty &&
+        !get_pass_originals(context).m_dirty.contains(id) &&
+        (following == Following::NONE ||
+          !is_recorded(context, originals, id))) {
+      auto measurement = measure_current(context, originals, id, parent,
+        depth, type, following, is_counted);
+      lasting = std::min(lasting, measurement.m_lasting);
+      return measurement.m_bounds;
     }
     auto record = find_original(context, originals, id);
     if(!record || !is_counted && !record->m_header.m_is_visible) {
       return std::nullopt;
     }
+    auto is_kept = is_dirty || following == Following::DEEP;
+    auto former = is_kept ? context.m_former_bounds : nullptr;
+    auto key = FormerKey();
+    if(former) {
+      key = FormerKey(std::bit_cast<std::array<std::uint64_t, 6>>(parent),
+        type, following, is_counted);
+      auto measurement = former->find(id, key, depth);
+      if(measurement && (measurement->m_lasting == Lasting::ALWAYS ||
+          get_pass_originals(context).get_records().empty())) {
+        lasting = std::min(lasting, measurement->m_lasting);
+        return measurement->m_bounds;
+      }
+    }
+    auto measurement = FormerMeasurement(
+      std::nullopt, is_kept ? Lasting::ALWAYS : Lasting::NEVER);
+    measurement.m_bounds = measure_original(context, originals, *record,
+      parent, depth, type, following, is_counted, measurement.m_lasting);
+    if(context.m_is_measured && !*context.m_is_measured) {
+      measurement.m_lasting = Lasting::NEVER;
+    }
+    if(former && measurement.m_lasting != Lasting::NEVER) {
+      former->store(id, key, depth, measurement);
+    }
+    lasting = std::min(lasting, measurement.m_lasting);
+    return measurement.m_bounds;
+  }
+
+  std::optional<Rect> get_original_bounds(const Context& context,
+      const Originals& originals, const NodeId& id, const Matrix& parent,
+      int depth, BoundsType type = BoundsType::LAYOUT,
+      Following following = Following::NONE) {
+    auto lasting = Lasting::ALWAYS;
+    return get_original_bounds(context, originals, id, parent, depth, type,
+      following, false, lasting);
+  }
+
+  std::optional<Rect> measure_original(const Context& context,
+      const Originals& originals, const Node& original, const Matrix& parent,
+      int depth, BoundsType type, Following following, bool is_counted,
+      Lasting& lasting) {
+    auto record = &original;
     auto source = find_original_source(context, originals, record);
     if(!source || !is_counted && !source->m_header.m_is_visible) {
       return std::nullopt;
@@ -1445,7 +1676,7 @@ namespace {
       contents.front() : NodeId();
     for(auto& child : contents) {
       bounds = unite(bounds, get_original_bounds(context, originals, child,
-        inner, depth + 1, type, following, child == background));
+        inner, depth + 1, type, following, child == background, lasting));
       if(is_framed && bounds) {
         break;
       }
@@ -5507,12 +5738,57 @@ namespace {
   }
 }
 
+struct FormerState::State {
+  FormerBounds m_bounds;
+  KeptOriginals m_originals;
+
+  FormerBounds* get_bounds() {
+    m_bounds.set_epoch(m_originals.m_epoch);
+    return &m_bounds;
+  }
+};
+
+FormerState::FormerState() = default;
+
+FormerState::~FormerState() = default;
+
+void FormerState::clear() {
+  m_state = nullptr;
+}
+
+FormerStateMemo::FormerStateMemo(const Document& document, FormerState& state)
+    : m_document(&document),
+      m_state(&state),
+      m_previous(active_memo) {
+  if(!m_state->m_state) {
+    m_state->m_state = std::make_unique<FormerState::State>();
+  }
+  active_memo = this;
+}
+
+FormerStateMemo::~FormerStateMemo() {
+  active_memo = m_previous;
+}
+
+FormerState::State* FormerStateMemo::find(const Document& document) {
+  for(auto memo = active_memo; memo; memo = memo->m_previous) {
+    if(memo->m_document == &document) {
+      return memo->m_state->m_state.get();
+    }
+  }
+  return nullptr;
+}
+
 bool Rellu::refresh_cell_sizes(Document& document,
     const std::unordered_map<NodeId, bool>& grids,
     const TextMeasurer& measurer) {
-  auto originals = make_originals(document);
+  auto former = FormerStateMemo::find(document);
+  auto kept_originals =
+    make_originals(document, former ? &former->m_originals : nullptr);
+  auto& originals = *kept_originals;
   auto transaction = Transaction(document, TransactionPurpose::AMEND);
   auto context = Context(&document, &transaction, &measurer, false);
+  context.m_former_bounds = former ? former->get_bounds() : nullptr;
   auto resized = std::unordered_set<NodeId>();
   auto measure = [&] (const std::vector<NodeId>& ids) {
     auto fitted = std::vector<std::optional<RepeatGrid>>(ids.size());
@@ -5665,7 +5941,10 @@ namespace {
       return false;
     }
     auto groups = LayoutOrder(document, analysis).get_groups();
-    auto originals = make_originals(document);
+    auto former = FormerStateMemo::find(document);
+    auto kept_originals =
+      make_originals(document, former ? &former->m_originals : nullptr);
+    auto& originals = *kept_originals;
     auto floating = std::unordered_set<NodeId>(
       options.m_floating.begin(), options.m_floating.end());
     auto followed = find_followed_components(document, originals, options);
@@ -5677,6 +5956,7 @@ namespace {
     context.m_components = &options.m_components;
     context.m_grids = &grids;
     context.m_restructured = &options.m_restructured;
+    context.m_former_bounds = former ? former->get_bounds() : nullptr;
     auto sources = EditedSources(document, options.m_edited);
     try {
       for(auto& id : cleared) {

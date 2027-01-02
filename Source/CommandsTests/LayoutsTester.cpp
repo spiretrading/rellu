@@ -2552,6 +2552,70 @@ TEST_SUITE("Layouts") {
     require_frame(document, scene.m_a, Rect(0, 98, 100, 20));
   }
 
+  TEST_CASE("former_state") {
+    struct Row {
+      NodeId m_item;
+      NodeId m_shape;
+      NodeId m_last;
+    };
+    auto label = make_text(u"Label");
+    label.m_frame = PositionedFrame();
+    auto build = [&] (Document& document) {
+      auto rows = std::vector<Row>();
+      auto transaction = Transaction(document);
+      for(auto i = 0; i != 400; ++i) {
+        auto group = Group();
+        group.m_stack = Stack(Orientation::VERTICAL);
+        auto stack = transaction.append(
+          NodeId(), make_header("Stack", make_translation(100 * i, 0)), group);
+        auto last = transaction.append(stack,
+          make_header("Last", make_translation(0, 30)),
+          make_rectangle_shape(10, 10));
+        auto item = transaction.append(stack, make_header("Item"), Group());
+        auto shape = transaction.append(
+          item, make_header("Shape"), make_rectangle_shape(10, 10));
+        transaction.append(item, make_header("Text"), label);
+        rows.push_back(Row(item, shape, last));
+      }
+      transaction.commit();
+      return rows;
+    };
+    auto edit = [] (Document& document, const std::vector<Row>& rows,
+        int step) {
+      auto changes = ChangeSet();
+      auto transaction = Transaction(document);
+      for(auto& row : rows) {
+        transaction.replace_payload(
+          row.m_shape, make_rectangle_shape(10, 10 + 10 * step));
+        changes.m_modified.push_back(
+          NodeChange(row.m_shape, ChangeMask::GEOMETRY));
+      }
+      if(step == 1) {
+        transaction.commit();
+      } else {
+        transaction.amend();
+      }
+      REQUIRE(refresh_layouts(document, changes, LayoutOptions()));
+    };
+    auto document = Document();
+    auto rows = build(document);
+    auto expected = Document();
+    auto expected_rows = build(expected);
+    auto state = FormerState();
+    for(auto step = 1; step != 4; ++step) {
+      {
+        auto memo = FormerStateMemo(document, state);
+        edit(document, rows, step);
+      }
+      edit(expected, expected_rows, step);
+      for(auto i = std::size_t(0); i != rows.size(); ++i) {
+        REQUIRE(get_transform(document, rows[i].m_item) == Matrix());
+        REQUIRE(get_transform(document, rows[i].m_last) ==
+          get_transform(expected, expected_rows[i].m_last));
+      }
+    }
+  }
+
   TEST_CASE("padded_scroll_group") {
     auto document = Document();
     auto transaction = Transaction(document);
