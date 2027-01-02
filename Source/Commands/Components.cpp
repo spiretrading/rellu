@@ -12000,11 +12000,19 @@ namespace {
           grid.m_row_spacing = current.m_row_spacing;
           grid.m_size.m_height = current.m_size.m_height;
         }
-        if(grid == *group->m_repeat_grid) {
+        auto count =
+          static_cast<int>(m_document->get(id).m_children.size());
+        auto is_incomplete = m_is_following_layouts &&
+          count < grid.m_column_count * grid.m_row_count;
+        if(grid == *group->m_repeat_grid && !is_incomplete) {
           return false;
         }
         auto payload = *group;
         auto size = grid.m_size;
+        if(is_incomplete && grid.m_column_count == current.m_column_count &&
+            count == former.m_column_count * grid.m_row_count) {
+          payload.m_repeat_grid->m_column_count = former.m_column_count;
+        }
         payload.m_repeat_grid->m_column_spacing = grid.m_column_spacing;
         payload.m_repeat_grid->m_row_spacing = grid.m_row_spacing;
         m_transaction->replace_payload(id, std::move(payload));
