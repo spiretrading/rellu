@@ -8842,6 +8842,101 @@ TEST_SUITE("ComponentCommands") {
     require_initial_places();
   }
 
+  TEST_CASE("places_in_stack_kept_when_start_of_later_copy_moves") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto button = NodeId();
+    auto dot = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(
+        parts.m_artboard, make_header("Row", make_translation(40, 40)),
+        Group());
+      button = transaction.append(row, make_header("Button"), Group());
+      transaction.append(
+        button, make_header("Box"), make_rectangle_shape(100, 20));
+      dot = transaction.append(button,
+        make_header("Dot", make_translation(20, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.append(button,
+        make_header("Mark", make_translation(40, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, button);
+    auto last = add_instance(history, component, row, 200, 0);
+    {
+      auto transaction = Transaction(document);
+      transaction.move(last, row, 0);
+      transaction.commit();
+    }
+    auto box = document.get(last).m_children.front();
+    edit(history, box,
+      std::make_unique<SetVisibilityCommand>(std::vector{box}, false));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto main_place = *get_world_bounds(document, button);
+    auto last_place = *get_world_bounds(document, last);
+    REQUIRE(last_place.m_width == 30);
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{dot}, Point(5, 0)));
+    REQUIRE(*get_world_bounds(document, button) == main_place);
+    REQUIRE(*get_world_bounds(document, last) ==
+      Rect(last_place.m_x, last_place.m_y, 25, 10));
+    REQUIRE(history.undo());
+    require_undoable(
+      history, std::make_unique<DeleteCommand>(std::vector{dot}));
+    REQUIRE(*get_world_bounds(document, button) == main_place);
+    REQUIRE(*get_world_bounds(document, last) ==
+      Rect(last_place.m_x, last_place.m_y, 10, 10));
+  }
+
+  TEST_CASE("gap_kept_by_grid_before_hidden_last_item") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto row = NodeId();
+    auto middle = NodeId();
+    auto last = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(parts.m_artboard,
+        make_header("Row", make_translation(40, 40)), Group());
+      last = transaction.append(row,
+        make_header("Last", make_translation(53, 0)),
+        make_rectangle_shape(20, 20));
+      middle = transaction.append(row,
+        make_header("Middle", make_translation(30, 0)),
+        make_rectangle_shape(20, 20));
+      transaction.append(row, make_header("First"),
+        make_rectangle_shape(20, 20));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto component = make_component(history, row);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 40);
+    history.execute(
+      std::make_unique<SetVisibilityCommand>(std::vector{last}, false));
+    require_undoable(
+      history, std::make_unique<RepeatGridCommand>(std::vector{middle}));
+    edit(history, last,
+      std::make_unique<SetVisibilityCommand>(std::vector{last}, true));
+    for(auto& stack : {row, copy}) {
+      auto start = get_world_bounds(document, stack)->m_x;
+      auto& children = document.get(stack).m_children;
+      REQUIRE(children.size() == 3);
+      REQUIRE(
+        get_world_bounds(document, children[1])->m_x == start + 30);
+      REQUIRE(
+        get_world_bounds(document, children[0])->m_x == start + 53);
+    }
+  }
+
   TEST_CASE("nested_copy_keeps_padding") {
     auto document = Document();
     auto parts = build_parts(document);
@@ -22334,6 +22429,57 @@ TEST_SUITE("ComponentCommands") {
       std::make_unique<GroupCommand>(std::vector{background}));
     REQUIRE(*get_world_bounds(document, get_layer(background)) == place);
     REQUIRE(get_world_bounds(document, background)->m_width == 50);
+  }
+
+  TEST_CASE("padding_background_grouped_in_main_of_copy_with_wider_text") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto key = NodeId();
+    auto background = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto group = Group();
+      group.m_padding = Padding(Margins(2, 4, 2, 4), true, true);
+      key = transaction.append(parts.m_artboard,
+        make_header("Key", make_translation(20, 100)), group);
+      background = transaction.append(
+        key, make_header("Background"), make_rectangle_shape(22, 18));
+      transaction.append(key, make_header("Label", make_translation(4, 2)),
+        make_rectangle_shape(14, 14));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, key);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto label = document.get(copy).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      auto place = [&] (const NodeId& id, double x, double y, Payload payload) {
+        auto header = resolve_node(document, id).m_header;
+        header.m_id = id;
+        header.m_transform = make_translation(x, y);
+        transaction.replace_node(header, std::move(payload));
+      };
+      place(document.get(copy).m_children.front(), -7, 0,
+        make_rectangle_shape(36, 18));
+      place(label, -3, 2, make_rectangle_shape(28, 14));
+      auto group = *document.get(copy).get_group();
+      group.m_component_instance->m_size = Size(36, 18);
+      group.m_component_instance->m_overflow = Margins(0, 7, 0, 7);
+      transaction.replace_payload(copy, group);
+      transaction.commit();
+    }
+    require_undoable(
+      history, std::make_unique<GroupCommand>(std::vector{background}));
+    require_near(*get_world_bounds(document, copy), Rect(193, 100, 36, 18));
+    require_near(*get_world_bounds(document, label), Rect(197, 102, 28, 14));
+    require_near(*get_world_bounds(
+      document, document.get(copy).m_children.front()),
+      Rect(193, 100, 36, 18));
+    REQUIRE(document.get(copy).get_group()->m_padding->m_padding ==
+      Margins(2, 4, 2, 4));
+    REQUIRE(get_world_bounds(document, key)->m_width == 22);
   }
 
   TEST_CASE("line_of_own_length_flipped_in_main") {

@@ -826,10 +826,9 @@ namespace {
       plan.m_margins->m_initial != entries || desired != children ||
       plan.m_margins->m_had_background != stack.m_has_background;
     for(auto i = std::size_t(0); i != items.size(); ++i) {
-      if(i + 1 == items.size()) {
-        if(!is_restructured) {
-          continue;
-        }
+      if(i + 1 == items.size() && !is_restructured) {
+        continue;
+      } else if(items[i] == entries.back()) {
         spacing.erase(items[i]);
         if(set_property_overridden(document, *context.m_transaction, items[i],
             MARGIN_PROPERTY, false)) {
@@ -1515,7 +1514,8 @@ namespace {
   }
 
   std::optional<Baseline> make_baseline(const Context& context,
-      const Originals& originals, const NodeId& id, bool is_fitted = false) {
+      const Originals& originals, const NodeId& id, bool is_fitted = false,
+      const std::unordered_set<NodeId>& holders = {}) {
     auto record = find_original(context, originals, id);
     auto group = find_original_group(context, originals, record);
     if(!group || (!group->m_stack && !group->m_padding)) {
@@ -1596,7 +1596,7 @@ namespace {
       auto bounds =
         measure(*i, is_toggled ? Following::DEEP : Following::NONE);
       auto original = is_toggled ? bounds :
-        is_fitted ? measure(*i, Following::DEEP) :
+        is_fitted || holders.contains(*i) ? measure(*i, Following::DEEP) :
         is_recorded(context, originals, *i) ?
           measure(*i, Following::DIRECT) : bounds;
       if(bounds) {
@@ -1955,6 +1955,7 @@ namespace {
     std::unordered_set<ComponentId> m_components;
     std::unordered_set<NodeId> m_trees;
     std::unordered_map<NodeId, bool> m_holders;
+    bool m_has_mains = false;
   };
 
   std::optional<ComponentId> find_padding_main(const Document& document,
@@ -2044,7 +2045,7 @@ namespace {
       return entry->second;
     }
     auto role = find_shown_role(document, id);
-    auto is_holder = role && !role->m_is_main &&
+    auto is_holder = role && (followed.m_has_mains || !role->m_is_main) &&
       followed.m_components.contains(role->m_component);
     if(!is_holder && depth != MAXIMUM_DEPTH) {
       for(auto& child : document.get(id).m_children) {
@@ -2064,12 +2065,8 @@ namespace {
     auto& document = *context.m_document;
     auto items = std::unordered_set<NodeId>();
     for(auto& child : document.get(id).m_children) {
-      auto before = baseline.m_bounds.find(child);
-      if(before == baseline.m_bounds.end()) {
-        continue;
-      }
-      auto bounds = measure_child(document, child, *context.m_measurer);
-      if(bounds && !is_near(*bounds, before->second) &&
+      if(baseline.m_bounds.contains(child) &&
+          measure_child(document, child, *context.m_measurer) &&
           holds_followed_copy(document, followed, child, 0)) {
         items.insert(child);
       }
@@ -2350,6 +2347,36 @@ namespace {
     context.m_is_changed = true;
   }
 
+  bool follow_grouped_background(
+      Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto background = document.get(id).m_children.front();
+    auto source = document.find(find_shown_source(document, background));
+    auto main = source && source->get_id() != background ?
+      document.find(source->m_parent) : nullptr;
+    auto group = main ? main->get_group() : nullptr;
+    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+        main->m_children.front() != source->get_id()) {
+      return false;
+    }
+    auto original = find_original_group(
+      context, originals, find_original(context, originals, main->get_id()));
+    auto padding = measure_padding(context, main->get_id(), true);
+    if(!original || !original->m_padding || !padding) {
+      return false;
+    }
+    auto payload = *document.get(id).get_group();
+    auto& current = payload.m_padding->m_padding;
+    if(is_near(current, original->m_padding->m_padding) &&
+        !is_near(current, *padding)) {
+      current = *padding;
+      context.m_transaction->replace_payload(id, std::move(payload));
+      context.m_is_changed = true;
+    }
+    arrange_padding(context, id, nullptr);
+    return true;
+  }
+
   bool refresh_background(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& id, bool is_changed) {
     auto& document = *context.m_document;
@@ -2374,7 +2401,17 @@ namespace {
         context.m_is_changed = true;
         return false;
       }
+      auto holder = document.find(background);
+      for(auto depth = 0; holder && holder->m_parent != id &&
+          depth != MAXIMUM_DEPTH; ++depth) {
+        holder = document.find(holder->m_parent);
+      }
+      is_held = holder && holder->get_id() == front;
       auto front_record = find_original(context, originals, front);
+      if(!group->m_stack && is_held && !front_record &&
+          follow_grouped_background(context, originals, id)) {
+        return true;
+      }
       auto is_kept = front_record &&
         std::ranges::contains(record->m_children, front) &&
         (!group->m_stack || is_near(get_transform(document, front),
@@ -2384,12 +2421,6 @@ namespace {
         drop_background(context, id, background);
         return true;
       }
-      auto holder = document.find(background);
-      for(auto depth = 0; holder && holder->m_parent != id &&
-          depth != MAXIMUM_DEPTH; ++depth) {
-        holder = document.find(holder->m_parent);
-      }
-      is_held = holder && holder->get_id() == front;
       if(!group->m_stack && is_held) {
         if(auto padding = measure_padding(context, id, true)) {
           auto& current = group->m_padding->m_padding;
@@ -5610,6 +5641,7 @@ namespace {
     auto followed = find_followed_components(document, originals, options);
     auto edited = FollowedComponents(options.m_components);
     add_trees(document, edited);
+    edited.m_has_mains = true;
     auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
@@ -5658,11 +5690,25 @@ namespace {
           kept.push_back(id);
         }
       }
+      auto holders = std::unordered_set<NodeId>();
+      if(!edited.m_components.empty()) {
+        for(auto& id : kept) {
+          auto& node = document.get(id);
+          if(node.get_group()->m_stack &&
+              !is_followed_stack(document, edited, id)) {
+            for(auto& child : node.m_children) {
+              if(holds_followed_copy(document, edited, child, 0)) {
+                holders.insert(child);
+              }
+            }
+          }
+        }
+      }
       auto measured = std::vector<std::optional<Baseline>>(kept.size());
       measure_items(context, kept.size(),
         [&] (const Context& context, std::size_t i) {
           measured[i] = make_baseline(context, originals, kept[i],
-            options.m_padded.contains(kept[i]));
+            options.m_padded.contains(kept[i]), holders);
         });
       for(auto i = std::size_t(0); i != kept.size(); ++i) {
         if(measured[i]) {
