@@ -9637,6 +9637,55 @@ TEST_SUITE("ComponentCommands") {
     require_places(12);
   }
 
+  TEST_CASE("stack_made_in_main_of_longer_copy") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto card = NodeId();
+    auto plate = NodeId();
+    auto first = NodeId();
+    auto second = NodeId();
+    {
+      auto transaction = Transaction(document);
+      card = transaction.append(parts.m_artboard,
+        make_header("Card", make_translation(40, 200)), Group());
+      plate = transaction.append(
+        card, make_header("Plate"), make_rectangle_shape(100, 40));
+      first = transaction.append(card,
+        make_header("First", make_translation(10, 6)),
+        make_rectangle_shape(20, 8));
+      second = transaction.append(card,
+        make_header("Second", make_translation(15, 22)),
+        make_rectangle_shape(20, 8));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, card);
+    auto copy = add_instance(history, component, parts.m_artboard, 440, 200);
+    history.execute(
+      make_bounds_command(document, copy, Rect(0, 0, 100, 60)));
+    auto measure = [&] {
+      auto places = std::vector<Rect>();
+      for(auto& layer : {plate, first, second}) {
+        places.push_back(*get_world_bounds(document, find_copy(
+          document, copy, get_master_node(document, card, layer))));
+      }
+      return places;
+    };
+    auto former = measure();
+    REQUIRE(former.front() == Rect(440, 200, 100, 60));
+    auto places = std::vector{Rect(440, 200, 100, 40),
+      Rect(450, 206, 20, 8), Rect(455, 222, 20, 8)};
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{card}, Orientation::VERTICAL, estimate_text_bounds));
+    REQUIRE(*get_world_bounds(document, plate) == Rect(40, 200, 100, 40));
+    REQUIRE(measure() == places);
+    REQUIRE(history.undo());
+    REQUIRE(measure() == former);
+    REQUIRE(history.redo());
+    REQUIRE(measure() == places);
+  }
+
   TEST_CASE("stack_beside_layers_added_in_copy") {
     for(auto orientation :
         {Orientation::HORIZONTAL, Orientation::VERTICAL}) {
