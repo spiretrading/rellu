@@ -3576,6 +3576,27 @@ namespace {
     }
   }
 
+  bool is_in_own_cell(
+      const Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto cells = std::vector<NodeId>();
+    for(auto node = document.find(id); node;
+        node = document.find(node->m_parent)) {
+      if(auto role = get_instance_role(*node)) {
+        return std::ranges::any_of(cells, [&] (const auto& cell) {
+          return !role->m_sync_map.contains(cell) &&
+            !is_inserted(originals, cell);
+        });
+      }
+      auto parent = document.find(node->m_parent);
+      auto group = parent ? parent->get_group() : nullptr;
+      if(group && group->m_repeat_grid) {
+        cells.push_back(node->get_id());
+      }
+    }
+    return false;
+  }
+
   void synchronize_children(Context& context, const Analysis& analysis,
       const Originals& originals, CellSync& sync, const NodeId& source,
       const NodeId& target, int depth) {
@@ -3650,6 +3671,10 @@ namespace {
       } else {
         auto copy = clone(context, child, target);
         if(!copy.is_nil()) {
+          if(is_in_own_cell(context, originals, target)) {
+            detach_layer(document, *context.m_transaction, child);
+            detach_layer(document, *context.m_transaction, copy);
+          }
           adopt_counterparts(
             context, analysis, originals, sync, child, copy, depth + 1);
           order.push_back(copy);
@@ -3880,8 +3905,13 @@ namespace {
     return true;
   }
 
-  std::optional<CellEdit> find_direct_edit(
-      Context& context, const Analysis& analysis, const NodeId& source) {
+  std::optional<CellEdit> find_direct_edit(Context& context,
+      const Analysis& analysis, const Originals& originals,
+      const NodeId& source) {
+    auto group = context.m_document->get(source).get_group();
+    if(group && is_new_layout(context, originals, source, *group)) {
+      return std::nullopt;
+    }
     auto edit = CellEdit();
     if(!add_edits(context, analysis, source, 0, 0, 0, edit)) {
       return std::nullopt;
@@ -3935,6 +3965,11 @@ namespace {
     auto is_changed = std::exchange(context.m_is_changed, false);
     synchronize_children(
       context, analysis, originals, sync, source, target, 0);
+    if(auto group = document.get(source).get_group();
+        group && is_new_layout(context, originals, source, *group)) {
+      copy_changes(context, analysis, originals, source, target,
+        ChangeMask::ROLES, is_nested);
+    }
     for(auto& displaced : sync.m_displaced) {
       auto node = document.find(displaced.first);
       if(node && node->m_parent == displaced.second) {
@@ -4127,7 +4162,7 @@ namespace {
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     auto is_grid = is_repeat_grid_shown(document, source);
-    auto edit = find_direct_edit(context, analysis, source);
+    auto edit = find_direct_edit(context, analysis, originals, source);
     auto unfitted = std::vector<std::pair<NodeId, OriginalCell>>();
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
