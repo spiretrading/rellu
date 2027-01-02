@@ -251,17 +251,23 @@ void Document::modify(const NodeId& id) {
 
 void Document::swap(Revision& revision) {
   ++m_version;
-  ++m_structure_count;
   revision.clear_index();
+  auto is_restructured = revision.m_canvas.has_value();
   for(auto& entry : revision.m_nodes) {
     modify(entry.first);
     auto current = m_nodes.get_record(entry.first);
+    is_restructured = is_restructured || !current || !entry.second ||
+      current->m_parent != entry.second->m_parent ||
+      current->m_children != entry.second->m_children;
     if(entry.second) {
       m_nodes.set(std::move(entry.second));
     } else {
       m_nodes.erase(entry.first);
     }
     entry.second = std::move(current);
+  }
+  if(is_restructured) {
+    ++m_structure_count;
   }
   if(revision.m_canvas) {
     std::swap(m_canvas, *revision.m_canvas);

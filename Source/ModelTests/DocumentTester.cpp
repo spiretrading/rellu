@@ -126,6 +126,24 @@ TEST_SUITE("Document") {
     REQUIRE(is_changed());
     document.redo();
     REQUIRE(is_changed());
+    auto edit = [&] (auto change) {
+      auto transaction = Transaction(document);
+      change(transaction);
+      count = document.get_structure_count();
+    };
+    edit([&] (auto& transaction) {
+      header.m_transform = make_translation(9, 9);
+      transaction.replace_header(header);
+    });
+    REQUIRE(!is_changed());
+    edit([&] (auto& transaction) {
+      transaction.move(first, NodeId(), 1);
+    });
+    REQUIRE(is_changed());
+    edit([&] (auto& transaction) {
+      transaction.remove(first);
+    });
+    REQUIRE(is_changed());
   }
 
   TEST_CASE("forgotten_modifications") {

@@ -126,7 +126,7 @@ namespace Rellu {
 
       /**
        * Returns a number that changes whenever a node is added, removed,
-       * moved or reordered, or a change is undone, redone or rolled back.
+       * moved or reordered, including by an undo, redo or rollback.
        */
       std::uint64_t get_structure_count() const;
 
