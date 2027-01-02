@@ -1,3 +1,6 @@
+#include <ranges>
+#include <string>
+#include <vector>
 #include <doctest/doctest.h>
 #include "Rellu/Commands/CommandRegistry.hpp"
 #include "Rellu/Commands/ComponentCommands.hpp"
@@ -1640,5 +1643,95 @@ TEST_SUITE("RepeatGridCommands") {
       std::vector{board.m_rectangle, board.m_text}, measurer));
     auto grid = static_cast<const RepeatGridCommand&>(*command).get_grid();
     REQUIRE(get_grid(document, grid).m_cell_size == Size(60, 45));
+  }
+
+  TEST_CASE("arranged_layers_within_background_of_cell_in_nested_grid") {
+    for(auto variant = 0; variant != 24; ++variant) {
+      auto arrangement = static_cast<Arrangement>(variant % 4);
+      auto outer_index = variant / 4 % 2;
+      auto inner_index = variant / 8;
+      CAPTURE(variant);
+      auto document = Document();
+      auto board = build_board(document);
+      auto card = NodeId();
+      {
+        auto transaction = Transaction(document);
+        card = transaction.append(
+          board.m_artboard, make_header("Card"), Group());
+        auto back =
+          transaction.append(card, make_header("Back"), Group());
+        transaction.append(
+          back, make_header("Plate"), make_rectangle_shape(80, 40));
+        transaction.append(back, make_header("Mark", make_translation(0, 40)),
+          make_rectangle_shape(20, 20));
+        transaction.append(back, make_header("Pin", make_translation(50, 30)),
+          make_rectangle_shape(15, 30));
+        transaction.append(card, make_header("Dot", make_translation(30, 20)),
+          make_rectangle_shape(10, 10));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto inner = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{card}))).get_grid();
+      history.execute(
+        std::make_unique<ResizeRepeatGridCommand>(inner, Size(260, 60)));
+      history.execute(std::make_unique<SetPaddingCommand>(
+        std::vector{document.get(inner).m_children.front()}, true,
+        estimate_text_bounds));
+      auto outer = static_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{inner}))).get_grid();
+      history.execute(
+        std::make_unique<ResizeRepeatGridCommand>(outer, Size(260, 140)));
+      auto backgrounds = std::vector<std::vector<NodeId>>();
+      auto add_backgrounds = [&] (this auto& self, const NodeId& id) -> void {
+        auto& node = document.get(id);
+        if(node.m_header.m_name == "Back") {
+          backgrounds.back().push_back(id);
+          return;
+        }
+        for(auto& child : node.m_children) {
+          self(child);
+        }
+      };
+      for(auto& cell : document.get(outer).m_children) {
+        backgrounds.emplace_back();
+        add_backgrounds(cell);
+        REQUIRE(backgrounds.back().size() == 3);
+      }
+      REQUIRE(backgrounds.size() == 2);
+      auto get_names = [&] (const NodeId& background) {
+        auto names = std::vector<std::string>();
+        for(auto& layer : document.get(background).m_children) {
+          names.push_back(document.get(layer).m_header.m_name);
+        }
+        return names;
+      };
+      auto require_layers = [&] (const std::vector<std::string>& names) {
+        for(auto& background : backgrounds | std::views::join) {
+          REQUIRE(get_names(background) == names);
+          for(auto& layer : document.get(background).m_children) {
+            auto bounds =
+              *get_bounds(document, layer, get_transform(document, layer));
+            auto& name = document.get(layer).m_header.m_name;
+            require_near(bounds, name == "Plate" ? Rect(0, 0, 80, 40) :
+              name == "Mark" ? Rect(0, 40, 20, 20) : Rect(50, 30, 15, 30));
+          }
+        }
+      };
+      auto names = std::vector<std::string>{"Plate", "Mark", "Pin"};
+      require_layers(names);
+      auto edited = backgrounds[outer_index][inner_index];
+      auto mark = document.get(edited).m_children[1];
+      history.execute(
+        std::make_unique<ArrangeCommand>(std::vector{mark}, arrangement));
+      auto arranged = get_names(edited);
+      REQUIRE(arranged != names);
+      require_layers(arranged);
+      history.undo();
+      require_layers(names);
+      history.redo();
+      require_layers(arranged);
+    }
   }
 }
