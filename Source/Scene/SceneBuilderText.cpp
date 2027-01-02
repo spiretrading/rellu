@@ -374,32 +374,36 @@ void SceneBuilder::add_text(
 SceneBuilder::TextOutline& SceneBuilder::get_text_outline(const Node& node) {
   auto& outline = m_texts[node.get_id()];
   if(outline.m_record.get() != &node) {
+    auto is_kept = outline.m_record &&
+      outline.m_record->get_text() == node.get_text();
     outline.m_record = m_document->get_nodes().get_record(node.get_id());
-    outline.m_paths.clear();
-    if(auto twin = find_twin(node)) {
-      outline.m_layout = twin->m_layout;
-      outline.m_fills = twin->m_fills;
-      outline.m_bounds = twin->m_bounds;
-      for(auto& path : twin->m_paths) {
-        outline.m_paths.push_back(std::make_shared<const Path>(*path));
-      }
-      outline.m_mirror = twin->m_mirror;
-    } else {
-      outline.m_layout = lay_out(*node.get_text(),
-        get_default_font_library(), node.get_id() == m_edited_text);
-      outline.m_fills = Rellu::outline(outline.m_layout);
-      outline.m_bounds.clear();
-      for(auto& fill : outline.m_fills) {
-        outline.m_bounds.push_back(get_bounds(fill.m_path));
-        outline.m_paths.push_back(
-          std::make_shared<const Path>(std::move(fill.m_path)));
-      }
-      outline.m_mirror = Matrix();
-      if(auto& text = *node.get_text();
-          text.m_is_flipped_vertically && node.get_id() != m_edited_text) {
-        auto bounds = measure_text(text, get_default_font_library());
-        outline.m_mirror =
-          Matrix(1, 0, 0, -1, 0, 2 * bounds.m_y + bounds.m_height);
+    if(!is_kept) {
+      outline.m_paths.clear();
+      if(auto twin = find_twin(node)) {
+        outline.m_layout = twin->m_layout;
+        outline.m_fills = twin->m_fills;
+        outline.m_bounds = twin->m_bounds;
+        for(auto& path : twin->m_paths) {
+          outline.m_paths.push_back(std::make_shared<const Path>(*path));
+        }
+        outline.m_mirror = twin->m_mirror;
+      } else {
+        outline.m_layout = lay_out(*node.get_text(),
+          get_default_font_library(), node.get_id() == m_edited_text);
+        outline.m_fills = Rellu::outline(outline.m_layout);
+        outline.m_bounds.clear();
+        for(auto& fill : outline.m_fills) {
+          outline.m_bounds.push_back(get_bounds(fill.m_path));
+          outline.m_paths.push_back(
+            std::make_shared<const Path>(std::move(fill.m_path)));
+        }
+        outline.m_mirror = Matrix();
+        if(auto& text = *node.get_text();
+            text.m_is_flipped_vertically && node.get_id() != m_edited_text) {
+          auto bounds = measure_text(text, get_default_font_library());
+          outline.m_mirror =
+            Matrix(1, 0, 0, -1, 0, 2 * bounds.m_y + bounds.m_height);
+        }
       }
     }
     outline.m_rasters.clear();
