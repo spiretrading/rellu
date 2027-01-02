@@ -15749,8 +15749,11 @@ TEST_SUITE("ComponentCommands") {
   }
 
   TEST_CASE("edited_cell_of_main_missing_from_repeat_grid_of_copy") {
-    for(auto is_nested : {false, true}) {
+    for(auto variant : {0, 1, 2, 3}) {
+      auto is_nested = variant % 2 != 0;
+      auto index = variant / 2;
       CAPTURE(is_nested);
+      CAPTURE(index);
       auto document = Document();
       auto parts = build_parts(document);
       auto row = NodeId();
@@ -15810,10 +15813,6 @@ TEST_SUITE("ComponentCommands") {
           auto& node = resolve_node(document, layer);
           places.push_back(Point(
             node.m_header.m_transform.m_tx, node.m_header.m_transform.m_ty));
-          if(document.get(layer).get_reference()) {
-            REQUIRE(get_role(document, find_scope(document, layer)).
-              m_sync_map.contains(layer));
-          }
           self(self, layer, places);
         }
       };
@@ -15831,14 +15830,16 @@ TEST_SUITE("ComponentCommands") {
         };
         require_places(wide, 3);
         require_places(narrow, 2);
+        require_xd_form(document);
       };
       auto steps = std::vector{std::vector{Point(0, 0), Point(4, 4)},
         std::vector{Point(0, 0), Point(4, 4), Point(20, 8)},
         std::vector{Point(0, 0), Point(5, 6), Point(20, 8)},
-        std::vector{Point(0, 0), Point(20, 8)},
-        std::vector{Point(0, 0), Point(0, 0), Point(20, 8)}};
+        std::vector{Point(0, 0), Point(5, 6), Point(22, 9)},
+        std::vector{Point(0, 0), Point(22, 9)},
+        std::vector{Point(0, 0), Point(0, 0), Point(22, 9)}};
       require_cells(steps[0]);
-      auto edited = get_cells(row)[1];
+      auto edited = get_cells(row)[index];
       auto dot = document.get(edited).m_children[1];
       history.execute(std::make_unique<InsertNodeCommand>("Rectangle", edited,
         make_header("Pin", make_translation(20, 8)),
@@ -15847,16 +15848,19 @@ TEST_SUITE("ComponentCommands") {
       history.execute(std::make_unique<TranslateCommand>(
         std::vector{dot}, Point(1, 2)));
       require_cells(steps[2]);
-      history.execute(std::make_unique<DeleteCommand>(std::vector{dot}));
+      history.execute(std::make_unique<TranslateCommand>(
+        std::vector{document.get(edited).m_children[2]}, Point(2, 1)));
       require_cells(steps[3]);
+      history.execute(std::make_unique<DeleteCommand>(std::vector{dot}));
+      require_cells(steps[4]);
       history.execute(std::make_unique<GroupCommand>(
         std::vector{document.get(edited).m_children[1]}));
-      require_cells(steps[4]);
-      for(auto i : {3, 2, 1, 0}) {
+      require_cells(steps[5]);
+      for(auto i : {4, 3, 2, 1, 0}) {
         history.undo();
         require_cells(steps[i]);
       }
-      for(auto i : {1, 2, 3, 4}) {
+      for(auto i : {1, 2, 3, 4, 5}) {
         history.redo();
         require_cells(steps[i]);
       }

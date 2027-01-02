@@ -2150,6 +2150,19 @@ void Rellu::materialize_references(const Document& document,
   }
 }
 
+void Rellu::detach_layer(
+    const Document& document, Transaction& transaction, const NodeId& id) {
+  if(document.get(id).get_reference()) {
+    materialize_reference(document, transaction, id);
+  }
+  if(get_instance_role(document.get(id))) {
+    return;
+  }
+  for(auto& child : std::vector<NodeId>(document.get(id).m_children)) {
+    detach_layer(document, transaction, child);
+  }
+}
+
 namespace {
   bool has_instance_references(const Document& document, const NodeId& id,
       bool is_inside, int depth) {
