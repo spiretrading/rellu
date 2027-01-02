@@ -838,6 +838,52 @@ TEST_SUITE("Scene") {
     REQUIRE(is_equal(flatten(scene), flatten(fresh)));
   }
 
+  TEST_CASE("separately_moved_ghosts") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto board = transaction.append(
+      NodeId(), make_header(), make_artboard(Rect(0, 0, 100, 100)));
+    auto outside = transaction.append(
+      board, make_header(make_translation(80, 10)), Group());
+    transaction.append(outside, make_header(),
+      make_shape(Rect(0, 0, 40, 20), make_color(255, 0, 0)));
+    auto inside = transaction.append(
+      board, make_header(make_translation(20, 50)), make_text(u"Inside"));
+    transaction.commit();
+    auto region = Rect(0, 0, 200, 200);
+    auto scene = Scene(document, TOLERANCE);
+    scene.set_ghosts({outside, inside});
+    scene.update();
+    REQUIRE(scene.get_drawing()->get_lists().size() == 2);
+    auto ghost = scene.get_drawing()->get_lists()[0];
+    auto mask =
+      std::get<BeginLayerCommand>(ghost->front()).m_mask->m_path;
+    auto text = std::get<FillCommand>(
+      scene.get_drawing()->get_lists()[1]->back()).m_path;
+    auto moving = Transaction(document);
+    for(auto& id : {outside, inside}) {
+      auto header = document.get(id).m_header;
+      header.m_transform = make_translation(7, 3) * header.m_transform;
+      moving.replace_header(header);
+    }
+    moving.commit();
+    scene.update(region, std::chrono::hours(1));
+    auto& lists = scene.get_drawing()->get_lists();
+    REQUIRE(lists.size() == 2);
+    REQUIRE(lists[0] != ghost);
+    REQUIRE(
+      std::get<BeginLayerCommand>(lists[0]->front()).m_mask->m_path == mask);
+    REQUIRE(std::get<FillCommand>(lists[1]->back()).m_path == text);
+    do {
+      scene.update(region, std::chrono::hours(1));
+      scene.rasterize(region, std::chrono::hours(1));
+    } while(!scene.is_current() || !scene.is_rasterized());
+    auto fresh = Scene(document, TOLERANCE);
+    fresh.set_ghosts({outside, inside});
+    fresh.update();
+    REQUIRE(is_equal(flatten(scene), flatten(fresh)));
+  }
+
   TEST_CASE("revealed") {
     auto document = Document();
     auto transaction = Transaction(document);
