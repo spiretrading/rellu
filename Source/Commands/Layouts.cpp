@@ -3572,6 +3572,18 @@ namespace {
     if(counterparts.size() != previous.size()) {
       return;
     }
+    if(auto reference = document.get(target).get_reference();
+        reference && !reference->m_has_children && previous.empty() &&
+          !children.empty()) {
+      if(context.m_is_followed) {
+        return;
+      }
+      context.m_is_changed = true;
+      if(!materialize_reference(
+          document, *context.m_transaction, target).empty()) {
+        return;
+      }
+    }
     auto indexes = std::unordered_map<NodeId, std::size_t>();
     for(auto i = std::size_t(0); i != previous.size(); ++i) {
       indexes.emplace(previous[i], i);
