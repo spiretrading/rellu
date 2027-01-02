@@ -8129,12 +8129,19 @@ namespace {
 
       void prepare_copies(const std::vector<Context>& contexts) {
         auto unprepared = std::vector<const Context*>();
+        auto count = std::size_t(0);
         for(auto& context : contexts) {
           if(!m_inverses.contains(context.m_root) &&
               !m_mirrors.contains(context.m_root) &&
               !m_prepared_inverses.contains(context.m_root)) {
             unprepared.push_back(&context);
+            if(auto sync_map = get_sync_map(context)) {
+              count += sync_map->size();
+            }
           }
+        }
+        if(count < PARALLEL_LOOKUPS) {
+          return;
         }
         auto inverses =
           std::vector<std::optional<Inverse>>(unprepared.size());
