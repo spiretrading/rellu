@@ -3760,7 +3760,7 @@ TEST_SUITE("ComponentCommands") {
         Rect(left + 7, 303, 280, 70), Rect(left + 87, 311, 120, 48)};
       REQUIRE(measure() == before);
       if(is_overflowing && !is_framed) {
-        after = before;
+        after = {Rect(left - 3, 303, 280, 70), Rect(left + 77, 311, 120, 48)};
       }
       auto layers = document.get_children(button);
       edit(history, layers.front(),
@@ -21861,6 +21861,69 @@ TEST_SUITE("ComponentCommands") {
     REQUIRE(get_layer(plain, false) == Rect(180, 100, 160, 20));
     REQUIRE(get_layer(pinned, true) == Rect(200, 200, 30, 20));
     REQUIRE(get_layer(pinned, false) == Rect(180, 200, 160, 20));
+  }
+
+  TEST_CASE("grid_made_in_main_of_copy_with_text_grown_to_left") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto history = History(document);
+    auto tag = NodeId();
+    auto button = NodeId();
+    {
+      auto transaction = Transaction(document);
+      auto make_pinned = [&] (std::string name, double x, double y) {
+        auto header = make_header(name, make_translation(x, y));
+        header.m_constraints.m_is_custom = true;
+        header.m_constraints.m_width = true;
+        header.m_constraints.m_height = true;
+        return header;
+      };
+      tag = transaction.append(parts.m_artboard,
+        make_header("Tag", make_translation(20, 100)), Group());
+      auto plate = make_header("Plate");
+      plate.m_constraints.m_is_custom = true;
+      plate.m_constraints.m_left = true;
+      plate.m_constraints.m_right = true;
+      transaction.append(tag, plate, make_rectangle_shape(53, 18));
+      auto row =
+        transaction.append(tag, make_pinned("Row", -16, 0), Group());
+      button = transaction.append(
+        row, make_pinned("Button", 48, 1), make_rectangle_shape(16, 16));
+      transaction.append(
+        row, make_pinned("Label", 21, 2), make_rectangle_shape(24, 14));
+      transaction.commit();
+    }
+    auto component = make_component(history, tag);
+    auto copy = add_instance(history, component, parts.m_artboard, 200, 100);
+    auto row = document.get(copy).m_children.back();
+    auto label = document.get(row).m_children.back();
+    {
+      auto transaction = Transaction(document);
+      auto move = [&] (const NodeId& id, double x, Payload payload) {
+        auto header = resolve_node(document, id).m_header;
+        header.m_id = id;
+        header.m_transform = make_translation(x, 0) * header.m_transform;
+        transaction.replace_node(header, std::move(payload));
+      };
+      move(document.get(copy).m_children.front(), 0,
+        make_rectangle_shape(82, 18));
+      move(row, 29, Group());
+      move(label, -29, make_rectangle_shape(53, 14));
+      auto group = *document.get(copy).get_group();
+      group.m_component_instance->m_size = Size(82, 18);
+      group.m_component_instance->m_overflow.m_left = 29;
+      transaction.replace_payload(copy, group);
+      transaction.commit();
+    }
+    REQUIRE(*get_world_bounds(document, label) == Rect(205, 102, 53, 14));
+    require_undoable(
+      history, std::make_unique<RepeatGridCommand>(std::vector{button}));
+    REQUIRE(*get_world_bounds(document, copy) == Rect(200, 100, 82, 18));
+    REQUIRE(get_world_bounds(document, label)->get_top_left() ==
+      Point(205, 102));
+    REQUIRE(*get_world_bounds(
+      document, document.get(row).m_children.front()) ==
+        Rect(261, 101, 16, 16));
   }
 
   TEST_CASE("stack_background_in_new_scroll_group") {
