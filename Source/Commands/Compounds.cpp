@@ -6,6 +6,7 @@
 #include <vector>
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Compounds.hpp"
+#include "Rellu/Commands/NodeSelection.hpp"
 #include "Rellu/Model/CompoundResolution.hpp"
 #include "Rellu/Model/IdSet.hpp"
 #include "Rellu/Model/ReferenceResolution.hpp"
@@ -104,6 +105,24 @@ namespace {
     return false;
   }
 
+  bool is_on_canvas(const Document& document, const Node& node) {
+    auto current = &node;
+    for(auto depth = 0; depth != MAXIMUM_DEPTH; ++depth) {
+      auto parent = document.find(current->m_parent);
+      if(!parent) {
+        return document.is_on_canvas(current->get_id());
+      }
+      current = parent;
+    }
+    return false;
+  }
+
+  bool is_operand(const Document& document, const Node& node) {
+    auto parent = document.find(node.m_parent);
+    return parent &&
+      (get_compound(*parent) || find_compound_source(document, *parent));
+  }
+
   void add_compounds(const Document& document, const NodeId& id,
       bool is_result_changed, IdSet& visited, std::vector<Entry>& compounds) {
     auto node = document.find(id);
@@ -192,7 +211,14 @@ bool Rellu::refresh_compounds(Document& document, const ChangeSet& changes,
       add_lineage(document, id, lineage);
     }
   };
-  for(auto& id : changes.m_inserted) {
+  auto inserted_nodes =
+    IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
+  auto inserted = select_nodes(changes.m_inserted, [&] (const auto& id) {
+    auto node = document.find(id);
+    return node && (!inserted_nodes.contains(node->m_parent) ||
+      is_operand(document, *node) || !is_on_canvas(document, *node));
+  });
+  for(auto& id : inserted) {
     add_compounds(document, id, false, visited, compounds);
     add_changed(id);
   }

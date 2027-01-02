@@ -33,6 +33,7 @@
 #include "Rellu/Commands/InstanceIndex.hpp"
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
+#include "Rellu/Commands/NodeSelection.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
 #include "Rellu/Commands/ResponsiveResize.hpp"
@@ -3966,7 +3967,20 @@ namespace {
         auto inserted =
           IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
         auto parents = IdSet();
-        for(auto& id : changes.m_inserted) {
+        auto placed = select_nodes(changes.m_inserted, [&] (const auto& id) {
+          auto node = m_document->find(id);
+          auto parent = node ? m_document->find(node->m_parent) : nullptr;
+          if(!parent || parent->m_parent.is_nil() ||
+              !inserted.contains(node->m_parent)) {
+            return node != nullptr;
+          }
+          auto group = parent->get_group();
+          return group && group->m_padding || node->get_group() &&
+            !std::ranges::all_of(node->m_children, [&] (const auto& child) {
+              return inserted.contains(child);
+            });
+        });
+        for(auto& id : placed) {
           note_placement(id, unplaced);
           if(auto layer = m_document->find(id);
               layer && parents.insert(layer->m_parent)) {
@@ -14088,8 +14102,13 @@ bool Rellu::refresh_component_sizes(Document& document,
       states.emplace(state.m_tree, entry.first);
     }
   }
-  auto touched = std::vector<NodeId>(
-    changes.m_inserted.begin(), changes.m_inserted.end());
+  auto inserted =
+    IdSet(changes.m_inserted.begin(), changes.m_inserted.end());
+  auto touched = select_nodes(changes.m_inserted, [&] (const auto& id) {
+    auto node = document.find(id);
+    return node &&
+      (get_instance_role(*node) || !inserted.contains(node->m_parent));
+  });
   touched.insert(touched.end(), changes.m_moved.begin(), changes.m_moved.end());
   for(auto& change : changes.m_modified) {
     if(is_set(change.m_mask, SIZE_CHANGES)) {
@@ -14311,10 +14330,12 @@ bool Rellu::refresh_component_sizes(Document& document,
     sources.insert(sources.end(), trees.begin() + tree_count, trees.end());
     auto origins = IdSet(sources.begin(), sources.end());
     auto mirrored = IdSet();
-    for(auto& id : std::exchange(mirroring, {})) {
-      if(!document.is_on_canvas(find_root(document, id))) {
-        mirrored.insert(id);
-      }
+    auto hidden = select_nodes(
+      std::exchange(mirroring, {}), [&] (const auto& id) {
+        return !document.is_on_canvas(find_root(document, id));
+      });
+    for(auto& id : hidden) {
+      mirrored.insert(id);
     }
     instance_count = instances.size();
     root_count = roots.size();
