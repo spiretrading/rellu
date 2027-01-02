@@ -918,10 +918,14 @@ LayersPanel::LayersPanel(QWidget* parent)
       if(m_is_synchronizing || m_model->is_updating()) {
         return;
       }
+      auto is_selected = m_results->selectionModel()->isSelected(current);
+      if(current.isValid() && !is_selected) {
+        return;
+      }
+      auto source = QPersistentModelIndex(
+        m_results_model->mapToSource(current));
       on_result_selection();
-      auto source = m_results_model->mapToSource(current);
-      if(m_activation_handler && source.isValid() &&
-          m_results->selectionModel()->isSelected(current)) {
+      if(m_activation_handler && source.isValid() && is_selected) {
         m_activation_handler(m_model->get_id(source));
       }
     });
@@ -1121,6 +1125,15 @@ bool LayersPanel::eventFilter(QObject* watched, QEvent* event) {
         m_view->viewport()->mapToGlobal(point), mouse->button(),
         mouse->buttons(), mouse->modifiers());
       QCoreApplication::sendEvent(m_view->viewport(), &moved);
+      return true;
+    }
+  }
+  if(is_results || watched == m_view->viewport()) {
+    auto& view = is_results ? *m_results : *m_view;
+    if(event->type() == QEvent::MouseButtonPress) {
+      press(view, static_cast<QMouseEvent&>(*event));
+    } else if(event->type() == QEvent::MouseButtonRelease &&
+        release(view, static_cast<QMouseEvent&>(*event))) {
       return true;
     }
   }
@@ -1480,6 +1493,55 @@ void LayersPanel::set_activation_handler(CurrentHandler handler) {
 
 void LayersPanel::set_release_handler(ReleaseHandler handler) {
   m_release_handler = std::move(handler);
+}
+
+void LayersPanel::press(QTreeView& view, const QMouseEvent& event) {
+  m_pressed = NodeId();
+  if(!m_editor || m_editor->get_selection().get_size() < 2 ||
+      event.button() != Qt::LeftButton ||
+      event.modifiers() != Qt::NoModifier) {
+    return;
+  }
+  auto index = view.indexAt(event.position().toPoint());
+  if(index.column() != LayersModel::NAME ||
+      !view.selectionModel()->isSelected(index)) {
+    return;
+  }
+  if(&view == m_results) {
+    index = m_results_model->mapToSource(index);
+  }
+  m_pressed = m_model->get_id(index);
+  m_press_position = event.position();
+}
+
+bool LayersPanel::release(QTreeView& view, const QMouseEvent& event) {
+  auto id = std::exchange(m_pressed, NodeId());
+  if(!m_editor || id.is_nil() || id == LayersModel::PASTEBOARD ||
+      event.button() != Qt::LeftButton ||
+      event.modifiers() != Qt::NoModifier ||
+      (event.position() - m_press_position).manhattanLength() >=
+        QApplication::startDragDistance()) {
+    return false;
+  }
+  auto index = m_model->find(id);
+  if(&view == m_results) {
+    index = m_results_model->mapFromSource(index);
+  }
+  if(!index.isValid()) {
+    return false;
+  }
+  auto position = event.position();
+  if(view.indexAt(position.toPoint()) != index) {
+    position = view.visualRect(index).center();
+  }
+  auto moved = QMouseEvent(event.type(), position,
+    view.viewport()->mapToGlobal(position), event.button(), event.buttons(),
+    event.modifiers());
+  QCoreApplication::sendEvent(view.viewport(), &moved);
+  if(m_editor->get_selection().get_size() > 1) {
+    set_current(id);
+  }
+  return true;
 }
 
 void LayersPanel::synchronize() {

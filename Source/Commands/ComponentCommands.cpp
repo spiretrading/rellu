@@ -733,16 +733,14 @@ namespace {
           added.insert(m_role.m_overrides.m_added.begin(),
             m_role.m_overrides.m_added.end());
         }
-        auto sources = m_sources->get_finder().find(m_instance, nodes);
+        auto sources = is_kept ? std::unordered_map<NodeId, NodeId>() :
+          m_sources->get_finder().find(m_instance, nodes);
         for(auto& id : nodes) {
           auto mirrored = sources.find(id);
           if(mirrored == sources.end()) {
             continue;
           }
           auto master = to_master(mirrored->second);
-          if(is_kept) {
-            continue;
-          }
           m_old.try_emplace(master, id);
           if(is_carried) {
             if(auto names = find_names(id); !names.empty()) {
@@ -1868,6 +1866,115 @@ namespace {
     return instances;
   }
 
+  bool has_missing_source(
+      const Document& document, const ComponentInstance& instance) {
+    return std::ranges::any_of(instance.m_sync_map, [&] (const auto& entry) {
+      return document.find(entry.first) && !document.find(entry.second);
+    });
+  }
+
+  std::vector<NodeId> find_unlinked_counterparts(
+      const Document& document, const std::vector<NodeId>& instances) {
+    auto components = std::unordered_set<ComponentId>();
+    for(auto& instance : instances) {
+      components.insert(
+        get_instance_role(document.get(instance))->m_component);
+    }
+    auto candidates = std::vector<NodeId>();
+    document.get_nodes().for_each([&] (const Node& node) {
+      auto role = get_instance_role(node);
+      if(role && !role->m_is_main && components.contains(role->m_component) &&
+          has_missing_source(document, *role) &&
+          !std::ranges::contains(instances, node.get_id())) {
+        candidates.push_back(node.get_id());
+      }
+    });
+    if(candidates.empty()) {
+      return {};
+    }
+    auto finder = SourceFinder(document);
+    auto counterparts = std::vector<std::pair<int, NodeId>>();
+    for(auto& candidate : candidates) {
+      auto current = candidate;
+      for(auto depth = 0; depth != 256; ++depth) {
+        auto holder = find_instance(document, document.get(current).m_parent);
+        if(holder.is_nil()) {
+          holder = find_root(document, current);
+        }
+        auto sources = finder.find(holder, std::vector{current});
+        auto source = sources.find(current);
+        if(source == sources.end() || source->second == current ||
+            !document.find(source->second)) {
+          break;
+        }
+        current = source->second;
+        if(std::ranges::contains(instances, current)) {
+          counterparts.emplace_back(depth, candidate);
+          break;
+        }
+      }
+    }
+    std::ranges::stable_sort(
+      counterparts, {}, &std::pair<int, NodeId>::first);
+    auto ids = std::vector<NodeId>();
+    for(auto& counterpart : counterparts) {
+      ids.push_back(counterpart.second);
+    }
+    return ids;
+  }
+
+  void relink(const Document& document, const NodeId& source,
+      const NodeId& parent, SyncMap& sync_map) {
+    auto sources = get_rendered_children(document, source);
+    for(auto& child : document.get(parent).m_children) {
+      auto node = find_rendered_node(document, child);
+      if(!node) {
+        continue;
+      }
+      auto match = std::ranges::find_if(sources, [&] (const auto& id) {
+        auto candidate = find_rendered_node(document, id);
+        return candidate &&
+          candidate->m_header.m_name == node->m_header.m_name &&
+          candidate->m_payload.index() == node->m_payload.index();
+      });
+      if(match == sources.end()) {
+        continue;
+      }
+      auto link = sync_map.find(child);
+      if(link == sync_map.end() || !document.find(link->second)) {
+        sync_map.insert_or_assign(child, *match);
+      }
+      if(!get_instance_role(*node)) {
+        relink(document, *match, child, sync_map);
+      }
+      sources.erase(match);
+    }
+  }
+
+  void reset_unlinked(const Document& document, Transaction& transaction,
+      const NodeId& instance) {
+    auto layers = std::vector<NodeId>();
+    collect(document, instance, layers);
+    layers.erase(layers.begin());
+    auto group = *document.get(instance).get_group();
+    auto& role = *group.m_component_instance;
+    auto state = role.m_state;
+    relink(
+      document, get_source_tree(document, role), instance, role.m_sync_map);
+    transaction.replace_payload(instance, std::move(group));
+    rebuild(document, transaction, instance, state, true);
+    edit_outer_overrides(document, transaction, instance,
+      [&] (auto& overrides, auto) {
+        auto count = overrides.m_properties.size();
+        for(auto& layer : layers) {
+          if(!document.find(layer)) {
+            overrides.m_properties.erase(layer);
+          }
+        }
+        return overrides.m_properties.size() != count;
+      });
+  }
+
   using SourceMaps = std::map<NodeId, std::map<NodeId, NodeId>>;
 
   NodeId find_mirrored(const Document& document, const NodeId& source) {
@@ -1973,6 +2080,13 @@ void ResetOverridesCommand::apply(
     }
     instances.emplace_back(id, false);
   }
+  auto stored = std::vector<NodeId>();
+  for(auto& [id, is_stored] : instances) {
+    if(is_stored) {
+      stored.push_back(id);
+    }
+  }
+  auto counterparts = find_unlinked_counterparts(document, stored);
   for(auto& [id, is_stored] : instances) {
     auto role = *get_instance_role(document.get(id));
     auto names = std::vector<std::string>();
@@ -2027,6 +2141,11 @@ void ResetOverridesCommand::apply(
         group.m_component_instance->m_is_name_inherited = is_inherited;
         transaction.replace_payload(id, std::move(group));
       }
+    }
+  }
+  for(auto& id : counterparts) {
+    if(document.find(id)) {
+      reset_unlinked(document, transaction, id);
     }
   }
 }

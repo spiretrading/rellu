@@ -3434,6 +3434,91 @@ TEST_SUITE("ComponentRoundTrip") {
     check(reopened, reopened_editor);
   }
 
+  TEST_CASE("reset_in_main_reaches_unlinked_state") {
+    auto document = Document();
+    auto transaction = Transaction(document);
+    auto tag = transaction.append(NodeId(), make_header("Tag"), Group());
+    transaction.append(
+      tag, make_header("Plate"), make_rectangle(40, 20, make_color(0, 0, 0)));
+    transaction.append(
+      tag, make_header("Edge"), make_rectangle(5, 20, make_color(0, 0, 0)));
+    auto card = transaction.append(
+      NodeId(), make_header("Card", make_translation(0, 100)), Group());
+    transaction.commit();
+    auto editor = Editor(document);
+    auto make = [&] (NodeId& group) {
+      auto& made = static_cast<const MakeComponentCommand&>(*editor.execute(
+        std::make_unique<MakeComponentCommand>(std::vector{group})));
+      group = made.get_main();
+      return made.get_component();
+    };
+    insert(editor, make(tag), card);
+    auto component = make(card);
+    auto get_layer = [] (const Document& document, const NodeId& root,
+        std::size_t index) {
+      return document.get(document.get(root).m_children.front()).
+        m_children[index];
+    };
+    auto edge = get_layer(document, card, 1);
+    execute(editor, edge,
+      std::make_unique<SetOpacityCommand>(std::vector{edge}, 0.5));
+    editor.execute(std::make_unique<AddStateCommand>(
+      component, "On", StateKind::NEW));
+    auto plate = get_layer(document, card, 0);
+    execute(editor, plate, std::make_unique<SetFillCommand>(
+      std::vector{plate}, Fill(SolidFill(make_color(0, 126, 0)))));
+    editor.execute(std::make_unique<SetInstanceStateCommand>(
+      std::vector{card}, StateId()));
+    auto state = document.get_resources().m_components.at(component).
+      m_states.front().m_tree;
+    {
+      auto transaction = Transaction(document);
+      auto nested = document.get(state).m_children.front();
+      materialize_references(document, transaction, std::vector{nested});
+      auto group = *document.get(nested).get_group();
+      auto& role = *group.m_component_instance;
+      auto sync_map = SyncMap();
+      for(auto& entry : role.m_sync_map) {
+        sync_map.emplace(entry.first, generate_node_id());
+      }
+      role.m_sync_map = std::move(sync_map);
+      role.m_overrides.m_properties.erase(get_layer(document, state, 1));
+      transaction.replace_payload(nested, std::move(group));
+      transaction.commit();
+    }
+    auto reopened = Document();
+    import_xd(XdPackage(write_xd(document)), reopened);
+    auto require_layers = [&] (const Document& document, double opacity) {
+      for(auto& root : {card, state}) {
+        REQUIRE(find_rendered_node(document, get_layer(document, root, 1))->
+          m_header.m_opacity == opacity);
+      }
+      REQUIRE(find_rendered_node(document, get_layer(document, state, 0))->
+        get_shape()->m_style.m_fill ==
+          Fill(SolidFill(make_color(0, 126, 0))));
+      REQUIRE(find_rendered_node(document, get_layer(document, card, 0))->
+        get_shape()->m_style.m_fill == Fill(SolidFill(make_color(0, 0, 0))));
+    };
+    auto check = [&] (const Document& document, Editor& editor) {
+      require_layers(document, 0.5);
+      auto target = document.get(card).m_children.front();
+      execute(editor, target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      require_layers(document, 1);
+      require_round_trip(document);
+      auto saved = Document();
+      import_xd(XdPackage(write_xd(document)), saved);
+      require_layers(saved, 1);
+      REQUIRE(editor.get_history().undo());
+      require_layers(document, 0.5);
+      REQUIRE(editor.get_history().redo());
+      require_layers(document, 1);
+    };
+    check(document, editor);
+    auto reopened_editor = Editor(reopened);
+    check(reopened, reopened_editor);
+  }
+
   TEST_CASE("nested_instance_beside_resized_stack_item") {
     auto document = Document();
     auto editor = Editor(document);
