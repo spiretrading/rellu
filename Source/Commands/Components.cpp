@@ -11120,7 +11120,10 @@ namespace {
         }
         if(auto source = get_source(context, id); was_cell(source)) {
           auto values = resolve(*m_document, source);
-          if(values && !has_own_layout(context, id, *values)) {
+          if(values && has_own_layout(context, id, *values)) {
+            hold_place(context, id, source);
+            m_kept_places.insert(id);
+          } else if(values) {
             set_place(id, find_main_place(find_shown_mains(context), source,
               values->m_header.m_transform));
           }
@@ -11212,7 +11215,6 @@ namespace {
         auto former_source = find_former(source);
         auto parent = m_document->get(id).m_parent;
         if(!former || !former_source ||
-            !m_document->find(former_source->m_parent) ||
             !find_former(m_document->get(source).m_parent) ||
             parent != context.m_root && !find_former(parent)) {
           return;
