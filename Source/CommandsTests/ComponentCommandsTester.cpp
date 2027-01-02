@@ -2819,6 +2819,102 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("reset_in_main_with_unlinked_counterparts") {
+    for(auto is_unlinked : {false, true}) {
+      CAPTURE(is_unlinked);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto history = History(document);
+      auto tag = make_component(history, parts.m_group);
+      auto run = [&] (const NodeId& id, std::unique_ptr<Command> command) {
+        history.execute(
+          make_instance_edit(document, std::vector{id}, std::move(command)));
+      };
+      auto row = add_instance(history, tag, parts.m_artboard, 20, 100);
+      run(row, std::make_unique<GroupCommand>(std::vector{row}));
+      row = document.get(row).m_parent;
+      auto component = make_component(history, row);
+      auto get_tag = [&] (const NodeId& root) {
+        return document.get(root).m_children.front();
+      };
+      auto get_label = [&] (const NodeId& root) {
+        return document.get(get_tag(root)).m_children.back();
+      };
+      auto get_rectangle = [&] (const NodeId& root) {
+        return document.get(get_tag(root)).m_children.front();
+      };
+      auto set_text = [&] (const NodeId& root, const std::u16string& content) {
+        auto label = get_label(root);
+        run(label,
+          std::make_unique<EditTextCommand>(label, make_text(content)));
+      };
+      auto get_text = [&] (const NodeId& root) {
+        return *resolve_node(document, get_label(root)).get_text()->m_content;
+      };
+      set_text(row, u"Changed");
+      history.execute(std::make_unique<AddStateCommand>(
+        component, "Hover State", StateKind::HOVER));
+      set_text(row, u"Hover");
+      auto rectangle = get_rectangle(row);
+      run(rectangle, make_fill(rectangle, make_color(0, 126, 0)));
+      run(row, std::make_unique<SetInstanceStateCommand>(
+        std::vector{row}, StateId()));
+      auto hover = document.get_resources().m_components.at(component).
+        m_states.front().m_tree;
+      auto copy = add_instance(history, component, parts.m_artboard, 20, 200);
+      auto other = add_instance(history, component, parts.m_artboard, 20, 300);
+      set_text(copy, u"Own");
+      {
+        auto transaction = Transaction(document);
+        for(auto& root : {hover, copy}) {
+          materialize_references(
+            document, transaction, std::vector{get_tag(root)});
+          auto group = *document.get(get_tag(root)).get_group();
+          if(is_unlinked) {
+            auto sync_map = SyncMap();
+            for(auto& entry : group.m_component_instance->m_sync_map) {
+              sync_map.emplace(entry.first, generate_node_id());
+            }
+            group.m_component_instance->m_sync_map = std::move(sync_map);
+          }
+          if(is_unlinked && root == hover) {
+            auto& names = group.m_component_instance->m_overrides.
+              m_properties.at(get_label(root));
+            REQUIRE(std::erase_if(names, [] (const auto& name) {
+              return name.starts_with("text");
+            }) != 0);
+          }
+          transaction.replace_payload(get_tag(root), std::move(group));
+        }
+        transaction.commit();
+      }
+      auto get_color = [&] (const NodeId& root) {
+        return get_fill(document, get_rectangle(root));
+      };
+      auto color = get_color(hover);
+      REQUIRE(color != get_color(row));
+      auto before = take_snapshot(document);
+      REQUIRE(get_text(hover) == u"Hover");
+      auto target = get_tag(row);
+      run(target,
+        std::make_unique<ResetOverridesCommand>(std::vector{target}));
+      auto require_reset = [&] {
+        REQUIRE(get_text(row) == u"OK");
+        REQUIRE(get_text(other) == u"OK");
+        REQUIRE(get_text(hover) == (is_unlinked ? u"OK" : u"Hover"));
+        REQUIRE(get_text(copy) == u"Own");
+        REQUIRE(get_color(hover) == color);
+        REQUIRE(get_color(copy) == get_color(row));
+      };
+      require_reset();
+      require_xd_form(document);
+      REQUIRE(history.undo());
+      REQUIRE(take_snapshot(document) == before);
+      REQUIRE(history.redo());
+      require_reset();
+    }
+  }
+
   TEST_CASE("partly_styled_text") {
     auto document = Document();
     auto parts = build_parts(document);
