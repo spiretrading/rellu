@@ -178,6 +178,20 @@ namespace {
     bool m_is_nested = false;
   };
 
+  struct EditedLayer {
+    NodeId m_id;
+    std::size_t m_parent;
+    std::size_t m_index;
+    std::size_t m_child_count;
+    ChangeMask m_mask;
+    bool m_has_edits;
+  };
+
+  struct CellEdit {
+    std::vector<EditedLayer> m_layers;
+    std::vector<std::size_t> m_order;
+  };
+
   struct CellLayout {
     int m_depth;
     NodeId m_id;
@@ -2959,7 +2973,7 @@ namespace {
         mask = drop_kept_properties(*record, document.get(source_id), mask);
       }
     }
-    auto original =
+    auto original = edited == ChangeMask::TRANSFORM ? nullptr :
       find_counterpart_record(context, analysis, originals, target_id);
     if(static_cast<bool>(document.get(source_id).get_reference()) !=
         static_cast<bool>(document.get(target_id).get_reference())) {
@@ -2980,6 +2994,13 @@ namespace {
     auto& target = document.get(target_id);
     auto is_converted = source.get_shape() && target.get_text();
     if(source.get_kind() != target.get_kind() && !is_converted) {
+      return;
+    }
+    if(edited == ChangeMask::TRANSFORM && !is_converted &&
+        !source.get_reference() && (!is_set(mask, ChangeMask::TRANSFORM) ||
+          source.m_header.m_transform == target.m_header.m_transform &&
+            source.m_header.m_transform_3d ==
+              target.m_header.m_transform_3d)) {
       return;
     }
     auto header = target.m_header;
@@ -3023,6 +3044,10 @@ namespace {
     if(!(header == target.m_header)) {
       context.m_transaction->replace_header(std::move(header));
       context.m_is_changed = true;
+    }
+    if(edited == ChangeMask::TRANSFORM && !is_converted &&
+        !document.get(source_id).get_reference()) {
+      return;
     }
     auto& current = document.get(target_id);
     auto& updated = document.get(source_id);
@@ -3798,6 +3823,86 @@ namespace {
       context, originals, layout.m_id, *group) == *group;
   }
 
+  bool add_edits(Context& context, const Analysis& analysis,
+      const NodeId& id, std::size_t parent, std::size_t index, int depth,
+      CellEdit& edit) {
+    auto node = context.m_document->find(id);
+    if(!node || depth > MAXIMUM_DEPTH) {
+      return false;
+    }
+    auto mask = ChangeMask::NONE;
+    if(auto entry = analysis.m_masks.find(id);
+        entry != analysis.m_masks.end()) {
+      mask = entry->second;
+    }
+    auto position = edit.m_layers.size();
+    edit.m_layers.push_back(EditedLayer(
+      id, parent, index, node->m_children.size(), mask, false));
+    if(!is_instance(*node)) {
+      if(is_set(mask, ChangeMask::CHILDREN) || has_layout(*node) ||
+          find_pass_children(context, *node) != node->m_children) {
+        return false;
+      }
+      for(auto i = std::size_t(0); i != node->m_children.size(); ++i) {
+        if(analysis.m_containing.contains(node->m_children[i])) {
+          edit.m_layers[position].m_has_edits = true;
+          if(!add_edits(context, analysis, node->m_children[i], position, i,
+              depth + 1, edit)) {
+            return false;
+          }
+        }
+      }
+    }
+    if(position != 0 && mask != ChangeMask::NONE) {
+      edit.m_order.push_back(position);
+    }
+    return true;
+  }
+
+  std::optional<CellEdit> find_direct_edit(
+      Context& context, const Analysis& analysis, const NodeId& source) {
+    auto edit = CellEdit();
+    if(!add_edits(context, analysis, source, 0, 0, 0, edit)) {
+      return std::nullopt;
+    }
+    return edit;
+  }
+
+  bool copy_edit(Context& context, const Analysis& analysis,
+      const Originals& originals, const CellEdit& edit,
+      const NodeId& target, bool is_nested) {
+    auto& layers = edit.m_layers;
+    auto counterparts = std::vector<const Node*>();
+    counterparts.reserve(layers.size());
+    for(auto& layer : layers) {
+      auto node = context.m_document->find(counterparts.empty() ? target :
+        counterparts[layer.m_parent]->m_children[layer.m_index]);
+      if(!node) {
+        return false;
+      }
+      if(layer.m_has_edits) {
+        auto mask = analysis.m_masks.find(node->get_id());
+        if(node->m_children.size() != layer.m_child_count ||
+            mask != analysis.m_masks.end() &&
+              is_set(mask->second, ChangeMask::CHILDREN)) {
+          return false;
+        }
+      }
+      counterparts.push_back(node);
+    }
+    auto ids = std::vector<NodeId>();
+    ids.reserve(edit.m_order.size());
+    for(auto& position : edit.m_order) {
+      ids.push_back(counterparts[position]->get_id());
+    }
+    for(auto i = std::size_t(0); i != ids.size(); ++i) {
+      auto& layer = layers[edit.m_order[i]];
+      copy_changes(context, analysis, originals, layer.m_id, ids[i],
+        layer.m_mask, is_nested);
+    }
+    return true;
+  }
+
   void propagate(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source,
       const NodeId& target, bool is_nested,
@@ -3940,6 +4045,7 @@ namespace {
     auto index = static_cast<std::size_t>(
       std::find(siblings.begin(), siblings.end(), source) - siblings.begin());
     auto is_grid = is_repeat_grid_shown(document, source);
+    auto edit = find_direct_edit(context, analysis, source);
     auto unfitted = std::vector<std::pair<NodeId, OriginalCell>>();
     for(auto& grid :
         find_mirrored_grids(context, analysis, originals, id)) {
@@ -3950,8 +4056,12 @@ namespace {
       for(auto i = std::size_t(0); i != cells.size(); ++i) {
         if(cells[i] != source &&
             is_repeat_grid_shown(document, cells[i]) == is_grid) {
-          propagate(context, analysis, originals, source, cells[i],
-            grid != id && i == index, unfitted);
+          auto is_nested = grid != id && i == index;
+          if(!edit || !copy_edit(context, analysis, originals, *edit,
+              cells[i], is_nested)) {
+            propagate(context, analysis, originals, source, cells[i],
+              is_nested, unfitted);
+          }
         }
       }
       if(is_arranged) {
