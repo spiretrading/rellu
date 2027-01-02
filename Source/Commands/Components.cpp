@@ -9975,7 +9975,7 @@ namespace {
           });
       }
 
-      Point find_shift(const NodeId& id, Point corner,
+      Point find_shift(const NodeId& id, Point corner, Point overflow,
           const TextMeasurer& measurer) const {
         if(is_near(corner.m_x, 0) && is_near(corner.m_y, 0) ||
             is_padded(id) && has_mirrored_layer(id)) {
@@ -9986,11 +9986,14 @@ namespace {
         if(!bounds) {
           return Point(0, 0);
         }
-        auto find = [] (double corner, double start) {
-          return std::abs(start) < std::abs(start - corner) ? -corner : 0;
+        auto find = [] (double corner, double overflow, double start) {
+          auto distance = std::abs(start);
+          return distance < std::abs(start - corner) &&
+            distance <= std::abs(start - corner + overflow) + SIZE_TOLERANCE ?
+              -corner : 0;
         };
-        return Point(
-          find(corner.m_x, bounds->m_x), find(corner.m_y, bounds->m_y));
+        return Point(find(corner.m_x, overflow.m_x, bounds->m_x),
+          find(corner.m_y, overflow.m_y, bounds->m_y));
       }
 
       Point find_kept_shift(const Context& context, const NodeId& source,
@@ -10047,9 +10050,10 @@ namespace {
               is_shown = place_compound(context, copies, source, layout,
                 offset, *bounds, measurer);
             } else {
+              auto overflow = depth == 0 ? offset : Point(0, 0);
               shift = find_shift(copies.front(), find_kept_corner(context,
                 copies.front(), source, layout, bounds->get_top_left(),
-                measurer), measurer);
+                measurer), overflow, measurer);
             }
           }
         }
