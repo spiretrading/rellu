@@ -30,6 +30,7 @@
 #include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/HeaderCommands.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/InstanceIndex.hpp"
 #include "Rellu/Commands/LabeledCommand.hpp"
 #include "Rellu/Commands/Layouts.hpp"
 #include "Rellu/Commands/PropertyCommands.hpp"
@@ -168,12 +169,6 @@ namespace {
     if(!contains(names, name)) {
       names.push_back(std::string(name));
     }
-  }
-
-  std::vector<NodeId> collect_instances(const Document& document) {
-    return document.get_nodes().find_if([] (const Node& node) {
-      return get_instance_role(node) != nullptr;
-    });
   }
 
   void fit_runs(std::vector<TextRun>& runs, std::size_t length) {
@@ -3372,7 +3367,12 @@ namespace {
             m_transaction(transaction),
             m_trees(std::move(trees)),
             m_masters(m_trees->m_masters),
-            m_states(m_trees->m_states) {}
+            m_states(m_trees->m_states),
+            m_instance_index(InstanceMemo::find(document)) {
+        if(!m_instance_index) {
+          m_instance_index = &m_own_instance_index;
+        }
+      }
 
       const std::unordered_set<NodeId>& get_recloned() const {
         return m_recloned;
@@ -4460,8 +4460,9 @@ namespace {
       const std::unordered_map<NodeId, std::pair<ComponentId, StateId>>&
         m_states;
       std::map<NodeId, Placement> m_placements;
-      std::optional<std::unordered_map<ComponentId, std::vector<NodeId>>>
-        m_instances;
+      InstanceIndex m_own_instance_index;
+      InstanceIndex* m_instance_index;
+      std::shared_ptr<const Instances> m_instances;
       std::unordered_map<NodeId, Inverse> m_inverses;
       std::unordered_map<NodeId, Mirror> m_mirrors;
       std::unordered_set<NodeId> m_mirrored;
@@ -4480,12 +4481,9 @@ namespace {
       std::size_t m_unchanged_count = 0;
       std::optional<InteractionIndex> m_index;
       std::optional<std::vector<MainInstance>> m_mains;
-      mutable std::mutex m_scanned_mutex;
-      mutable std::optional<std::pair<std::uint64_t, std::vector<NodeId>>>
-        m_scanned;
       std::unique_ptr<Counterparts> m_counterparts;
       mutable std::once_flag m_owners_flag;
-      mutable std::unordered_map<NodeId, NodeId> m_owners;
+      mutable std::shared_ptr<const Instances> m_owners;
       std::unordered_map<NodeId, SourceTable> m_known_sources;
       std::unordered_set<NodeId> m_noted_trees;
       std::unordered_map<NodeId, std::vector<NodeId>> m_previous_children;
@@ -4787,25 +4785,12 @@ namespace {
         }
       }
 
-      const std::vector<NodeId>& scan_instances() const {
-        auto lock = std::lock_guard(m_scanned_mutex);
-        auto count = m_document->get_modification_count();
-        if(!m_scanned || m_scanned->first != count) {
-          m_scanned.emplace(count, collect_instances(*m_document));
-        }
-        return m_scanned->second;
-      }
-
       NodeId find_owner(const NodeId& tree) const {
         std::call_once(m_owners_flag, [&] {
-          for(auto& id : scan_instances()) {
-            auto role = get_instance_role(m_document->get(id));
-            for(auto& state : role->m_states) {
-              m_owners.emplace(state.m_tree, id);
-            }
-          }
+          m_owners = m_instance_index->get(*m_document);
         });
-        if(auto owner = m_owners.find(tree); owner != m_owners.end()) {
+        auto& owners = m_owners->m_owners;
+        if(auto owner = owners.find(tree); owner != owners.end()) {
           return owner->second;
         }
         return NodeId();
@@ -5161,7 +5146,7 @@ namespace {
               *m_document, *m_transaction, m_document->get(node).m_children);
           }
         }
-        m_instances = std::nullopt;
+        m_instances = nullptr;
         clear_inverses();
         for(auto& node : nodes) {
           if(is_definition(find_tree(node))) {
@@ -6885,7 +6870,7 @@ namespace {
               edit_role(*m_document, *m_transaction, id, [] (auto& role) {
                 role.m_is_main = false;
               });
-              m_instances = std::nullopt;
+              m_instances = nullptr;
             }
             pending.insert(
               pending.end(), node->m_children.begin(), node->m_children.end());
@@ -7056,15 +7041,11 @@ namespace {
 
       const std::vector<NodeId>& get_instances(const ComponentId& component) {
         if(!m_instances) {
-          m_instances.emplace();
-          for(auto& id : scan_instances()) {
-            auto role = get_instance_role(m_document->get(id));
-            (*m_instances)[role->m_component].push_back(id);
-          }
+          m_instances = m_instance_index->get(*m_document);
         }
         static const auto none = std::vector<NodeId>();
-        auto entry = m_instances->find(component);
-        if(entry == m_instances->end()) {
+        auto entry = m_instances->m_users.find(component);
+        if(entry == m_instances->m_users.end()) {
           return none;
         }
         return entry->second;
@@ -13037,7 +13018,7 @@ namespace {
           std::unordered_set<ComponentId>& components) {
         if(!m_mains) {
           m_mains.emplace();
-          for(auto& entry : *m_instances) {
+          for(auto& entry : m_instances->m_users) {
             for(auto& instance : entry.second) {
               auto node = m_document->find(instance);
               auto role = node ? get_instance_role(*node) : nullptr;
@@ -13145,7 +13126,7 @@ namespace {
             seeds.push_back(make_inheritance_seed(id));
           }
           auto all = std::unordered_set<NodeId>();
-          for(auto& entry : *m_instances) {
+          for(auto& entry : m_instances->m_users) {
             all.insert(entry.second.begin(), entry.second.end());
           }
           auto owners = std::vector<NodeId>();
@@ -13948,7 +13929,10 @@ namespace {
     }
     if(!sources.empty()) {
       auto mirrored = std::unordered_map<NodeId, std::vector<NodeId>>();
-      for(auto& id : collect_instances(document)) {
+      auto index = InstanceIndex();
+      auto memo = InstanceMemo::find(document);
+      auto instances = (memo ? *memo : index).get(document);
+      for(auto& id : instances->m_ids) {
         if(auto source = find_mirrored_node(document, id); !source.is_nil()) {
           mirrored[source].push_back(id);
         }

@@ -609,6 +609,7 @@ NodeId Transaction::insert_root(NodeHeader header, Payload payload) {
     std::move(payload), NodeId(), std::vector<NodeId>()), true);
   touch_insertion(id, slot);
   m_document->modify(id);
+  ++m_document->m_structure_count;
   return id;
 }
 
@@ -1315,6 +1316,7 @@ std::vector<NodeId>& Transaction::edit_children(const NodeId& parent) {
 
 std::vector<NodeId>& Transaction::edit_children(
     const NodeId& parent, std::size_t slot) {
+  ++m_document->m_structure_count;
   if(parent.is_nil()) {
     touch_canvas();
     return m_document->m_canvas;
@@ -1456,6 +1458,7 @@ void Transaction::remove_interactions(
 }
 
 void Transaction::remove_subtree(const NodeId& id) {
+  ++m_document->m_structure_count;
   auto& nodes = m_document->m_nodes;
   auto parent = nodes.get(id).m_parent;
   if(!parent.is_nil() || m_document->is_on_canvas(id)) {

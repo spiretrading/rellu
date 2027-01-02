@@ -372,6 +372,7 @@ void History::release_settling() {
     auto recording = Guard(m_is_recording);
     forget_measurements();
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
+    auto instances = InstanceMemo(*m_document, m_instance_index);
     release_sizes();
     if(is_extended && m_document->get_undo_count() == get_depth()) {
       finish(std::vector<NodeId>(layouts.begin(), layouts.end()));
@@ -419,6 +420,7 @@ void History::release_layout() {
     auto recording = Guard(m_is_recording);
     forget_measurements();
     auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
+    auto instances = InstanceMemo(*m_document, m_instance_index);
     auto options = m_layout;
     options.m_floating = nodes;
     options.m_is_detached = is_detached;
@@ -817,6 +819,7 @@ bool History::refresh(bool is_merged) {
   auto guard = Guard(m_is_applying);
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
+  auto instances = InstanceMemo(*m_document, m_instance_index);
   m_grids.clear();
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);
