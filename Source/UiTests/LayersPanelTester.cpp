@@ -701,6 +701,42 @@ TEST_SUITE("LayersPanel") {
     REQUIRE(results.selectionModel()->selectedRows().size() == 600);
   }
 
+  TEST_CASE("selected_row_click") {
+    auto document = Document();
+    auto groups = std::vector<NodeId>();
+    auto layers = std::vector<NodeId>();
+    {
+      auto transaction = Transaction(document);
+      auto artboard = Artboard();
+      artboard.m_frame = Rect(0, 0, 100, 100);
+      auto root =
+        transaction.append(NodeId(), make_header("Home"), artboard);
+      for(auto i = 0; i != 2; ++i) {
+        groups.push_back(
+          transaction.append(root, make_header("Group"), Group()));
+        for(auto j = 0; j != 4; ++j) {
+          layers.push_back(transaction.append(groups.back(),
+            make_header("Layer"), make_rectangle_shape(10, 10)));
+        }
+      }
+      transaction.commit();
+    }
+    auto editor = Editor(document);
+    auto panel = LayersPanel();
+    panel.set_editor(&editor);
+    panel.resize(300, 900);
+    panel.show();
+    auto& model = panel.get_model();
+    auto& view = panel.get_view();
+    auto& selection = editor.get_selection();
+    selection.select(std::vector{layers[2], layers[1], layers[6]}, layers[6]);
+    view.collapse(model.find(groups[1]));
+    REQUIRE(selection.get_size() == 3);
+    click(view, model.find(layers[2]), false);
+    REQUIRE(selection.get_nodes() == std::vector{layers[2]});
+    REQUIRE(panel.get_current() == layers[2]);
+  }
+
   TEST_CASE("search_result_click") {
     auto document = Document();
     auto layers = std::vector<NodeId>();
