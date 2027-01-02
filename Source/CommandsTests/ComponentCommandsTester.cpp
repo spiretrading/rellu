@@ -8842,7 +8842,7 @@ TEST_SUITE("ComponentCommands") {
     require_initial_places();
   }
 
-  TEST_CASE("main_in_stack_kept_when_start_of_later_copy_moves") {
+  TEST_CASE("places_in_stack_kept_when_start_of_later_copy_moves") {
     auto document = Document();
     auto parts = build_parts(document);
     auto button = NodeId();
@@ -8881,6 +8881,12 @@ TEST_SUITE("ComponentCommands") {
     auto main_place = *get_world_bounds(document, button);
     auto last_place = *get_world_bounds(document, last);
     REQUIRE(last_place.m_width == 30);
+    require_undoable(history,
+      std::make_unique<TranslateCommand>(std::vector{dot}, Point(5, 0)));
+    REQUIRE(*get_world_bounds(document, button) == main_place);
+    REQUIRE(*get_world_bounds(document, last) ==
+      Rect(last_place.m_x, last_place.m_y, 25, 10));
+    REQUIRE(history.undo());
     require_undoable(
       history, std::make_unique<DeleteCommand>(std::vector{dot}));
     REQUIRE(*get_world_bounds(document, button) == main_place);

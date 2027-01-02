@@ -1515,7 +1515,8 @@ namespace {
   }
 
   std::optional<Baseline> make_baseline(const Context& context,
-      const Originals& originals, const NodeId& id, bool is_fitted = false) {
+      const Originals& originals, const NodeId& id, bool is_fitted = false,
+      const std::unordered_set<NodeId>& holders = {}) {
     auto record = find_original(context, originals, id);
     auto group = find_original_group(context, originals, record);
     if(!group || (!group->m_stack && !group->m_padding)) {
@@ -1596,7 +1597,7 @@ namespace {
       auto bounds =
         measure(*i, is_toggled ? Following::DEEP : Following::NONE);
       auto original = is_toggled ? bounds :
-        is_fitted ? measure(*i, Following::DEEP) :
+        is_fitted || holders.contains(*i) ? measure(*i, Following::DEEP) :
         is_recorded(context, originals, *i) ?
           measure(*i, Following::DIRECT) : bounds;
       if(bounds) {
@@ -5666,11 +5667,25 @@ namespace {
           kept.push_back(id);
         }
       }
+      auto holders = std::unordered_set<NodeId>();
+      if(!edited.m_components.empty()) {
+        for(auto& id : kept) {
+          auto& node = document.get(id);
+          if(node.get_group()->m_stack &&
+              !is_followed_stack(document, edited, id)) {
+            for(auto& child : node.m_children) {
+              if(holds_followed_copy(document, edited, child, 0)) {
+                holders.insert(child);
+              }
+            }
+          }
+        }
+      }
       auto measured = std::vector<std::optional<Baseline>>(kept.size());
       measure_items(context, kept.size(),
         [&] (const Context& context, std::size_t i) {
           measured[i] = make_baseline(context, originals, kept[i],
-            options.m_padded.contains(kept[i]));
+            options.m_padded.contains(kept[i]), holders);
         });
       for(auto i = std::size_t(0); i != kept.size(); ++i) {
         if(measured[i]) {
