@@ -2326,6 +2326,36 @@ namespace {
     context.m_is_changed = true;
   }
 
+  bool follow_grouped_background(
+      Context& context, const Originals& originals, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto background = document.get(id).m_children.front();
+    auto source = document.find(find_shown_source(document, background));
+    auto main = source && source->get_id() != background ?
+      document.find(source->m_parent) : nullptr;
+    auto group = main ? main->get_group() : nullptr;
+    if(!group || !group->m_padding || !group->m_padding->m_has_background ||
+        main->m_children.front() != source->get_id()) {
+      return false;
+    }
+    auto original = find_original_group(
+      context, originals, find_original(context, originals, main->get_id()));
+    auto padding = measure_padding(context, main->get_id(), true);
+    if(!original || !original->m_padding || !padding) {
+      return false;
+    }
+    auto payload = *document.get(id).get_group();
+    auto& current = payload.m_padding->m_padding;
+    if(is_near(current, original->m_padding->m_padding) &&
+        !is_near(current, *padding)) {
+      current = *padding;
+      context.m_transaction->replace_payload(id, std::move(payload));
+      context.m_is_changed = true;
+    }
+    arrange_padding(context, id, nullptr);
+    return true;
+  }
+
   bool refresh_background(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& id, bool is_changed) {
     auto& document = *context.m_document;
@@ -2350,7 +2380,17 @@ namespace {
         context.m_is_changed = true;
         return false;
       }
+      auto holder = document.find(background);
+      for(auto depth = 0; holder && holder->m_parent != id &&
+          depth != MAXIMUM_DEPTH; ++depth) {
+        holder = document.find(holder->m_parent);
+      }
+      is_held = holder && holder->get_id() == front;
       auto front_record = find_original(context, originals, front);
+      if(!group->m_stack && is_held && !front_record &&
+          follow_grouped_background(context, originals, id)) {
+        return true;
+      }
       auto is_kept = front_record &&
         std::ranges::contains(record->m_children, front) &&
         (!group->m_stack || is_near(get_transform(document, front),
@@ -2360,12 +2400,6 @@ namespace {
         drop_background(context, id, background);
         return true;
       }
-      auto holder = document.find(background);
-      for(auto depth = 0; holder && holder->m_parent != id &&
-          depth != MAXIMUM_DEPTH; ++depth) {
-        holder = document.find(holder->m_parent);
-      }
-      is_held = holder && holder->get_id() == front;
       if(!group->m_stack && is_held) {
         if(auto padding = measure_padding(context, id, true)) {
           auto& current = group->m_padding->m_padding;
