@@ -4169,14 +4169,6 @@ namespace {
         });
       }
 
-      bool has_own_cells(const NodeId& id) const {
-        auto group = m_document->get(id).get_group();
-        auto context =
-          group && group->m_repeat_grid ? find_context(id) : std::nullopt;
-        return context && context->m_kind != ContextKind::MASTER &&
-          has_any(get_overridden(*context, id), STRUCTURE_PROPERTIES);
-      }
-
       std::vector<NodeId> drop_repeated(
           const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
@@ -4197,8 +4189,7 @@ namespace {
         for(auto& id : changes.m_inserted) {
           auto node = m_document->find(id);
           if(node && !node->m_parent.is_nil() &&
-              is_following(node->m_parent) &&
-              !has_own_cells(node->m_parent)) {
+              is_following(node->m_parent)) {
             dropped.push_back(id);
           }
         }
@@ -5337,7 +5328,8 @@ namespace {
         auto layers = std::unordered_map<NodeId, std::vector<NodeId>>();
         auto sync_map = get_sync_map(context);
         if(!sync_map || recorded.empty() ||
-            context.m_kind != ContextKind::INSTANCE) {
+            context.m_kind != ContextKind::INSTANCE &&
+            context.m_kind != ContextKind::COPY) {
           return layers;
         }
         for(auto& entry : recorded) {
@@ -5358,10 +5350,10 @@ namespace {
       void detach_duplicates(const Context& context,
           const std::vector<std::pair<NodeId, NodeId>>& recorded) {
         auto layers = find_duplicates(context, recorded);
-        auto& overrides = get_instance_role(
-          m_document->get(context.m_root))->m_overrides;
-        auto added = std::unordered_set<NodeId>(
-          overrides.m_added.begin(), overrides.m_added.end());
+        auto added = std::unordered_set<NodeId>();
+        if(auto overrides = get_overrides(context)) {
+          added.insert(overrides->m_added.begin(), overrides->m_added.end());
+        }
         auto is_added = [&] (const NodeId& id) {
           for(auto node = m_document->find(id);
               node && node->get_id() != context.m_root;
@@ -12126,11 +12118,19 @@ namespace {
           grid.m_row_spacing = current.m_row_spacing;
           grid.m_size.m_height = current.m_size.m_height;
         }
-        if(grid == *group->m_repeat_grid) {
+        auto count =
+          static_cast<int>(m_document->get(id).m_children.size());
+        auto is_incomplete = m_is_following_layouts &&
+          count < grid.m_column_count * grid.m_row_count;
+        if(grid == *group->m_repeat_grid && !is_incomplete) {
           return false;
         }
         auto payload = *group;
         auto size = grid.m_size;
+        if(is_incomplete && grid.m_column_count == current.m_column_count &&
+            count == former.m_column_count * grid.m_row_count) {
+          payload.m_repeat_grid->m_column_count = former.m_column_count;
+        }
         payload.m_repeat_grid->m_column_spacing = grid.m_column_spacing;
         payload.m_repeat_grid->m_row_spacing = grid.m_row_spacing;
         m_transaction->replace_payload(id, std::move(payload));

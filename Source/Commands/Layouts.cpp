@@ -4034,6 +4034,30 @@ namespace {
     return group && group->m_repeat_grid;
   }
 
+  NodeId find_mirrored_layer(
+      const Context& context, const CellSync& sync, const NodeId& id) {
+    if(id == sync.m_source) {
+      return sync.m_target;
+    }
+    auto& document = *context.m_document;
+    if(auto counterpart = find_counterpart(context, sync, id);
+        !counterpart.is_nil()) {
+      return counterpart;
+    }
+    auto parent = document.find(document.get(id).m_parent);
+    if(!parent) {
+      return NodeId();
+    }
+    auto mirror = document.find(
+      find_mirrored_layer(context, sync, parent->get_id()));
+    if(!mirror || mirror->m_children.size() != parent->m_children.size()) {
+      return NodeId();
+    }
+    auto index = std::ranges::find(parent->m_children, id) -
+      parent->m_children.begin();
+    return mirror->m_children[index];
+  }
+
   std::vector<NodeId> find_mirrored_grids(Context& context,
       const Analysis& analysis, const Originals& originals,
       const NodeId& id) {
@@ -4056,7 +4080,7 @@ namespace {
           auto sync = CellSync(cell, sibling, {}, {});
           match_cells(context, analysis, originals, cell, sibling, 0, sync);
           for(auto i = std::size_t(0); i != count; ++i) {
-            auto mirror = find_counterpart(context, sync, grids[i]);
+            auto mirror = find_mirrored_layer(context, sync, grids[i]);
             if(mirror.is_nil() || !is_repeat_grid_shown(document, mirror)) {
               continue;
             }
