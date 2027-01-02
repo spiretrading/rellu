@@ -13,6 +13,7 @@
 #include "Rellu/Commands/Bounds.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/Hierarchy.hpp"
+#include "Rellu/Commands/NodeSelection.hpp"
 #include "Rellu/Commands/PathCommands.hpp"
 #include "Rellu/Commands/StructureCommands.hpp"
 #include "Rellu/Commands/TransformCommands.hpp"
@@ -922,7 +923,12 @@ std::vector<NodeId> Rellu::get_settled_nodes(
       nodes.push_back(id);
     }
   };
-  for(auto& id : changes.m_inserted) {
+  auto inserted = select_nodes(changes.m_inserted, [&] (const auto& id) {
+    auto node = document.find(id);
+    return node && (node->m_parent.is_nil() ||
+      document.get(node->m_parent).get_artboard());
+  });
+  for(auto& id : inserted) {
     add(id);
   }
   for(auto& id : changes.m_moved) {

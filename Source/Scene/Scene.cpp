@@ -519,13 +519,16 @@ void Scene::mark_rasterized(std::chrono::nanoseconds budget) {
 
 void Scene::on_change(const ChangeSet& changes) {
   m_is_changed = true;
+  auto is_ghost = [&] (const auto& id) {
+    return m_ghost_contents.contains(id) || m_ghost_records.contains(id);
+  };
   if(!m_ghost_contents.empty() && (!changes.m_inserted.empty() ||
       !changes.m_removed.empty() || !changes.m_moved.empty() ||
       !changes.m_images.empty() || !changes.m_components.empty() ||
       !std::all_of(changes.m_modified.begin(), changes.m_modified.end(),
         [&] (const auto& change) {
           return change.m_mask == ChangeMask::TRANSFORM &&
-            m_ghost_contents.contains(change.m_id);
+            is_ghost(change.m_id);
         }))) {
     m_ghost_contents.clear();
   }
@@ -535,7 +538,7 @@ void Scene::on_change(const ChangeSet& changes) {
       !std::all_of(changes.m_modified.begin(), changes.m_modified.end(),
         [&] (const auto& change) {
           return change.m_mask == ChangeMask::TRANSFORM &&
-            m_ghost_records.contains(change.m_id);
+            is_ghost(change.m_id);
         }))) {
     m_ghost_records.clear();
   }
