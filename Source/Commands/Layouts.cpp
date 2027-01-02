@@ -4217,7 +4217,8 @@ namespace {
   }
 
   void copy_background_layers(Context& context, const Analysis& analysis,
-      const Originals& originals, const CellSync& sync, const NodeId& id) {
+      const Originals& originals, const CellSync& sync, const NodeId& id,
+      const NodeId& counterpart) {
     auto& document = *context.m_document;
     auto& node = document.get(id);
     if(!has_background(*node.get_group()) || node.m_children.empty()) {
@@ -4228,18 +4229,27 @@ namespace {
         !analysis.m_containing.contains(background)) {
       return;
     }
-    auto pending = std::vector{background};
+    auto& counterparts = document.get(counterpart).m_children;
+    if(counterparts.empty()) {
+      return;
+    }
+    auto pending = std::vector{std::pair(background, counterparts.front())};
     while(!pending.empty()) {
-      auto source = pending.back();
+      auto [source, target] = pending.back();
       pending.pop_back();
-      auto target = find_counterpart(context, sync, source);
-      if(target.is_nil()) {
+      if(find_counterpart(context, sync, source).is_nil()) {
         continue;
       }
       copy_changes(context, analysis, originals, source, target,
         ChangeMask::TRANSFORM | ChangeMask::GEOMETRY, sync.m_is_nested);
-      auto& children = document.get(source).m_children;
-      pending.insert(pending.end(), children.begin(), children.end());
+      auto& layer = document.get(source);
+      auto& children = document.get(target).m_children;
+      if(layer.m_children.size() != children.size()) {
+        continue;
+      }
+      for(auto i = std::size_t(0); i != children.size(); ++i) {
+        pending.emplace_back(layer.m_children[i], children[i]);
+      }
     }
   }
 
@@ -4280,8 +4290,8 @@ namespace {
       if(!group) {
         continue;
       }
-      copy_background_layers(
-        context, analysis, originals, sync, layout.m_id);
+      copy_background_layers(context, analysis, originals, sync,
+        layout.m_id, layout.m_counterpart);
       group = document.get(layout.m_counterpart).get_group();
       if(copy_background(
           context, originals, layout.m_id, layout.m_counterpart)) {
