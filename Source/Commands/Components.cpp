@@ -4313,6 +4313,7 @@ namespace {
           auto original = find_original(id);
           return node && original && original->m_parent != node->m_parent;
         };
+        auto unlinked = std::vector<NodeId>();
         for(auto& id : moved) {
           if(!is_moved(id) || is_followed(id) || is_moved_with_source(id)) {
             continue;
@@ -4327,12 +4328,36 @@ namespace {
                   get_copies(main, source), is_moved);
               });
           }
-          if(is_following) {
+          if(!is_following) {
+            unlinked.push_back(id);
+          }
+        }
+        auto scopes = std::vector<Context>();
+        auto instances = std::vector<std::vector<LocalInstance>>();
+        auto ids = std::vector<std::vector<NodeId>>();
+        auto indexes = std::unordered_map<NodeId, std::size_t>();
+        for(auto& id : unlinked) {
+          auto scope = find_scope(id);
+          if(!scope) {
             continue;
           }
+          auto index =
+            indexes.try_emplace(scope->m_root, scopes.size()).first->second;
+          if(index == scopes.size()) {
+            scopes.push_back(*scope);
+            instances.emplace_back();
+            ids.emplace_back();
+          }
+          auto detached = detach(id);
+          ids[index].insert(
+            ids[index].end(), detached.begin(), detached.end());
           auto instance = find_original_instance(id);
-          unlink(id, instance ? get_instance_role(*instance)->m_sync_map :
-            SyncMap());
+          collect_local_instances(id, instance ?
+            get_instance_role(*instance)->m_sync_map : SyncMap(),
+            instances[index]);
+        }
+        for(auto i = std::size_t(0); i != scopes.size(); ++i) {
+          unlink(scopes[i], instances[i], ids[i]);
         }
       }
 
