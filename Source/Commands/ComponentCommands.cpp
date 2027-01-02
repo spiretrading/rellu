@@ -733,16 +733,14 @@ namespace {
           added.insert(m_role.m_overrides.m_added.begin(),
             m_role.m_overrides.m_added.end());
         }
-        auto sources = m_sources->get_finder().find(m_instance, nodes);
+        auto sources = is_kept ? std::unordered_map<NodeId, NodeId>() :
+          m_sources->get_finder().find(m_instance, nodes);
         for(auto& id : nodes) {
           auto mirrored = sources.find(id);
           if(mirrored == sources.end()) {
             continue;
           }
           auto master = to_master(mirrored->second);
-          if(is_kept) {
-            continue;
-          }
           m_old.try_emplace(master, id);
           if(is_carried) {
             if(auto names = find_names(id); !names.empty()) {

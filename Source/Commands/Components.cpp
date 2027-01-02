@@ -1861,7 +1861,7 @@ namespace {
           edit(state.m_sync_map);
         });
       } else {
-        edit_role(document, transaction, record.m_instance, [&] (auto& role) {
+        change_role(document, transaction, record.m_instance, [&] (auto& role) {
           edit(role.m_sync_map);
         });
       }
@@ -3019,6 +3019,7 @@ namespace {
       IdMap<const Node*> m_records;
       std::unordered_map<NodeId, Size> m_sizes;
       IdSet m_changed;
+      NodeId m_marked;
       std::unordered_map<NodeId, Measured> m_measured;
       Measurement m_measurement;
 
@@ -3082,7 +3083,7 @@ namespace {
         m_originals = &m_document->index_original_records();
         m_changed.reserve(records.size());
         for(auto& entry : records) {
-          mark(entry.first);
+          mark(entry.first, entry.second.get());
         }
       }
 
@@ -3098,29 +3099,32 @@ namespace {
           auto& entry = records[m_count];
           if(!m_originals->contains(entry.first) && m_records.emplace(
               entry.first, entry.second.get()).second) {
-            mark(entry.first);
+            mark(entry.first, entry.second.get());
           }
         }
         m_measurement.m_affected = IdMap<bool>();
       }
 
       void mark(const NodeId& id) {
-        if(m_changed.contains(id)) {
+        if(id.is_nil() || id == m_marked) {
+          return;
+        } else if(!m_changed.contains(id)) {
+          auto record = find_record(id);
+          mark(id, record ? *record : nullptr);
+        }
+        m_marked = id;
+      }
+
+      void mark(const NodeId& id, const Node* record) {
+        if(!m_changed.insert(id)) {
           return;
         }
-        auto pending = std::vector{id};
-        while(!pending.empty()) {
-          auto current = pending.back();
-          pending.pop_back();
-          if(current.is_nil() || !m_changed.insert(current)) {
-            continue;
-          }
-          if(auto record = find_record(current); record && *record) {
-            pending.push_back((*record)->m_parent);
-          }
-          if(auto node = m_document->find(current)) {
-            pending.push_back(node->m_parent);
-          }
+        if(record) {
+          mark(record->m_parent);
+        }
+        if(auto node = m_document->find(id);
+            node && !(record && record->m_parent == node->m_parent)) {
+          mark(node->m_parent);
         }
       }
 
