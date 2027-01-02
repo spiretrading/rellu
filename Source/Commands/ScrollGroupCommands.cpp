@@ -727,6 +727,6 @@ void Rellu::add_scroll_group_commands(
       }
       return std::make_unique<ScrollGroupCommand>(
         std::move(nodes), direction, measurer);
-    });
+    }, CommandScope::WHOLE_MAINS);
   }
 }

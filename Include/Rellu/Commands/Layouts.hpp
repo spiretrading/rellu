@@ -65,6 +65,12 @@ namespace Rellu {
      */
     std::unordered_set<NodeId> m_padded;
 
+    /**
+     * The cells of repeat grids whose layers already changed as the edit
+     * changes them, which keep their layers.
+     */
+    std::unordered_set<NodeId> m_restructured;
+
     /** The components whose mains the edit changes. */
     std::unordered_set<ComponentId> m_components;
   };

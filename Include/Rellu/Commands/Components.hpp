@@ -254,6 +254,17 @@ namespace Rellu {
     Transaction& transaction, const std::vector<NodeId>& nodes);
 
   /**
+   * Replaces the references among a layer of a component instance and its
+   * descendants with layers of the instance's own, keeping those of the
+   * instances it holds.
+   * @param document The document holding the layer.
+   * @param transaction The open transaction on the <i>document</i>.
+   * @param id The layer's id.
+   */
+  void detach_layer(
+    const Document& document, Transaction& transaction, const NodeId& id);
+
+  /**
    * Copies the layers within a boolean group for its use as a mask.
    * @param document The document holding the boolean group.
    * @param id The boolean group's id.
@@ -449,6 +460,16 @@ namespace Rellu {
     const TextMeasurer& measurer, const std::unordered_set<NodeId>& edited,
     const std::unordered_set<NodeId>& stacks,
     std::unordered_set<NodeId>& padded, std::unordered_set<NodeId>& fitted);
+
+  /**
+   * Records which layers of their mains the layers a layout added to component
+   * instances follow, as part of the most recent revision.
+   * @param document The document changed.
+   * @param changes The changes the layout made, to which the changes made
+   *        here are appended.
+   * @return <code>true</code> iff anything changed.
+   */
+  bool refresh_sync_maps(Document& document, ChangeSet& changes);
 
   /**
    * Lays out the component instances and states of a size other than the one
