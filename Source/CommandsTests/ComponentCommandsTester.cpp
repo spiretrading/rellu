@@ -5305,7 +5305,7 @@ TEST_SUITE("ComponentCommands") {
     history.execute(std::make_unique<UngroupCommand>(std::vector{rows}));
     auto& record = get_role(document, instance).m_states.front();
     REQUIRE(document.get(kept).m_parent == record.m_tree);
-    REQUIRE(get_transform(document, kept) == Matrix());
+    REQUIRE(get_transform(document, kept) == make_translation(0, 40));
     REQUIRE(get_transform(document, item) == Matrix());
   }
 
@@ -9948,6 +9948,96 @@ TEST_SUITE("ComponentCommands") {
       REQUIRE(history.undo());
       require_place();
       REQUIRE(get_transform(document, find_item()) == transform);
+    }
+  }
+
+  TEST_CASE("layer_of_own_place_ungrouped_in_main") {
+    enum class Kind { GROUP, MASK, SCROLL_GROUP, GRID };
+    auto ungroup = [] (Kind kind, int offset) {
+      CAPTURE(static_cast<int>(kind));
+      CAPTURE(offset);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto panel = NodeId();
+      auto box = NodeId();
+      auto layer = NodeId();
+      {
+        auto transaction = Transaction(document);
+        panel = transaction.append(parts.m_artboard,
+          make_header("Panel", make_translation(20, 200)), Group());
+        transaction.append(
+          panel, make_header("Plate"), make_rectangle_shape(150, 80));
+        auto group = Group();
+        if(kind == Kind::MASK) {
+          auto shape = MaskShape();
+          shape.m_id = generate_node_id();
+          shape.m_name = "Window";
+          shape.m_geometry = make_rectangle_shape(90, 60).m_geometry;
+          group.m_mask = Mask(std::vector{shape});
+        } else if(kind == Kind::SCROLL_GROUP) {
+          group.m_scroll_group =
+            ScrollGroup(ScrollDirection::VERTICAL, Size(90, 60));
+        }
+        box = transaction.append(
+          panel, make_header("Box", make_translation(30, 10)), group);
+        transaction.append(box, make_header("First"),
+          make_rectangle_shape(20, 10));
+        layer = transaction.append(box,
+          make_header("Second", make_translation(40, 5)),
+          make_rectangle_shape(20, 10));
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      if(kind == Kind::GRID) {
+        auto command = history.execute(std::make_unique<RepeatGridCommand>(
+          std::vector{layer}, estimate_text_bounds));
+        box = static_cast<const RepeatGridCommand&>(*command).get_grid();
+      }
+      auto component = make_component(history, panel);
+      auto plain =
+        add_instance(history, component, parts.m_artboard, 200, 200);
+      auto copy = add_instance(history, component, parts.m_artboard, 200, 400);
+      auto find_item = [&] (const NodeId& root, const NodeId& id) {
+        return find_copy(
+          document, root, get_master_node(document, panel, id));
+      };
+      if(offset != 0) {
+        auto group = find_item(copy, box);
+        edit(history, group, std::make_unique<TranslateCommand>(
+          std::vector{group}, Point(offset, 0)));
+      }
+      auto item = find_item(copy, layer);
+      edit(history, item, std::make_unique<TranslateCommand>(
+        std::vector{item}, Point(0, 9)));
+      auto require_places = [&] {
+        auto require_place = [&] (const auto& root, double x, double y) {
+          auto place = *get_world_bounds(document, find_item(root, layer));
+          REQUIRE(place.m_x == doctest::Approx(x));
+          REQUIRE(place.m_y == doctest::Approx(y));
+          REQUIRE(place.m_width == doctest::Approx(20));
+          REQUIRE(place.m_height == doctest::Approx(10));
+        };
+        require_place(plain, 270, 215);
+        require_place(copy, 270 + offset, 424);
+      };
+      require_places();
+      auto parent = document.get(box).m_parent;
+      if(kind == Kind::GRID) {
+        require_undoable(history, make_ungroup_grid_command(
+          document, std::vector{box}, estimate_text_bounds));
+      } else {
+        require_undoable(history,
+          std::make_unique<UngroupCommand>(std::vector{box}));
+      }
+      REQUIRE(document.get(layer).m_parent == parent);
+      require_places();
+      require_xd_form(document);
+    };
+    for(auto kind :
+        {Kind::GROUP, Kind::MASK, Kind::SCROLL_GROUP, Kind::GRID}) {
+      ungroup(kind, 0);
+      ungroup(kind, 7);
     }
   }
 
