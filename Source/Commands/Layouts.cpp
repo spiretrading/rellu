@@ -3985,6 +3985,33 @@ namespace {
     return true;
   }
 
+  void copy_background_layers(Context& context, const Analysis& analysis,
+      const Originals& originals, const CellSync& sync, const NodeId& id) {
+    auto& document = *context.m_document;
+    auto& node = document.get(id);
+    if(!has_background(*node.get_group()) || node.m_children.empty()) {
+      return;
+    }
+    auto background = node.m_children.front();
+    if(!document.get(background).get_group() ||
+        !analysis.m_containing.contains(background)) {
+      return;
+    }
+    auto pending = std::vector{background};
+    while(!pending.empty()) {
+      auto source = pending.back();
+      pending.pop_back();
+      auto target = find_counterpart(context, sync, source);
+      if(target.is_nil()) {
+        continue;
+      }
+      copy_changes(context, analysis, originals, source, target,
+        ChangeMask::TRANSFORM | ChangeMask::GEOMETRY, sync.m_is_nested);
+      auto& children = document.get(source).m_children;
+      pending.insert(pending.end(), children.begin(), children.end());
+    }
+  }
+
   void propagate(Context& context, const Analysis& analysis,
       const Originals& originals, const NodeId& source,
       const NodeId& target, bool is_nested,
@@ -4022,6 +4049,9 @@ namespace {
       if(!group) {
         continue;
       }
+      copy_background_layers(
+        context, analysis, originals, sync, layout.m_id);
+      group = document.get(layout.m_counterpart).get_group();
       if(copy_background(
           context, originals, layout.m_id, layout.m_counterpart)) {
         group = document.get(layout.m_counterpart).get_group();

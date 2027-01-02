@@ -16733,6 +16733,81 @@ TEST_SUITE("ComponentCommands") {
     }
   }
 
+  TEST_CASE("layers_grouped_in_cells_of_copy") {
+    for(auto variant : {0, 1, 2, 3}) {
+      auto index = variant % 2;
+      auto is_changed = variant / 2 != 0;
+      CAPTURE(index);
+      CAPTURE(is_changed);
+      auto document = Document();
+      auto parts = build_parts(document);
+      auto row = NodeId();
+      auto cell = NodeId();
+      {
+        auto transaction = Transaction(document);
+        row = transaction.append(parts.m_artboard,
+          make_header("Row", make_translation(20, 100)), Group());
+        cell = transaction.append(row, make_header("Cell"), Group());
+        for(auto i = 0; i != 3; ++i) {
+          transaction.append(cell,
+            make_header("Dot", make_translation(15 * i, 0)),
+            make_rectangle_shape(10, 10));
+        }
+        transaction.commit();
+        document.clear_history();
+      }
+      auto history = History(document);
+      auto grid = dynamic_cast<const RepeatGridCommand&>(*history.execute(
+        std::make_unique<RepeatGridCommand>(std::vector{cell}))).get_grid();
+      history.execute(
+        std::make_unique<ResizeRepeatGridCommand>(grid, Size(160, 10)));
+      auto component = make_component(history, row);
+      auto copy = add_instance(history, component, parts.m_artboard, 10, 10);
+      auto cells =
+        document.get(document.get(copy).m_children.front()).m_children;
+      REQUIRE(cells.size() == 3);
+      auto layers = document.get(cells[index]).m_children;
+      if(is_changed) {
+        history.execute(make_instance_edit(document, std::vector{layers[1]},
+          std::make_unique<SetOpacityCommand>(std::vector{layers[1]}, 0.5)));
+      }
+      history.execute(make_instance_edit(document,
+        std::vector{layers[0], layers[1]}, std::make_unique<GroupCommand>(
+          std::vector{layers[0], layers[1]})));
+      auto require_layers = [&] {
+        auto& sync_map =
+          document.get(copy).get_group()->m_component_instance->m_sync_map;
+        for(auto& cell : cells) {
+          auto& children = document.get(cell).m_children;
+          REQUIRE(children.size() == 2);
+          REQUIRE(sync_map.contains(children.back()));
+          auto& grouped = document.get(children.front()).m_children;
+          REQUIRE(grouped.size() == 2);
+          for(auto& layer : grouped) {
+            REQUIRE(!sync_map.contains(layer));
+            REQUIRE(!document.get(layer).get_reference());
+          }
+        }
+      };
+      require_layers();
+      auto main_layers =
+        document.get(document.get(grid).m_children.front()).m_children;
+      history.execute(
+        std::make_unique<DeleteCommand>(std::vector{main_layers[1]}));
+      REQUIRE(document.get(
+        document.get(grid).m_children.back()).m_children.size() == 2);
+      require_layers();
+      history.undo();
+      require_layers();
+      history.undo();
+      for(auto& cell : cells) {
+        REQUIRE(document.get(cell).m_children.size() == 3);
+      }
+      history.redo();
+      require_layers();
+    }
+  }
+
   TEST_CASE("edited_cell_of_main_missing_from_repeat_grid_of_copy") {
     for(auto variant : {0, 1, 2, 3}) {
       auto is_nested = variant % 2 != 0;

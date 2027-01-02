@@ -4245,6 +4245,35 @@ namespace {
         write_sync_maps();
       }
 
+      void unlink_moved_cells(const std::vector<NodeId>& moved) {
+        auto is_moved = [&] (const NodeId& id) {
+          auto node = m_document->find(id);
+          auto original = find_original(id);
+          return node && original && original->m_parent != node->m_parent;
+        };
+        for(auto& id : moved) {
+          if(!is_moved(id) || is_followed(id) || is_moved_with_source(id)) {
+            continue;
+          }
+          auto is_following = false;
+          for(auto context = find_scope(id); context && !is_following;
+              context = find_outer_context(*context)) {
+            auto source = get_source(*context, id);
+            is_following = is_moved(source) || std::ranges::any_of(
+              find_shown_mains(*context), [&] (const auto& main) {
+                return std::ranges::any_of(
+                  get_copies(main, source), is_moved);
+              });
+          }
+          if(is_following) {
+            continue;
+          }
+          auto instance = find_original_instance(id);
+          unlink(id, instance ? get_instance_role(*instance)->m_sync_map :
+            SyncMap());
+        }
+      }
+
       void conform(const ChangeSet& changes) {
         auto pending = std::vector<NodeId>();
         auto ids = std::vector<NodeId>();
@@ -13727,6 +13756,10 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
   if(document.get_resources().m_components.empty()) {
     return false;
   }
+  auto is_unlinked = !changes.m_moved.empty() &&
+    append(changes, amend(document, [&] (auto& transaction) {
+      Refresh(document, &transaction).unlink_moved_cells(changes.m_moved);
+    }));
   auto repeated = ChangeSet();
   auto is_repeated = [&] (const NodeId& id) {
     return is_in_component_grid(document, id);
@@ -13795,7 +13828,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
       Refresh(document, nullptr).find_fitted(std::move(backgrounds)));
   }
   if(repeated.m_modified.empty() && followed.empty()) {
-    return is_placed;
+    return is_placed || is_unlinked;
   }
   repeated.m_removed = changes.m_removed;
   auto restructured = std::vector<NodeId>();
@@ -13814,7 +13847,7 @@ bool Rellu::refresh_component_layouts(Document& document, ChangeSet& changes,
     refresh.record_structures(restructured);
   }));
   if(!is_followed && changes.m_removed.empty()) {
-    return is_placed;
+    return is_placed || is_unlinked;
   }
   append(changes, amend(document, [&] (auto& transaction) {
     Refresh(document, &transaction).conform(changes);
