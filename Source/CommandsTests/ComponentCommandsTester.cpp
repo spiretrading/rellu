@@ -8682,6 +8682,52 @@ TEST_SUITE("ComponentCommands") {
     require_initial_places();
   }
 
+  TEST_CASE("main_in_stack_kept_when_start_of_later_copy_moves") {
+    auto document = Document();
+    auto parts = build_parts(document);
+    auto button = NodeId();
+    auto dot = NodeId();
+    auto row = NodeId();
+    {
+      auto transaction = Transaction(document);
+      row = transaction.append(
+        parts.m_artboard, make_header("Row", make_translation(40, 40)),
+        Group());
+      button = transaction.append(row, make_header("Button"), Group());
+      transaction.append(
+        button, make_header("Box"), make_rectangle_shape(100, 20));
+      dot = transaction.append(button,
+        make_header("Dot", make_translation(20, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.append(button,
+        make_header("Mark", make_translation(40, 5)),
+        make_rectangle_shape(10, 10));
+      transaction.commit();
+      document.clear_history();
+    }
+    auto history = History(document);
+    auto component = make_component(history, button);
+    auto last = add_instance(history, component, row, 200, 0);
+    {
+      auto transaction = Transaction(document);
+      transaction.move(last, row, 0);
+      transaction.commit();
+    }
+    auto box = document.get(last).m_children.front();
+    edit(history, box,
+      std::make_unique<SetVisibilityCommand>(std::vector{box}, false));
+    history.execute(std::make_unique<SetStackCommand>(
+      std::vector{row}, Orientation::HORIZONTAL, estimate_text_bounds));
+    auto main_place = *get_world_bounds(document, button);
+    auto last_place = *get_world_bounds(document, last);
+    REQUIRE(last_place.m_width == 30);
+    require_undoable(
+      history, std::make_unique<DeleteCommand>(std::vector{dot}));
+    REQUIRE(*get_world_bounds(document, button) == main_place);
+    REQUIRE(*get_world_bounds(document, last) ==
+      Rect(last_place.m_x, last_place.m_y, 10, 10));
+  }
+
   TEST_CASE("nested_copy_keeps_padding") {
     auto document = Document();
     auto parts = build_parts(document);

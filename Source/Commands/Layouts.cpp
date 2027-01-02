@@ -1931,6 +1931,7 @@ namespace {
     std::unordered_set<ComponentId> m_components;
     std::unordered_set<NodeId> m_trees;
     std::unordered_map<NodeId, bool> m_holders;
+    bool m_has_mains = false;
   };
 
   std::optional<ComponentId> find_padding_main(const Document& document,
@@ -2020,7 +2021,7 @@ namespace {
       return entry->second;
     }
     auto role = find_shown_role(document, id);
-    auto is_holder = role && !role->m_is_main &&
+    auto is_holder = role && (followed.m_has_mains || !role->m_is_main) &&
       followed.m_components.contains(role->m_component);
     if(!is_holder && depth != MAXIMUM_DEPTH) {
       for(auto& child : document.get(id).m_children) {
@@ -2040,12 +2041,8 @@ namespace {
     auto& document = *context.m_document;
     auto items = std::unordered_set<NodeId>();
     for(auto& child : document.get(id).m_children) {
-      auto before = baseline.m_bounds.find(child);
-      if(before == baseline.m_bounds.end()) {
-        continue;
-      }
-      auto bounds = measure_child(document, child, *context.m_measurer);
-      if(bounds && !is_near(*bounds, before->second) &&
+      if(baseline.m_bounds.contains(child) &&
+          measure_child(document, child, *context.m_measurer) &&
           holds_followed_copy(document, followed, child, 0)) {
         items.insert(child);
       }
@@ -5374,6 +5371,7 @@ namespace {
     auto followed = find_followed_components(document, originals, options);
     auto edited = FollowedComponents(options.m_components);
     add_trees(document, edited);
+    edited.m_has_mains = true;
     auto transaction = Transaction(document, TransactionPurpose::AMEND);
     auto context = Context(&document, &transaction, &options.m_measurer, false);
     context.m_components = &options.m_components;
