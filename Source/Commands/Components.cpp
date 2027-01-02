@@ -2613,6 +2613,11 @@ namespace {
     Point m_offset;
   };
 
+  struct ShownSource {
+    std::shared_ptr<const Node> m_record;
+    bool m_is_shown = false;
+  };
+
   struct FormerLayouts {
     NodeId m_tree;
     std::pair<double, double> m_growth;
@@ -4535,6 +4540,9 @@ namespace {
         m_structures;
       std::unordered_set<NodeId> m_created;
       std::unordered_set<NodeId> m_wrappers;
+      std::unordered_map<
+        const Document*, std::unordered_map<NodeId, ShownSource>>
+        m_shown_sources;
       std::unordered_map<NodeId, Context> m_created_grids;
       std::unordered_map<NodeId, NodeId> m_pushed;
 
@@ -9837,6 +9845,7 @@ namespace {
         auto dependents = get_dependents(tree);
         auto bounds = std::optional<Rect>();
         auto layouts = std::map<std::pair<double, double>, Document>();
+        auto caches = std::map<std::pair<double, double>, BoundsCache>();
         auto jobs = std::vector<LayoutJob>();
         for(auto& dependent : dependents) {
           auto extent = get_extent(dependent);
@@ -9877,6 +9886,7 @@ namespace {
         }
         prepare_inverses(jobs);
         m_former_layouts = FormerLayouts(tree);
+        m_shown_sources.clear();
         auto measurements = std::unordered_map<
           std::size_t, std::vector<std::pair<Text, Rect>>>();
         auto cached_measurer = TextMeasurer([&] (const auto& text) {
@@ -9898,6 +9908,7 @@ namespace {
               cached_measurer);
           }
           m_former_layouts.m_growth = job.m_growth;
+          auto memo = BoundsMemo(layout->second, caches[job.m_growth]);
           auto children = placement.m_is_whole ?
             m_document->get(tree).m_children : placement.m_children;
           for(auto& child : children) {
@@ -9907,6 +9918,7 @@ namespace {
         }
         m_prepared_inverses.clear();
         m_former_layouts = FormerLayouts();
+        m_shown_sources.clear();
       }
 
       const Document* find_former_layout(const TextMeasurer& measurer) {
@@ -10314,11 +10326,23 @@ namespace {
           const Node& node, const Node& placed, Point shift) {
         static const auto names =
           Names(PLACED_PROPERTIES.begin(), PLACED_PROPERTIES.end());
+        static const auto fields = [] {
+          auto fields = std::vector<const Field*>();
+          for(auto& field : get_fields()) {
+            if(is_synced(field, PROPERTY_CHANGES, false) &&
+                is_overridden(field, names)) {
+              fields.push_back(&field);
+            }
+          }
+          return fields;
+        }();
         if(get_instance_role(node)) {
           return node.m_payload;
         }
         auto target = node;
-        copy_properties(target, placed, names);
+        for(auto& field : fields) {
+          field->m_assign(target, placed, names);
+        }
         auto shape = node.get_shape();
         if(shape && is_near(
             shape->m_geometry, target.get_shape()->m_geometry)) {
@@ -10357,6 +10381,21 @@ namespace {
             original.m_payload &&
           (!role || !placed_role ||
             is_near(role->m_size, placed_role->m_size));
+      }
+
+      bool is_source_shown_as_placed(const NodeId& source,
+          const Node& original, const Document& layout) {
+        auto& placed = layout.get(source);
+        auto record = m_document->get_nodes().get_record(source);
+        if(record->get_reference()) {
+          return is_shown_as_placed(original, placed);
+        }
+        auto& shown = m_shown_sources[&layout][source];
+        if(shown.m_record != record) {
+          shown =
+            ShownSource(std::move(record), is_shown_as_placed(original, placed));
+        }
+        return shown.m_is_shown;
       }
 
       bool are_shown_as_placed(const std::vector<NodeId>& sources,
@@ -10711,7 +10750,7 @@ namespace {
           return false;
         }
         if(auto reference = m_document->get(id).get_reference()) {
-          if(!is_shown_as_placed(*original, placed) ||
+          if(!is_source_shown_as_placed(source, *original, layout) ||
               !reference->m_has_children && !get_instance_role(placed) &&
                 !are_shown_as_placed(
                   m_document->get(source).m_children, layout, 0)) {
