@@ -3,6 +3,7 @@
 #include "Rellu/Commands/ComponentCommands.hpp"
 #include "Rellu/Commands/Components.hpp"
 #include "Rellu/Commands/CompositeCommand.hpp"
+#include "Rellu/Commands/CreationCommands.hpp"
 #include "Rellu/Commands/EffectCommands.hpp"
 #include "Rellu/Commands/History.hpp"
 #include "Rellu/Commands/RepeatGridCommands.hpp"
@@ -973,6 +974,59 @@ TEST_SUITE("RepeatGridCommands") {
     for(auto& copy : copies) {
       REQUIRE(get_role_size(copy).m_width < size.m_width);
     }
+    auto after = take_snapshot(document);
+    REQUIRE(history.undo());
+    REQUIRE(take_snapshot(document) == before);
+    REQUIRE(history.redo());
+    REQUIRE(take_snapshot(document) == after);
+  }
+
+  TEST_CASE("added_layer_in_main_with_many_copies") {
+    auto document = Document();
+    auto board = build_board(document);
+    auto history = History(document);
+    auto grid = make_grid(history, board);
+    history.execute(
+      std::make_unique<ResizeRepeatGridCommand>(grid, Size(300, 300)));
+    auto main = static_cast<const MakeComponentCommand&>(*history.execute(
+      std::make_unique<MakeComponentCommand>(std::vector{grid}))).get_main();
+    auto copies = std::vector<NodeId>();
+    for(auto i = 0; i != 10; ++i) {
+      copies.push_back(static_cast<const DuplicateCommand&>(*history.execute(
+        std::make_unique<DuplicateCommand>(std::vector{main},
+          Point(0, 400 * (i + 1))))).get_copies().front());
+    }
+    auto get_cells = [&] (const NodeId& instance) {
+      return document.get(document.get(instance).m_children.front()).
+        m_children;
+    };
+    auto insert = [&] (const NodeId& parent) {
+      return std::make_unique<InsertNodeCommand>("Rectangle", parent,
+        make_header("Added"), make_rectangle_shape(5, 5));
+    };
+    auto changed = get_cells(copies.back()).front();
+    history.execute(
+      make_instance_edit(document, std::vector{changed}, insert(changed)));
+    auto cells = get_cells(main);
+    auto count = document.get(cells.front()).m_children.size();
+    auto own_count = document.get(changed).m_children.size();
+    REQUIRE(own_count == count + 1);
+    auto before = take_snapshot(document);
+    auto modifications = document.get_modification_count();
+    history.execute(insert(cells[1]));
+    modifications = document.get_modification_count() - modifications;
+    REQUIRE(get_cells(main) == cells);
+    for(auto& cell : cells) {
+      REQUIRE(document.get(cell).m_children.size() == count + 1);
+    }
+    for(auto& copy : copies) {
+      REQUIRE(get_cells(copy).size() == cells.size());
+      for(auto& cell : get_cells(copy)) {
+        REQUIRE(document.get(cell).m_children.size() ==
+          (copy == copies.back() ? own_count : count) + 1);
+      }
+    }
+    REQUIRE(modifications < 5 * copies.size() * cells.size());
     auto after = take_snapshot(document);
     REQUIRE(history.undo());
     REQUIRE(take_snapshot(document) == before);
