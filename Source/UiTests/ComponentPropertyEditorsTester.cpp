@@ -113,6 +113,27 @@ TEST_SUITE("ComponentPropertyEditors") {
     REQUIRE(get_size() == Size(90, 40));
   }
 
+  TEST_CASE("group_size_with_layer_hidden_in_main") {
+    auto document = Document();
+    auto ids = build_test_document(document);
+    auto transaction = Transaction(document);
+    auto row = transaction.append(ids.m_master, make_header("Row"), Group());
+    auto hidden = make_header("Hidden");
+    hidden.m_is_visible = false;
+    auto hidden_source =
+      transaction.append(row, hidden, make_rectangle_shape(60, 40));
+    auto shown_source = transaction.append(
+      row, make_header("Shown"), make_rectangle_shape(60, 26));
+    auto copy = transaction.append(
+      ids.m_instance, make_header("Row"), Group());
+    transaction.append(copy, make_header(""), Reference(hidden_source));
+    transaction.append(copy, make_header(""), Reference(shown_source));
+    transaction.commit();
+    auto properties = extract_properties(document, copy);
+    REQUIRE(to_text(get(properties, "transform.width").m_value) == "60");
+    REQUIRE(to_text(get(properties, "transform.height").m_value) == "26");
+  }
+
   TEST_CASE("several_instances") {
     auto document = Document();
     auto ids = build_test_document(document);

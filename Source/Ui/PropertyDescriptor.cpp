@@ -175,11 +175,11 @@ namespace {
     }
     auto box = std::optional<Rect>();
     for(auto& id : node.m_children) {
-      auto child = document.find(id);
-      if(!child || !child->m_header.m_is_visible) {
+      auto rendered = find_rendered_node(document, id);
+      if(!rendered || !rendered->m_header.m_is_visible) {
         continue;
       }
-      if(auto bounds = get_box(document, *child, measurer)) {
+      if(auto bounds = get_box(document, document.get(id), measurer)) {
         accumulate(box, get_transform(document, id).map(*bounds));
       }
     }
