@@ -63,7 +63,12 @@ const TextMeasurer& ToolContext::get_text_measurer() const {
 
 void ToolContext::set_text_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
+  m_bounds_cache.clear();
   ++m_revision;
+}
+
+BoundsCache& ToolContext::get_bounds_cache() const {
+  return m_bounds_cache;
 }
 
 const RichTextLocale& ToolContext::get_rich_text_locale() const {
