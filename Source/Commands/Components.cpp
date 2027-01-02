@@ -4169,14 +4169,6 @@ namespace {
         });
       }
 
-      bool has_own_cells(const NodeId& id) const {
-        auto group = m_document->get(id).get_group();
-        auto context =
-          group && group->m_repeat_grid ? find_context(id) : std::nullopt;
-        return context && context->m_kind != ContextKind::MASTER &&
-          has_any(get_overridden(*context, id), STRUCTURE_PROPERTIES);
-      }
-
       std::vector<NodeId> drop_repeated(
           const ChangeSet& changes, ChangeSet& repeated) {
         auto modified = std::unordered_set<NodeId>();
@@ -4197,8 +4189,7 @@ namespace {
         for(auto& id : changes.m_inserted) {
           auto node = m_document->find(id);
           if(node && !node->m_parent.is_nil() &&
-              is_following(node->m_parent) &&
-              !has_own_cells(node->m_parent)) {
+              is_following(node->m_parent)) {
             dropped.push_back(id);
           }
         }
