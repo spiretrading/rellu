@@ -310,6 +310,7 @@ void History::set_text_measurer(TextMeasurer measurer) {
   m_measurer = std::move(measurer);
   forget_measurements();
   m_bounds_cache.clear();
+  m_former_state.clear();
 }
 
 void History::set_text_outliner(TextOutliner outliner) {
@@ -820,6 +821,12 @@ bool History::refresh(bool is_merged) {
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   auto instances = InstanceMemo(*m_document, m_instance_index);
+  auto former = std::optional<FormerStateMemo>();
+  if(is_merged) {
+    former.emplace(*m_document, m_former_state);
+  } else {
+    m_former_state.clear();
+  }
   m_grids.clear();
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);
