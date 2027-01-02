@@ -862,6 +862,14 @@ namespace {
           start = get_start(bounds.at(plan.m_kept));
         }
       }
+      if(!start && plan.m_has_lead && items.size() == entries.size() &&
+          !background.is_nil() && is_shown(document, background)) {
+        if(auto rect =
+            measure_child(document, background, *context.m_measurer)) {
+          start = get_start(*rect) + (is_vertical ?
+            stack.m_padding.m_top : stack.m_padding.m_left);
+        }
+      }
       if(!start) {
         for(auto& item : items) {
           if(!plan.m_floating.contains(item)) {
