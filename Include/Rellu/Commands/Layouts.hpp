@@ -112,8 +112,11 @@ namespace Rellu {
        * Constructs a FormerStateMemo.
        * @param document The document whose layouts are recomputed.
        * @param state The FormerState to use.
+       * @param is_keeping_bounds Whether to keep measured bounds, as pays off
+       *        once more changes are added to the most recent revision.
        */
-      FormerStateMemo(const Document& document, FormerState& state);
+      FormerStateMemo(const Document& document, FormerState& state,
+        bool is_keeping_bounds = true);
 
       ~FormerStateMemo();
 

@@ -821,12 +821,10 @@ bool History::refresh(bool is_merged) {
   forget_measurements();
   auto memo = BoundsMemo(*m_document, m_bounds_cache, m_layout.m_measurer);
   auto instances = InstanceMemo(*m_document, m_instance_index);
-  auto former = std::optional<FormerStateMemo>();
-  if(is_merged) {
-    former.emplace(*m_document, m_former_state);
-  } else {
+  if(!is_merged) {
     m_former_state.clear();
   }
+  auto former = FormerStateMemo(*m_document, m_former_state, is_merged);
   m_grids.clear();
   m_layout.m_recloned.clear();
   m_layout.m_components = find_edited_components(*m_document, changes);

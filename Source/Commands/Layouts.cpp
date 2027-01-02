@@ -5656,8 +5656,12 @@ namespace {
 struct FormerState::State {
   FormerBounds m_bounds;
   KeptOriginals m_originals;
+  bool m_is_keeping_bounds = true;
 
   FormerBounds* get_bounds() {
+    if(!m_is_keeping_bounds) {
+      return nullptr;
+    }
     m_bounds.set_epoch(m_originals.m_epoch);
     return &m_bounds;
   }
@@ -5671,13 +5675,15 @@ void FormerState::clear() {
   m_state = nullptr;
 }
 
-FormerStateMemo::FormerStateMemo(const Document& document, FormerState& state)
+FormerStateMemo::FormerStateMemo(const Document& document, FormerState& state,
+    bool is_keeping_bounds)
     : m_document(&document),
       m_state(&state),
       m_previous(active_memo) {
   if(!m_state->m_state) {
     m_state->m_state = std::make_unique<FormerState::State>();
   }
+  m_state->m_state->m_is_keeping_bounds = is_keeping_bounds;
   active_memo = this;
 }
 
